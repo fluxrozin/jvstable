@@ -1,0 +1,58 @@
+---
+description: API仕様・docs/database/materials 参照ルール
+alwaysApply: true
+---
+
+# API仕様・参照ルール
+
+## 原則
+
+コードの作成・修正時は、**`docs/database/materials`** 内の仕様を必ず参照し、記載された制約と注意事項に従うこと。
+
+## 参照リソース
+
+| 種別 | パス |
+| ------ | ------ |
+| JV-Data IF仕様書 | `docs/database/materials/JVData_IF_Specifications.pdf` |
+| JV-Data仕様（CSV） | `docs/database/materials/JVData_Specifications_*.csv`（class / code / format） |
+| JV-Data構造体（C#） | `docs/database/materials/JVData_Struct.cs` |
+
+データベース設計・ETL・API連携はいずれも上記を参照先とすること。
+
+## 実装時の原則
+
+### メソッド呼び出し
+
+- COMメソッドの呼び出しは `JVData_IF_Specifications.pdf` 等の仕様に基づくこと
+- パラメータの型・順序・出力（byref）の扱いを仕様どおりに実装すること
+- エラーは仕様に記載されたコード・メッセージに基づいて処理すること
+
+### データ構造体のパース
+
+- **データをパースする際は、構造体 `docs/database/materials/JVData_Struct.cs` を必ず参照し、それに基づいて実装すること。** フィールド名・オフセット・バイト長・型は構造体定義に従うこと。
+- C# 構造体は **1-based バイト位置**（`MidB2S(ref bBuff, bSt, bLen)` の bSt）で定義されているため、Python の 0-based オフセットは **bSt - 1** で計算すること。
+- 構造体のパースは `JVData_Struct.cs` および JVData_Specifications_*.csv の定義に基づくこと
+- バイトオーダー（リトルエンディアン/ビッグエンディアン）を正確に扱うこと
+- 文字列は Shift-JIS、構造体のアライメント・パディングに注意すること
+
+### データ型・COM連携
+
+- Python と COM（VARIANT、BSTR 等）の変換は仕様の定義に従うこと
+- `win32com.client` 利用時も上記仕様を満たすこと
+
+## 実装手順
+
+1. **仕様確認**: 対象機能に関連する materials 内の PDF・CSV を確認する
+2. **構造確認**: データをパースする場合は **必ず `JVData_Struct.cs`** を参照し、JVData_Specifications_*.csv とあわせてデータ構造（フィールド・オフセット・長さ）を確認する
+3. **実装**: 上記に基づいて実装する
+4. **検証**: 仕様と一致していることを確認する
+
+## 禁止・制約
+
+- **推測禁止**: materials に記載のない挙動は実装しないこと
+- **JV-Link**: 32bit 専用 COM であることを常に考慮すること
+
+## 参考リンク
+
+- JRA-VAN Data Lab. SDK: <https://jra-van.jp/dlb/sdv/sdk.html>
+- JRA-VAN開発者コミュニティ: <https://developer.jra-van.jp/>

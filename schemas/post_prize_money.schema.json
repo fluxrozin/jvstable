@@ -1,0 +1,12 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Post Prize Money",
+  "description": "本賞金配列（着順別の賞金額）のJSON Schema",
+  "type": "array",
+  "maxItems": 18,
+  "items": {
+    "type": "integer",
+    "description": "着順別の本賞金額（円）",
+    "minimum": 0
+  }
+}

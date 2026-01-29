@@ -1,0 +1,556 @@
+"""jv_data_parser の単体テスト."""
+
+from __future__ import annotations
+
+from jvstable.jv_data_parser import (
+    parse_bn,
+    parse_br,
+    parse_ch,
+    parse_cs,
+    parse_h1,
+    parse_h6,
+    parse_hc,
+    parse_hr,
+    parse_ks,
+    parse_o1,
+    parse_o2,
+    parse_record,
+    parse_se,
+    parse_um,
+    parse_wc,
+)
+
+
+def _sjis(s: str) -> bytes:
+    return s.encode("shift_jis")
+
+
+def _pad(length: int, char: str = " ") -> bytes:
+    return _sjis(char * length)
+
+
+def test_parse_um_minimal() -> None:
+    """parse_um: 最小限の UM バイト列で horse_cd / horse_name / birth_date が取れる."""
+    # UM レコード: ヘッダ + horse_cd(10) + ... + 馬名(36) + 以降 3代血統等
+    base = bytearray(1100)  # 0埋め
+    base[0:2] = b"UM"
+    base[2:3] = b"1"
+    base[3:11] = b"20240101"
+    base[11:21] = b"1234567890"  # horse_cd (0-based 11)
+    base[38:46] = b"19900501"  # birth_date (仕様位置39 → 0-based 38)
+    base[46:82] = _sjis("サンプル馬").ljust(36)  # 馬名 (仕様位置47 → 0-based 46)
+    data = bytes(base)
+    result = parse_um(data)
+    assert result is not None
+    assert result.get("horse_cd") == "1234567890"
+    assert "サンプル馬" in (result.get("horse_name") or "")
+    assert result.get("birth_date") == "1990-05-01"
+
+
+def test_parse_um_wrong_spec_returns_none() -> None:
+    """parse_um: record_spec が UM でない場合は None."""
+    data = b"RA" + b"1" + b"20240101" + _pad(1000)
+    assert parse_um(data) is None
+
+
+def test_parse_um_short_data_returns_none() -> None:
+    """parse_um: 長さ不足で None."""
+    assert parse_um(b"UM") is None
+    assert parse_um(b"UM1" + b"20240101" + b"1234567890") is None
+
+
+def test_parse_ks_minimal() -> None:
+    """parse_ks: 最小限の KS で jockey_cd / jockey_name が取れる."""
+    base = bytearray(300)
+    base[0:2] = b"KS"
+    base[2:3] = b"1"
+    base[3:11] = b"20240101"
+    base[11:16] = b"01234"  # jockey_cd
+    base[34:42] = b"19900815"  # birth_date
+    base[42:76] = _sjis("山田 太郎").ljust(34)
+    data = bytes(base)
+    result = parse_ks(data)
+    assert result is not None
+    assert result.get("jockey_cd") == "01234"
+    assert "山田" in (result.get("jockey_name") or "")
+
+
+def test_parse_ks_wrong_spec_returns_none() -> None:
+    """parse_ks: record_spec が KS でない場合は None."""
+    data = b"UM" + b"1" + b"20240101" + _pad(250)
+    assert parse_ks(data) is None
+
+
+def test_parse_ch_minimal() -> None:
+    """parse_ch: 最小限の CH で trainer_cd / trainer_name が取れる."""
+    base = bytearray(250)
+    base[0:2] = b"CH"
+    base[2:3] = b"1"
+    base[3:11] = b"20240101"
+    base[11:16] = b"99999"  # trainer_cd
+    base[34:42] = b"19600301"  # birth_date
+    base[42:76] = _sjis("鈴木 一郎").ljust(34)
+    data = bytes(base)
+    result = parse_ch(data)
+    assert result is not None
+    assert result.get("trainer_cd") == "99999"
+    assert "鈴木" in (result.get("trainer_name") or "")
+
+
+def test_parse_bn_minimal() -> None:
+    """parse_bn: 最小限の BN で owner_cd / owner_name が取れる."""
+    base = bytearray(150)
+    base[0:2] = b"BN"
+    base[2:3] = b"1"
+    base[3:11] = b"20240101"
+    base[11:17] = b"123456"  # owner_cd (6)
+    base[82:146] = _sjis("有限会社サンプル").ljust(64)
+    data = bytes(base)
+    result = parse_bn(data)
+    assert result is not None
+    assert result.get("owner_cd") == "123456"
+    assert "サンプル" in (result.get("owner_name") or "")
+
+
+def test_parse_br_minimal() -> None:
+    """parse_br: 最小限の BR で breeder_cd / breeder_name が取れる."""
+    base = bytearray(200)
+    base[0:2] = b"BR"
+    base[2:3] = b"1"
+    base[3:11] = b"20240101"
+    base[11:19] = b"12345678"  # breeder_cd (8)、DBは5文字
+    base[92:164] = _sjis("テスト牧場").ljust(72)
+    data = bytes(base)
+    result = parse_br(data)
+    assert result is not None
+    assert result.get("breeder_cd") == "12345"  # 先頭5文字
+    assert "テスト" in (result.get("breeder_name") or "")
+
+
+def test_parse_record_routes_um() -> None:
+    """parse_record: UM バイト列で parse_um が呼ばれ record_spec が付く."""
+    base = bytearray(1100)
+    base[0:2] = b"UM"
+    base[2:3] = b"1"
+    base[3:11] = b"20240101"
+    base[11:21] = b"9999888777"
+    base[39:47] = b"20100401"
+    base[47:83] = _sjis("ルーティング馬").ljust(36)
+    data = bytes(base)
+    result = parse_record(data)
+    assert result is not None
+    assert result.get("record_spec") == "UM"
+    assert result.get("horse_cd") == "9999888777"
+
+
+def test_parse_record_routes_ks() -> None:
+    """parse_record: KS バイト列で parse_ks が呼ばれ record_spec が付く."""
+    base = bytearray(300)
+    base[0:2] = b"KS"
+    base[11:16] = b"11111"
+    base[42:76] = _sjis("騎手名").ljust(34)
+    data = bytes(base)
+    result = parse_record(data)
+    assert result is not None
+    assert result.get("record_spec") == "KS"
+    assert result.get("jockey_cd") == "11111"
+
+
+def test_parse_record_unknown_spec_returns_none() -> None:
+    """parse_record: 未対応の record_spec は None."""
+    data = b"XX" + b"1" + b"20240101" + _pad(100)
+    assert parse_record(data) is None
+
+
+def test_parse_cs_minimal() -> None:
+    """parse_cs: 最小限の CS で course_cd / track_cd / distance が取れる."""
+    base = bytearray(100)
+    base[0:2] = b"CS"
+    base[2:3] = b"1"
+    base[3:11] = b"20240101"
+    base[11:13] = b"05"  # JyoCD (東京)
+    base[13:17] = b"2400"  # Kyori
+    base[17:19] = b"11"  # TrackCD (芝右)
+    base[19:27] = b"20200101"  # KaishuDate
+    data = bytes(base)
+    result = parse_cs(data)
+    assert result is not None
+    assert result.get("course_cd") == "05"
+    assert result.get("track_cd") == "11"
+    assert result.get("distance") == 2400
+    assert result.get("modification_date") == "2020-01-01"
+
+
+def test_parse_cs_wrong_spec_returns_none() -> None:
+    """parse_cs: record_spec が CS でない場合は None."""
+    data = b"RA" + b"1" + b"20240101" + _pad(50)
+    assert parse_cs(data) is None
+
+
+def test_parse_record_routes_cs() -> None:
+    """parse_record: CS バイト列で parse_cs が呼ばれ record_spec が付く."""
+    base = bytearray(100)
+    base[0:2] = b"CS"
+    base[2:3] = b"1"
+    base[3:11] = b"20240101"
+    base[11:13] = b"01"
+    base[13:17] = b"1800"
+    base[17:19] = b"10"
+    data = bytes(base)
+    result = parse_record(data)
+    assert result is not None
+    assert result.get("record_spec") == "CS"
+    assert result.get("course_cd") == "01"
+    assert result.get("distance") == 1800
+
+
+def test_parse_hc_minimal() -> None:
+    """parse_hc: 最小限の HC で horse_cd / training_date / course_type=HANRO が取れる."""
+    base = bytearray(65)
+    base[0:2] = b"HC"
+    base[2:3] = b"1"
+    base[3:11] = b"20240101"
+    base[11:12] = b"1"  # TresenKubun (栗東)
+    base[12:20] = b"20250115"  # ChokyoDate
+    base[20:24] = b"0930"  # ChokyoTime
+    base[24:34] = b"1234567890"  # KettoNum
+    base[34:38] = b"52.1"  # HaronTime4
+    base[38:41] = b"13.1"  # LapTime4
+    base[55:58] = b"11.2"  # LapTime1
+    data = bytes(base)
+    result = parse_hc(data)
+    assert result is not None
+    assert result.get("horse_cd") == "1234567890"
+    assert result.get("training_date") == "2025-01-15"
+    assert result.get("training_time") == "0930"
+    assert result.get("course_type") == "HANRO"
+    assert result.get("training_center_type") == "1"
+    assert result.get("lap_times") is not None
+    assert result.get("source_type") == "HC"
+
+
+def test_parse_hc_wrong_spec_returns_none() -> None:
+    """parse_hc: record_spec が HC でない場合は None."""
+    data = b"WC" + b"1" + b"20240101" + _pad(60)
+    assert parse_hc(data) is None
+
+
+def test_parse_wc_minimal() -> None:
+    """parse_wc: 最小限の WC で horse_cd / course_type=A が取れる."""
+    base = bytearray(106)
+    base[0:2] = b"WC"
+    base[2:3] = b"1"
+    base[3:11] = b"20240101"
+    base[11:12] = b"0"  # TresenKubun (美浦)
+    base[12:20] = b"20250601"  # ChokyoDate
+    base[20:24] = b"1000"  # ChokyoTime
+    base[24:34] = b"9876543210"  # KettoNum
+    base[34:35] = b"0"  # Course (A)
+    base[35:36] = b"1"  # BabaAround (左)
+    base[41:44] = b"24.5"  # LapTime10
+    base[100:103] = b"11.0"  # LapTime1
+    data = bytes(base)
+    result = parse_wc(data)
+    assert result is not None
+    assert result.get("horse_cd") == "9876543210"
+    assert result.get("training_date") == "2025-06-01"
+    assert result.get("training_time") == "1000"
+    assert result.get("course_type") == "A"
+    assert result.get("track_direction") == "1"
+    assert result.get("training_center_type") == "0"
+    assert result.get("source_type") == "WC"
+
+
+def test_parse_wc_course_type_b() -> None:
+    """parse_wc: Course=1 のとき course_type=B."""
+    base = bytearray(106)
+    base[0:2] = b"WC"
+    base[2:3] = b"1"
+    base[3:11] = b"20240101"
+    base[12:20] = b"20250601"
+    base[24:34] = b"1111111111"
+    base[34:35] = b"1"  # Course B
+    data = bytes(base)
+    result = parse_wc(data)
+    assert result is not None
+    assert result.get("course_type") == "B"
+
+
+def test_parse_record_routes_hc_wc() -> None:
+    """parse_record: HC / WC バイト列で対応するパーサが呼ばれ record_spec が付く."""
+    base_hc = bytearray(65)
+    base_hc[0:2] = b"HC"
+    base_hc[2:3] = b"1"
+    base_hc[3:11] = b"20240101"
+    base_hc[12:20] = b"20250101"
+    base_hc[24:34] = b"0000111111"
+    result_hc = parse_record(bytes(base_hc))
+    assert result_hc is not None
+    assert result_hc.get("record_spec") == "HC"
+    assert result_hc.get("horse_cd") == "0000111111"
+
+    base_wc = bytearray(106)
+    base_wc[0:2] = b"WC"
+    base_wc[2:3] = b"1"
+    base_wc[3:11] = b"20240101"
+    base_wc[12:20] = b"20250201"
+    base_wc[24:34] = b"2222333333"
+    base_wc[34:35] = b"2"  # C
+    result_wc = parse_record(bytes(base_wc))
+    assert result_wc is not None
+    assert result_wc.get("record_spec") == "WC"
+    assert result_wc.get("course_type") == "C"
+
+
+def test_parse_se_minimal() -> None:
+    """parse_se: 最小限の SE で horse_cd / horse_number / race_id が取れる."""
+    base = bytearray(400)
+    base[0:2] = b"SE"
+    base[2:3] = b"1"
+    base[3:11] = b"20240101"
+    base[11:15] = b"2025"  # year
+    base[15:19] = b"0129"  # month_day
+    base[19:21] = b"05"  # jyo_cd
+    base[21:23] = b"01"  # kaiji
+    base[23:25] = b"02"  # nichiji
+    base[25:27] = b"11"  # race_num
+    base[27:28] = b"3"  # bracket_number
+    base[28:30] = b"07"  # horse_number (Umaban 2 bytes)
+    base[30:40] = b"1234567890"  # horse_cd (KettoNum)
+    base[40:76] = _sjis("サンプル馬").ljust(36)  # horse_name
+    base[85:90] = b"99999"  # trainer_cd
+    base[90:98] = _sjis("調教師").ljust(8)  # trainer_short_name
+    base[296:301] = b"01234"  # jockey_cd
+    base[306:314] = _sjis("騎手略").ljust(8)  # jockey_short_name
+    base[98:104] = b"123456"  # owner_cd
+    base[104:168] = _sjis("馬主名").ljust(64)  # owner_name
+    data = bytes(base)
+    result = parse_se(data)
+    assert result is not None
+    assert result.get("horse_cd") == "1234567890"
+    assert result.get("horse_number") == 7
+    assert result.get("bracket_number") == 3
+    assert result.get("record_spec") is None  # parse_se は record_spec を付けない
+    rid = result.get("race_id") or {}
+    assert rid.get("year") == "2025"
+    assert rid.get("jyo_cd") == "05"
+    out = parse_record(data)
+    assert out is not None
+    assert out.get("record_spec") == "SE"
+    assert out.get("horse_cd") == "1234567890"
+
+
+def test_parse_record_ra_and_race_id_format_yyykkjjrrnn() -> None:
+    """parse_record(RA): race_id を YYYYKKJJRRNN（12文字）で組み立てられる."""
+    # RA 最小: ヘッダ + RACE_ID(11〜26) + RACE_INFO(28〜614) → 615バイト以上
+    base = bytearray(620)
+    base[0:2] = b"RA"
+    base[2:3] = b"1"
+    base[3:11] = b"20240101"
+    base[11:15] = b"2025"  # year
+    base[15:19] = b"0129"  # month_day
+    base[19:21] = b"05"  # jyo_cd (東京)
+    base[21:23] = b"01"  # kaiji
+    base[23:25] = b"02"  # nichiji
+    base[25:27] = b"11"  # race_num
+    data = bytes(base)
+    result = parse_record(data)
+    assert result is not None
+    assert result.get("record_spec") == "RA"
+    rid = result.get("race_id") or {}
+    year = rid.get("year", "")
+    jyo_cd = rid.get("jyo_cd", "")
+    kaiji = (rid.get("kaiji") or "").zfill(2)
+    nichiji = (rid.get("nichiji") or "").zfill(2)
+    race_num = (rid.get("race_num") or "").zfill(2)
+    race_id = f"{year}{jyo_cd}{kaiji}{nichiji}{race_num}"
+    assert len(race_id) == 12, "race_id は12文字であること"
+    assert race_id == "202505010211", "YYYYKKJJRRNN 形式であること"
+
+
+def test_parse_o1_minimal() -> None:
+    """parse_o1: 最小限の O1 で race_id / race_date / rows（単勝・複勝・枠連）が取れる."""
+    # O1: 962 bytes。JVData_Struct は 1-based → 0-based: OddsTansyoInfo 43+8*i, OddsFukusyoInfo 267+12*i, OddsWakurenInfo 603+9*i
+    base = bytearray(962)
+    base[0:2] = b"O1"
+    base[2:3] = b"1"
+    base[3:11] = b"20240101"
+    base[11:15] = b"2025"
+    base[15:19] = b"0129"
+    base[19:21] = b"05"
+    base[21:23] = b"01"
+    base[23:25] = b"02"
+    base[25:27] = b"11"
+    base[27:35] = b"01291530"  # HappyoTime MMDDHHMM
+    base[43:45] = b"01"  # 単勝1件目: Umaban
+    base[45:49] = b"0350"  # Odds 4バイト → 35.0倍
+    base[49:51] = b"01"  # Ninki
+    base[267:269] = b"02"  # 複勝1件目: Umaban
+    base[269:273] = b"0120"  # OddsLow
+    base[273:277] = b"0120"  # OddsHigh
+    base[277:279] = b"02"  # Ninki
+    base[603:605] = b"12"  # 枠連1件目: Kumi 1-2
+    base[605:610] = b"01234"  # Odds 5バイト
+    base[610:612] = b"01"  # Ninki
+    data = bytes(base)
+    result = parse_o1(data)
+    assert result is not None
+    assert result.get("record_spec") == "O1"
+    assert result.get("race_id") == "202505010211"
+    assert result.get("race_date") == "2025-01-29"
+    assert result.get("announcement_time") == "01291530"
+    rows = result.get("rows") or []
+    assert len(rows) >= 1
+    tansyo = next((r for r in rows if r.get("odds_type") == "tansyo"), None)
+    assert tansyo is not None
+    assert tansyo.get("horse_numbers") == [1]
+    assert tansyo.get("odds_value") == 35.0
+    assert tansyo.get("announcement_time") == "01291530"
+
+
+def test_parse_o1_wrong_spec_returns_none() -> None:
+    """parse_o1: record_spec が O1 でない場合は None."""
+    base = bytearray(962)
+    base[0:2] = b"O2"
+    base[11:27] = b"2025012905010211"
+    assert parse_o1(bytes(base)) is None
+
+
+def test_parse_o2_minimal() -> None:
+    """parse_o2: 最小限の O2 で race_id / rows（馬連）が取れる."""
+    # O2: 2042 bytes。OddsUmarenInfo at 0-based 40+13*i (JVData_Struct 1-based 41+13*i)
+    base = bytearray(2050)
+    base[0:2] = b"O2"
+    base[2:3] = b"1"
+    base[3:11] = b"20240101"
+    base[11:27] = b"2025013006010105"  # RACE_ID 16 bytes
+    base[40:44] = b"0102"  # 1件目: Kumi 1-2
+    base[44:50] = b"012345"  # Odds 6桁 → 1234.5倍
+    base[50:53] = b"001"  # Ninki 3
+    data = bytes(base)
+    result = parse_o2(data)
+    assert result is not None
+    assert result.get("record_spec") == "O2"
+    assert result.get("race_id") == "202506010105"
+    rows = result.get("rows") or []
+    assert len(rows) >= 1
+    row = rows[0]
+    assert row.get("odds_type") == "umaren"
+    assert row.get("horse_numbers") == [1, 2]
+    assert row.get("odds_value") == 1234.5  # 012345 → 1234.5
+
+
+def test_parse_hr_minimal() -> None:
+    """parse_hr: 最小限の HR で race_id / rows（払戻種別・馬番・金額）が取れる."""
+    # HR: 720 bytes 以上。PayTansyo[3] at 0-based 102+13*i（JVData_Struct 1-based 103+13*i）
+    # PAY_INFO1: Umaban 2, Pay 9, Ninki 2
+    base = bytearray(720)
+    base[0:2] = b"HR"
+    base[2:3] = b"1"
+    base[3:11] = b"20240101"
+    base[11:15] = b"2025"
+    base[15:19] = b"0201"
+    base[19:21] = b"01"
+    base[21:23] = b"01"
+    base[23:25] = b"01"
+    base[25:27] = b"01"
+    base[102:104] = b"03"  # 単勝1件目: 馬番3
+    base[104:113] = b"000000120"  # Pay 9バイト＝円単位 → payout_amount 120
+    base[113:115] = b"01"
+    data = bytes(base)
+    result = parse_hr(data)
+    assert result is not None
+    assert result.get("record_spec") == "HR"
+    assert result.get("race_id") == "202501010101"
+    rows = result.get("rows") or []
+    assert len(rows) >= 1
+    row = rows[0]
+    assert row.get("payout_type") == "tansyo"
+    assert row.get("horse_numbers") == [3]
+    assert row.get("payout_amount") == 120  # JV-Data Pay は円単位でそのまま保存
+
+
+def test_parse_h1_minimal() -> None:
+    """parse_h1: 最小限の H1 で race_id / rows（単勝・複勝票数）が取れる."""
+    # H1: 924 bytes。HyoTansyo[28] at 0-based 83+15*i（JVData_Struct 1-based 84+15*i）
+    # HYO_INFO1: Umaban 2, Hyo 11, Ninki 2
+    base = bytearray(924)
+    base[0:2] = b"H1"
+    base[2:3] = b"1"
+    base[3:11] = b"20240101"
+    base[11:15] = b"2025"
+    base[15:19] = b"0301"
+    base[19:21] = b"05"
+    base[21:23] = b"01"
+    base[23:25] = b"02"
+    base[25:27] = b"08"
+    base[83:85] = b"01"  # 単勝票数1件目: Umaban
+    base[85:96] = b"00001234567"  # Hyo 11バイト → 1234567票
+    base[96:98] = b"01"  # Ninki
+    data = bytes(base)
+    result = parse_h1(data)
+    assert result is not None
+    assert result.get("record_spec") == "H1"
+    assert result.get("race_id") == "202505010208"
+    rows = result.get("rows") or []
+    assert len(rows) >= 1
+    row = rows[0]
+    assert row.get("ticket_type") == "tansyo"
+    assert row.get("horse_numbers") == [1]
+    assert row.get("ticket_count") == 1234567
+
+
+def test_parse_h6_minimal() -> None:
+    """parse_h6: 最小限の H6 で race_id / rows（3連単票数）が取れる."""
+    # H6: HyoSanrentan[4896] at 0-based 50+21*i. HYO_INFO4: Kumi 6, Hyo 11, Ninki 4
+    base = bytearray(102850)
+    base[0:2] = b"H6"
+    base[2:3] = b"1"
+    base[3:11] = b"20240101"
+    base[11:15] = b"2025"
+    base[15:19] = b"0301"
+    base[19:21] = b"05"
+    base[21:23] = b"01"
+    base[23:25] = b"02"
+    base[25:27] = b"08"
+    base[50:56] = b"010203"  # 1着2着3着の組み
+    base[56:67] = b"00001234567"  # Hyo 11バイト → 1234567票
+    base[67:71] = b"0001"  # Ninki 4
+    data = bytes(base)
+    result = parse_h6(data)
+    assert result is not None
+    assert result.get("record_spec") == "H6"
+    assert result.get("race_id") == "202505010208"
+    rows = result.get("rows") or []
+    assert len(rows) >= 1
+    row = rows[0]
+    assert row.get("ticket_type") == "sanrentan"
+    assert row.get("horse_numbers") == [1, 2, 3]
+    assert row.get("ticket_count") == 1234567
+
+
+def test_parse_record_routes_o1_hr_h1() -> None:
+    """parse_record: O1 / HR / H1 バイト列で対応するパーサが呼ばれ record_spec が付く."""
+    base_o1 = bytearray(962)
+    base_o1[0:2] = b"O1"
+    base_o1[2:11] = b"120240101"
+    base_o1[11:27] = b"2025012905010211"
+    out_o1 = parse_record(bytes(base_o1))
+    assert out_o1 is not None
+    assert out_o1.get("record_spec") == "O1"
+
+    base_hr = bytearray(720)
+    base_hr[0:2] = b"HR"
+    base_hr[2:11] = b"120240101"
+    base_hr[11:27] = b"2025020101010101"
+    out_hr = parse_record(bytes(base_hr))
+    assert out_hr is not None
+    assert out_hr.get("record_spec") == "HR"
+
+    base_h1 = bytearray(924)
+    base_h1[0:2] = b"H1"
+    base_h1[2:11] = b"120240101"
+    base_h1[11:27] = b"2025030105010208"
+    out_h1 = parse_record(bytes(base_h1))
+    assert out_h1 is not None
+    assert out_h1.get("record_spec") == "H1"

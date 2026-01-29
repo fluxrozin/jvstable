@@ -1,0 +1,79 @@
+---
+description: 品質サイクル（Lint/Format/Type/Test）ルール
+alwaysApply: true
+---
+
+# 品質サイクル（Lint/Format/Type/Test）ルール
+
+## 重要: ファイル編集時の自動実行
+
+**ファイルを作成・修正した際は、必ず以下の品質サイクルを実行すること。**
+
+1. ファイル編集後、即座に品質サイクルを実行する
+2. エラーや警告があれば修正する
+3. すべてのチェックが通るまで繰り返す
+
+## 目的
+
+- 変更を小さく保ち、早期に問題を検出し、修正コストを最小化すること。
+- 「リント・フォーマット・型チェック・テスト」を反復し、品質を継続的に上げること。
+
+## 原則
+
+- Python系コマンドは **`uv run` 経由**で実行すること（依存関係と実行環境を揃えるため）。
+- **ファイル編集後は、影響範囲に応じて必ずサイクルを回し切ってから**完了とすること。
+- `pyproject.toml` の `dev` に含まれる開発ツール群を前提とし、積極的に活用すること。
+- **編集したファイルがある場合は、そのファイルに対して品質サイクルを実行すること。**
+
+## サイクル（基本の順序）
+
+以下の4点を、変更の粒度に応じて短い間隔で反復すること。
+
+- Lint（静的解析）: `uv run ruff check .`
+- Format（自動整形）: `uv run ruff format .`
+- Type check（型検査）: `uv run ty check .`
+- Test（テスト）: `uv run pytest`
+
+## 推奨コマンド
+
+### Lint（ruff check）
+
+- 全件: `uv run ruff check .`
+- 特定ファイル: `uv run ruff check src/context_jockey/collector.py`
+
+### Format（ruff format）
+
+- 全件: `uv run ruff format .`
+- 特定ファイル: `uv run ruff format src/context_jockey/collector.py`
+
+### Type check（ty）
+
+- 全件: `uv run ty check .`
+
+### Test（pytest）
+
+- 原則: **`pytest` 直叩きではなく `uv run pytest`** で実行すること。
+- 全件: `uv run pytest`
+- 速く確認したい場合: `uv run pytest -q`
+- 特定ファイル: `uv run pytest tests/unit/test_collector.py`
+- 特定テスト: `uv run pytest -k restore_shutuba_url`
+- マーカー指定（例）: `uv run pytest -m unit` / `uv run pytest -m integration`
+- 並列実行（重いテスト時）: `uv run pytest -n auto`
+- カバレッジ（変更の裏取り）:
+  `uv run pytest --cov=src/context_jockey --cov-report=term-missing`
+- 失敗時に詳細: `uv run pytest -vv --maxfail=1`
+- 監視実行（TDD）: `uv run ptw`
+
+## 注意
+
+- `integration` マーカーのテストは環境によってスキップ/失敗し得るため、
+  ユニットテストの結果と分けて解釈すること。
+- `pytest` の既定オプションは `pyproject.toml` の `[tool.pytest.ini_options]`
+  に定義されている。追加オプションは **必要時のみ**上乗せすること。
+
+## テスト失敗・警告対応の方針（根本療法）
+
+- **対症療法を禁止**: テストだけを黙らせる変更（過剰なskip/xfail、
+  雑な例外握り潰し、過剰なリトライ/待機）で「緑」にしないこと。
+- **壊れない修正**: 仕様が変わる修正は、まずテストで仕様を固定し、
+  その後に実装を直すこと。

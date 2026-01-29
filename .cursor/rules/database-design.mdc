@@ -1,0 +1,309 @@
+---
+description: JRA-VANデータベース設計の大前提ルール（PostgreSQL格納アプリ）
+alwaysApply: true
+---
+
+# JRA-VANデータベース設計の大前提ルール
+
+## 基本方針
+
+### 1. 出馬表中心設計（最重要原則）
+
+**`race_entries`テーブルを中心として、そこから関連データを効率的に取得できる設計とする。**
+
+- 出馬表の取得が最も頻繁な操作である
+- 前走データ、血統データの取得を高速化する
+- JOINの回数を最小化する
+
+**実装要件**:
+
+- `race_entries`から`horse_cd`で馬の前走データを取得可能（インデックス: `idx_race_entries_horse_date`）
+- `race_entries`から`jockey_cd`で騎手の前走データを取得可能（インデックス: `idx_race_entries_jockey_date`）
+- `race_entries`から`trainer_cd`で調教師の前走データを取得可能（インデックス: `idx_race_entries_trainer_date`）
+- `race_entries`から`owner_cd`で馬主の前走データを取得可能（インデックス: `idx_race_entries_owner_date`）
+- `race_entries`から`horse_cd`で血統データを取得可能（`horses`テーブルから3代血統まで直接取得、JOIN不要）
+
+### 2. 適度な正規化と非正規化のバランス
+
+**過度な正規化を避け、実用的なバランスを取る。**
+
+**正規化するもの**:
+
+- マスターデータ（`horses`, `jockeys`, `trainers`, `breeders`, `owners`）
+- 理由: データの整合性と更新の容易さ
+
+**非正規化するもの**:
+
+- `race_entries`に冗長なフィールドを含める（`race_date`, 騎手名、調教師名など）
+- 理由: 頻繁なJOINを避け、パフォーマンスを向上
+
+**血統データの非正規化**:
+
+- `horses`テーブルに**3代血統まで完全に非正規化**して保持
+  - 1代目（親）: `sire_cd`, `sire_name`, `dam_cd`, `dam_name`
+  - 2代目（祖父母）: `sire_sire_cd`, `sire_sire_name`, `sire_dam_cd`, `sire_dam_name`, `dam_sire_cd`, `dam_sire_name`（BMS）, `dam_dam_cd`, `dam_dam_name`
+  - 3代目（曾祖父母）: `sire_sire_sire_cd`, `sire_sire_sire_name`等、全8頭分
+- 馬名も非正規化（`sire_name`, `dam_name`等）してJOINを完全に回避
+- 血統取得時のJOINが不要（`horses`テーブルから直接取得可能）
+- `horses_detail`テーブルは血統情報ではなく、累計賞金・着回数統計・適性スコアなどの分析情報を保持
+
+### 3. 命名規則の統一
+
+**すべてのフィールド名・テーブル名は以下の規則に従うこと。**
+
+#### フィールド名
+
+- **スネークケース**: `horse_name`, `race_date`（全フィールドで統一）
+- **事後情報プレフィックス**: `post_time`, `post_final_position`（レース後確定情報）
+- **変更前サフィックス**: `jockey_cd_before`, `track_cd_before`（変更前の値を保持）
+- **英語名**: `jockey_cd`, `trainer_cd`（国際的に理解しやすい名称）
+
+#### 識別子の命名規則（`_id`と`_cd`の使い分け）
+
+**`_id`（複合識別子）**:
+
+- 複数の要素を結合して生成された識別子
+- **型**: VARCHAR（文字列型）または数値型のいずれも可能
+- 例: `race_id` (VARCHAR(12)) = YYYYKKJJRRNN形式（年+競馬場コード+回次+日次+レース番号）
+- 用途: 複合キーを文字列結合した識別子（主にレースID）
+- **注意**: `_id`サフィックスは数値型を意味するわけではない（`race_id`はVARCHAR型）
+
+**`_cd`（コード値）**:
+
+- JV-Dataで定義されたコード体系に基づく識別子
+- **型**: VARCHAR（文字列型）
+- マスターデータの主キー: `horse_cd`, `jockey_cd`, `trainer_cd`, `owner_cd`, `breeder_cd`
+- 分類コード: `course_cd`, `track_cd`, `grade_cd`, `weather_cd`, `track_condition_cd`等
+- 用途: JV-Dataのコード体系に準拠した識別子（マスターデータや分類コード）
+
+**使い分けの原則**:
+
+- 複合情報から生成される識別子 → `_id`（型はVARCHARまたは数値型、例: `race_id`）
+- JV-Dataのコード体系に基づく識別子 → `_cd`（型はVARCHAR、例: `horse_cd`, `jockey_cd`, `course_cd`）
+
+#### テーブル名
+
+- **スネークケース**: `race_entries`, `horses`（複数形で統一）
+- **マスターテーブルも複数形で統一**: `horses`, `jockeys`, `trainers`, `breeders`, `owners`, `code_masters`（すべて複数形）
+- **マテリアライズドビュー**: `mv_`プレフィックス（例: `mv_horse_statistics`）
+- **ビュー**: `v_`プレフィックス（例: `v_horse_previous_races`）
+
+#### インデックス名
+
+- **プレフィックス**: `idx_`（例: `idx_race_entries_horse_date`）
+- **命名規則**: `idx_{テーブル名}_{カラム名}`
+
+### 4. 事前情報と事後情報の明確な区別
+
+**レース前の情報（事前情報）とレース後の情報（事後情報）を明確に分類する。**
+
+- **事前情報**: レース前の情報（オッズ、馬体重、騎手変更等）
+  - プレフィックスなし（例: `odds`, `body_weight`, `jockey_cd`）
+- **事後情報**: レース後の確定情報（着順、タイム、賞金等）
+  - `post_`プレフィックス必須（例: `post_final_position`, `post_time`, `post_prize_money`）
+
+**変更前の値**:
+
+- `_before`サフィックス（例: `jockey_cd_before`, `track_cd_before`）
+
+### 5. 冗長化によるパフォーマンス最適化
+
+**頻繁なJOINを避けるため、必要なフィールドを冗長化する。**
+
+**必須の冗長化**:
+
+- `race_entries.race_date`: `races.date`から取得（前走データ取得時のJOIN回避）
+- `race_entries.jockey_name`: `jockeys.jockey_name`から取得（スナップショット保持）
+- `race_entries.trainer_name`: `trainers.trainer_name`から取得（スナップショット保持）
+- `race_entries.course_cd`, `track_cd`, `distance`, `track_condition_cd`: 検索用非正規化カラム
+
+**同期メカニズム**:
+
+- `race_date`はETL時に`races.date`から設定（必須）
+- 整合性チェッククエリを定期実行（`race_entries.race_date`と`races.date`の一致確認）
+
+### 6. PostgreSQL固有機能の活用
+
+**PostgreSQL 18を前提とし、以下の機能を積極的に活用する。**
+
+- **JSONB型**: 配列データ、可変長データ、疎なデータに使用
+- **GINインデックス**: JSONBフィールドの高速検索用
+- **パーティショニング**: 年単位でパーティショニング（`race_entries`, `odds_tansyo_timeseries`等）
+- **マテリアライズドビュー**: 統計データの事前計算（`mv_horse_statistics`等）
+- **配列型**: `NUMERIC[]`型でラップタイム等を保持
+
+### 7. インデックス戦略
+
+**前走データ取得を最優先としたインデックス設計。**
+
+**必須インデックス**:
+
+- 馬の前走データ: `idx_race_entries_horse_date` (`horse_cd`, `race_date DESC`)
+- 騎手の前走データ: `idx_race_entries_jockey_date` (`jockey_cd`, `race_date DESC`)
+- 調教師の前走データ: `idx_race_entries_trainer_date` (`trainer_cd`, `race_date DESC`)
+- 馬主の前走データ: `idx_race_entries_owner_date` (`owner_cd`, `race_date DESC`)
+- 血統検索: `idx_horses_sire_cd`, `idx_horses_dam_cd`, `idx_horses_dam_sire_cd`（BMS検索用）
+
+**推奨インデックス**:
+
+- 条件付き過去走検索: `idx_race_entries_history_course` (`horse_cd`, `course_cd`, `track_cd`, `distance`, `race_date DESC`)
+- JSONB検索: GINインデックス（`graded_race_info`, `horse_numbers`等）
+
+### 8. データ整合性の確保
+
+**ゴーストレコード（スタブ）パターンによるデータロード順序依存の解消。**
+
+- マスタデータ（`jockeys`, `trainers`, `owners`, `horses`）が存在しない場合、自動的に`is_stub = TRUE`で作成
+- 後続のマスタデータロードで正規データで上書き（`is_stub = FALSE`）
+- 残留ゴースト検知: 3日以上経過しても`is_stub = TRUE`のままのレコードを検知・アラート
+
+**外部キー制約**:
+
+- 必須の外部キー制約は設定する（`race_entries` → `races`, `horses`, `jockeys`, `trainers`, `owners`）
+- 自己参照（`horses.sire_cd` → `horses.horse_cd`）は外部キー制約を設定しない（初期ロード時の循環参照回避）
+
+### 9. キー設計方針
+
+**テーブルの性質に応じてナチュラルキーとサロゲートキーを使い分ける。**
+
+**ナチュラルキー**:
+
+- マスターデータ: JV-Dataで定義された一意識別子をそのまま使用
+  - `races.race_id`: VARCHAR(12)（YYYYKKJJRRNN形式）
+  - `horses.horse_cd`: VARCHAR(10)（血統登録番号）
+  - `jockeys.jockey_cd`: VARCHAR(5)（騎手コード）
+
+**サロゲートキー**:
+
+- トランザクションデータ: SERIAL/BIGSERIALを使用し、複合ユニーク制約で一意性を保証
+  - `race_entries.id`: BIGSERIAL（主キー）+ UNIQUE(`race_id`, `horse_number`, `race_date`)
+  - `odds.id`: SERIAL（主キー）+ UNIQUE(`race_id`, `odds_type`, `horse_numbers`)
+
+### 10. 名称管理の方針（Current Master Policy）
+
+**名称変更履歴テーブル（History Table）は作成しない。**
+
+- すべての名称は、一意のコード（`jockey_cd`, `trainer_cd`, `horse_cd`）に基づいて管理
+- マスタテーブル上の**「最新の名称」のみを正**とする
+- 過去のレース結果を表示する際も、当時の名称ではなく、現在（最新）の名称を表示
+- データ更新時は`Upsert` (INSERT ON CONFLICT) を使用して最新状態を維持
+
+**理由**:
+
+- 分析・予測における一貫性の担保（同一人物性の特定が重要）
+- ユーザーの認知負荷軽減（現在の名称で統一）
+- クエリパフォーマンスと保守性（YAGNI原則）
+
+### 11. パーティショニング戦略
+
+**データ量が膨大になるテーブルは年単位でパーティショニングする。**
+
+**パーティショニング対象**:
+
+- `races`: 年単位（`date`カラム）
+- `race_entries`: 年単位（`race_date`カラム）
+- `odds_tansyo_timeseries`: 年単位（`race_date`カラム）
+- `training_records`: 年単位（`training_date`カラム）
+
+**パーティションキー**:
+
+- 主キーにパーティションキーを含める必要がある（PostgreSQLの制約）
+- 例: `PRIMARY KEY (id, race_date)`（`race_entries`の場合）
+
+### 12. データ型の推奨
+
+**JV-Data仕様に準拠しつつ、機械学習での利用を考慮した型選択。**
+
+**文字列**:
+
+- コード類: `VARCHAR(2)` ～ `VARCHAR(10)`（JV-Data仕様に準拠）
+- 人名: `VARCHAR(34)`（JV-Data仕様に準拠）
+- レース名: `VARCHAR(200)`
+
+**数値**:
+
+- 整数: `INTEGER`（距離、頭数、順位）
+- 小数: `DECIMAL(精度, スケール)`（オッズ、タイム）
+- 大きな整数: `BIGINT`（票数、賞金）
+
+**日付・時刻**:
+
+- 日付のみ: `DATE`（レース日付、生年月日）
+- 日時: `TIMESTAMP`（作成日時、更新日時、発表時刻）
+- JV-Data元データ保持: `VARCHAR(4)`（`start_time`等、HHMM形式）
+
+**配列・JSON**:
+
+- 配列: `NUMERIC[]`（ラップタイム等）
+- JSONB: 配列データ、可変長データ、疎なデータ（`graded_race_info`, `horse_numbers`等）
+
+### 13. ETL設計の原則
+
+**JV-Dataを正本（Primary Source）とし、外部データは補完用の副本（Secondary Source）とする。**
+
+**データ更新ルール**:
+
+- 原則: 最新の情報で上書き更新（Overwrite）
+- 事前情報と事後情報は同一カラムで管理し、値を更新する
+- 変更前の値は`_before`フィールドに保持
+
+**エラーハンドリング**:
+
+- Fail-Soft設計: 未知コードやデータ欠損時もロードを継続
+- エラーログに記録しつつ、システム全体は停止しない
+- ゴーストレコード（`is_stub = TRUE`）で暫定登録
+
+**トランザクション管理**:
+
+- 1レース分の更新を1つのトランザクションとして実行
+- `race_id`単位でコミットすることで、部分的な更新失敗を防ぐ
+
+### 14. データ品質モニタリング
+
+**システムの健全性を維持するため、定期的に実行すべき監査クエリ。**
+
+- 残留ゴースト検知: 3日以上経過しても`is_stub = TRUE`のままのレコードを検知
+- データ整合性チェック: `race_entries.race_date`と`races.date`の一致確認
+- レコード数整合性: 出走馬が0頭のレースがないか確認
+- マスタ参照整合性: 外部キー参照の整合性確認
+
+### 15. 禁止事項
+
+**以下の設計パターンは禁止とする。**
+
+- ❌ 名称変更履歴テーブル（History Table）の作成
+- ❌ 過度な正規化によるJOINの増加
+- ❌ 事後情報に`post_`プレフィックスを付けない
+- ❌ パーティションテーブルにパーティションキーを含まない主キー定義
+- ❌ 必須の冗長化フィールド（`race_date`等）を設定しない
+- ❌ 前走データ取得用インデックスを定義しない
+- ❌ ゴーストレコードパターンを使用せず、FK制約エラーでロードを停止する
+
+## 参考ドキュメント
+
+詳細な設計仕様は以下のドキュメントを参照すること。
+
+- `docs/database/00-index.md`: 全体概要と目次
+- `docs/database/01-design-principles.md`: 設計原則と推奨構成
+- `docs/database/02-tables-master.md`: マスタテーブル定義（血統データの非正規化設計の詳細）
+- `docs/database/03-tables-races.md`: レース系テーブル定義（出馬表中心設計の詳細）
+- `docs/database/06-relationships.md`: リレーションシップとデータ整合性
+- `docs/database/07-indexes.md`: インデックス戦略
+- `docs/database/09-queries-views.md`: クエリパターンとVIEW（前走データ取得例）
+- `docs/database/REVIEW.md`: データベース設計レビュー結果
+
+## チェックリスト
+
+データベース設計・実装時は以下のチェックリストを確認すること。
+
+- [ ] `race_entries`テーブルが中心設計になっているか
+- [ ] 前走データ取得用インデックスが定義されているか
+- [ ] 血統データが非正規化されているか（3代血統まで`horses`テーブルに直接保持、JOIN不要）
+- [ ] 命名規則が統一されているか（スネークケース、`post_`プレフィックス等）
+- [ ] テーブル名が複数形で統一されているか（マスターテーブル含む、`code_masters`）
+- [ ] 事後情報に`post_`プレフィックスが付けられているか
+- [ ] 冗長化フィールド（`race_date`, `jockey_name`, `trainer_name`等）が設定されているか
+- [ ] パーティションテーブルの主キーにパーティションキーが含まれているか
+- [ ] ゴーストレコードパターンが実装されているか
+- [ ] 必須の外部キー制約が設定されているか
+- [ ] JSONBフィールドにGINインデックスが作成されているか

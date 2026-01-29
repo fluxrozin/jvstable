@@ -1,0 +1,36 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Post Record Horse Info",
+  "description": "レコード保持馬情報配列（最大3頭）のJSON Schema",
+  "type": "array",
+  "maxItems": 3,
+  "items": {
+    "type": "object",
+    "required": ["horse_cd"],
+    "properties": {
+      "horse_cd": {
+        "type": "string",
+        "description": "血統登録番号（10文字）",
+        "maxLength": 10,
+        "pattern": "^[0-9]{10}$"
+      },
+      "horse_name": {
+        "type": "string",
+        "description": "馬名（全角18文字）",
+        "maxLength": 36
+      },
+      "horse_number": {
+        "type": "integer",
+        "description": "馬番（1-18）",
+        "minimum": 1,
+        "maximum": 18
+      },
+      "record_time": {
+        "type": "string",
+        "description": "レコードタイム（分秒、HHMM形式）",
+        "maxLength": 4,
+        "pattern": "^[0-9]{4}$"
+      }
+    }
+  }
+}

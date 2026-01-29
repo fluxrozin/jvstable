@@ -1,0 +1,36 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# 環境変数（機密情報: DB接続・APIキー等。.env.example はテンプレートとして管理する）
+.env
+.env.local
+.env.*.local
+
+# アプリケーションログ（実行時生成・環境依存）
+logs/
+*.log
+
+# テスト・Lint・型チェックのキャッシュ・レポート
+.pytest_cache/
+.coverage
+htmlcov/
+.ruff_cache/
+.mypy_cache/
+
+# Docker PostgreSQL データ（ホストの ./pgdata に永続化）
+pgdata/
+
+# OS 生成ファイル
+.DS_Store
+Thumbs.db
+
+# Crossnote（ノートアプリ）のローカル設定・キャッシュ
+.crossnote/

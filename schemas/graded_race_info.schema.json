@@ -1,0 +1,74 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Graded Race Info",
+  "description": "重賞情報配列（最大3件）のJSON Schema",
+  "type": "array",
+  "maxItems": 3,
+  "items": {
+    "type": "object",
+    "required": ["grade_cd"],
+    "properties": {
+      "toku_num": {
+        "type": "string",
+        "description": "特別競走番号（4文字）",
+        "maxLength": 4
+      },
+      "hondai": {
+        "type": "string",
+        "description": "競走名本題（全角30文字）",
+        "maxLength": 60
+      },
+      "ryakusyo10": {
+        "type": "string",
+        "description": "競走名略称10文字（全角10文字）",
+        "maxLength": 20
+      },
+      "ryakusyo6": {
+        "type": "string",
+        "description": "競走名略称6文字（全角6文字）",
+        "maxLength": 12
+      },
+      "ryakusyo3": {
+        "type": "string",
+        "description": "競走名略称3文字（全角3文字）",
+        "maxLength": 6
+      },
+      "grade_edition": {
+        "type": "string",
+        "description": "重賞回次（3文字）",
+        "maxLength": 3
+      },
+      "grade_cd": {
+        "type": "string",
+        "description": "グレードコード（JV-Data コード表 2003: A:G1平地, B:G2平地, C:G3平地, D:グレードのない重賞, E:重賞以外の特別, F~H:障害G1~G3, L:リステッド, スペース:一般・未設定）",
+        "enum": ["A", "B", "C", "D", "E", "F", "G", "H", "L", " "]
+      },
+      "race_class_cd": {
+        "type": "string",
+        "description": "競走種別コード（2文字）",
+        "maxLength": 2
+      },
+      "race_sign_cd": {
+        "type": "string",
+        "description": "競走記号コード（3文字）",
+        "maxLength": 3
+      },
+      "weight_class_cd": {
+        "type": "string",
+        "description": "重量種別コード（1文字、1:馬齢, 2:別定, 3:ハンデ, 4:定量）",
+        "enum": ["1", "2", "3", "4"]
+      },
+      "distance": {
+        "type": "string",
+        "description": "距離（4文字、メートル）",
+        "maxLength": 4,
+        "pattern": "^[0-9]{4}$"
+      },
+      "track_cd": {
+        "type": "string",
+        "description": "トラックコード（2文字）",
+        "maxLength": 2
+      }
+    }
+  }
+}

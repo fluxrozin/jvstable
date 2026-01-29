@@ -1,0 +1,57 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Post Winner Info",
+  "description": "1着馬（相手馬）情報のJSON Schema",
+  "type": "object",
+  "properties": {
+    "winner_horse_cd": {
+      "type": "string",
+      "description": "1着馬の血統登録番号（10文字）",
+      "maxLength": 10,
+      "pattern": "^[0-9]{10}$"
+    },
+    "winner_horse_name": {
+      "type": "string",
+      "description": "1着馬の馬名（全角18文字）",
+      "maxLength": 36
+    },
+    "winner_horse_number": {
+      "type": "integer",
+      "description": "1着馬の馬番（1-18）",
+      "minimum": 1,
+      "maximum": 18
+    },
+    "opponent_horses": {
+      "type": "array",
+      "description": "相手馬情報配列（2着以下の馬情報）",
+      "items": {
+        "type": "object",
+        "properties": {
+          "horse_cd": {
+            "type": "string",
+            "description": "血統登録番号（10文字）",
+            "maxLength": 10,
+            "pattern": "^[0-9]{10}$"
+          },
+          "horse_name": {
+            "type": "string",
+            "description": "馬名（全角18文字）",
+            "maxLength": 36
+          },
+          "horse_number": {
+            "type": "integer",
+            "description": "馬番（1-18）",
+            "minimum": 1,
+            "maximum": 18
+          },
+          "position": {
+            "type": "integer",
+            "description": "着順（2-18）",
+            "minimum": 2,
+            "maximum": 18
+          }
+        }
+      }
+    }
+  }
+}

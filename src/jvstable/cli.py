@@ -1,0 +1,224 @@
+"""コマンドラインインターフェース."""
+
+import argparse
+import logging
+import os
+from datetime import datetime
+from pathlib import Path
+from typing import Literal
+
+from dotenv import load_dotenv
+
+from jvstable.check_stubs import format_check_stubs_output, run_check_stubs
+from jvstable.data_loader import DataLoader
+from jvstable.database import create_engine_from_env, init_database_schema
+
+# プロジェクトルートの.envファイルを読み込む
+_project_root = Path(__file__).parent.parent.parent
+load_dotenv(dotenv_path=_project_root / ".env")
+
+# ログレベル: 環境変数 LOG_LEVEL で切り替え（DEBUG, INFO, WARNING, ERROR）
+_LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
+_LEVEL = getattr(logging, _LOG_LEVEL, logging.INFO)
+logging.basicConfig(
+    level=_LEVEL,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+# 5年（うるう年含め約1826日以上で警告）
+_DAYS_5_YEARS = 1826
+
+# ログファイルの既定値（--log-file 未指定時に使用）
+_DEFAULT_LOG_FILE = _project_root / "logs" / "jvstable.log"
+
+
+def _add_log_file_handler(log_file: str | Path | None) -> None:
+    """--log-file で指定されたパス（または既定値）に FileHandler を追加する."""
+    path: Path | None = None
+    if log_file:
+        path = Path(log_file)
+    else:
+        path = _DEFAULT_LOG_FILE
+    if not path:
+        return
+    path = path.resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handler = logging.FileHandler(path, encoding="utf-8")
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+    )
+    logging.getLogger().addHandler(handler)
+    logger.info("ログをファイルに出力します: %s", path)
+
+
+def init_db(
+    log_file: str | None = None,
+    preserve_data: bool = False,
+) -> None:
+    """データベーススキーマを初期化.
+
+    デフォルトでは既存テーブルを DROP してから再作成する（データは消える）。
+    --preserve-data を付けると既存データを残し、存在しないテーブルのみ作成する。
+    """
+    _add_log_file_handler(log_file)
+    if preserve_data:
+        logger.info("データベーススキーマを初期化しています（既存データは残します）...")
+    else:
+        logger.info(
+            "データベーススキーマを初期化しています（既存テーブル・データを削除して再作成）..."
+        )
+    engine = create_engine_from_env()
+    init_database_schema(engine, reset_data=not preserve_data)
+    logger.info("データベーススキーマの初期化が完了しました")
+
+
+def load_data(
+    start_date: str,
+    end_date: str,
+    courses: str | None = None,
+    log_file: str | None = None,
+    *,
+    phase: Literal["races", "odds", "all"] = "all",
+    odds_minimal: bool = False,
+) -> None:
+    """
+    データを取得して保存.
+
+    Args:
+        start_date: 開始日（YYYY-MM-DD形式）
+        end_date: 終了日（YYYY-MM-DD形式）
+        courses: 競馬場コード（カンマ区切りの文字列、例: "01,02,03"）
+        log_file: ログ出力先ファイルパス（省略時はコンソールのみ）
+        phase: "races"=レース・出走馬・マスタのみ,
+               "odds"=オッズ・払戻・票数のみ,
+               "all"=両方を順に実行（既定）
+        odds_minimal: True のときオッズを最小限にする（単複のみ・時系列なし）
+    """
+    _add_log_file_handler(log_file)
+    try:
+        start = datetime.strptime(start_date, "%Y-%m-%d").date()
+        end = datetime.strptime(end_date, "%Y-%m-%d").date()
+    except ValueError as e:
+        logger.error("日付の形式が正しくありません: %s", e)
+        return
+
+    if (end - start).days > _DAYS_5_YEARS:
+        logger.warning(
+            "指定期間が5年を超えています（%s ～ %s）。"
+            "初回フルロードは5年分ずつ分割実行することを推奨します。",
+            start_date,
+            end_date,
+        )
+
+    course_list = None
+    if courses:
+        course_list = [c.strip() for c in courses.split(",")]
+
+    loader = DataLoader()
+    loader.load_race_data(
+        start, end, course_list, phase=phase, odds_minimal=odds_minimal
+    )
+
+
+def check_stubs_cmd(log_file: str | None = None) -> None:
+    """
+    残留ゴースト（3 日以上 is_stub=TRUE）を検知して出力する.
+
+    Args:
+        log_file: ログ出力先ファイルパス（省略時は既定の logs/jvstable.log）
+    """
+    _add_log_file_handler(log_file)
+    engine = create_engine_from_env()
+    data = run_check_stubs(engine)
+    print(format_check_stubs_output(data))
+
+
+def main() -> None:
+    """メイン関数."""
+    parser = argparse.ArgumentParser(description="JRA-VAN APIデータローダー")
+    subparsers = parser.add_subparsers(dest="command", help="コマンド")
+
+    # init-dbコマンド
+    init_parser = subparsers.add_parser("init-db", help="データベーススキーマを初期化")
+    init_parser.add_argument(
+        "--log-file",
+        help="ログ出力先ファイルパス",
+    )
+    init_parser.add_argument(
+        "--preserve-data",
+        action="store_true",
+        help="既存データを残す（テーブルが無い場合のみ作成）。指定しない場合は既存テーブルを削除してから再作成する",
+    )
+    init_parser.set_defaults(
+        func=lambda args: init_db(
+            log_file=getattr(args, "log_file", None),
+            preserve_data=getattr(args, "preserve_data", False),
+        )
+    )
+
+    # load-dataコマンド
+    load_parser = subparsers.add_parser("load-data", help="データを取得して保存")
+    load_parser.add_argument(
+        "--start-date",
+        required=True,
+        help="開始日（YYYY-MM-DD形式）",
+    )
+    load_parser.add_argument(
+        "--end-date",
+        required=True,
+        help="終了日（YYYY-MM-DD形式）",
+    )
+    load_parser.add_argument(
+        "--courses",
+        help="競馬場コード（カンマ区切り）",
+    )
+    load_parser.add_argument(
+        "--log-file",
+        help="ログ出力先ファイルパス",
+    )
+    load_parser.add_argument(
+        "--phase",
+        choices=["races", "odds", "all"],
+        default="all",
+        help="実行する段階: races=レース・出走馬・マスタのみ, odds=オッズ・払戻・票数のみ, all=両方（既定）",
+    )
+    load_parser.add_argument(
+        "--odds-minimal",
+        action="store_true",
+        help="オッズを最小限にする（単複のみ・時系列なし・キャッシュ事前投入）。負荷軽減用",
+    )
+    load_parser.set_defaults(
+        func=lambda args: load_data(
+            args.start_date,
+            args.end_date,
+            args.courses,
+            log_file=getattr(args, "log_file", None),
+            phase=getattr(args, "phase", "all"),
+            odds_minimal=getattr(args, "odds_minimal", False),
+        )
+    )
+
+    # check-stubsコマンド
+    check_parser = subparsers.add_parser(
+        "check-stubs",
+        help="残留ゴースト（3 日以上 is_stub=TRUE のレコード）を検知して表示",
+    )
+    check_parser.add_argument(
+        "--log-file",
+        help="ログ出力先ファイルパス",
+    )
+    check_parser.set_defaults(
+        func=lambda args: check_stubs_cmd(log_file=getattr(args, "log_file", None)),
+    )
+
+    args = parser.parse_args()
+
+    if hasattr(args, "func"):
+        args.func(args)
+    else:
+        parser.print_help()
+
+
+if __name__ == "__main__":
+    main()
