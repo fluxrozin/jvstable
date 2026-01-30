@@ -370,6 +370,9 @@ CREATE TABLE IF NOT EXISTS odds (
     UNIQUE(race_id, odds_type, horse_numbers)
 );
 
+-- 旧名称のテーブルを削除（odds_tansyo_timeseries → odds_tansyo_series リネーム後のクリーンアップ）
+DROP TABLE IF EXISTS odds_tansyo_timeseries CASCADE;
+
 -- 3.3 odds_tansyo_series（単勝オッズ時系列）
 CREATE TABLE IF NOT EXISTS odds_tansyo_series (
     id SERIAL,

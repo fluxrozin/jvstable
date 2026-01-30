@@ -508,19 +508,22 @@ def parse_um(data: bytes) -> Optional[dict[str, Any]]:
     if len(data) < 990:
         return None
     try:
-        # 仕様の「位置」は1始まり → 0-based offset は position - 1
-        horse_cd = _extract_string(data, 11, 10)  # 位置12
+        # JVData_Struct.cs JV_UM_UMA に準拠（1-based → 0-based オフセット）
+        horse_cd = _extract_string(data, 11, 10)  # 位置12 KettoNum
         if not horse_cd or not horse_cd.strip().isdigit():
             return None
-        birth_ymd = _extract_string(data, 38, 8)  # 位置39
+        del_kubun = _extract_string(
+            data, 21, 1
+        ).strip()  # 位置22 競走馬抹消区分 0:現役 1:抹消
+        birth_ymd = _extract_string(data, 38, 8)  # 位置39 BirthDate
         birth_date = _ymd_to_date(birth_ymd) if birth_ymd else None
-        horse_name = _extract_string(data, 46, 36)  # 位置47
-        horse_name_kana = _extract_string(data, 82, 36)  # 位置83
-        horse_name_eng = _extract_string(data, 118, 60)  # 位置119
-        horse_sign_cd = _extract_string(data, 198, 2)  # 位置199
-        horse_sex_cd = _extract_string(data, 200, 1)  # 位置201
-        breed_cd = _extract_string(data, 201, 1)  # 位置202
-        coat_color_cd = _extract_string(data, 202, 2)  # 位置203
+        horse_name = _extract_string(data, 46, 36)  # 位置47 Bamei
+        horse_name_kana = _extract_string(data, 82, 36)  # 位置83 BameiKana
+        horse_name_eng = _extract_string(data, 118, 60)  # 位置119 BameiEng
+        horse_sign_cd = _extract_string(data, 198, 2)  # 位置199 UmaKigoCD
+        horse_sex_cd = _extract_string(data, 200, 1)  # 位置201 SexCD
+        breed_cd = _extract_string(data, 201, 1)  # 位置202 HinsyuCD
+        coat_color_cd = _extract_string(data, 202, 2)  # 位置203 KeiroCD
 
         # 3代血統 位置205 14*46 → 0-based 204 + i*46
         def pedigree(i: int) -> tuple[str, str]:
@@ -551,7 +554,7 @@ def parse_um(data: bytes) -> Optional[dict[str, Any]]:
         birthplace_name = _extract_string(data, 962, 20)  # 位置963
         breeding_num = (
             _extract_string(data, 204, 10).strip() or None
-        )  # 位置205 父の繁殖登録番号
+        )  # 位置205 父の繁殖登録番号（Ketto3Info[0].HansyokuNum）
         return {
             "horse_cd": horse_cd.strip(),
             "horse_name": horse_name.strip() or horse_cd,
@@ -566,6 +569,9 @@ def parse_um(data: bytes) -> Optional[dict[str, Any]]:
             "breeder_cd": breeder_cd or None,
             "breeding_num": breeding_num or None,
             "birthplace_name": birthplace_name.strip() or None,
+            "deletion_type": del_kubun
+            if del_kubun
+            else None,  # 位置22 DelKubun 0:現役 1:抹消
             "sire_cd": sire_cd or None,
             "sire_name": sire_name.strip() or None,
             "dam_cd": dam_cd or None,
@@ -615,12 +621,14 @@ def parse_ks(data: bytes) -> Optional[dict[str, Any]]:
     if header.record_spec != "KS":
         return None
     try:
-        jockey_cd = _extract_string(data, 11, 5)  # 位置12
+        jockey_cd = _extract_string(data, 11, 5)  # 位置12 KisyuCode
         if not jockey_cd.strip():
             return None
-        birth_ymd = _extract_string(data, 33, 8)  # 位置34
-        issue_ymd = _extract_string(data, 17, 8)  # 位置18
-        deletion_ymd = _extract_string(data, 25, 8)  # 位置26
+        # JVData_Struct.cs JV_KS_KISYU に準拠（1-based → 0-based オフセット）
+        del_kubun = _extract_string(data, 16, 1).strip()  # 位置17 騎手抹消区分
+        issue_ymd = _extract_string(data, 17, 8)  # 位置18 IssueDate
+        deletion_ymd = _extract_string(data, 25, 8)  # 位置26 DelDate
+        birth_ymd = _extract_string(data, 33, 8)  # 位置34 BirthDate
         return {
             "jockey_cd": jockey_cd.strip(),
             "jockey_name": _extract_string(data, 41, 34).strip() or jockey_cd,  # 位置42
@@ -631,17 +639,24 @@ def parse_ks(data: bytes) -> Optional[dict[str, Any]]:
             "jockey_name_eng": _extract_string(data, 147, 80).strip()
             or None,  # 位置148
             "birth_date": _ymd_to_date(birth_ymd) if birth_ymd else None,
-            "gender_cd": _extract_string(data, 227, 1).strip() or None,  # 位置228
-            "license_cd": _extract_string(data, 228, 1).strip() or None,  # 位置229
-            "apprentice_cd": _extract_string(data, 229, 1).strip() or None,  # 位置230
-            "region_cd": _extract_string(data, 230, 1).strip() or None,  # 位置231
+            "gender_cd": _extract_string(data, 227, 1).strip() or None,  # 位置228 SexCD
+            "license_cd": _extract_string(data, 228, 1).strip()
+            or None,  # 位置229 SikakuCD
+            "apprentice_cd": _extract_string(data, 229, 1).strip()
+            or None,  # 位置230 MinaraiCD
+            "region_cd": _extract_string(data, 230, 1).strip()
+            or None,  # 位置231 TozaiCD
             "invitation_area": _extract_string(data, 231, 20).strip()
-            or None,  # 位置232
-            "trainer_cd": _extract_string(data, 251, 5).strip() or None,  # 位置252
+            or None,  # 位置232 Syotai
+            "trainer_cd": _extract_string(data, 251, 5).strip()
+            or None,  # 位置252 ChokyosiCode
             "trainer_short_name": _extract_string(data, 256, 8).strip()
-            or None,  # 位置257
+            or None,  # 位置257 ChokyosiRyakusyo
             "issue_date": _ymd_to_date(issue_ymd) if issue_ymd else None,
             "deletion_date": _ymd_to_date(deletion_ymd) if deletion_ymd else None,
+            "deletion_type": del_kubun
+            if del_kubun
+            else None,  # 位置17 DelKubun 0:現役 1:抹消
         }
     except Exception:
         return None
@@ -663,29 +678,33 @@ def parse_ch(data: bytes) -> Optional[dict[str, Any]]:
     if header.record_spec != "CH":
         return None
     try:
-        trainer_cd = _extract_string(data, 11, 5)  # 位置12
+        trainer_cd = _extract_string(data, 11, 5)  # 位置12 ChokyosiCode
         if not trainer_cd.strip():
             return None
-        birth_ymd = _extract_string(data, 33, 8)  # 位置34
-        issue_ymd = _extract_string(data, 17, 8)  # 位置18
-        deletion_ymd = _extract_string(data, 25, 8)  # 位置26
+        # JVData_Struct.cs JV_CH_CHOKYOSI に準拠（1-based → 0-based オフセット）
+        del_kubun = _extract_string(data, 16, 1).strip()  # 位置17 調教師抹消区分
+        issue_ymd = _extract_string(data, 17, 8)  # 位置18 IssueDate
+        deletion_ymd = _extract_string(data, 25, 8)  # 位置26 DelDate
+        birth_ymd = _extract_string(data, 33, 8)  # 位置34 BirthDate
         return {
             "trainer_cd": trainer_cd.strip(),
             "trainer_name": _extract_string(data, 41, 34).strip()
-            or trainer_cd,  # 位置42
+            or trainer_cd,  # 位置42 ChokyosiName
             "trainer_name_kana": _extract_string(data, 75, 30).strip()
-            or None,  # 位置76
+            or None,  # 位置76 ChokyosiNameKana
             "trainer_short_name": _extract_string(data, 105, 8).strip()
-            or None,  # 位置106
+            or None,  # 位置106 ChokyosiRyakusyo
             "trainer_name_eng": _extract_string(data, 113, 80).strip()
-            or None,  # 位置114
+            or None,  # 位置114 ChokyosiNameEng
             "birth_date": _ymd_to_date(birth_ymd) if birth_ymd else None,
-            "region_cd": _extract_string(data, 194, 1).strip() or None,  # 位置195
-            "belonging_cd": _extract_string(data, 194, 1).strip() or None,
-            "invitation_area": _extract_string(data, 195, 20).strip()
-            or None,  # 位置196
+            "region_cd": _extract_string(data, 194, 1).strip()
+            or None,  # 位置195 TozaiCD
+            "belonging_cd": None,  # CH 仕様になし
             "issue_date": _ymd_to_date(issue_ymd) if issue_ymd else None,
             "deletion_date": _ymd_to_date(deletion_ymd) if deletion_ymd else None,
+            "deletion_type": del_kubun
+            if del_kubun
+            else None,  # 位置17 DelKubun 0:現役 1:抹消
         }
     except Exception:
         return None
@@ -926,21 +945,21 @@ def parse_o1(data: bytes) -> Optional[dict[str, Any]]:
                 "race_date": race_date,
             }
         )
-    # OddsWakurenInfo at 604+9*i (1-based) → 0-based 603+9*i
+    # OddsWakurenInfo at 604+9*i (1-based) → 0-based 603+9*i。組番は2バイトで「枠番枠番」（例: "12"=1枠-2枠）
     for i in range(36):
         base = 603 + 9 * i
         kumi = _extract_string(data, base, 2).strip()
         odds_s = _extract_string(data, base + 2, 5).strip()
-        if not kumi:
+        if not kumi or len(kumi) < 2:
             continue
-        n = _parse_int(kumi)
-        if n is None:
+        n1, n2 = _parse_int(kumi[0:1]), _parse_int(kumi[1:2])
+        if n1 is None or n2 is None:
             continue
         rows.append(
             {
                 "race_id": race_id,
                 "odds_type": "wakuren",
-                "horse_numbers": [n],
+                "horse_numbers": [n1, n2],
                 "odds_value": _odds_jv_to_float(odds_s) if odds_s else None,
                 "odds_low": None,
                 "odds_high": None,

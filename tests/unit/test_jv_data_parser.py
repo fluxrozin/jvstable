@@ -47,6 +47,26 @@ def test_parse_um_minimal() -> None:
     assert result.get("birth_date") == "1990-05-01"
 
 
+def test_parse_um_deletion_type() -> None:
+    """parse_um: 競走馬抹消区分（deletion_type）が取れる."""
+    base = bytearray(1000)
+    base[0:2] = b"UM"
+    base[2:3] = b"1"
+    base[3:11] = b"20240101"
+    base[11:21] = b"1234567890"
+    base[21:22] = b"0"  # 位置22 DelKubun 0:現役
+    base[38:46] = b"19900501"
+    base[46:82] = _sjis("サンプル馬").ljust(36)
+    data = bytes(base)
+    result = parse_um(data)
+    assert result is not None
+    assert result.get("deletion_type") == "0"
+    base[21:22] = b"1"  # 1:抹消
+    result1 = parse_um(bytes(base))
+    assert result1 is not None
+    assert result1.get("deletion_type") == "1"
+
+
 def test_parse_um_wrong_spec_returns_none() -> None:
     """parse_um: record_spec が UM でない場合は None."""
     data = b"RA" + b"1" + b"20240101" + _pad(1000)
@@ -75,6 +95,63 @@ def test_parse_ks_minimal() -> None:
     assert "山田" in (result.get("jockey_name") or "")
 
 
+def test_parse_ks_all_fields() -> None:
+    """parse_ks: KS 全フィールドが jockeys 用辞書に投入される."""
+    base = bytearray(300)
+    base[0:2] = b"KS"
+    base[2:3] = b"1"
+    base[3:11] = b"20240101"
+    base[11:16] = b"05678"  # jockey_cd
+    base[16:17] = b"0"  # 騎手抹消区分 0:現役
+    base[17:25] = b"20150401"  # issue_date
+    base[25:33] = b"00000000"  # deletion_date (未抹消)
+    base[33:41] = b"19920820"  # birth_date
+    base[41:75] = _sjis("武 豊").ljust(34)  # jockey_name
+    base[109:139] = _sjis("タケユタカ").ljust(30)  # jockey_name_kana
+    base[139:147] = _sjis("武").ljust(8)  # jockey_short_name
+    base[147:227] = b"Yutaka Take".ljust(80)  # jockey_name_eng
+    base[227:228] = b"1"  # gender_cd
+    base[228:229] = b"1"  # license_cd
+    base[229:230] = b"0"  # apprentice_cd
+    base[230:231] = b"1"  # region_cd (東西)
+    base[231:251] = _sjis("関西").ljust(20)  # invitation_area
+    base[251:256] = b"00123"  # trainer_cd
+    base[256:264] = _sjis("佐藤").ljust(8)  # trainer_short_name
+    data = bytes(base)
+    result = parse_ks(data)
+    assert result is not None
+    assert result["jockey_cd"] == "05678"
+    assert "武" in (result.get("jockey_name") or "")
+    assert (
+        result.get("jockey_name_kana") is not None
+        and "タケ" in result["jockey_name_kana"]
+    )
+    assert (
+        result.get("jockey_short_name") is not None
+        and "武" in result["jockey_short_name"]
+    )
+    assert (
+        result.get("jockey_name_eng") is not None
+        and "Take" in result["jockey_name_eng"]
+    )
+    assert result.get("birth_date") == "1992-08-20"
+    assert result.get("gender_cd") == "1"
+    assert result.get("license_cd") == "1"
+    assert result.get("apprentice_cd") == "0"
+    assert result.get("region_cd") == "1"
+    assert (
+        result.get("invitation_area") is not None
+        and "関西" in result["invitation_area"]
+    )
+    assert result.get("trainer_cd") == "00123"
+    assert (
+        result.get("trainer_short_name") is not None
+        and "佐藤" in result["trainer_short_name"]
+    )
+    assert result.get("issue_date") == "2015-04-01"
+    assert result.get("deletion_type") == "0"
+
+
 def test_parse_ks_wrong_spec_returns_none() -> None:
     """parse_ks: record_spec が KS でない場合は None."""
     data = b"UM" + b"1" + b"20240101" + _pad(250)
@@ -95,6 +172,46 @@ def test_parse_ch_minimal() -> None:
     assert result is not None
     assert result.get("trainer_cd") == "99999"
     assert "鈴木" in (result.get("trainer_name") or "")
+
+
+def test_parse_ch_all_fields() -> None:
+    """parse_ch: CH 全フィールドが trainers 用辞書に投入される."""
+    base = bytearray(220)
+    base[0:2] = b"CH"
+    base[2:3] = b"1"
+    base[3:11] = b"20240101"
+    base[11:16] = b"00123"  # trainer_cd
+    base[16:17] = b"0"  # 調教師抹消区分 0:現役
+    base[17:25] = b"19900401"  # issue_date
+    base[25:33] = b"00000000"  # deletion_date
+    base[33:41] = b"19550810"  # birth_date
+    base[41:75] = _sjis("藤原 英明").ljust(34)  # trainer_name
+    base[75:105] = _sjis("フジワラヒデアキ").ljust(30)  # trainer_name_kana
+    base[105:113] = _sjis("藤原").ljust(8)  # trainer_short_name
+    base[113:193] = b"Hideaki Fujiwara".ljust(80)  # trainer_name_eng
+    base[194:195] = b"1"  # region_cd (TozaiCD 東西)
+    data = bytes(base)
+    result = parse_ch(data)
+    assert result is not None
+    assert result["trainer_cd"] == "00123"
+    assert "藤原" in (result.get("trainer_name") or "")
+    assert (
+        result.get("trainer_name_kana") is not None
+        and "フジワラ" in result["trainer_name_kana"]
+    )
+    assert (
+        result.get("trainer_short_name") is not None
+        and "藤原" in result["trainer_short_name"]
+    )
+    assert (
+        result.get("trainer_name_eng") is not None
+        and "Fujiwara" in result["trainer_name_eng"]
+    )
+    assert result.get("birth_date") == "1955-08-10"
+    assert result.get("region_cd") == "1"
+    assert result.get("belonging_cd") is None
+    assert result.get("issue_date") == "1990-04-01"
+    assert result.get("deletion_type") == "0"
 
 
 def test_parse_bn_minimal() -> None:
@@ -406,6 +523,11 @@ def test_parse_o1_minimal() -> None:
     assert tansyo.get("horse_numbers") == [1]
     assert tansyo.get("odds_value") == 35.0
     assert tansyo.get("announcement_time") == "01291530"
+    wakuren = next((r for r in rows if r.get("odds_type") == "wakuren"), None)
+    assert wakuren is not None
+    assert wakuren.get("horse_numbers") == [1, 2], (
+        "枠連組番2桁(12)を枠番2つ[1,2]に分割して格納"
+    )
 
 
 def test_parse_o1_wrong_spec_returns_none() -> None:

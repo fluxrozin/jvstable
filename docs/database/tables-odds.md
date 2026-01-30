@@ -14,8 +14,9 @@
     - [更新方針](#更新方針)
     - [提供タイミングとカラム投入（null になる理由）](#提供タイミングとカラム投入null-になる理由)
   - [1. odds（オッズ情報）](#1-oddsオッズ情報)
-    - [馬番フィールドの設計](#馬番フィールドの設計)
-  - [2. odds\_tansyo\_timeseries（単勝オッズ時系列）](#2-odds_tansyo_series単勝オッズ時系列)
+    - [馬番・枠番フィールドの設計](#馬番枠番フィールドの設計)
+  - [2. odds\_tansyo\_series（単勝オッズ時系列）【任意・派生可能】](#2-odds_tansyo_series単勝オッズ時系列任意派生可能)
+    - [取得・蓄積のタイミング](#取得蓄積のタイミング)
   - [3. payouts（払戻金情報）](#3-payouts払戻金情報)
   - [4. ticket\_counts（票数情報）](#4-ticket_counts票数情報)
   - [5. ticket\_counts\_series（票数時系列）](#5-ticket_counts_series票数時系列)
@@ -59,11 +60,11 @@ CREATE TABLE odds (
     race_id VARCHAR(12) NOT NULL REFERENCES races(race_id),
     odds_type VARCHAR(20) NOT NULL,     -- 単勝・複勝・枠連・馬連・ワイド・馬単の確定値: 'tansyo','fukusyo','wakuren'（O1）, 'umaren','wide','umatan'（O2〜O4）。sanrenpuku/sanrentan は投入しない
     
-    -- 馬番（ハイブリッド方式）
-    horse_number_1 INTEGER,              -- 1頭目の馬番
-    horse_number_2 INTEGER,              -- 2頭目の馬番
-    horse_number_3 INTEGER,              -- 3頭目の馬番
-    horse_numbers JSONB,                 -- 馬番配列（JSONB）
+    -- 馬番または枠番（ハイブリッド方式）。枠連(wakuren)のときは枠番、それ以外は馬番
+    horse_number_1 INTEGER,              -- 1要素目（馬番または枠番）
+    horse_number_2 INTEGER,              -- 2要素目（馬番または枠番）
+    horse_number_3 INTEGER,              -- 3要素目（馬番または枠番）
+    horse_numbers JSONB,                 -- 番号配列（JSONB）。枠連は枠番2つ、単複は馬番1つ、馬連・ワイド・馬単は馬番2つ
     
     odds_value DECIMAL(12, 2),           -- オッズ値
     odds_low DECIMAL(12, 2),             -- 最低オッズ（複勝・ワイド用）
@@ -84,7 +85,17 @@ CREATE INDEX idx_odds_horse_numbers ON odds USING GIN (horse_numbers);
 CREATE INDEX idx_odds_horse_number_1 ON odds(horse_number_1);
 ```
 
-### 馬番フィールドの設計
+### 馬番・枠番フィールドの設計
+
+`horse_number_1`〜`horse_number_3` および `horse_numbers` は、**odds_type により馬番または枠番を格納する**。
+
+| odds_type | 格納する値 | 要素数 |
+|-----------|------------|--------|
+| tansyo, fukusyo | 馬番 | 1 |
+| wakuren | **枠番**（JV-Data の組番2桁を1桁ずつ分割して格納。例: "12"→[1,2]） | 2 |
+| umaren, wide, umatan | 馬番 | 2 |
+
+枠連（wakuren）のみ枠番を格納し、単勝・複勝・馬連・ワイド・馬単は馬番を格納する。カラム名は歴史的経緯で `horse_number_*` だが、枠連のときは枠番が入る。
 
 | 方式 | ストレージ | 検索効率 | 推奨用途 |
 |------|----------|---------|---------|
@@ -99,6 +110,16 @@ CREATE INDEX idx_odds_horse_number_1 ON odds(horse_number_1);
 単勝オッズを時系列で保持するテーブルである。
 
 **時系列データの方針**: 時系列の**正本**は **5. ticket_counts_series（票数時系列）** と **6. ticket_sales_series（券種別売上時系列）** とする。この2つがあれば、各発表時点の票数と売上（プール）からオッズを算出できる（オッズ ∝ プール／票数）。したがって **odds_tansyo_series は必須ではなく、必要に応じて 5 と 6 から算出すれば十分**である。利便性のために本テーブルを用意する場合は、O1 の単勝発表データをそのまま投入してもよいが、取得を省略する運用でよい。
+
+### 取得・蓄積のタイミング
+
+| 項目 | 説明 |
+|------|------|
+| **load-data（過去蓄積用）** | `load-data` を **`--phase odds` または `--phase all`** で実行したとき、第2パスで O1 を読むたびに単勝行（`announcement_time` あり）を `odds_tansyo_series` に蓄積する。**過去のデータを蓄積させる用**であり、期間指定のバッチ実行を想定する。 |
+| **スケジュール用プログラム（継続取得用）** | 当日・発売中の時系列を多く残す場合は、**load-data とは別のスケジュール用プログラム**をタスクスケジューラで動かし、「当日または直近」を数分間隔で取得する。同一テーブルに UPSERT する。実装は別途。 |
+| **JV-Data の O1** | O1 は「発売中」に **数秒〜数十秒間隔**で配信される（HappyoTime = 発表日時 MMDDHHMM）。同一レースの O1 が複数回届けば、その都度 1 時点分が蓄積される。 |
+| **過去一括のみの場合** | 過去期間を `load-data` で一括取得するだけだと、JV-Data がレースごとに **最終 O1 のみ** 返す仕様では 1 レースあたり 1 時点になりがち。複数時点を残すには上記スケジュール用プログラムで発売中に継続取得する。 |
+| **時系列を蓄積しない場合** | `--odds-minimal` を付けると、単複の確定値は `odds` に投入するが **`odds_tansyo_series` には投入しない**。負荷軽減用。 |
 
 ```sql
 CREATE TABLE odds_tansyo_series (

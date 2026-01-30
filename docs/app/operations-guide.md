@@ -201,6 +201,7 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 
 # 2 回目以降: キャッシュから読み取り（JV-Link を叩かず高速）
 uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-01-31 --phase races --use-cache
+
 ```
 
 - **最小単位**: JV-Link の「1 ファイル」（`return_code == -1` で区切られるストリームの 1 区切り）。この単位で `.cache/stream_<競馬場>_<odds>/stream_<index>_<日付範囲>.pkl` に保存する。
@@ -211,8 +212,56 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 
 - 同一期間を再実行しても UPSERT のためデータは二重にならない。
 - 3 年を超える期間を指定すると警告が出る。3 年分ずつ分割実行することを推奨する。
-- **二段階フロー**: `load-data` は既定（`--phase all`）で次の順に処理する。（1）第 1 段階でレース・出走馬・マスタ（RA, SE, UM, KS, CH 等）のみ登録し、（2）同一データを再オープンして第 2 段階で O1 の単複枠確定値→odds、単勝時系列→odds_tansyo_series、O2〜O4（馬連・ワイド・馬単の確定値）→odds、HR→payouts、H1→ticket_counts のみ登録する。O5/O6/H6 はパースせず読み飛ばす。これにより `races` に未登録のレースに対する FK 違反やスキップを防ぐ。`--phase odds` でオッズのみ実行する場合は、あらかじめ同一期間で `--phase races` または `--phase all` を実行済みであること。
+- **phase の分離**: マスタのロードとレース・オッズのロードは分離されている。`--phase masters`＝マスタのみ（DIFN）、`--phase races`＝レース・出走馬のみ（RACE。DIFN は開かない）、`--phase odds`＝オッズ・払戻・票数のみ（RACE）、`--phase all`＝マスタ→レース・出走馬→オッズの順に実行（既定）。マスタを先に流したい場合は `--phase masters` を任意の期間で実行したあと、`--phase races` または `--phase all` でレースを取得する。
+- **二段階フロー（phase=all 時）**: `load-data --phase all` では次の順に処理する。（1）DIFN でマスタ（UM/KS/CH/BN/BR）を取得して UPSERT。（2）RACE を開き、第 1 段階でレース・出走馬（RA, SE）のみ登録。（3）同一条件で RACE を再オープンし、第 2 段階で O1→odds/odds_tansyo_series、O2〜O4→odds、HR→payouts、H1→ticket_counts のみ登録。O5/O6/H6 はパースせず読み飛ばす。`--phase odds` でオッズのみ実行する場合は、あらかじめ同一期間で `--phase races` または `--phase all` を実行済みであること。
 - **中断・ネットワークエラー時**: 例外が発生すると処理は終了するが、その時点までにコミット済みのデータは DB に残る。同一期間を再実行すれば UPSERT で不足分が補完される。詳細は [TROUBLESHOOTING.md](../../TROUBLESHOOTING.md) の「処理の中断・ネットワークエラー時の挙動」を参照。
+
+#### 各マスタのロード方法
+
+**マスタ（horses, jockeys, trainers, owners, breeders）は、JV-Data の「RACE」データ種別には含まれない。** そのためマスタは **`load-data --phase masters`** または **`--phase all`** のときにのみ「DIFN」（蓄積系ソフト用蓄積情報）を開き、UM/KS/CH/BN/BR を取得して DB に UPSERT する。**`--phase races` では DIFN を開かず、RACE のみ取得する。**
+
+| マスタテーブル | JV-Data レコード種別 | データ種別 | ロードのタイミング |
+|----------------|----------------------|------------|--------------------|
+| `horses` | UM（競走馬マスタ） | DIFN | `load-data --phase masters` または `--phase all` で DIFN を開き UM を UPSERT。 |
+| `jockeys` | KS（騎手マスタ） | DIFN | 同上。KS を UPSERT。 |
+| `trainers` | CH（調教師マスタ） | DIFN | 同上。CH を UPSERT。 |
+| `owners` | BN（馬主マスタ） | DIFN | 同上。BN を UPSERT。 |
+| `breeders` | BR（生産者マスタ） | DIFN | 同上。BR を UPSERT。 |
+| `courses` | CS（コースマスタ） | COMM（別データ種別） | 現状は DIFN に含まれず、CS は別途 COMM 取得が必要。 |
+
+- **マスタと対象期間**: **マスタには、load-data で指定する「対象期間」（--from / --to）で絞る概念はない。** RACE は fromtime で指定した期間のレース・オッズ等を取得するが、DIFN（本 CLI では option=4＝セットアップ）が返すマスタは、JVData 仕様で「競走馬は1986年以降」「騎手・調教師は全件」「生産者・馬主は1986年以降」と決まっており、**指定した開始日・終了日でマスタが絞られるわけではない**。実装では DIFN オープン時に RACE と同じ fromtime を渡しているが、option=4 のときの DIFN の返却内容は仕様上この範囲（1986年以降 or 全件）であり、fromtime による期間フィルタの記述は仕様書にない。そのため「今月分のマスタだけ流したい」といった期間限定のマスタ取得は想定していない。
+- **RACE に含まれるもの**: RA（レース詳細）、SE（馬毎レース情報）、HR（払戻）、H1/H6（票数）、O1〜O6（オッズ）など。**UM, KS, CH, BN, BR は RACE には含まれない**（JVData データ種別一覧に基づく）。
+- **データの流れ（phase=all 時）**: スタブを減らすため、**マスタを先に**取得する。（1）`jv_open(dataspec="DIFN", ...)` で UM/KS/CH/BN/BR を取得し `_read_and_save_data(phase="masters")` で各マスタテーブルに UPSERT。（2）`jv_close()` のあと `jv_open(dataspec="RACE", ...)` で RA/SE 等を取得し `_read_and_save_data(phase="races")` でレース・出走馬を登録。この順にすることで、SE 処理時点で既に馬・騎手・調教師等が DB にいるためスタブができにくい。
+- **マスタだけ流したい場合**: **`load-data --phase masters`** でマスタのみ取得する。期間（--start-date / --end-date）は API 用に指定するが、DIFN の返却内容は仕様で決まった範囲（1986年以降 or 全件）であり、期間で絞られるわけではない。同じコマンドを再実行しても UPSERT のため二重にならない。
+- **レースだけ流したい場合**: **`load-data --phase races`** で RACE のみ取得する（DIFN は開かない）。事前に `--phase masters` または `--phase all` でマスタを流しておくとスタブが減る。マスタを流さずに `--phase races` のみ実行すると、SE 参照先の馬・騎手等が DB にいない分だけ `is_stub=TRUE` のゴーストレコードが増える。
+- **スタブからの昇格**: 出馬表（SE）のみ先に流れた場合、参照先の馬・騎手・調教師・馬主・生産者がいなければ `is_stub=TRUE` のゴーストレコードが作られる。その後 **`load-data --phase masters`** を実行すると DIFN でマスタが届き、同一キーで UPSERT され `is_stub=FALSE` に更新され、騎手名・調教師名・馬の血統などが埋まる。
+- **option の使い分け**: **DIFN は option=4（ダイアログ無しセットアップ）** でオープンし、セットアップデータのマスタを取得する。**RACE は option=1（通常データ）** のまま。JV-Data 仕様上は option=4 が「ダイアログ無し」であるが、**環境や JV-Link のバージョン・設定によってはダイアログが表示されることがある**。その場合はタスクスケジューラで「ユーザーがログオンしているときのみ実行」にする、または JRA-VAN の案内・サポートに確認する。通常データとセットアップデータの違い（想定）は下記「通常データとセットアップデータの違い」を参照。
+- **DIFN でデータが 0 件の場合**: 環境や契約により DIFN が空のことがある。その場合はログに「DIFN スキップ: データなし」と出る。マスタが DB に増えない場合は、JRA-VAN Data Lab. の契約・データ種別を確認すること。
+
+#### 通常データとセットアップデータの違い（JVData 仕様書に基づく想定）
+
+`docs/database/materials/JVData_Specifications_class.csv` の「（１）蓄積系データ」と「（３）セットアップデータ」の収録内容の違いは以下のとおりである。
+
+| 項目 | option=1（通常データ） | option=3,4（セットアップデータ） |
+|------|------------------------|----------------------------------|
+| **RACE（RA/SE 等）** | レース番組の詳細・馬毎レース情報は**中央のみ**。fromtime で指定した期間の蓄積データとして取得。 | **1986年以降**のレース番組・馬毎レース情報（**中央・地方・海外**）。長期履歴・フルロード向け。 |
+| **DIFN（UM/KS/CH/BN/BR）** | **前回提供分から変更・追加のあった**マスタのみ（増分・差分）。 | 競走馬は**1986年以降**の基本情報、騎手・調教師は**全件**、生産者・馬主は**1986年以降**。初回セットアップ・全件取得向け。 |
+
+- **想定用途**: **通常データ**＝日次・週次の蓄積（指定期間のレースと、その時点でのマスタ変更分）。**セットアップデータ**＝初回セットアップやフルロード（長期レース履歴やマスタ全件／長期分）。
+- 本 CLI では、**RACE は option=1** で「指定期間のレース・オッズ等」を取得し、**DIFN は option=4** で「マスタを全件／長期で取り込む」ようにしている。
+
+### 4.4 データ取得の役割分担（load-data とスケジュール用プログラム）
+
+データ取得は**役割で2つに分ける**設計とする。
+
+| 役割 | 手段 | 目的 | 実行タイミングの例 |
+|------|------|------|--------------------|
+| **過去データの蓄積** | **load-data**（本CLI） | 指定期間のレース・出走馬・マスタ・オッズ・払戻・票数を一括取得し、DB に蓄積する。 | 日次バッチ（前日分）、週次、手動で期間指定。 |
+| **当日・発売中の継続取得** | **別プログラム（スケジュール用）** | 発売中に JV-Data ストリームを継続取得し、オッズ時系列（odds_tansyo_series）を複数時点で蓄積する。同一テーブルに投入する。 | タスクスケジューラで「当日または直近」を数分間隔で取得。 |
+
+- **load-data**: あくまで**過去のデータを蓄積させる用**。期間を指定してバッチ実行する。
+- **スケジュール用プログラム**: タスクスケジューラで動かす**別の取得用プログラム**を想定する。当日・発売中のストリームを短い間隔で取得し、時系列を多く残す運用に使う。実装は別途行う。
+- 両方とも同じテーブル（races, race_entries, odds, odds_tansyo_series, payouts, ticket_counts 等）に UPSERT するため、重複実行してもデータは二重にならない。
 
 ---
 
@@ -222,7 +271,7 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 |----------|------|----------------|
 | `init-db` | データベーススキーマを初期化する（デフォルトで既存データを削除） | `--preserve-data` : 既存データを残す, `--seed-code-masters` : スキーマ初期化後に code_masters シードを投入, `--log-file` : ログ出力先ファイル |
 | `seed-code-masters` | code_masters にシードデータを投入する（冪等） | `--log-file` : ログ出力先ファイル |
-| `load-data` | 指定期間のレースデータを取得して保存する | `--start-date`, `--end-date`（必須）, `--courses`, `--phase`（races/odds/all）, `--odds-minimal`, `--use-cache`（開発用キャッシュ）, `--log-file` |
+| `load-data` | 指定期間のレースデータを取得して保存する | `--start-date`, `--end-date`（必須）, `--courses`, `--phase`（masters/races/odds/all）, `--odds-minimal`, `--use-cache`（開発用キャッシュ）, `--log-file` |
 
 **init-db の例**
 
@@ -269,8 +318,9 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 
 ### 6.2 定期実行（例: 毎日 1 回）
 
-- 前日〜当日分などを取得する場合、日付をスクリプトやタスクスケジューラで計算し、`load-data` を実行する。
+- **過去データの蓄積**: 前日〜当日分などを取得する場合、日付をスクリプトやタスクスケジューラで計算し、`load-data` を実行する。
 - 例（PowerShell）: 前日の日付を変数にし、`uv run python -m jvstable.cli load-data --start-date $start --end-date $end`
+- **当日・発売中の継続取得**: オッズ時系列を複数時点で残す場合は、[4.4 データ取得の役割分担](#44-データ取得の役割分担load-data-とスケジュール用プログラム) のとおり、別のスケジュール用プログラムをタスクスケジューラで動かす想定である。
 
 ### 6.3 初回フルロード（3 年分など）
 

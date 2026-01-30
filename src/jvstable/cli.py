@@ -89,7 +89,7 @@ def load_data(
     courses: str | None = None,
     log_file: str | None = None,
     *,
-    phase: Literal["races", "odds", "all"] = "all",
+    phase: Literal["masters", "races", "odds", "all"] = "all",
     odds_minimal: bool = False,
 ) -> None:
     """
@@ -100,9 +100,10 @@ def load_data(
         end_date: 終了日（YYYY-MM-DD形式）
         courses: 競馬場コード（カンマ区切りの文字列、例: "01,02,03"）
         log_file: ログ出力先ファイルパス（省略時はコンソールのみ）
-        phase: "races"=レース・出走馬・マスタのみ,
-               "odds"=オッズ・払戻・票数のみ,
-               "all"=両方を順に実行（既定）
+        phase: "masters"=マスタのみ（DIFN）,
+               "races"=レース・出走馬のみ（RACE。マスタは取得しない）,
+               "odds"=オッズ・払戻・票数のみ（RACE）,
+               "all"=マスタ→レース・出走馬→オッズの順に実行（既定）
         odds_minimal: True のときオッズを最小限にする（単複のみ・時系列なし）
     """
     _add_log_file_handler(log_file)
@@ -208,9 +209,9 @@ def main() -> None:
     )
     load_parser.add_argument(
         "--phase",
-        choices=["races", "odds", "all"],
+        choices=["masters", "races", "odds", "all"],
         default="all",
-        help="実行する段階: races=レース・出走馬・マスタのみ, odds=オッズ・払戻・票数のみ, all=両方（既定）",
+        help="実行する段階: masters=マスタのみ, races=レース・出走馬のみ, odds=オッズ・払戻・票数のみ, all=マスタ→レース→オッズ（既定）",
     )
     load_parser.add_argument(
         "--odds-minimal",

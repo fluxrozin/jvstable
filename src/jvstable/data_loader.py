@@ -58,7 +58,7 @@ class DataLoader:
         end_date: date,
         courses: Optional[List[str]] = None,
         *,
-        phase: Literal["races", "odds", "all"] = "all",
+        phase: Literal["masters", "races", "odds", "all"] = "all",
         odds_minimal: bool = False,
     ) -> None:
         """
@@ -68,9 +68,10 @@ class DataLoader:
             start_date: 開始日
             end_date: 終了日
             courses: 競馬場コードのリスト（Noneの場合は全競馬場）
-            phase: "races"=レース・出走馬・マスタのみ,
-                   "odds"=オッズ・払戻・票数のみ,
-                   "all"=両方を順に実行（既定）
+            phase: "masters"=マスタのみ（DIFN）,
+                   "races"=レース・出走馬のみ（RACE、DIFNは開かない）,
+                   "odds"=オッズ・払戻・票数のみ（RACE）,
+                   "all"=マスタ→レース・出走馬→オッズの順に実行（既定）
             odds_minimal: True のときオッズを最小限にする（単複のみ・時系列なし・キャッシュ事前投入）
         """
         started_at = time.monotonic()
@@ -85,12 +86,51 @@ class DataLoader:
         try:
             fromtime = start_date.strftime("%Y%m%d") + "000000"
             dataspec = "RACE"
-            option = 1
+            # RACE は option=1（通常データ）で指定期間のレース・出走馬・オッズ等を取得。option=3,4 はセットアップ用で用途が異なる
+            option_race = 1
+
+            if phase in ("masters", "all"):
+                # マスタのみ、または all のときマスタを先に取得（SE 処理時にスタブが減る）。option=4（ダイアログ無しセットアップ）で DIFN
+                option_difn = 4  # 4=ダイアログ無しセットアップ（JV-Data 仕様）。環境・JV-Link によりダイアログが出る場合がある
+                return_code_difn, readcount_difn, downloadcount_difn, _ = with_retry(
+                    lambda: self.api.jv_open(
+                        dataspec="DIFN",
+                        fromtime=fromtime,
+                        option=option_difn,
+                    ),
+                    should_retry=lambda r: r[0] != 0,
+                    delays=(1.0, 2.0, 4.0),
+                )
+                if return_code_difn == 0 and readcount_difn > 0:
+                    if downloadcount_difn > 0:
+                        self._wait_for_download(downloadcount_difn)
+                    self._read_and_save_data(
+                        readcount_difn,
+                        courses,
+                        phase="masters",
+                    )
+                    elapsed = time.monotonic() - started_at
+                    logger.info(
+                        "マスタ（UM/KS/CH/BN/BR）完了（%.1f 秒）",
+                        elapsed,
+                    )
+                else:
+                    logger.debug(
+                        "DIFN スキップ: データなし (readcount=%s)",
+                        readcount_difn,
+                    )
+                try:
+                    self.api.jv_close()
+                except Exception as e:
+                    logger.debug("JVClose（RACE 取得前）: %s", e)
+                if phase == "masters":
+                    return
+
             return_code, readcount, downloadcount, lastfiletimestamp = with_retry(
                 lambda: self.api.jv_open(
                     dataspec=dataspec,
                     fromtime=fromtime,
-                    option=option,
+                    option=option_race,
                 ),
                 should_retry=lambda r: r[0] != 0,
                 delays=(1.0, 2.0, 4.0),
@@ -150,7 +190,7 @@ class DataLoader:
                 lambda: self.api.jv_open(
                     dataspec=dataspec,
                     fromtime=fromtime,
-                    option=option,
+                    option=option_race,
                 ),
                 should_retry=lambda r: r[0] != 0,
                 delays=(1.0, 2.0, 4.0),
@@ -221,7 +261,7 @@ class DataLoader:
         readcount: int,
         courses: Optional[List[str]] = None,
         *,
-        phase: Literal["races", "odds"] = "races",
+        phase: Literal["races", "odds", "masters"] = "races",
         odds_minimal: bool = False,
         record_iter: Optional[
             Iterator[Tuple[int, Optional[bytes], Optional[str]]]
@@ -234,8 +274,9 @@ class DataLoader:
         Args:
             readcount: 読み込み予定ファイル数
             courses: 競馬場コードのリスト（Noneの場合は全競馬場）
-            phase: "races" = レース・出走馬・マスタのみ登録,
-                   "odds" = オッズ・払戻・票数のみ登録
+            phase: "races" = レース・出走馬のみ登録,
+                   "odds" = オッズ・払戻・票数のみ登録,
+                   "masters" = マスタ（UM, KS, CH, BN, BR）のみ登録（DIFN 用）
             odds_minimal: True のときオッズは単複のみ・時系列なし・バッチ大
             record_iter: 指定時は JVGets の代わりにこのイテレータから読む
             total_record_count: 全体レコード数（指定時は進捗を「処理済み/全体」で表示）
@@ -308,6 +349,15 @@ class DataLoader:
                             "WC",
                             "RA",
                             "SE",
+                        ):
+                            continue
+                        # phase "masters": DIFN の UM, KS, CH, BN, BR のみ処理（RA, SE, RC 等はスキップ）
+                        if phase == "masters" and record_spec not in (
+                            "UM",
+                            "KS",
+                            "CH",
+                            "BN",
+                            "BR",
                         ):
                             continue
                         # マスタ: UM, KS, CH, BN, BR, CS → 先に UPSERT
@@ -1432,7 +1482,11 @@ class DataLoader:
         horse_numbers = row.get("horse_numbers")
         if not race_id or not odds_type or not isinstance(horse_numbers, list):
             return
-        horse_numbers_json = json.dumps(sorted(horse_numbers))
+        # 馬単は着順の意味があるため順序を保持。それ以外は一意化のため昇順にする
+        if odds_type == "umatan":
+            horse_numbers_json = json.dumps(horse_numbers)
+        else:
+            horse_numbers_json = json.dumps(sorted(horse_numbers))
         n1 = horse_numbers[0] if len(horse_numbers) > 0 else None
         n2 = horse_numbers[1] if len(horse_numbers) > 1 else None
         n3 = horse_numbers[2] if len(horse_numbers) > 2 else None
@@ -1493,7 +1547,11 @@ class DataLoader:
                 # キャッシュ付き存在チェック
                 if not self._race_exists_cached(conn, race_id):
                     continue
-                horse_numbers_json = json.dumps(sorted(horse_numbers))
+                # 馬単は着順の意味があるため順序を保持。それ以外は一意化のため昇順にする
+                if odds_type == "umatan":
+                    horse_numbers_json = json.dumps(horse_numbers)
+                else:
+                    horse_numbers_json = json.dumps(sorted(horse_numbers))
                 n1 = horse_numbers[0] if len(horse_numbers) > 0 else None
                 n2 = horse_numbers[1] if len(horse_numbers) > 1 else None
                 n3 = horse_numbers[2] if len(horse_numbers) > 2 else None
@@ -2244,6 +2302,15 @@ class DataLoader:
         if not horse_cd:
             return
         horse_name = (data.get("horse_name") or "").strip() or str(horse_cd)
+        # UM の抹消区分 0:現役→active, 1:抹消→retired。スタブ時は None のまま
+        deletion_type = data.get("deletion_type")
+        status = (
+            "retired"
+            if deletion_type == "1"
+            else "active"
+            if deletion_type == "0"
+            else None
+        )
         with self.engine.begin() as conn:
             conn.execute(
                 text("""
@@ -2258,7 +2325,7 @@ class DataLoader:
                         sire_dam_sire_cd, sire_dam_sire_name, sire_dam_dam_cd, sire_dam_dam_name,
                         dam_sire_sire_cd, dam_sire_sire_name, dam_sire_dam_cd, dam_sire_dam_name,
                         dam_dam_sire_cd, dam_dam_sire_name, dam_dam_dam_cd, dam_dam_dam_name,
-                        is_stub
+                        status, is_stub
                     ) VALUES (
                         :horse_cd, :horse_name, :horse_name_kana, :horse_name_eng,
                         :birth_date, :horse_sex_cd, :breed_cd, :coat_color_cd, :belonging_cd,
@@ -2270,7 +2337,7 @@ class DataLoader:
                         :sire_dam_sire_cd, :sire_dam_sire_name, :sire_dam_dam_cd, :sire_dam_dam_name,
                         :dam_sire_sire_cd, :dam_sire_sire_name, :dam_sire_dam_cd, :dam_sire_dam_name,
                         :dam_dam_sire_cd, :dam_dam_sire_name, :dam_dam_dam_cd, :dam_dam_dam_name,
-                        :is_stub
+                        :status, :is_stub
                     )
                     ON CONFLICT (horse_cd) DO UPDATE SET
                         horse_name = EXCLUDED.horse_name,
@@ -2298,6 +2365,7 @@ class DataLoader:
                         dam_sire_dam_cd = EXCLUDED.dam_sire_dam_cd, dam_sire_dam_name = EXCLUDED.dam_sire_dam_name,
                         dam_dam_sire_cd = EXCLUDED.dam_dam_sire_cd, dam_dam_sire_name = EXCLUDED.dam_dam_sire_name,
                         dam_dam_dam_cd = EXCLUDED.dam_dam_dam_cd, dam_dam_dam_name = EXCLUDED.dam_dam_dam_name,
+                        status = EXCLUDED.status,
                         is_stub = EXCLUDED.is_stub,
                         updated_at = CURRENT_TIMESTAMP
                 """),
@@ -2342,6 +2410,7 @@ class DataLoader:
                     "dam_dam_sire_name": data.get("dam_dam_sire_name"),
                     "dam_dam_dam_cd": data.get("dam_dam_dam_cd"),
                     "dam_dam_dam_name": data.get("dam_dam_dam_name"),
+                    "status": status,
                     "is_stub": is_stub,
                 },
             )
