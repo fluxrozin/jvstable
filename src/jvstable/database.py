@@ -18,6 +18,9 @@ load_dotenv(dotenv_path=_project_root / ".env")
 # 既定のスキーマファイル（Phase 1 設計書 DDL）
 _DEFAULT_SCHEMA_PATH = _project_root / "schemas" / "init.sql"
 
+# code_masters シード（ON CONFLICT で冪等）
+_CODE_MASTERS_SEED_PATH = _project_root / "schemas" / "seeds" / "code_masters.sql"
+
 
 def get_db_connection_string(
     host: str,
@@ -132,7 +135,7 @@ def get_pg8000_connection(
 
 # リセット時に DROP するテーブル（FK 依存順: 子→親）
 _DROP_TABLE_ORDER = (
-    "odds_tansyo_timeseries",  # パーティション親
+    "odds_tansyo_series",  # パーティション親
     "ticket_counts",
     "payouts",
     "odds",
@@ -178,3 +181,27 @@ def init_database_schema(
             for table in _DROP_TABLE_ORDER:
                 conn.execute(text(f"DROP TABLE IF EXISTS {table} CASCADE"))
         conn.execute(text(schema_sql))
+
+
+def seed_code_masters(
+    engine: Engine,
+    seed_path: Path | str | None = None,
+) -> None:
+    """code_masters テーブルにシードデータを投入する。
+
+    正本: docs/database/code-reference.md, schemas/seeds/code_masters.sql
+    ON CONFLICT で冪等のため、繰り返し実行可能。
+
+    Args:
+        engine: SQLAlchemy エンジン
+        seed_path: シード SQL ファイルのパス。None の場合は既定の code_masters.sql を使用
+    """
+    path = Path(seed_path) if seed_path is not None else _CODE_MASTERS_SEED_PATH
+    if not path.is_absolute():
+        path = _project_root / path
+    if not path.exists():
+        raise FileNotFoundError(f"code_masters シードファイルが見つかりません: {path}")
+
+    seed_sql = path.read_text(encoding="utf-8")
+    with engine.begin() as conn:
+        conn.execute(text(seed_sql))

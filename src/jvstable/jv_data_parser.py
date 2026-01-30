@@ -453,6 +453,19 @@ def _race_date_from_data(data: bytes, offset: int = 11) -> Optional[str]:
     return _ymd_to_date(year + month_day) if year and month_day else None
 
 
+def race_date_from_record_data(data: bytes) -> Optional[str]:
+    """
+    レコード先頭が RA/SE の場合に race_id から日付 YYYY-MM-DD を返す.
+    キャッシュのファイル単位の日付範囲算出に使用する.
+    """
+    if len(data) < 13:
+        return None
+    spec = _extract_string(data, 0, 2)
+    if spec not in ("RA", "SE"):
+        return None
+    return _race_date_from_data(data, 11)
+
+
 def _odds_jv_to_float(s: Optional[str]) -> Optional[float]:
     """JV-Data オッズ（10倍値の文字列）を倍率に変換。"""
     if s is None or not str(s).strip():
@@ -848,7 +861,7 @@ def parse_wc(data: bytes) -> Optional[dict[str, Any]]:
 
 def parse_o1(data: bytes) -> Optional[dict[str, Any]]:
     """
-    O1（単複枠オッズ）をパースし、odds 用の行リストとメタ情報を返す.
+    O1（単複枠オッズ）をパースし、単勝・複勝・枠連の確定値（事後情報）用の行リストとメタ情報を返す.
 
     JV_O1_ODDS_TANFUKUWAKU: RACE_ID(12,16), HappyoTime(28,8),
     OddsTansyoInfo[28] at 44+8*i (Umaban 2, Odds 4, Ninki 2),
@@ -1210,7 +1223,11 @@ def parse_hr(data: bytes) -> Optional[dict[str, Any]]:
             if size == 13:
                 umaban = _extract_string(data, base, 2).strip()
                 pay = _extract_string(data, base + 2, 9).strip()
-                horse_nums = [_parse_int(umaban)] if umaban else []
+                if payout_type == "wakuren" and len(umaban) >= 2:
+                    # 枠連: 組番は「枠番-枠番」の2桁（1-1～8-8）。1桁ずつに分解
+                    horse_nums = [_parse_int(umaban[0:1]), _parse_int(umaban[1:2])]
+                else:
+                    horse_nums = [_parse_int(umaban)] if umaban else []
             else:
                 kumi = _extract_string(data, base, 4 if size <= 16 else 6).strip()
                 pay = _extract_string(data, base + (4 if size <= 16 else 6), 9).strip()

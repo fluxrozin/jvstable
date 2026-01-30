@@ -18,6 +18,9 @@ wheels/
 logs/
 *.log
 
+# 開発用ストリームキャッシュ（load-data --use-cache）
+.cache/
+
 # テスト・Lint・型チェックのキャッシュ・レポート
 .pytest_cache/
 .coverage

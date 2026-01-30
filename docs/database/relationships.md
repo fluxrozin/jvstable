@@ -25,7 +25,7 @@
 erDiagram
     races ||--|{ race_entries : "contains"
     races ||--|{ odds : "has"
-    races ||--|{ odds_tansyo_timeseries : "has"
+    races ||--|{ odds_tansyo_series : "has"
     races ||--|{ payouts : "has"
     races ||--|{ ticket_counts : "has"
     races }|--|| courses : "held_at"
@@ -58,7 +58,7 @@ owners (1) ----< (N) race_entries
 trainers (1) ----< (N) jockeys (所属騎手)
 horses (1) ----< (N) training_records
 races (1) ----< (N) odds
-races (1) ----< (N) odds_tansyo_timeseries
+races (1) ----< (N) odds_tansyo_series
 races (1) ----< (N) payouts
 
 race_entries (1) ----< (1) race_entries_extra (race_id, horse_numberで結合)
@@ -372,9 +372,9 @@ CHECK (race_number >= 1 AND race_number <= 12);
 ALTER TABLE races ADD CONSTRAINT chk_grade_cd 
 CHECK (grade_cd IS NULL OR grade_cd IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' '));
 
--- 距離（800-3600m）
-ALTER TABLE races ADD CONSTRAINT chk_distance 
-CHECK (distance IS NULL OR (distance >= 800 AND distance <= 3600));
+-- 距離（400-6000m。芝〜障害を許容。race_entries にのみ定義）
+ALTER TABLE race_entries ADD CONSTRAINT chk_distance 
+CHECK (distance IS NULL OR (distance >= 400 AND distance <= 6000));
 ```
 
 #### race_entriesテーブル

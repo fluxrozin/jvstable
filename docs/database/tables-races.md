@@ -247,7 +247,7 @@ CREATE TABLE race_entries (
     CONSTRAINT chk_post_dead_heat_type CHECK (post_dead_heat_type IS NULL OR post_dead_heat_type IN ('0', '1')),
     CONSTRAINT chk_post_dead_heat_count CHECK (post_dead_heat_count IS NULL OR (post_dead_heat_count >= 0 AND post_dead_heat_count <= 2)),
     CONSTRAINT chk_post_record_update_type CHECK (post_record_update_type IS NULL OR post_record_update_type IN ('0', '1', '2')),
-    CONSTRAINT chk_distance CHECK (distance IS NULL OR (distance >= 800 AND distance <= 3600))
+    CONSTRAINT chk_distance CHECK (distance IS NULL OR (distance >= 400 AND distance <= 6000))  -- 芝〜障害（例: 中山障害4250m）を許容
 ) PARTITION BY RANGE (race_date);
 
 -- パーティション定義（年単位）

@@ -11,7 +11,11 @@ from dotenv import load_dotenv
 
 from jvstable.check_stubs import format_check_stubs_output, run_check_stubs
 from jvstable.data_loader import DataLoader
-from jvstable.database import create_engine_from_env, init_database_schema
+from jvstable.database import (
+    create_engine_from_env,
+    init_database_schema,
+    seed_code_masters,
+)
 
 # プロジェクトルートの.envファイルを読み込む
 _project_root = Path(__file__).parent.parent.parent
@@ -26,8 +30,8 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# 5年（うるう年含め約1826日以上で警告）
-_DAYS_5_YEARS = 1826
+# 3年（うるう年含め約1096日以上で警告）
+_DAYS_3_YEARS = 1096
 
 # ログファイルの既定値（--log-file 未指定時に使用）
 _DEFAULT_LOG_FILE = _project_root / "logs" / "jvstable.log"
@@ -55,11 +59,13 @@ def _add_log_file_handler(log_file: str | Path | None) -> None:
 def init_db(
     log_file: str | None = None,
     preserve_data: bool = False,
+    seed_code_masters_flag: bool = False,
 ) -> None:
     """データベーススキーマを初期化.
 
     デフォルトでは既存テーブルを DROP してから再作成する（データは消える）。
     --preserve-data を付けると既存データを残し、存在しないテーブルのみ作成する。
+    --seed-code-masters を付けるとスキーマ初期化後に code_masters のシードを投入する。
     """
     _add_log_file_handler(log_file)
     if preserve_data:
@@ -71,6 +77,10 @@ def init_db(
     engine = create_engine_from_env()
     init_database_schema(engine, reset_data=not preserve_data)
     logger.info("データベーススキーマの初期化が完了しました")
+    if seed_code_masters_flag:
+        logger.info("code_masters シードを投入しています...")
+        seed_code_masters(engine)
+        logger.info("code_masters シードの投入が完了しました")
 
 
 def load_data(
@@ -103,10 +113,10 @@ def load_data(
         logger.error("日付の形式が正しくありません: %s", e)
         return
 
-    if (end - start).days > _DAYS_5_YEARS:
+    if (end - start).days > _DAYS_3_YEARS:
         logger.warning(
-            "指定期間が5年を超えています（%s ～ %s）。"
-            "初回フルロードは5年分ずつ分割実行することを推奨します。",
+            "指定期間が3年を超えています（%s ～ %s）。"
+            "初回フルロードは3年分ずつ分割実行することを推奨します。",
             start_date,
             end_date,
         )
@@ -117,8 +127,21 @@ def load_data(
 
     loader = DataLoader()
     loader.load_race_data(
-        start, end, course_list, phase=phase, odds_minimal=odds_minimal
+        start,
+        end,
+        course_list,
+        phase=phase,
+        odds_minimal=odds_minimal,
     )
+
+
+def seed_code_masters_cmd(log_file: str | None = None) -> None:
+    """code_masters テーブルにシードデータを投入する（冪等）。"""
+    _add_log_file_handler(log_file)
+    logger.info("code_masters シードを投入しています...")
+    engine = create_engine_from_env()
+    seed_code_masters(engine)
+    logger.info("code_masters シードの投入が完了しました")
 
 
 def check_stubs_cmd(log_file: str | None = None) -> None:
@@ -150,10 +173,16 @@ def main() -> None:
         action="store_true",
         help="既存データを残す（テーブルが無い場合のみ作成）。指定しない場合は既存テーブルを削除してから再作成する",
     )
+    init_parser.add_argument(
+        "--seed-code-masters",
+        action="store_true",
+        help="スキーマ初期化後に code_masters のシードを投入する（冪等）",
+    )
     init_parser.set_defaults(
         func=lambda args: init_db(
             log_file=getattr(args, "log_file", None),
             preserve_data=getattr(args, "preserve_data", False),
+            seed_code_masters_flag=getattr(args, "seed_code_masters", False),
         )
     )
 
@@ -197,6 +226,21 @@ def main() -> None:
             phase=getattr(args, "phase", "all"),
             odds_minimal=getattr(args, "odds_minimal", False),
         )
+    )
+
+    # seed-code-mastersコマンド
+    seed_cm_parser = subparsers.add_parser(
+        "seed-code-masters",
+        help="code_masters にシードデータを投入する（冪等。init-db のあとや更新時に実行可能）",
+    )
+    seed_cm_parser.add_argument(
+        "--log-file",
+        help="ログ出力先ファイルパス",
+    )
+    seed_cm_parser.set_defaults(
+        func=lambda args: seed_code_masters_cmd(
+            log_file=getattr(args, "log_file", None)
+        ),
     )
 
     # check-stubsコマンド

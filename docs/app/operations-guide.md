@@ -121,13 +121,30 @@ uv run python -m jvstable.cli init-db
 uv run python -m jvstable.cli init-db --preserve-data
 ```
 
-- Phase 2 で追加されたテーブル（`courses`, `odds`, `odds_tansyo_timeseries`, `payouts`, `ticket_counts`, `training_records`）を使う場合も、上記を再実行すると不足しているテーブルだけが作成される。既存のレース・出走馬データは残る。
+- Phase 2 で追加されたテーブル（`courses`, `odds`, `odds_tansyo_series`, `payouts`, `ticket_counts`, `training_records`）を使う場合も、上記を再実行すると不足しているテーブルだけが作成される。既存のレース・出走馬データは残る。
 
 **ログをファイルに残す場合**
 
 ```bash
 uv run python -m jvstable.cli init-db --log-file logs/init-db.log
 ```
+
+**スキーマ初期化と同時に code_masters のシードを投入する場合**
+
+コード値の表示名（競馬場名・グレード・天候・馬場状態など）を DB で参照したい場合は、`code_masters` にシードを投入する。冪等のため繰り返し実行可能。
+
+```bash
+# init-db の直後にシードを投入
+uv run python -m jvstable.cli init-db --seed-code-masters
+```
+
+**code_masters のみ後から投入・更新する場合**
+
+```bash
+uv run python -m jvstable.cli seed-code-masters
+```
+
+- 正本: `schemas/seeds/code_masters.sql`（ON CONFLICT で冪等）。詳細は [../database/code-reference.md](../database/code-reference.md) を参照。
 
 ### 4.3 データの取得・保存（load-data）
 
@@ -163,7 +180,7 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 
 **オッズを最小限にする場合（--odds-minimal）**
 
-オッズ取得時の負荷を軽減したい場合に指定する。単勝・複勝のみを `odds` テーブルに登録し、`odds_tansyo_timeseries`（単勝オッズ時系列）は登録しない。バッチサイズの拡大と race_id キャッシュの事前投入により処理を高速化する。
+オッズ取得時の負荷を軽減したい場合に指定する。単勝・複勝のみを `odds` テーブルに登録し、`odds_tansyo_series`（単勝オッズ時系列）は登録しない。バッチサイズの拡大と race_id キャッシュの事前投入により処理を高速化する。
 
 ```bash
 # 単複オッズのみ・時系列なし（負荷軽減）
@@ -171,11 +188,30 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 ```
 
 - `--phase odds` または `--phase all` のときのみ有効。馬連・ワイド・馬単・3連複・3連単のオッズは登録されない。
-- 時系列データ（`odds_tansyo_timeseries`）は登録しない。票数・払戻は通常どおり取得・保存する。
+- 時系列データ（`odds_tansyo_series`）は登録しない。票数・払戻は通常どおり取得・保存する。
+
+**開発用: キャッシュモード（--use-cache）**
+
+- **生成**: `load-data` 実行のたびに、JV-Link から取得したストリームをファイル単位で `.cache` に常に書き出す（オプションなしでも生成される）。
+- **利用**: `--use-cache` を付けたときだけ、要求期間と重なるキャッシュがあれば JVOpen/JVGets をスキップしてキャッシュから再生し、高速化する。
+
+```bash
+# 1 回目: 通常取得しつつキャッシュを書き出す
+uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-01-31 --phase races --use-cache
+
+# 2 回目以降: キャッシュから読み取り（JV-Link を叩かず高速）
+uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-01-31 --phase races --use-cache
+```
+
+- **最小単位**: JV-Link の「1 ファイル」（`return_code == -1` で区切られるストリームの 1 区切り）。この単位で `.cache/stream_<競馬場>_<odds>/stream_<index>_<日付範囲>.pkl` に保存する。
+- **期間の再利用**: 要求期間と日付範囲が重なるキャッシュファイルを列挙し、それらの併合範囲が要求期間を包含する場合のみキャッシュを使用する。そのため「完全に同じ期間」でなくても、一度キャッシュした範囲に含まれる期間であれば再利用される。
+- `--phase` は含めず、races と odds で同一キャッシュを共用する。
+- `.cache` は `.gitignore` に含まれており、リポジトリにはコミットしない。
+- **懸念点**: キャッシュは常に生成されるため、実行のたびに `.cache` が増える。ディスク容量に余裕を持たせるか、不要になったら `.cache` を手動削除すること。
 
 - 同一期間を再実行しても UPSERT のためデータは二重にならない。
-- 5 年を超える期間を指定すると警告が出る。5 年分ずつ分割実行することを推奨する。
-- **二段階フロー**: `load-data` は既定（`--phase all`）で次の順に処理する。（1）第 1 段階でレース・出走馬・マスタ（RA, SE, UM, KS, CH 等）のみ登録し、（2）同一データを再オープンして第 2 段階でオッズ・払戻・票数（O1〜O6, HR, H1, H6）のみ登録する。これにより `races` に未登録のレースに対する FK 違反やスキップを防ぐ。`--phase odds` でオッズのみ実行する場合は、あらかじめ同一期間で `--phase races` または `--phase all` を実行済みであること。
+- 3 年を超える期間を指定すると警告が出る。3 年分ずつ分割実行することを推奨する。
+- **二段階フロー**: `load-data` は既定（`--phase all`）で次の順に処理する。（1）第 1 段階でレース・出走馬・マスタ（RA, SE, UM, KS, CH 等）のみ登録し、（2）同一データを再オープンして第 2 段階で O1 の単複枠確定値→odds、単勝時系列→odds_tansyo_series、O2〜O4（馬連・ワイド・馬単の確定値）→odds、HR→payouts、H1→ticket_counts のみ登録する。O5/O6/H6 はパースせず読み飛ばす。これにより `races` に未登録のレースに対する FK 違反やスキップを防ぐ。`--phase odds` でオッズのみ実行する場合は、あらかじめ同一期間で `--phase races` または `--phase all` を実行済みであること。
 - **中断・ネットワークエラー時**: 例外が発生すると処理は終了するが、その時点までにコミット済みのデータは DB に残る。同一期間を再実行すれば UPSERT で不足分が補完される。詳細は [TROUBLESHOOTING.md](../../TROUBLESHOOTING.md) の「処理の中断・ネットワークエラー時の挙動」を参照。
 
 ---
@@ -184,15 +220,23 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 
 | コマンド | 説明 | 主なオプション |
 |----------|------|----------------|
-| `init-db` | データベーススキーマを初期化する（デフォルトで既存データを削除） | `--preserve-data` : 既存データを残す, `--log-file` : ログ出力先ファイル |
-| `load-data` | 指定期間のレースデータを取得して保存する | `--start-date`, `--end-date`（必須）, `--courses`, `--phase`（races/odds/all）, `--odds-minimal`（単複のみ・時系列なし）, `--log-file` |
+| `init-db` | データベーススキーマを初期化する（デフォルトで既存データを削除） | `--preserve-data` : 既存データを残す, `--seed-code-masters` : スキーマ初期化後に code_masters シードを投入, `--log-file` : ログ出力先ファイル |
+| `seed-code-masters` | code_masters にシードデータを投入する（冪等） | `--log-file` : ログ出力先ファイル |
+| `load-data` | 指定期間のレースデータを取得して保存する | `--start-date`, `--end-date`（必須）, `--courses`, `--phase`（races/odds/all）, `--odds-minimal`, `--use-cache`（開発用キャッシュ）, `--log-file` |
 
 **init-db の例**
 
 ```bash
 uv run python -m jvstable.cli init-db
 uv run python -m jvstable.cli init-db --preserve-data
+uv run python -m jvstable.cli init-db --seed-code-masters
 uv run python -m jvstable.cli init-db --log-file logs/init-db.log
+```
+
+**seed-code-masters の例**
+
+```bash
+uv run python -m jvstable.cli seed-code-masters
 ```
 
 **load-data の例**
@@ -228,9 +272,9 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 - 前日〜当日分などを取得する場合、日付をスクリプトやタスクスケジューラで計算し、`load-data` を実行する。
 - 例（PowerShell）: 前日の日付を変数にし、`uv run python -m jvstable.cli load-data --start-date $start --end-date $end`
 
-### 6.3 初回フルロード（5 年分など）
+### 6.3 初回フルロード（3 年分など）
 
-- 期間が 5 年を超えると警告が出る。**5 年分ずつ**に分けて実行することを推奨する。
+- 期間が 3 年を超えると警告が出る。**3 年分ずつ**に分けて実行することを推奨する。
 - 例: 2020-01-01 ～ 2024-12-31 を実行したあと、2025-01-01 ～ 2025-12-31 を実行する。
 - UPSERT のため、同じ期間を再実行しても二重にならない。
 
@@ -245,6 +289,6 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 ## 7. 関連ドキュメント
 
 - **README**: セットアップの概要・前提条件は [README.md](../../README.md) を参照。
-- **トラブルシューティング**: 接続エラー・JV-Link・32bit Python・ログ・5 年超は [TROUBLESHOOTING.md](../../TROUBLESHOOTING.md) を参照。
+- **トラブルシューティング**: 接続エラー・JV-Link・32bit Python・ログ・3 年超は [TROUBLESHOOTING.md](../../TROUBLESHOOTING.md) を参照。
 - **運用手順（DevOps）**: 環境・CI/CD・バックアップ等は [04-devops-operations.md](04-devops-operations.md) を参照。
 - **受け入れチェックリスト**: リリース判定用の確認項目は [acceptance-checklist.md](acceptance-checklist.md) を参照。

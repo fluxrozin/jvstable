@@ -4,7 +4,7 @@ import json
 import logging
 import time
 from datetime import date, datetime
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, Iterator, List, Literal, Optional, Tuple
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
@@ -82,17 +82,10 @@ class DataLoader:
             odds_minimal,
         )
 
-        # FROMタイムを開始日の00:00:00に設定
-        fromtime = start_date.strftime("%Y%m%d") + "000000"
-
-        # データ種別ID: RACE（レース情報）
-        dataspec = "RACE"
-
-        # オプション: 1=通常データ
-        option = 1
-
         try:
-            # JVOpenでデータ取得要求（一時エラー時は 1s / 2s / 4s 待機後に再試行）
+            fromtime = start_date.strftime("%Y%m%d") + "000000"
+            dataspec = "RACE"
+            option = 1
             return_code, readcount, downloadcount, lastfiletimestamp = with_retry(
                 lambda: self.api.jv_open(
                     dataspec=dataspec,
@@ -112,16 +105,18 @@ class DataLoader:
                 f"ダウンロードファイル数={downloadcount}"
             )
 
-            # ダウンロード進捗を監視
             if downloadcount > 0:
                 self._wait_for_download(downloadcount)
 
             if phase in ("races", "all"):
-                # 第1段階: レース・出走馬・マスタのみ登録（オッズ等はスキップ）
-                self._read_and_save_data(readcount, courses, phase="races")
+                self._read_and_save_data(
+                    readcount,
+                    courses,
+                    phase="races",
+                    odds_minimal=odds_minimal,
+                )
                 elapsed = time.monotonic() - started_at
                 logger.info("第1段階（レース・出走馬）完了（%.1f 秒）", elapsed)
-
             if phase == "races":
                 elapsed = time.monotonic() - started_at
                 logger.info(
@@ -132,7 +127,6 @@ class DataLoader:
                 return
 
             if phase == "odds":
-                # phase=odds のみ: 1回オープンしたデータからオッズ・払戻・票数のみ登録
                 if odds_minimal:
                     self._prewarm_race_id_cache(start_date, end_date)
                 self._read_and_save_data(
@@ -229,6 +223,10 @@ class DataLoader:
         *,
         phase: Literal["races", "odds"] = "races",
         odds_minimal: bool = False,
+        record_iter: Optional[
+            Iterator[Tuple[int, Optional[bytes], Optional[str]]]
+        ] = None,
+        total_record_count: Optional[int] = None,
     ) -> None:
         """
         データを読み込んで保存.
@@ -239,6 +237,8 @@ class DataLoader:
             phase: "races" = レース・出走馬・マスタのみ登録,
                    "odds" = オッズ・払戻・票数のみ登録
             odds_minimal: True のときオッズは単複のみ・時系列なし・バッチ大
+            record_iter: 指定時は JVGets の代わりにこのイテレータから読む
+            total_record_count: 全体レコード数（指定時は進捗を「処理済み/全体」で表示）
         """
         phase_started_at = time.monotonic()
         logger.info(
@@ -263,12 +263,22 @@ class DataLoader:
 
         while True:
             try:
-                # JVGetsでデータを読み込み（バイト配列版、推奨）
-                return_code, data, filename = self.api.jv_gets(buffer_size)
+                if record_iter is not None:
+                    rec = next(record_iter, (0, None, None))
+                else:
+                    rec = self.api.jv_gets(buffer_size)
+                return_code, data, filename = rec
 
                 if return_code > 0:
                     # 正常にレコードを読み込み
                     if data:
+                        # O5/O6/H6 は完全スキップ（デコードせず読み飛ばし・高速化）
+                        if (
+                            phase == "odds"
+                            and len(data) >= 2
+                            and data[:2] in (b"O5", b"O6", b"H6")
+                        ):
+                            continue
                         # レコード種別でパース・ルーティング
                         parsed = parse_record(data)
                         if not parsed:
@@ -325,36 +335,40 @@ class DataLoader:
                         elif record_spec == "WC":
                             self._upsert_training_record(parsed)
                             record_count += 1
-                        elif record_spec in ("O1", "O2", "O3", "O4", "O5", "O6"):
+                        elif record_spec == "O1":
+                            # O1: 単勝・複勝・枠連の確定値は odds に、単勝の時系列は odds_tansyo_series に投入
                             for row in parsed.get("rows") or []:
-                                # odds_minimal: 単勝・複勝のみ登録
                                 if (
-                                    odds_minimal
-                                    and row.get("odds_type")
-                                    not in self._ODDS_MINIMAL_TYPES
-                                ):
-                                    continue
-                                odds_buffer.append(row)
-                                # 時系列は odds_minimal 時はスキップ
-                                if not odds_minimal and (
                                     row.get("odds_type") == "tansyo"
                                     and row.get("race_date")
                                     and row.get("announcement_time")
                                 ):
                                     odds_timeseries_buffer.append(row)
-                            if len(odds_buffer) >= BATCH_SIZE:
-                                self._upsert_odds_batch(odds_buffer)
-                                odds_buffer.clear()
-                            if (
-                                not odds_minimal
-                                and len(odds_timeseries_buffer) >= BATCH_SIZE
-                            ):
-                                self._upsert_odds_tansyo_timeseries_batch(
+                                odds_buffer.append(
+                                    row
+                                )  # 単複枠の確定値（最後の値が UPSERT で残る）
+                            if len(odds_timeseries_buffer) >= BATCH_SIZE:
+                                self._upsert_odds_tansyo_series_batch(
                                     odds_timeseries_buffer
                                 )
                                 odds_timeseries_buffer.clear()
+                            if len(odds_buffer) >= BATCH_SIZE:
+                                self._upsert_odds_batch(odds_buffer)
+                                odds_buffer.clear()
+                            record_count += 1
+                        elif record_spec in ("O2", "O3", "O4"):
+                            # O2〜O4: 馬連・ワイド・馬単の確定値（事後情報）を odds に保存
+                            if odds_minimal:
+                                record_count += 1
+                                continue
+                            for row in parsed.get("rows") or []:
+                                odds_buffer.append(row)
+                            if len(odds_buffer) >= BATCH_SIZE:
+                                self._upsert_odds_batch(odds_buffer)
+                                odds_buffer.clear()
                             record_count += 1
                         elif record_spec == "HR":
+                            # HR: 払戻フル保持 → payouts（的中・回収率シミュレーション）
                             for row in parsed.get("rows") or []:
                                 payout_buffer.append(row)
                             if len(payout_buffer) >= BATCH_SIZE:
@@ -362,13 +376,7 @@ class DataLoader:
                                 payout_buffer.clear()
                             record_count += 1
                         elif record_spec == "H1":
-                            for row in parsed.get("rows") or []:
-                                ticket_count_buffer.append(row)
-                            if len(ticket_count_buffer) >= BATCH_SIZE:
-                                self._upsert_ticket_count_batch(ticket_count_buffer)
-                                ticket_count_buffer.clear()
-                            record_count += 1
-                        elif record_spec == "H6":
+                            # H1: 票数 → ticket_counts（大口検知の主役）
                             for row in parsed.get("rows") or []:
                                 ticket_count_buffer.append(row)
                             if len(ticket_count_buffer) >= BATCH_SIZE:
@@ -376,6 +384,15 @@ class DataLoader:
                                 ticket_count_buffer.clear()
                             record_count += 1
                         elif record_spec == "RA":
+                            # RA バイト長の確認（985 未満だと distance, track_cd 等が null になる）
+                            if len(data) < 985:
+                                logger.warning(
+                                    "RA record length %d < 985, extended fields "
+                                    "(distance, track_cd, weather_cd, etc.) will be null",
+                                    len(data),
+                                )
+                            else:
+                                logger.debug("RA record length: %d", len(data))
                             if courses:
                                 jyo_cd = parsed.get("race_id", {}).get("jyo_cd", "")
                                 if jyo_cd not in courses:
@@ -390,6 +407,9 @@ class DataLoader:
                                 record_count += 1 + len(buffer_se_list)
                             buffer_race_data = parsed
                             buffer_se_list.clear()
+                            # RA 到着時点で races を即時 UPSERT する（SE が先に来て minimal で
+                            # 作成された場合も、後から RA で上書きされフル項目が入る）
+                            self._upsert_race_from_ra(parsed)
                         elif record_spec == "SE":
                             se_race_id = self._race_id_string_from_dict(
                                 parsed.get("race_id")
@@ -418,20 +438,30 @@ class DataLoader:
                                 buffer_se_list = [parsed]
 
                 elif return_code == -1:
-                    # ファイルの切替（RA と SE が別ファイルに分かれることがあるためバッファは維持）
+                    # ファイルの切替
                     reading_count += 1
-                    logger.info(
-                        "（phase=%s）進捗: %s/%s ファイル, %s レコード処理済み",
-                        phase,
-                        reading_count,
-                        readcount,
-                        record_count,
-                    )
+                    if total_record_count is not None:
+                        logger.info(
+                            "（phase=%s）進捗: %s/%s ファイル, %s/%s レコード",
+                            phase,
+                            reading_count,
+                            readcount,
+                            record_count,
+                            total_record_count,
+                        )
+                    else:
+                        logger.info(
+                            "（phase=%s）進捗: %s/%s ファイル, %s レコード処理済み",
+                            phase,
+                            reading_count,
+                            readcount,
+                            record_count,
+                        )
                     if filename:
                         logger.debug("ファイル切替: %s", filename)
 
                 elif return_code == 0:
-                    # 全レコード読み込み終了（EOF）: バッファ残りをフラッシュ
+                    # 全レコード読み込み終了（EOF）
                     if buffer_race_data is not None:
                         self._flush_race_and_entries(buffer_race_data, buffer_se_list)
                         record_count += 1 + len(buffer_se_list)
@@ -439,10 +469,8 @@ class DataLoader:
                     if odds_buffer:
                         self._upsert_odds_batch(odds_buffer)
                         odds_buffer.clear()
-                    if not odds_minimal and odds_timeseries_buffer:
-                        self._upsert_odds_tansyo_timeseries_batch(
-                            odds_timeseries_buffer
-                        )
+                    if odds_timeseries_buffer:
+                        self._upsert_odds_tansyo_series_batch(odds_timeseries_buffer)
                         odds_timeseries_buffer.clear()
                     if payout_buffer:
                         self._upsert_payout_batch(payout_buffer)
@@ -456,14 +484,25 @@ class DataLoader:
                     # キャッシュクリア
                     self._clear_race_id_cache()
                     phase_elapsed = time.monotonic() - phase_started_at
-                    logger.info(
-                        "データ読み込み完了（phase=%s）: %s/%s ファイル, %s レコード（%.1f 秒）",
-                        phase,
-                        reading_count,
-                        readcount,
-                        record_count,
-                        phase_elapsed,
-                    )
+                    if total_record_count is not None:
+                        logger.info(
+                            "データ読み込み完了（phase=%s）: %s/%s ファイル, %s/%s レコード（%.1f 秒）",
+                            phase,
+                            reading_count,
+                            readcount,
+                            record_count,
+                            total_record_count,
+                            phase_elapsed,
+                        )
+                    else:
+                        logger.info(
+                            "データ読み込み完了（phase=%s）: %s/%s ファイル, %s レコード（%.1f 秒）",
+                            phase,
+                            reading_count,
+                            readcount,
+                            record_count,
+                            phase_elapsed,
+                        )
                     break
 
                 else:
@@ -654,6 +693,69 @@ class DataLoader:
             race_name_short_10,
             race_name_short_6,
         )
+
+    def _upsert_race_from_ra(self, race_data: Dict[str, Any]) -> None:
+        """
+        RA パース結果で races を即時 UPSERT する.
+
+        SE が先に来て minimal で races が作られた場合も、後から RA が来たときに
+        このメソッドで full データに上書きされる。
+        """
+        ctx = self._build_race_context(race_data)
+        if ctx is None:
+            return
+        (
+            race_id,
+            race_date,
+            course_cd,
+            race_number,
+            weekday_cd,
+            race_name,
+            race_name_sub,
+            race_name_short_10,
+            race_name_short_6,
+        ) = ctx
+        kai = race_data.get("race_id", {}).get("kaiji", "").zfill(2)
+        nichi = race_data.get("race_id", {}).get("nichiji", "").zfill(2)
+        with self.engine.begin() as conn:
+            self._upsert_race(
+                conn,
+                race_id=race_id,
+                date=race_date,
+                course_cd=course_cd,
+                kai=kai,
+                nichi=nichi,
+                race_number=race_number,
+                weekday_cd=weekday_cd,
+                race_name=race_name,
+                race_name_sub=race_name_sub,
+                race_name_short_10=race_name_short_10,
+                race_name_short_6=race_name_short_6,
+                qualification_cd=race_data.get("qualification_cd"),
+                weight_class_cd=race_data.get("weight_class_cd"),
+                graded_race_info=race_data.get("graded_race_info"),
+                grade_cd=_normalize_grade_cd(race_data.get("grade_cd")),
+                race_class_cd=race_data.get("race_class_cd"),
+                distance=race_data.get("distance"),
+                track_cd=race_data.get("track_cd"),
+                course_type_cd=race_data.get("course_type_cd"),
+                condition_name=race_data.get("condition_name"),
+                distance_before=race_data.get("distance_before"),
+                track_cd_before=race_data.get("track_cd_before"),
+                course_type_cd_before=race_data.get("course_type_cd_before"),
+                start_time=race_data.get("start_time"),
+                start_time_before=race_data.get("start_time_before"),
+                entry_count=race_data.get("entry_count"),
+                starter_count=race_data.get("starter_count"),
+                weather_cd=race_data.get("weather_cd"),
+                track_condition_cd=race_data.get("track_condition_cd"),
+                track_moisture=race_data.get("track_moisture"),
+                post_finisher_count=race_data.get("post_finisher_count"),
+                post_lap_time=race_data.get("post_lap_time"),
+                post_first_3f_time=race_data.get("post_first_3f_time"),
+                post_last_3f_time=race_data.get("post_last_3f_time"),
+                post_prize_money=race_data.get("post_prize_money"),
+            )
 
     def _flush_race_and_entries(
         self,
@@ -1324,7 +1426,7 @@ class DataLoader:
             )
 
     def _upsert_odds(self, row: Dict[str, Any]) -> None:
-        """odds テーブルに UPSERT。row はパーサの O1〜O6 の rows 要素."""
+        """odds テーブルに UPSERT。単勝・複勝・枠連・馬連・ワイド・馬単の確定値（事後情報）。row は O1〜O4 の rows 要素（O5/O6 は投入しない）。"""
         race_id = row.get("race_id")
         odds_type = row.get("odds_type")
         horse_numbers = row.get("horse_numbers")
@@ -1376,7 +1478,7 @@ class DataLoader:
             )
 
     def _upsert_odds_batch(self, rows: List[Dict[str, Any]]) -> None:
-        """odds テーブルにバッチ UPSERT（パフォーマンス最適化版）."""
+        """odds テーブルにバッチ UPSERT。単勝・複勝・枠連・馬連・ワイド・馬単の確定値（事後情報）を投入する（パフォーマンス最適化版）。"""
         if not rows:
             return
         # race_id ごとにグループ化して存在チェックを最小化
@@ -1454,8 +1556,8 @@ class DataLoader:
         except (ValueError, TypeError):
             return None
 
-    def _upsert_odds_tansyo_timeseries(self, row: Dict[str, Any]) -> None:
-        """odds_tansyo_timeseries に UPSERT。row は O1 の tansyo 行（race_date, announcement_time あり）."""
+    def _upsert_odds_tansyo_series(self, row: Dict[str, Any]) -> None:
+        """odds_tansyo_series に UPSERT。row は O1 の tansyo 行（race_date, announcement_time あり）."""
         race_id = row.get("race_id")
         race_date = row.get("race_date")
         announcement_time = row.get("announcement_time")  # JV-Data 発表時刻
@@ -1479,13 +1581,13 @@ class DataLoader:
         with self.engine.begin() as conn:
             if not self._race_exists(conn, race_id):
                 logger.debug(
-                    "スキップ: race_id=%s は races に未登録 (odds_tansyo_timeseries)",
+                    "スキップ: race_id=%s は races に未登録 (odds_tansyo_series)",
                     race_id,
                 )
                 return
             conn.execute(
                 text("""
-                    INSERT INTO odds_tansyo_timeseries (
+                    INSERT INTO odds_tansyo_series (
                         race_id, horse_numbers, odds_value, popularity,
                         announcement_time, announcement_timestamp, race_date
                     ) VALUES (
@@ -1509,8 +1611,8 @@ class DataLoader:
                 },
             )
 
-    def _upsert_odds_tansyo_timeseries_batch(self, rows: List[Dict[str, Any]]) -> None:
-        """odds_tansyo_timeseries にバッチ UPSERT（パフォーマンス最適化版）."""
+    def _upsert_odds_tansyo_series_batch(self, rows: List[Dict[str, Any]]) -> None:
+        """odds_tansyo_series にバッチ UPSERT（パフォーマンス最適化版）."""
         if not rows:
             return
         valid_rows: List[Dict[str, Any]] = []
@@ -1552,7 +1654,7 @@ class DataLoader:
             if valid_rows:
                 conn.execute(
                     text("""
-                        INSERT INTO odds_tansyo_timeseries (
+                        INSERT INTO odds_tansyo_series (
                             race_id, horse_numbers, odds_value, popularity,
                             announcement_time, announcement_timestamp, race_date
                         ) VALUES (

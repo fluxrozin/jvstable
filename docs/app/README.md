@@ -18,12 +18,8 @@
 | [05-considerations.md](05-considerations.md) | 全員 | 検討事項・オープン論点・トレードオフ・決定待ち一覧 |
 | [06-roadmap.md](06-roadmap.md) | - | 実装ロードマップ（Phase 1/2/3 のマイルストーン・タスク一覧） |
 | [07-phase1-implementation-plan.md](07-phase1-implementation-plan.md) | - | Phase 1 実装計画（実行順序・ステップ別成果物・検証・スケジュール例） |
-
-## 参考（実装スナップショット）
-
-| ファイル | 内容 |
-|----------|------|
-| [design.md](design.md) | 現在の実装に基づく簡易設計（モジュール概要・データフロー・コマンド）。正式な設計は上記 00〜05 を参照すること。 |
+| [08-phase2-implementation-plan.md](08-phase2-implementation-plan.md) | - | Phase 2 実装計画（コース・オッズ・払戻・票数・調教・check-stubs・ログ標準化） |
+| [operations-guide.md](operations-guide.md) | 運用 | 操作手順・コマンド一覧（連番外） |
 
 ## 関連
 

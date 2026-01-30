@@ -14,8 +14,6 @@ CREATE TABLE IF NOT EXISTS breeders (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
-CREATE INDEX IF NOT EXISTS idx_breeders_name ON breeders(breeder_name);
-CREATE INDEX IF NOT EXISTS idx_breeders_stub ON breeders(is_stub) WHERE is_stub = TRUE;
 
 -- 1.2 owners（馬主情報）JV_BN_BANUSI
 CREATE TABLE IF NOT EXISTS owners (
@@ -25,8 +23,6 @@ CREATE TABLE IF NOT EXISTS owners (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
-CREATE INDEX IF NOT EXISTS idx_owners_name ON owners(owner_name);
-CREATE INDEX IF NOT EXISTS idx_owners_stub ON owners(is_stub) WHERE is_stub = TRUE;
 
 -- 1.3 jockeys（騎手情報）JV_KS_KISYU
 CREATE TABLE IF NOT EXISTS jockeys (
@@ -51,10 +47,6 @@ CREATE TABLE IF NOT EXISTS jockeys (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
-CREATE INDEX IF NOT EXISTS idx_jockeys_name ON jockeys(jockey_name);
-CREATE INDEX IF NOT EXISTS idx_jockeys_trainer_cd ON jockeys(trainer_cd);
-CREATE INDEX IF NOT EXISTS idx_jockeys_birth_date ON jockeys(birth_date);
-CREATE INDEX IF NOT EXISTS idx_jockeys_stub ON jockeys(is_stub) WHERE is_stub = TRUE;
 
 -- 1.4 trainers（調教師情報）JV_CH_CHOKYOSI
 CREATE TABLE IF NOT EXISTS trainers (
@@ -73,9 +65,6 @@ CREATE TABLE IF NOT EXISTS trainers (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
-CREATE INDEX IF NOT EXISTS idx_trainers_name ON trainers(trainer_name);
-CREATE INDEX IF NOT EXISTS idx_trainers_region_cd ON trainers(region_cd);
-CREATE INDEX IF NOT EXISTS idx_trainers_stub ON trainers(is_stub) WHERE is_stub = TRUE;
 
 -- 1.5 horses（馬情報）JV_HN_HANSYOKU / UM
 CREATE TABLE IF NOT EXISTS horses (
@@ -131,14 +120,6 @@ CREATE TABLE IF NOT EXISTS horses (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT chk_horses_status CHECK (status IS NULL OR status IN ('active', 'retired', 'deceased', 'deleted'))
 );
-CREATE INDEX IF NOT EXISTS idx_horses_name ON horses(horse_name);
-CREATE INDEX IF NOT EXISTS idx_horses_birth_date ON horses(birth_date);
-CREATE INDEX IF NOT EXISTS idx_horses_sire_cd ON horses(sire_cd);
-CREATE INDEX IF NOT EXISTS idx_horses_dam_cd ON horses(dam_cd);
-CREATE INDEX IF NOT EXISTS idx_horses_dam_sire_cd ON horses(dam_sire_cd);
-CREATE INDEX IF NOT EXISTS idx_horses_breeder_cd ON horses(breeder_cd);
-CREATE INDEX IF NOT EXISTS idx_horses_breeding_num ON horses(breeding_num);
-CREATE INDEX IF NOT EXISTS idx_horses_stub ON horses(is_stub) WHERE is_stub = TRUE;
 
 -- =============================================================================
 -- 2. races（レース情報）JV_RA_RACE
@@ -202,11 +183,6 @@ CREATE TABLE IF NOT EXISTS races (
     CONSTRAINT chk_race_number CHECK (race_number >= 1 AND race_number <= 12),
     CONSTRAINT chk_grade_cd CHECK (grade_cd IS NULL OR grade_cd IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' '))
 );
-CREATE INDEX IF NOT EXISTS idx_races_date ON races(date);
-CREATE INDEX IF NOT EXISTS idx_races_date_course ON races(date, course_cd);
-CREATE INDEX IF NOT EXISTS idx_races_grade ON races(grade_cd);
-CREATE INDEX IF NOT EXISTS idx_races_grade_date ON races(grade_cd, date DESC);
-CREATE INDEX IF NOT EXISTS idx_races_graded_race_info ON races USING GIN (graded_race_info);
 
 -- =============================================================================
 -- 3. race_entries（出走馬情報）JV_SE_RACE_UMA（年単位パーティション）
@@ -303,7 +279,7 @@ CREATE TABLE IF NOT EXISTS race_entries (
     CONSTRAINT chk_post_dead_heat_type CHECK (post_dead_heat_type IS NULL OR post_dead_heat_type IN ('0', '1')),
     CONSTRAINT chk_post_dead_heat_count CHECK (post_dead_heat_count IS NULL OR (post_dead_heat_count >= 0 AND post_dead_heat_count <= 2)),
     CONSTRAINT chk_post_record_update_type CHECK (post_record_update_type IS NULL OR post_record_update_type IN ('0', '1', '2')),
-    CONSTRAINT chk_distance CHECK (distance IS NULL OR (distance >= 800 AND distance <= 3600))
+    CONSTRAINT chk_distance CHECK (distance IS NULL OR (distance >= 400 AND distance <= 6000))  -- 芝〜障害（例: 中山障害4250m）を許容
 ) PARTITION BY RANGE (race_date);
 
 -- パーティション（年単位、idempotent）
@@ -326,18 +302,7 @@ BEGIN
     END IF;
 END $$;
 
-CREATE INDEX IF NOT EXISTS idx_race_entries_race_id ON race_entries(race_id);
-CREATE INDEX IF NOT EXISTS idx_race_entries_horse_cd ON race_entries(horse_cd);
-CREATE INDEX IF NOT EXISTS idx_race_entries_jockey_cd ON race_entries(jockey_cd);
-CREATE INDEX IF NOT EXISTS idx_race_entries_trainer_cd ON race_entries(trainer_cd);
-CREATE INDEX IF NOT EXISTS idx_race_entries_horse_date ON race_entries(horse_cd, race_date DESC);
-CREATE INDEX IF NOT EXISTS idx_race_entries_jockey_date ON race_entries(jockey_cd, race_date DESC);
-CREATE INDEX IF NOT EXISTS idx_race_entries_trainer_date ON race_entries(trainer_cd, race_date DESC);
-CREATE INDEX IF NOT EXISTS idx_race_entries_history_course ON race_entries(horse_cd, course_cd, track_cd, distance, race_date DESC);
-CREATE INDEX IF NOT EXISTS idx_race_entries_owner_date ON race_entries(owner_cd, race_date DESC);
-CREATE INDEX IF NOT EXISTS idx_race_entries_winner_info ON race_entries USING GIN (post_winner_info);
--- 仮登録（馬番未定）の一意性: 同一レース・同一馬は1行のみ
-CREATE UNIQUE INDEX IF NOT EXISTS idx_race_entries_tentative ON race_entries (race_id, horse_cd, race_date) WHERE horse_number IS NULL;
+-- 検索用インデックスは schemas/indexes.sql をロード完了後に実行（大量ロード高速化）
 -- 既存DB: horse_number を NULL 許容にし chk_horse_number を緩和（仮登録対応）
 -- 親のみ ALTER するとパーティションに伝播しない場合があるため、各パーティションも明示的に ALTER
 DO $$
@@ -357,6 +322,11 @@ BEGIN
         LOOP
             EXECUTE format('ALTER TABLE public.%I ALTER COLUMN horse_number DROP NOT NULL', r.partition_name);
         END LOOP;
+    END IF;
+    -- chk_distance 緩和: 芝〜障害（例: 中山障害4100m/4250m）を許容（400-6000m）
+    IF EXISTS (SELECT 1 FROM information_schema.table_constraints WHERE table_schema = 'public' AND table_name = 'race_entries' AND constraint_name = 'chk_distance') THEN
+        ALTER TABLE race_entries DROP CONSTRAINT chk_distance;
+        ALTER TABLE race_entries ADD CONSTRAINT chk_distance CHECK (distance IS NULL OR (distance >= 400 AND distance <= 6000));
     END IF;
 END $$;
 
@@ -381,9 +351,8 @@ CREATE TABLE IF NOT EXISTS courses (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (course_cd, track_cd, distance)
 );
-CREATE INDEX IF NOT EXISTS idx_courses_attributes ON courses(straight_distance);
 
--- 3.2 odds（オッズ情報）JV_OD_ODDS / O1〜O6
+-- 3.2 odds（オッズ情報）単勝・複勝・枠連・馬連・ワイド・馬単の確定値（事後情報）を格納。JV_OD_ODDS / O1〜O4 のみ投入（O5/O6 はローダーで投入しない）
 CREATE TABLE IF NOT EXISTS odds (
     id SERIAL PRIMARY KEY,
     race_id VARCHAR(12) NOT NULL REFERENCES races(race_id),
@@ -400,13 +369,9 @@ CREATE TABLE IF NOT EXISTS odds (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(race_id, odds_type, horse_numbers)
 );
-CREATE INDEX IF NOT EXISTS idx_odds_race_id ON odds(race_id);
-CREATE INDEX IF NOT EXISTS idx_odds_type ON odds(odds_type);
-CREATE INDEX IF NOT EXISTS idx_odds_race_type ON odds(race_id, odds_type);
-CREATE INDEX IF NOT EXISTS idx_odds_horse_number_1 ON odds(horse_number_1);
 
--- 3.3 odds_tansyo_timeseries（単勝オッズ時系列）
-CREATE TABLE IF NOT EXISTS odds_tansyo_timeseries (
+-- 3.3 odds_tansyo_series（単勝オッズ時系列）
+CREATE TABLE IF NOT EXISTS odds_tansyo_series (
     id SERIAL,
     race_id VARCHAR(12) NOT NULL,
     horse_numbers JSONB NOT NULL,
@@ -422,25 +387,22 @@ CREATE TABLE IF NOT EXISTS odds_tansyo_timeseries (
 ) PARTITION BY RANGE (race_date);
 DO $$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_tansyo_timeseries_2023') THEN
-        CREATE TABLE odds_tansyo_timeseries_2023 PARTITION OF odds_tansyo_timeseries FOR VALUES FROM ('2023-01-01') TO ('2024-01-01');
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_tansyo_series_2023') THEN
+        CREATE TABLE odds_tansyo_series_2023 PARTITION OF odds_tansyo_series FOR VALUES FROM ('2023-01-01') TO ('2024-01-01');
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_tansyo_timeseries_2024') THEN
-        CREATE TABLE odds_tansyo_timeseries_2024 PARTITION OF odds_tansyo_timeseries FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_tansyo_series_2024') THEN
+        CREATE TABLE odds_tansyo_series_2024 PARTITION OF odds_tansyo_series FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_tansyo_timeseries_2025') THEN
-        CREATE TABLE odds_tansyo_timeseries_2025 PARTITION OF odds_tansyo_timeseries FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_tansyo_series_2025') THEN
+        CREATE TABLE odds_tansyo_series_2025 PARTITION OF odds_tansyo_series FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_tansyo_timeseries_2026') THEN
-        CREATE TABLE odds_tansyo_timeseries_2026 PARTITION OF odds_tansyo_timeseries FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_tansyo_series_2026') THEN
+        CREATE TABLE odds_tansyo_series_2026 PARTITION OF odds_tansyo_series FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_tansyo_timeseries_default') THEN
-        CREATE TABLE odds_tansyo_timeseries_default PARTITION OF odds_tansyo_timeseries DEFAULT;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_tansyo_series_default') THEN
+        CREATE TABLE odds_tansyo_series_default PARTITION OF odds_tansyo_series DEFAULT;
     END IF;
 END $$;
-CREATE INDEX IF NOT EXISTS idx_odds_tansyo_race_id ON odds_tansyo_timeseries(race_id);
-CREATE INDEX IF NOT EXISTS idx_odds_tansyo_race_date ON odds_tansyo_timeseries(race_date);
-CREATE INDEX IF NOT EXISTS idx_odds_tansyo_race_timestamp ON odds_tansyo_timeseries(race_id, announcement_timestamp DESC);
 
 -- 3.4 payouts（払戻金情報）JV_HR_PAY（払戻金は億円級になるため BIGINT）
 CREATE TABLE IF NOT EXISTS payouts (
@@ -454,9 +416,6 @@ CREATE TABLE IF NOT EXISTS payouts (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(race_id, payout_type, horse_numbers)
 );
-CREATE INDEX IF NOT EXISTS idx_payouts_race_id ON payouts(race_id);
-CREATE INDEX IF NOT EXISTS idx_payouts_type ON payouts(payout_type);
-CREATE INDEX IF NOT EXISTS idx_payouts_race_type ON payouts(race_id, payout_type);
 -- 既存の payouts が INTEGER で作られている場合は BIGINT に変更（Phase 2 以降）
 DO $$
 BEGIN
@@ -478,7 +437,6 @@ CREATE TABLE IF NOT EXISTS ticket_counts (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(race_id, ticket_type, horse_numbers)
 );
-CREATE INDEX IF NOT EXISTS idx_ticket_counts_race_type ON ticket_counts(race_id, ticket_type);
 
 -- 3.6 training_records（調教記録）JV_HC_HANRO / JV_WC_WOOD
 CREATE TABLE IF NOT EXISTS training_records (
@@ -502,13 +460,321 @@ CREATE TABLE IF NOT EXISTS training_records (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(horse_cd, training_date, training_time, course_type)
 );
-CREATE INDEX IF NOT EXISTS idx_training_records_horse_cd ON training_records(horse_cd);
-CREATE INDEX IF NOT EXISTS idx_training_records_race_id ON training_records(race_id);
-CREATE INDEX IF NOT EXISTS idx_training_records_horse_date ON training_records(horse_cd, training_date DESC);
-CREATE INDEX IF NOT EXISTS idx_training_records_horse_timestamp ON training_records(horse_cd, training_timestamp DESC);
 
 -- =============================================================================
--- 4. トリガー
+-- 4. 追加マスタ・補助・監査テーブル
+-- 設計書: tables-master.md (jockey_transfers, code_masters), tables-auxiliary.md,
+--        tables-races.md, tables-odds.md
+-- =============================================================================
+
+-- 4.1 jockey_transfers（騎手所属履歴）
+CREATE TABLE IF NOT EXISTS jockey_transfers (
+    id SERIAL PRIMARY KEY,
+    jockey_cd VARCHAR(5) NOT NULL,
+    trainer_cd VARCHAR(5),
+    trainer_name VARCHAR(34),
+    start_date DATE NOT NULL,
+    end_date DATE,
+    reason VARCHAR(100),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_jockey_transfers_jockey_cd FOREIGN KEY (jockey_cd) REFERENCES jockeys(jockey_cd)
+);
+
+-- 4.2 code_masters（コードマスター）
+CREATE TABLE IF NOT EXISTS code_masters (
+    code_type VARCHAR(30) NOT NULL,
+    code_value VARCHAR(10) NOT NULL,
+    code_name VARCHAR(100) NOT NULL,
+    code_name_eng VARCHAR(100),
+    display_order INTEGER,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (code_type, code_value)
+);
+
+-- 4.3 horses_detail（馬詳細情報）
+CREATE TABLE IF NOT EXISTS horses_detail (
+    horse_cd VARCHAR(10) PRIMARY KEY,
+    total_prize_heichi BIGINT,
+    total_prize_shogai BIGINT,
+    total_starts INTEGER,
+    total_wins INTEGER,
+    total_seconds INTEGER,
+    total_thirds INTEGER,
+    turf_starts INTEGER,
+    turf_wins INTEGER,
+    dirt_starts INTEGER,
+    dirt_wins INTEGER,
+    sprint_starts INTEGER,
+    sprint_wins INTEGER,
+    mile_starts INTEGER,
+    mile_wins INTEGER,
+    middle_starts INTEGER,
+    middle_wins INTEGER,
+    long_starts INTEGER,
+    long_wins INTEGER,
+    running_style_cd VARCHAR(1),
+    running_style_ratio DECIMAL(5, 2),
+    aptitude_tokyo DECIMAL(4, 3),
+    aptitude_nakayama DECIMAL(4, 3),
+    aptitude_hanshin DECIMAL(4, 3),
+    aptitude_kyoto DECIMAL(4, 3),
+    aptitude_chukyo DECIMAL(4, 3),
+    aptitude_kokura DECIMAL(4, 3),
+    aptitude_sapporo DECIMAL(4, 3),
+    aptitude_hakodate DECIMAL(4, 3),
+    aptitude_niigata DECIMAL(4, 3),
+    aptitude_fukushima DECIMAL(4, 3),
+    aptitude_sprint DECIMAL(4, 3),
+    aptitude_mile DECIMAL(4, 3),
+    aptitude_middle DECIMAL(4, 3),
+    aptitude_long DECIMAL(4, 3),
+    aptitude_turf DECIMAL(4, 3),
+    aptitude_dirt DECIMAL(4, 3),
+    aptitude_good DECIMAL(4, 3),
+    aptitude_heavy DECIMAL(4, 3),
+    aptitude_updated_at DATE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_horses_detail_horse_cd FOREIGN KEY (horse_cd) REFERENCES horses(horse_cd) ON DELETE CASCADE
+);
+
+-- 4.4 pedigree_closure（血統閉包テーブル）
+CREATE TABLE IF NOT EXISTS pedigree_closure (
+    ancestor_cd VARCHAR(10) NOT NULL,
+    descendant_cd VARCHAR(10) NOT NULL,
+    generation INTEGER NOT NULL,
+    ancestor_name VARCHAR(100),
+    descendant_name VARCHAR(100),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (ancestor_cd, descendant_cd, generation)
+);
+
+-- 4.5 race_entries_extra（出走馬追加情報）
+CREATE TABLE IF NOT EXISTS race_entries_extra (
+    id SERIAL PRIMARY KEY,
+    race_id VARCHAR(12) NOT NULL,
+    horse_number INTEGER NOT NULL,
+    stable_comment TEXT,
+    stable_comment_source VARCHAR(20),
+    stable_comment_date DATE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uk_race_entries_extra_unique UNIQUE (race_id, horse_number),
+    CONSTRAINT fk_race_entries_extra_race_id FOREIGN KEY (race_id) REFERENCES races(race_id)
+);
+
+-- 4.6 special_entries（特別登録馬）
+CREATE TABLE IF NOT EXISTS special_entries (
+    race_id VARCHAR(12) NOT NULL,
+    horse_cd VARCHAR(10) NOT NULL,
+    horse_name VARCHAR(36),
+    horse_sign_cd VARCHAR(2),
+    sex_cd VARCHAR(1),
+    trainer_cd VARCHAR(5),
+    trainer_name_abbr VARCHAR(8),
+    trainer_belonging_cd VARCHAR(1),
+    burden_weight DECIMAL(3, 1),
+    exchange_class_cd VARCHAR(1),
+    entry_number INTEGER,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (race_id, horse_cd),
+    CONSTRAINT fk_special_entries_race_id FOREIGN KEY (race_id) REFERENCES races(race_id)
+);
+
+-- 4.7 race_events（レース変更イベントログ）
+CREATE TABLE IF NOT EXISTS race_events (
+    id SERIAL,
+    race_id VARCHAR(12) NOT NULL,
+    event_type VARCHAR(20) NOT NULL,
+    happened_at TIMESTAMP NOT NULL,
+    payload JSONB NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id, happened_at)
+) PARTITION BY RANGE (happened_at);
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_events_2024') THEN
+        CREATE TABLE race_events_2024 PARTITION OF race_events FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_events_2025') THEN
+        CREATE TABLE race_events_2025 PARTITION OF race_events FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_events_2026') THEN
+        CREATE TABLE race_events_2026 PARTITION OF race_events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_events_default') THEN
+        CREATE TABLE race_events_default PARTITION OF race_events DEFAULT;
+    END IF;
+END $$;
+
+-- 4.8 race_entry_snapshots（出走馬スナップショット履歴）
+CREATE TABLE IF NOT EXISTS race_entry_snapshots (
+    id BIGSERIAL,
+    race_id VARCHAR(12) NOT NULL,
+    horse_number INTEGER NOT NULL,
+    snapshot_timing VARCHAR(12) NOT NULL,
+    snapshot_time TIMESTAMP NOT NULL,
+    payload JSONB NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uk_race_entry_snapshots UNIQUE (race_id, horse_number, snapshot_timing, snapshot_time),
+    PRIMARY KEY (id, snapshot_time)
+) PARTITION BY RANGE (snapshot_time);
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entry_snapshots_2024') THEN
+        CREATE TABLE race_entry_snapshots_2024 PARTITION OF race_entry_snapshots FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entry_snapshots_2025') THEN
+        CREATE TABLE race_entry_snapshots_2025 PARTITION OF race_entry_snapshots FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entry_snapshots_2026') THEN
+        CREATE TABLE race_entry_snapshots_2026 PARTITION OF race_entry_snapshots FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entry_snapshots_default') THEN
+        CREATE TABLE race_entry_snapshots_default PARTITION OF race_entry_snapshots DEFAULT;
+    END IF;
+END $$;
+
+-- 4.9 ticket_counts_series（票数時系列）
+CREATE TABLE IF NOT EXISTS ticket_counts_series (
+    id SERIAL,
+    race_id VARCHAR(12) NOT NULL,
+    announcement_time TIMESTAMP NOT NULL,
+    ticket_type VARCHAR(10) NOT NULL,
+    horse_numbers JSONB NOT NULL,
+    ticket_count BIGINT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id, announcement_time)
+) PARTITION BY RANGE (announcement_time);
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_counts_series_2024') THEN
+        CREATE TABLE ticket_counts_series_2024 PARTITION OF ticket_counts_series FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_counts_series_2025') THEN
+        CREATE TABLE ticket_counts_series_2025 PARTITION OF ticket_counts_series FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_counts_series_2026') THEN
+        CREATE TABLE ticket_counts_series_2026 PARTITION OF ticket_counts_series FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_counts_series_default') THEN
+        CREATE TABLE ticket_counts_series_default PARTITION OF ticket_counts_series DEFAULT;
+    END IF;
+END $$;
+
+-- 4.10 ticket_sales_series（券種別売上時系列）
+CREATE TABLE IF NOT EXISTS ticket_sales_series (
+    id SERIAL,
+    race_id VARCHAR(12) NOT NULL,
+    announcement_time TIMESTAMP NOT NULL,
+    tansyo_total BIGINT DEFAULT 0,
+    fukusyo_total BIGINT DEFAULT 0,
+    wakuren_total BIGINT DEFAULT 0,
+    umaren_total BIGINT DEFAULT 0,
+    wide_total BIGINT DEFAULT 0,
+    umatan_total BIGINT DEFAULT 0,
+    sanrenpuku_total BIGINT DEFAULT 0,
+    sanrentan_total BIGINT DEFAULT 0,
+    total_turnover BIGINT DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id, announcement_time)
+) PARTITION BY RANGE (announcement_time);
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_sales_series_2024') THEN
+        CREATE TABLE ticket_sales_series_2024 PARTITION OF ticket_sales_series FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_sales_series_2025') THEN
+        CREATE TABLE ticket_sales_series_2025 PARTITION OF ticket_sales_series FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_sales_series_2026') THEN
+        CREATE TABLE ticket_sales_series_2026 PARTITION OF ticket_sales_series FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_sales_series_default') THEN
+        CREATE TABLE ticket_sales_series_default PARTITION OF ticket_sales_series DEFAULT;
+    END IF;
+END $$;
+
+-- 4.11 error_logs（エラーログ）
+CREATE TABLE IF NOT EXISTS error_logs (
+    id BIGSERIAL PRIMARY KEY,
+    process_name VARCHAR(50) NOT NULL,
+    error_type VARCHAR(50) NOT NULL,
+    severity_level VARCHAR(10) DEFAULT 'ERROR',
+    error_message TEXT NOT NULL,
+    stack_trace TEXT,
+    source_table VARCHAR(50),
+    source_record_id VARCHAR(100),
+    error_data JSONB,
+    occurred_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    resolved_at TIMESTAMP,
+    resolution_note TEXT
+);
+
+-- 4.12 audit_logs（データ監査ログ）
+CREATE TABLE IF NOT EXISTS audit_logs (
+    id BIGSERIAL PRIMARY KEY,
+    table_name VARCHAR(50) NOT NULL,
+    record_id VARCHAR(100) NOT NULL,
+    operation VARCHAR(10) NOT NULL,
+    old_values JSONB,
+    new_values JSONB,
+    changed_by VARCHAR(50),
+    changed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 4.13 pedigree_closure 再構築プロシージャ
+CREATE OR REPLACE PROCEDURE refresh_pedigree_closure()
+LANGUAGE plpgsql AS $$
+DECLARE
+    start_time TIMESTAMP;
+    end_time TIMESTAMP;
+    row_count INTEGER;
+BEGIN
+    start_time := NOW();
+    TRUNCATE TABLE pedigree_closure;
+    INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
+    WITH RECURSIVE ancestor_tree AS (
+        SELECT h.horse_cd AS descendant_cd, h.sire_cd AS ancestor_cd, 1 AS generation,
+               h.horse_name AS descendant_name, s.horse_name AS ancestor_name
+        FROM horses h
+        LEFT JOIN horses s ON h.sire_cd = s.horse_cd
+        WHERE h.sire_cd IS NOT NULL
+        UNION ALL
+        SELECT h.horse_cd AS descendant_cd, h.dam_cd AS ancestor_cd, 1 AS generation,
+               h.horse_name AS descendant_name, d.horse_name AS ancestor_name
+        FROM horses h
+        LEFT JOIN horses d ON h.dam_cd = d.horse_cd
+        WHERE h.dam_cd IS NOT NULL
+        UNION ALL
+        SELECT t.descendant_cd, h.sire_cd AS ancestor_cd, t.generation + 1,
+               t.descendant_name, s.horse_name AS ancestor_name
+        FROM ancestor_tree t
+        JOIN horses h ON t.ancestor_cd = h.horse_cd
+        LEFT JOIN horses s ON h.sire_cd = s.horse_cd
+        WHERE h.sire_cd IS NOT NULL AND t.generation < 5
+        UNION ALL
+        SELECT t.descendant_cd, h.dam_cd AS ancestor_cd, t.generation + 1,
+               t.descendant_name, d.horse_name AS ancestor_name
+        FROM ancestor_tree t
+        JOIN horses h ON t.ancestor_cd = h.horse_cd
+        LEFT JOIN horses d ON h.dam_cd = d.horse_cd
+        WHERE h.dam_cd IS NOT NULL AND t.generation < 5
+    )
+    SELECT DISTINCT ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name
+    FROM ancestor_tree;
+    GET DIAGNOSTICS row_count = ROW_COUNT;
+    ANALYZE pedigree_closure;
+    end_time := NOW();
+    RAISE NOTICE 'pedigree_closure refreshed: % rows inserted in %', row_count, end_time - start_time;
+END;
+$$;
+
+-- =============================================================================
+-- 5. トリガー
 -- =============================================================================
 
 -- updated_at 自動更新
@@ -536,3 +802,10 @@ DROP TRIGGER IF EXISTS trg_sync_race_date ON races;
 CREATE TRIGGER trg_sync_race_date
     AFTER UPDATE OF date ON races
     FOR EACH ROW EXECUTE FUNCTION sync_race_date();
+
+-- =============================================================================
+-- 6. code_masters 初期データ
+-- 正本: docs/database/code-reference.md, docs/database/materials/JVData_Specifications_code.csv
+-- 投入する場合: psql -f schemas/seeds/code_masters.sql または README の手順を参照
+-- （\ir は psql 専用のため、init-db では実行しない）
+-- =============================================================================

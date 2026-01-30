@@ -14,6 +14,32 @@
 
 ---
 
+## インデックス（indexes.sql）と大量ロード
+
+検索用インデックスは `indexes.sql` に分離している。**大量ロード時**は次の順で実行すると高速である。
+
+1. `init-db` … テーブルのみ作成（インデックスは作成しない）
+2. `load-data` … 指定期間のデータ投入
+3. `psql -f schemas/indexes.sql` … ロード完了後にインデックスを一括作成
+
+ロード中にインデックスがあると INSERT のたびに更新が走るため遅くなる。ロード後にまとめて CREATE INDEX するだけで数倍速くなる（05-considerations.md C04a）。
+
+- 通常の増分ロードや既存DB利用時は、初回または必要時に `indexes.sql` を実行しておけばよい。
+- `init.sql` にはインデックス定義を含めない。`indexes.sql` が正本である。
+
+---
+
+## シードデータ（seeds/）
+
+| ファイル | 内容 | 正本 |
+|----------|------|------|
+| `seeds/code_masters.sql` | コードマスター初期データ（code_type / code_value / code_name 等） | [code-reference.md](../docs/database/code-reference.md), [JVData_Specifications_code.csv](../docs/database/materials/JVData_Specifications_code.csv) |
+
+- `init.sql` ではシードは実行しない（`\ir` は psql 専用のため）。アプリから投入する場合は `uv run python -m jvstable.cli seed-code-masters` を使用する。
+- 単体で投入する場合: `uv run python -m jvstable.cli seed-code-masters` または `psql -f schemas/seeds/code_masters.sql`（ON CONFLICT で冪等）。
+
+---
+
 ## JSON Schema定義
 
 本ディレクトリには、データベース内のJSONBフィールドの構造を定義するJSON Schemaファイルを格納する。
@@ -34,7 +60,7 @@
 | `post_corner_info.schema.json` | `post_corner_info` | `races` | コーナー通過順位配列 |
 | `post_record_horse_info.schema.json` | `post_record_horse_info` | `races` | レコード保持馬情報配列（最大3頭） |
 | `post_winner_info.schema.json` | `post_winner_info` | `race_entries` | 1着馬（相手馬）情報 |
-| `horse_numbers.schema.json` | `horse_numbers` | `odds`, `odds_tansyo_timeseries`, `payouts`, `ticket_counts` | 馬番配列（1-3要素） |
+| `horse_numbers.schema.json` | `horse_numbers` | `odds`, `odds_tansyo_series`, `payouts`, `ticket_counts` | 馬番配列（1-3要素） |
 
 ## 使用方法
 

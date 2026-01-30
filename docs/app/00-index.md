@@ -8,15 +8,15 @@
 
 | 文書 | 担当視点 | 内容 |
 |------|----------|------|
-| [01-product-requirements.md](01-product-requirements.md) | プロダクトマネージャー | ビジョン、スコープ、機能要件、非機能要件、受け入れ条件、リリース方針 |
+| [01-product-requirements.md](01-product-requirements.md) | プロダクトマネージャー | ビジョン、スコープ、機能要件、非機能要件、受け入れ条件、リリース方針、検討事項 |
 | [02-architecture.md](02-architecture.md) | テックリーダー | アーキテクチャ、モジュール構成、データフロー、技術選定、ETL設計 |
 | [03-quality-testing.md](03-quality-testing.md) | QAエンジニア | テスト戦略、品質基準、検証項目、自動化方針、リグレッション |
 | [04-devops-operations.md](04-devops-operations.md) | DevOpsエンジニア | 環境、CI/CD、デプロイ、監視、バックアップ、運用手順 |
 | [05-considerations.md](05-considerations.md) | 全員 | 検討事項・オープン論点・トレードオフ・決定待ち一覧 |
 | [06-roadmap.md](06-roadmap.md) | - | 実装ロードマップ（Phase 1/2/3 のマイルストーン・タスク一覧） |
 | [07-phase1-implementation-plan.md](07-phase1-implementation-plan.md) | - | Phase 1 実装計画（実行順序・ステップ別成果物・検証・スケジュール例） |
-| [08-operations-guide.md](08-operations-guide.md) | 運用 | PostgreSQL 初期化・一通りの操作手順・コマンド一覧 |
-| [09-phase2-implementation-plan.md](09-phase2-implementation-plan.md) | - | Phase 2 実装計画（コース・オッズ・払戻・票数・調教・check-stubs・ログ標準化） |
+| [08-phase2-implementation-plan.md](08-phase2-implementation-plan.md) | - | Phase 2 実装計画（コース・オッズ・払戻・票数・調教・check-stubs・ログ標準化） |
+| [operations-guide.md](operations-guide.md) | 運用 | PostgreSQL 初期化・一通りの操作手順・コマンド一覧（連番外） |
 
 ---
 

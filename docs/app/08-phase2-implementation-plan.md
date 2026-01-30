@@ -8,11 +8,11 @@ Phase 2（拡張）の実装を、依存関係に基づく実行順序とステ�
 
 | 項目 | 内容 |
 |------|------|
-| **目的** | コース情報（CS）、オッズ・払戻・票数（O1〜O6, HR, H1/H6）、調教記録（HC, WC）を JV-Link から取得し、PostgreSQL に保存する。あわせて check-stubs（残留ゴースト検知）の実装とログファイル出力の標準化を行う。 |
-| **スコープ** | パーサ（CS, O1〜O6, HR, H1/H6, HC, WC）、courses / odds / odds_tansyo_timeseries / payouts / ticket_counts / training_records への UPSERT、DataLoader への取得・保存フロー追加、check-stubs CLI、ログ標準化、受け入れチェックリスト・README 更新。 |
+| **目的** | コース情報（CS）、オッズ・払戻・票数（O1〜O4, HR, H1/H6。O5/O6 は投入しない）、調教記録（HC, WC）を JV-Link から取得し、PostgreSQL に保存する。あわせて check-stubs（残留ゴースト検知）の実装とログファイル出力の標準化を行う。 |
+| **スコープ** | パーサ（CS, O1〜O6, HR, H1/H6, HC, WC）、courses / odds（O1〜O4 のみ投入）/ odds_tansyo_series / payouts / ticket_counts / training_records への UPSERT、DataLoader への取得・保存フロー追加、check-stubs CLI、ログ標準化、受け入れチェックリスト・README 更新。 |
 | **工数** | 約 18 人日。 |
 | **前提** | Phase 1 が完了していること（init-db, load-data で RA/SE/マスタが保存可能）。 |
-| **完了条件** | [06-roadmap.md 4.6 Phase 2 完了条件](06-roadmap.md#46-phase-2-完了条件) を満たすこと。 |
+| **完了条件** | [06-roadmap.md 5.6 Phase 2 完了条件](06-roadmap.md#56-phase-2-完了条件) を満たすこと。 |
 
 ---
 
@@ -51,16 +51,16 @@ Step 5 受け入れ・ドキュメント (T2-11)
 
 ### Step 2: オッズ・払戻・票数（6 人日）
 
-**目標**: O1〜O6, HR, H1/H6 のパースを実装し、odds / odds_tansyo_timeseries / payouts / ticket_counts に保存する。
+**目標**: O1〜O6 のパースを実装し、odds には O1〜O4 のみ保存（O5/O6 は投入しない）。HR, H1/H6 を payouts / ticket_counts に保存する。
 
 | 順 | タスク | 実施内容 | 成果物 | 検証方法 | 工数 |
 |----|--------|----------|--------|----------|------|
 | 1 | T2-3 | JVData 仕様で O1（単複）〜O6（3連単）の構造を確認する。parse_o1 〜 parse_o6 を実装し、race_id, odds_type, horse_numbers, odds_value（JV-Data は 10 倍値のため ÷10 して格納）, odds_low/odds_high（複勝・ワイド用）, popularity 等を辞書で返す。単体テスト（各オッズ種別の fixture）を追加する。 | parse_o1 〜 parse_o6、オッズ用単体テスト | 各オッズ種別の fixture で期待辞書と一致すること。 | 2 |
-| 2 | T2-4 | odds テーブル用 UPSERT（キー: race_id, odds_type, horse_numbers）を実装する。設計書は tables-odds.md に準拠。O1（単勝）の場合は odds_tansyo_timeseries にも時系列として INSERT する（race_date は race_id または races から取得）。パーティション・UNIQUE 制約を設計書どおりに扱う。DataLoader に O1〜O6 の判別と保存フローを追加する。 | odds / odds_tansyo_timeseries 用 UPSERT、DataLoader のオッズ保存フロー | O1 の fixture を流したとき odds と odds_tansyo_timeseries の両方に期待どおり保存されること。他オッズ種別は odds のみに保存されること。 | 1.5 |
+| 2 | T2-4 | odds テーブル用 UPSERT（キー: race_id, odds_type, horse_numbers）を実装する。設計書は tables-odds.md に準拠。単勝・複勝・枠連・馬連・ワイド・馬単の確定値（事後情報）を格納。O1〜O4 のみ投入（O5/O6 は投入しない）。O1 の単複枠確定値は odds に、単勝の時系列は odds_tansyo_series に INSERT する（race_date は race_id または races から取得）。パーティション・UNIQUE 制約を設計書どおりに扱う。DataLoader に O1〜O4 の判別と保存フローを追加する。 | odds / odds_tansyo_series 用 UPSERT、DataLoader のオッズ保存フロー | O1 の fixture を流したとき単複枠の確定値が odds に、単勝時系列が odds_tansyo_series に期待どおり保存されること。O2〜O4 は odds のみに馬連・ワイド・馬単の確定値が保存されること。O5/O6 は保存されないこと。 | 1.5 |
 | 3 | T2-5 | JV_HR_PAY（HR）の構造を確認し、parse_hr を実装する。payout_type, horse_numbers, payout_amount, popularity 等を辞書で返す。payouts テーブル用 UPSERT（キー: race_id, payout_type, horse_numbers）を実装し、DataLoader に HR の保存フローを追加する。 | parse_hr、payouts 用 UPSERT、DataLoader の払戻保存フロー | HR の fixture を流したとき payouts に期待どおり保存されること。 | 1.25 |
 | 4 | T2-6 | JV_H1_HYOSU_ZENKAKE（H1）および H6 等の票数構造を確認し、parse_h1, parse_h6 を実装する。ticket_type, horse_numbers, ticket_count 等を辞書で返す。ticket_counts テーブル用 UPSERT（キー: race_id, ticket_type, horse_numbers）を実装し、DataLoader に票数種別の保存フローを追加する。 | parse_h1, parse_h6、ticket_counts 用 UPSERT、DataLoader の票数保存フロー | H1/H6 の fixture を流したとき ticket_counts に期待どおり保存されること。 | 1.25 |
 
-**Step 2 完了条件**: O1〜O6 が odds（および O1 は odds_tansyo_timeseries）に、HR が payouts に、H1/H6 が ticket_counts に保存されること。設計書のキー・型・オッズ 10 倍→倍率変換が守られていること。
+**Step 2 完了条件**: O1〜O4 が odds（および O1 は odds_tansyo_series）に、HR が payouts に、H1/H6 が ticket_counts に保存されること。O5/O6 は投入しない。設計書のキー・型・オッズ 10 倍→倍率変換が守られていること。
 
 ---
 
@@ -98,11 +98,11 @@ Phase 2 で新たに利用するテーブルは以下である。Phase 1 の ini
 | テーブル | 定義元 | 追加タイミング |
 |----------|--------|----------------|
 | courses | tables-master.md | Step 1（T2-2）で courses 保存を実装する前 |
-| odds, odds_tansyo_timeseries | tables-odds.md | Step 2（T2-4）でオッズ保存を実装する前 |
+| odds, odds_tansyo_series | tables-odds.md | Step 2（T2-4）でオッズ保存を実装する前 |
 | payouts, ticket_counts | tables-odds.md | Step 2（T2-5, T2-6）で保存を実装する前 |
 | training_records | tables-auxiliary.md | Step 3（T2-8）で調教保存を実装する前 |
 
-パーティション: odds_tansyo_timeseries は race_date で年単位パーティション。設計書どおりにパーティション作成・デフォルトパーティションを init.sql に含める。
+パーティション: odds_tansyo_series は race_date で年単位パーティション。設計書どおりにパーティション作成・デフォルトパーティションを init.sql に含める。
 
 ---
 
@@ -112,7 +112,7 @@ Phase 2 で新たに利用するテーブルは以下である。Phase 1 の ini
 
 | 週 | ステップ | 内容 | 累計工数 |
 |----|----------|------|----------|
-| 1 週目 | Step 1, Step 2 前半 | コース情報（2 人日）、オッズパーサ O1〜O6（2 人日） | 4 人日 |
+| 1 週目 | Step 1, Step 2 前半 | コース情報（2 人日）、オッズパーサ O1〜O6（2 人日。投入は O1〜O4 のみ） | 4 人日 |
 | 2 週目 | Step 2 後半 | オッズ・払戻・票数の保存（T2-4, T2-5, T2-6）（4 人日） | 8 人日 |
 | 3 週目 | Step 3, Step 4 前半 | 調教記録（3 人日）、check-stubs（3 人日） | 14 人日 |
 | 4 週目 | Step 4 後半 | ログ標準化（2 人日）、受け入れ・ドキュメント（2 人日）、バッファ | 18 人日 |
@@ -125,7 +125,7 @@ Phase 2 で新たに利用するテーブルは以下である。Phase 1 の ini
 
 | 種別 | 成果物 |
 |------|--------|
-| コード | parse_cs / parse_o1〜o6 / parse_hr / parse_h1, parse_h6 / parse_hc, parse_wc。courses / odds / odds_tansyo_timeseries / payouts / ticket_counts / training_records 用 UPSERT。DataLoader の CS・オッズ・払戻・票数・調教の取得・保存フロー。check-stubs サブコマンド・検知クエリ。ログの既定パス・ディレクトリ自動作成・LOG_LEVEL 対応。schemas/init.sql への Phase 2 テーブル DDL 追加（未作成時）。 |
+| コード | parse_cs / parse_o1〜o6 / parse_hr / parse_h1, parse_h6 / parse_hc, parse_wc。courses / odds / odds_tansyo_series / payouts / ticket_counts / training_records 用 UPSERT。DataLoader の CS・オッズ・払戻・票数・調教の取得・保存フロー。check-stubs サブコマンド・検知クエリ。ログの既定パス・ディレクトリ自動作成・LOG_LEVEL 対応。schemas/init.sql への Phase 2 テーブル DDL 追加（未作成時）。 |
 | テスト | CS・オッズ・払戻・票数・調教のパーサ単体テスト。check-stubs の単体・結合テスト。オッズ・払戻・調教の結合テスト（fixture で保存検証）。 |
 | ドキュメント | 受け入れチェックリストの Phase 2 項目。README のコース・オッズ・払戻・票数・調教の取得オプション、check-stubs の説明、ログの見方・ローテーション・LOG_LEVEL。 |
 

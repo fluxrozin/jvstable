@@ -128,16 +128,16 @@
 
 | カラム | 状態 | 備考 |
 |--------|------|------|
-| race_id, odds_type, horse_number_1, horse_number_2, horse_number_3, horse_numbers | ✅ | _upsert_odds で投入 |
+| race_id, odds_type, horse_number_1, horse_number_2, horse_number_3, horse_numbers | ✅ | _upsert_odds で投入（単勝・複勝・枠連・馬連・ワイド・馬単の確定値（事後情報）。O1 単複枠＋O2〜O4。O5/O6 は投入しない） |
 | odds_value, odds_low, odds_high, popularity, created_at, updated_at | ✅ | 同上 |
 
 ---
 
-## 10. odds_tansyo_timeseries
+## 10. odds_tansyo_series
 
 | カラム | 状態 | 備考 |
 |--------|------|------|
-| race_id, horse_numbers, odds_value, popularity, announcement_time, announcement_timestamp, race_date | ✅ | _upsert_odds_tansyo_timeseries で投入（O1 単勝のみ） |
+| race_id, horse_numbers, odds_value, popularity, announcement_time, announcement_timestamp, race_date | ✅ | _upsert_odds_tansyo_series で投入（O1 単勝のみ） |
 | created_at, updated_at | ✅ | DEFAULT / ON CONFLICT |
 
 ---
@@ -155,7 +155,7 @@
 
 | カラム | 状態 | 備考 |
 |--------|------|------|
-| race_id, ticket_type, horse_numbers, ticket_count | ✅ | _upsert_ticket_count で投入（H1, H6） |
+| race_id, ticket_type, horse_numbers, ticket_count | ✅ | _upsert_ticket_count で投入（H1 のみ。H6 は投入しない） |
 | created_at, updated_at | ✅ | DEFAULT / ON CONFLICT |
 
 ---

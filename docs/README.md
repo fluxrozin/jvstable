@@ -63,7 +63,7 @@ JRA-VAN Data Lab. SDKのJV-Data構造体を基にしたデータベース設計�
 
 ### 時系列データ
 
-- **単勝オッズ**: `odds_tansyo_timeseries`テーブルで時系列データとして管理
+- **単勝オッズ**: `odds_tansyo_series`テーブルで時系列データとして管理
 - **その他のオッズ**: `odds`テーブルで最新値のみ保存
 - **調教記録**: `training_records`テーブルで時系列データとして管理
 
@@ -75,7 +75,7 @@ JRA-VAN Data Lab. SDKのJV-Data構造体を基にしたデータベース設計�
 ### 推奨構成
 
 - **コアテーブル**: 5テーブル（races, horses, jockeys, trainers, race_entries）
-- **オッズ・払戻金テーブル**: 4テーブル（odds, odds_tansyo_timeseries, payouts, ticket_counts）
+- **オッズ・払戻金テーブル**: 4テーブル（odds, odds_tansyo_series, payouts, ticket_counts）
 - **追加テーブル**: 4テーブル（breeders, owners, horses_detail, training_records）
 - **統計マテリアライズドビュー**: 3ビュー（mv_horse_statistics, mv_jockey_statistics, mv_trainer_statistics）
 - **前走データVIEW**: 4ビュー（v_horse_previous_races, v_jockey_previous_races, v_race_entries_with_history, mv_ml_features）

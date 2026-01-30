@@ -64,6 +64,24 @@ uv run python -m jvstable.cli init-db --preserve-data
 
 実行後、再度 `load-data` を実行する。
 
+## race_entries の chk_distance 違反（距離 3600m 超）
+
+**エラー**: `new row for relation "race_entries_YYYY" violates check constraint "chk_distance"`
+
+**原因**: JV-Data に 3600m を超える長距離（例: 4100m）のレースが含まれており、従来の制約（800–3600m）に抵触している。
+
+**解決方法**:
+
+1. **既存DBで制約を緩和する**: 親テーブル `race_entries` の `chk_distance` を 800–5000m に変更する。
+
+   ```sql
+   ALTER TABLE race_entries DROP CONSTRAINT chk_distance;
+   ALTER TABLE race_entries ADD CONSTRAINT chk_distance
+     CHECK (distance IS NULL OR (distance >= 800 AND distance <= 5000));
+   ```
+
+2. **新規構築**: `schemas/init.sql` は既に 800–5000m に更新済みのため、`init-db` で新規作成する場合はそのままでよい。
+
 ## Synology NASでのボリュームマウントエラー
 
 **エラー**:
@@ -280,6 +298,24 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 - 例: 2020-01-01 ～ 2024-12-31 を実行したあと、2025-01-01 ～ 2025-12-31 を実行
 - UPSERT のため、同じ期間を再実行してもデータは二重にならない
 
+## 初回フルロードが遅い場合（インデックスタイミング）
+
+**状況**: 大量ロード（3 年分以上など）で `load-data` が非常に遅い。
+
+**原因**: テーブルに検索用インデックスが付いた状態で INSERT すると、1 件ごとにインデックス更新が走り、ロードが遅くなる。
+
+**改善**: ロード中はインデックスを貼らず、ロード完了後にまとめて CREATE INDEX する。
+
+1. `uv run python -m jvstable.cli init-db` … テーブルのみ作成（インデックスは作成しない）
+2. `uv run python -m jvstable.cli load-data --start-date ... --end-date ...` … データ投入
+3. ロード完了後、`psql` で `schemas/indexes.sql` を実行してインデックスを一括作成
+
+   ```bash
+   psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -f schemas/indexes.sql
+   ```
+
+これだけで数倍速くなる場合がある。詳細は [schemas/README.md](schemas/README.md) を参照。
+
 ## 処理の中断・ネットワークエラー時の挙動
 
 ### 意図しない処理の中断が発生した場合
@@ -302,3 +338,30 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 
 - **同一期間の再実行**: 失敗した期間に対して、**同じ期間で `load-data` を再度実行** する。UPSERT のため既存データは上書き・重複せず、**未登録だったレース・オッズ等だけが追加** される。
 - 途中で止まった場合でも、**同じ期間を再度流せば不足分が補完される** 運用になる。
+
+## RA レコードが 985 バイト未満かどうかの確認
+
+**状況**: `races` テーブルの `distance`, `track_cd`, `weather_cd`, `track_condition_cd` 等が多く null になる場合、JV-Data から届いている RA（レース詳細）レコードのバイト長が 985 未満である可能性がある。パーサは 985 バイト以上でないとこれらのフィールドを読まない。
+
+**確認方法**:
+
+1. **load-data 実行時のログを確認する**
+   - `load-data` を実行し、ログ（コンソールまたは `--log-file` で指定したファイル）を確認する。
+   - **RA record length XXX < 985** という WARNING が出ていれば、その RA は 985 未満であり、拡張フィールド（distance, track_cd 等）は null になる。
+   - 例:
+
+     ```text
+     WARNING - RA record length 620 < 985, extended fields (distance, track_cd, weather_cd, etc.) will be null
+     ```
+
+2. **全 RA のバイト長をログに出して確認する**
+   - 環境変数で `LOG_LEVEL=DEBUG` を設定してから `load-data` を実行する。
+   - 各 RA ごとに `RA record length: NNNN` が DEBUG で出力される。985 未満の件数や最小・最大を目視で確認できる。
+   - 例:
+
+     ```bash
+     set LOG_LEVEL=DEBUG
+     uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-01-07
+     ```
+
+**対処**: 実データの RA が常に 985 未満である場合は、`jv_data_parser.parse_race_record` で「読めるオフセットまで」段階的に読むように拡張する必要がある。仕様書（JVData_Struct.cs）で RA の最小レコード長を確認し、614〜890 付近のフィールドをより短いレコード長でも読むようにする。

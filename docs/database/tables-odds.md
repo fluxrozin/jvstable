@@ -2,7 +2,7 @@
 
 本ドキュメントでは、オッズ、払戻金、票数関連テーブルの詳細な設計を定義する。速報系データのUPSERT処理とパーティショニングによる大規模時系列データ対応を実現する。
 
-**時系列データ**: 時系列の正本は **ticket_counts_series（票数時系列）** と **ticket_sales_series（券種別売上時系列）** とする。この2つから各時点のオッズは算出可能なため、単勝オッズ時系列（odds_tansyo_timeseries）は任意である。
+**時系列データ**: 時系列の正本は **ticket_counts_series（票数時系列）** と **ticket_sales_series（券種別売上時系列）** とする。この2つから各時点のオッズは算出可能なため、単勝オッズ時系列（odds_tansyo_series）は任意である。
 
 ---
 
@@ -15,7 +15,7 @@
     - [提供タイミングとカラム投入（null になる理由）](#提供タイミングとカラム投入null-になる理由)
   - [1. odds（オッズ情報）](#1-oddsオッズ情報)
     - [馬番フィールドの設計](#馬番フィールドの設計)
-  - [2. odds\_tansyo\_timeseries（単勝オッズ時系列）](#2-odds_tansyo_timeseries単勝オッズ時系列)
+  - [2. odds\_tansyo\_timeseries（単勝オッズ時系列）](#2-odds_tansyo_series単勝オッズ時系列)
   - [3. payouts（払戻金情報）](#3-payouts払戻金情報)
   - [4. ticket\_counts（票数情報）](#4-ticket_counts票数情報)
   - [5. ticket\_counts\_series（票数時系列）](#5-ticket_counts_series票数時系列)
@@ -43,21 +43,21 @@ JV-Dataの速報系レコード（O1, H1等）は数秒間隔で配信される�
 
 | テーブル | 主な null になりうるカラム | 提供タイミング（JV-Data） |
 |----------|---------------------------|---------------------------|
-| **odds** | `odds_value`, `odds_low`, `odds_high`, `popularity` | **発売中**（O1〜O6）。発表前・未確定時は null。 |
+| **odds** | `odds_value`, `odds_low`, `odds_high`, `popularity` | **事後情報**。単勝・複勝・枠連・馬連・ワイド・馬単の**確定値**を格納する。O1 から単複枠、O2〜O4 から馬連・ワイド・馬単を投入。O1 時系列は odds_tansyo_series。O5/O6 は投入しない。発表前・未確定時は null。 |
 | **payouts** | `payout_amount`, `popularity` | **レース後**（HR）。レース前・発売中に HR を取っても null。 |
-| **ticket_counts** | `ticket_count`（未発表時は 0） | **確定後**（H1, H6）。確定前は 0 またはレコードなし。 |
+| **ticket_counts** | `ticket_count`（未発表時は 0） | **確定後**（H1 のみ。H6 は投入しない）。確定前は 0 またはレコードなし。 |
 
 ---
 
 ## 1. odds（オッズ情報）
 
-JV_OD_ODDS構造体に対応する。各種オッズ情報の最新値を管理する。
+JV_OD_ODDS構造体に対応する。**単勝・複勝・枠連・馬連・ワイド・馬単**の**確定値（事後情報）**を格納する。各種オッズの確定値を管理する。
 
 ```sql
 CREATE TABLE odds (
     id SERIAL PRIMARY KEY,
     race_id VARCHAR(12) NOT NULL REFERENCES races(race_id),
-    odds_type VARCHAR(20) NOT NULL,     -- 'tansyo', 'fukusyo', 'wakuren', 'umaren', 'wide', 'umatan', 'sanrenpuku', 'sanrentan'
+    odds_type VARCHAR(20) NOT NULL,     -- 単勝・複勝・枠連・馬連・ワイド・馬単の確定値: 'tansyo','fukusyo','wakuren'（O1）, 'umaren','wide','umatan'（O2〜O4）。sanrenpuku/sanrentan は投入しない
     
     -- 馬番（ハイブリッド方式）
     horse_number_1 INTEGER,              -- 1頭目の馬番
@@ -94,14 +94,14 @@ CREATE INDEX idx_odds_horse_number_1 ON odds(horse_number_1);
 
 ---
 
-## 2. odds_tansyo_timeseries（単勝オッズ時系列）【任意・派生可能】
+## 2. odds_tansyo_series（単勝オッズ時系列）【任意・派生可能】
 
 単勝オッズを時系列で保持するテーブルである。
 
-**時系列データの方針**: 時系列の**正本**は **5. ticket_counts_series（票数時系列）** と **6. ticket_sales_series（券種別売上時系列）** とする。この2つがあれば、各発表時点の票数と売上（プール）からオッズを算出できる（オッズ ∝ プール／票数）。したがって **odds_tansyo_timeseries は必須ではなく、必要に応じて 5 と 6 から算出すれば十分**である。利便性のために本テーブルを用意する場合は、O1 の単勝発表データをそのまま投入してもよいが、取得を省略する運用でよい。
+**時系列データの方針**: 時系列の**正本**は **5. ticket_counts_series（票数時系列）** と **6. ticket_sales_series（券種別売上時系列）** とする。この2つがあれば、各発表時点の票数と売上（プール）からオッズを算出できる（オッズ ∝ プール／票数）。したがって **odds_tansyo_series は必須ではなく、必要に応じて 5 と 6 から算出すれば十分**である。利便性のために本テーブルを用意する場合は、O1 の単勝発表データをそのまま投入してもよいが、取得を省略する運用でよい。
 
 ```sql
-CREATE TABLE odds_tansyo_timeseries (
+CREATE TABLE odds_tansyo_series (
     id SERIAL,
     race_id VARCHAR(12) NOT NULL,
     horse_numbers JSONB NOT NULL,
@@ -119,16 +119,16 @@ CREATE TABLE odds_tansyo_timeseries (
 ) PARTITION BY RANGE (race_date);
 
 -- パーティション定義（本テーブルを運用する場合のみ作成）
-CREATE TABLE odds_tansyo_timeseries_2023 PARTITION OF odds_tansyo_timeseries FOR VALUES FROM ('2023-01-01') TO ('2024-01-01');
-CREATE TABLE odds_tansyo_timeseries_2024 PARTITION OF odds_tansyo_timeseries FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
-CREATE TABLE odds_tansyo_timeseries_2025 PARTITION OF odds_tansyo_timeseries FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
-CREATE TABLE odds_tansyo_timeseries_2026 PARTITION OF odds_tansyo_timeseries FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
-CREATE TABLE odds_tansyo_timeseries_default PARTITION OF odds_tansyo_timeseries DEFAULT;
+CREATE TABLE odds_tansyo_series_2023 PARTITION OF odds_tansyo_series FOR VALUES FROM ('2023-01-01') TO ('2024-01-01');
+CREATE TABLE odds_tansyo_series_2024 PARTITION OF odds_tansyo_series FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
+CREATE TABLE odds_tansyo_series_2025 PARTITION OF odds_tansyo_series FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
+CREATE TABLE odds_tansyo_series_2026 PARTITION OF odds_tansyo_series FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+CREATE TABLE odds_tansyo_series_default PARTITION OF odds_tansyo_series DEFAULT;
 
-CREATE INDEX idx_odds_tansyo_race_id ON odds_tansyo_timeseries(race_id);
-CREATE INDEX idx_odds_tansyo_race_date ON odds_tansyo_timeseries(race_date);
-CREATE INDEX idx_odds_tansyo_race_timestamp ON odds_tansyo_timeseries(race_id, announcement_timestamp DESC);
-CREATE INDEX idx_odds_tansyo_horse_numbers ON odds_tansyo_timeseries USING GIN (horse_numbers);
+CREATE INDEX idx_odds_tansyo_race_id ON odds_tansyo_series(race_id);
+CREATE INDEX idx_odds_tansyo_race_date ON odds_tansyo_series(race_date);
+CREATE INDEX idx_odds_tansyo_race_timestamp ON odds_tansyo_series(race_id, announcement_timestamp DESC);
+CREATE INDEX idx_odds_tansyo_horse_numbers ON odds_tansyo_series USING GIN (horse_numbers);
 ```
 
 ---

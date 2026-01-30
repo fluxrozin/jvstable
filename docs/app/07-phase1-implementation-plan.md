@@ -9,7 +9,7 @@ Phase 1（MVP）の実装を、依存関係に基づく実行順序とステッ�
 | 項目 | 内容 |
 |------|------|
 | **目的** | 設計書（docs/database）のスキーマに基づき、RA（レース詳細）・SE（馬毎レース情報）および必要マスタ（UM, KS, CH, BN, BR）を JV-Link から取得し、PostgreSQL に保存できるようにする。 |
-| **スコープ** | init-db（設計書 DDL）、load-data（RA/SE/UM/KS/CH/BN/BR）、CLI（init-db / load-data）、リトライ・ログファイル・5 年超警告、単体・結合テスト、受け入れチェックリスト、README / TROUBLESHOOTING 更新。 |
+| **スコープ** | init-db（設計書 DDL）、load-data（RA/SE/UM/KS/CH/BN/BR）、CLI（init-db / load-data）、リトライ・ログファイル・3 年超警告、単体・結合テスト、受け入れチェックリスト、README / TROUBLESHOOTING 更新。 |
 | **工数** | 約 22 人日。 |
 | **完了条件** | [06-roadmap.md 3.7 Phase 1 完了条件](06-roadmap.md#37-phase-1-完了条件) を満たすこと。 |
 
@@ -92,15 +92,15 @@ Step 6 テスト・ドキュメント (T1-15, T1-16, T1-17, T1-18)
 
 ### Step 5: CLI・リトライ・ログ（1.25 人日）
 
-**目標**: JVOpen / JVGets のリトライ、5 年超警告、ログファイル出力を実装する。Step 4 と並行して実施可能。
+**目標**: JVOpen / JVGets のリトライ、3 年超警告、ログファイル出力を実装する。Step 4 と並行して実施可能。
 
 | 順 | タスク | 実施内容 | 成果物 | 検証方法 | 工数 |
 |----|--------|----------|--------|----------|------|
 | 1 | T1-12 | 一時エラー時に 1s / 2s / 4s の待機後に再試行するユーティリティを実装。jra_api または data_loader の呼び出し箇所にリトライを組み込む。 | retry ユーティリティ、data_loader または jra_api のリトライ呼び出し | モックで一時エラーを返したときに最大 3 回まで再試行されること。 | 0.5 |
-| 2 | T1-13 | --start-date / --end-date の差が 5 年を超える場合に警告ログまたはメッセージを出す。 | cli 内の日付チェック、警告メッセージ | 5 年超の期間を指定したときに警告が表示されること。 | 0.25 |
+| 2 | T1-13 | --start-date / --end-date の差が 3 年を超える場合に警告ログまたはメッセージを出す。 | cli 内の日付チェック、警告メッセージ | 3 年超の期間を指定したときに警告が表示されること。 | 0.25 |
 | 3 | T1-14 | --log-file オプションを追加し、指定パスにログを書き出す。 | cli の --log-file、FileHandler の追加 | --log-file path 指定で該当ファイルにログが出力されること。 | 0.5 |
 
-**Step 5 完了条件**: リトライが動作すること、5 年超で警告が出ること、--log-file でファイルにログが出力されること。
+**Step 5 完了条件**: リトライが動作すること、3 年超で警告が出ること、--log-file でファイルにログが出力されること。
 
 ---
 
@@ -113,7 +113,7 @@ Step 6 テスト・ドキュメント (T1-15, T1-16, T1-17, T1-18)
 | 1 | T1-15 | JRAVanAPI の jv_open / jv_gets / jv_close をモックする fixture を用意。RA+SE の fixture バイト列を返すテストを書き、races / race_entries に期待どおり保存されることを検証。 | tests/ 配下の結合テスト、モック fixture | pytest で結合テストが通り、races / race_entries の件数・代表フィールドが期待と一致すること。 | 1.5 |
 | 2 | T1-16 | CI またはローカルでテスト用 PostgreSQL を起動する手順を用意。各結合テストの開始時に init-db（または DROP/CREATE）でクリーンな状態にする。 | pytest fixture または conftest.py、CI 設定（任意） | 結合テスト実行時にテスト用 DB がクリーンな状態で用意され、テストが再現可能であること。 | 1 |
 | 3 | T1-17 | 01-product-requirements の受け入れ条件をチェックリスト形式（Markdown 表など）にまとめる。 | docs/app/ または 01 内の受け入れチェックリスト | 全項目が「実施内容・期待結果」で記載され、リリース判定に使えること。 | 0.5 |
-| 4 | T1-18 | README にセットアップ（.env, init-db）、load-data の実行例（期間・競馬場指定）を追記。TROUBLESHOOTING に JV-Link エラー・32bit Python・DB 接続エラー等を整理。--log-file、初回フルロード 5 年分・分割実行の案内を追記。 | README.md, TROUBLESHOOTING.md の更新 | 新規利用者が README のみで init-db / load-data を実行でき、障害時に TROUBLESHOOTING を参照できること。 | 1.75 |
+| 4 | T1-18 | README にセットアップ（.env, init-db）、load-data の実行例（期間・競馬場指定）を追記。TROUBLESHOOTING に JV-Link エラー・32bit Python・DB 接続エラー等を整理。--log-file、初回フルロード 3 年分・分割実行の案内を追記。 | README.md, TROUBLESHOOTING.md の更新 | 新規利用者が README のみで init-db / load-data を実行でき、障害時に TROUBLESHOOTING を参照できること。 | 1.75 |
 
 **Step 6 完了条件**: 結合テストが CI またはローカルで通り、受け入れチェックリストの全項目が合格すること。README / TROUBLESHOOTING が更新されていること。
 
@@ -138,9 +138,9 @@ Step 6 テスト・ドキュメント (T1-15, T1-16, T1-17, T1-18)
 
 | 種別 | 成果物 |
 |------|--------|
-| コード | `schemas/init.sql`（または指定パスの DDL ファイル）、`database.py` の init_database_schema 変更、`jv_data_parser.py` の parse_um / parse_ks / parse_ch / parse_bn / parse_br とルーティング、DataLoader のマスタ・races・race_entries 保存フロー、リトライ・ログファイル・5 年超警告の実装。 |
+| コード | `schemas/init.sql`（または指定パスの DDL ファイル）、`database.py` の init_database_schema 変更、`jv_data_parser.py` の parse_um / parse_ks / parse_ch / parse_bn / parse_br とルーティング、DataLoader のマスタ・races・race_entries 保存フロー、リトライ・ログファイル・3 年超警告の実装。 |
 | テスト | パーサの単体テスト、JRAVanAPI モックを用いた結合テスト、結合テスト用 DB の init-db 実行手順。 |
-| ドキュメント | 受け入れチェックリスト、README のセットアップ・実行例・ログ・5 年分案内、TROUBLESHOOTING の JV-Link・DB 項目。 |
+| ドキュメント | 受け入れチェックリスト、README のセットアップ・実行例・ログ・3 年分案内、TROUBLESHOOTING の JV-Link・DB 項目。 |
 
 ---
 
