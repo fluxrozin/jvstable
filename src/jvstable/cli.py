@@ -90,7 +90,6 @@ def load_data(
     log_file: str | None = None,
     *,
     phase: Literal["masters", "races", "odds", "all"] = "all",
-    odds_minimal: bool = False,
 ) -> None:
     """
     データを取得して保存.
@@ -104,7 +103,6 @@ def load_data(
                "races"=レース・出走馬のみ（RACE。マスタは取得しない）,
                "odds"=オッズ・払戻・票数のみ（RACE）,
                "all"=マスタ→レース・出走馬→オッズの順に実行（既定）
-        odds_minimal: True のときオッズを最小限にする（単複のみ・時系列なし）
     """
     _add_log_file_handler(log_file)
     try:
@@ -132,7 +130,6 @@ def load_data(
         end,
         course_list,
         phase=phase,
-        odds_minimal=odds_minimal,
     )
 
 
@@ -213,11 +210,6 @@ def main() -> None:
         default="all",
         help="実行する段階: masters=マスタのみ, races=レース・出走馬のみ, odds=オッズ・払戻・票数のみ, all=マスタ→レース→オッズ（既定）",
     )
-    load_parser.add_argument(
-        "--odds-minimal",
-        action="store_true",
-        help="オッズを最小限にする（単複のみ・時系列なし・キャッシュ事前投入）。負荷軽減用",
-    )
     load_parser.set_defaults(
         func=lambda args: load_data(
             args.start_date,
@@ -225,7 +217,6 @@ def main() -> None:
             args.courses,
             log_file=getattr(args, "log_file", None),
             phase=getattr(args, "phase", "all"),
-            odds_minimal=getattr(args, "odds_minimal", False),
         )
     )
 

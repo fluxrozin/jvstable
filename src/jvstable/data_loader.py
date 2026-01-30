@@ -59,7 +59,6 @@ class DataLoader:
         courses: Optional[List[str]] = None,
         *,
         phase: Literal["masters", "races", "odds", "all"] = "all",
-        odds_minimal: bool = False,
     ) -> None:
         """
         指定期間のレースデータを取得して保存.
@@ -72,15 +71,13 @@ class DataLoader:
                    "races"=レース・出走馬のみ（RACE、DIFNは開かない）,
                    "odds"=オッズ・払戻・票数のみ（RACE）,
                    "all"=マスタ→レース・出走馬→オッズの順に実行（既定）
-            odds_minimal: True のときオッズを最小限にする（単複のみ・時系列なし・キャッシュ事前投入）
         """
         started_at = time.monotonic()
         logger.info(
-            "データ取得開始: %s ～ %s（phase=%s, odds_minimal=%s）",
+            "データ取得開始: %s ～ %s（phase=%s）",
             start_date,
             end_date,
             phase,
-            odds_minimal,
         )
 
         try:
@@ -153,7 +150,6 @@ class DataLoader:
                     readcount,
                     courses,
                     phase="races",
-                    odds_minimal=odds_minimal,
                 )
                 elapsed = time.monotonic() - started_at
                 logger.info("第1段階（レース・出走馬）完了（%.1f 秒）", elapsed)
@@ -167,11 +163,7 @@ class DataLoader:
                 return
 
             if phase == "odds":
-                if odds_minimal:
-                    self._prewarm_race_id_cache(start_date, end_date)
-                self._read_and_save_data(
-                    readcount, courses, phase="odds", odds_minimal=odds_minimal
-                )
+                self._read_and_save_data(readcount, courses, phase="odds")
                 elapsed = time.monotonic() - started_at
                 logger.info(
                     "データ取得完了（phase=odds）: 最終タイムスタンプ=%s（合計 %.1f 秒）",
@@ -198,11 +190,7 @@ class DataLoader:
             if return_code2 == 0 and readcount2 > 0:
                 if downloadcount2 > 0:
                     self._wait_for_download(downloadcount2)
-                if odds_minimal:
-                    self._prewarm_race_id_cache(start_date, end_date)
-                self._read_and_save_data(
-                    readcount2, courses, phase="odds", odds_minimal=odds_minimal
-                )
+                self._read_and_save_data(readcount2, courses, phase="odds")
                 elapsed = time.monotonic() - started_at
                 logger.info("第2段階（オッズ・払戻・票数）完了（%.1f 秒）", elapsed)
             else:
@@ -253,16 +241,12 @@ class DataLoader:
                 last_log_time = now
             time.sleep(0.1)  # 100ms待機
 
-    # odds_minimal 時は単勝・複勝のみ登録するオッズ種別
-    _ODDS_MINIMAL_TYPES: frozenset[str] = frozenset(("tansyo", "fukusyo"))
-
     def _read_and_save_data(
         self,
         readcount: int,
         courses: Optional[List[str]] = None,
         *,
         phase: Literal["races", "odds", "masters"] = "races",
-        odds_minimal: bool = False,
         record_iter: Optional[
             Iterator[Tuple[int, Optional[bytes], Optional[str]]]
         ] = None,
@@ -277,16 +261,14 @@ class DataLoader:
             phase: "races" = レース・出走馬のみ登録,
                    "odds" = オッズ・払戻・票数のみ登録,
                    "masters" = マスタ（UM, KS, CH, BN, BR）のみ登録（DIFN 用）
-            odds_minimal: True のときオッズは単複のみ・時系列なし・バッチ大
             record_iter: 指定時は JVGets の代わりにこのイテレータから読む
             total_record_count: 全体レコード数（指定時は進捗を「処理済み/全体」で表示）
         """
         phase_started_at = time.monotonic()
         logger.info(
-            "データ読み込み開始（phase=%s, 予定ファイル数=%s, odds_minimal=%s）",
+            "データ読み込み開始（phase=%s, 予定ファイル数=%s）",
             phase,
             readcount,
-            odds_minimal,
         )
         reading_count = 0
         record_count = 0
@@ -298,7 +280,7 @@ class DataLoader:
         odds_timeseries_buffer: List[Dict[str, Any]] = []
         payout_buffer: List[Dict[str, Any]] = []
         ticket_count_buffer: List[Dict[str, Any]] = []
-        BATCH_SIZE = 5000 if odds_minimal else 1000
+        BATCH_SIZE = 1000
 
         buffer_size = 60000
 
@@ -408,9 +390,6 @@ class DataLoader:
                             record_count += 1
                         elif record_spec in ("O2", "O3", "O4"):
                             # O2〜O4: 馬連・ワイド・馬単の確定値（事後情報）を odds に保存
-                            if odds_minimal:
-                                record_count += 1
-                                continue
                             for row in parsed.get("rows") or []:
                                 odds_buffer.append(row)
                             if len(odds_buffer) >= BATCH_SIZE:
@@ -583,25 +562,6 @@ class DataLoader:
     def _clear_race_id_cache(self) -> None:
         """race_id キャッシュをクリア."""
         self._race_id_cache.clear()
-
-    def _prewarm_race_id_cache(self, start_date: date, end_date: date) -> None:
-        """指定期間の race_id を races から一括取得してキャッシュに投入する."""
-        self._race_id_cache.clear()
-        with self.engine.connect() as conn:
-            rows = conn.execute(
-                text(
-                    "SELECT race_id FROM races WHERE date >= :start_date AND date <= :end_date"
-                ),
-                {"start_date": start_date, "end_date": end_date},
-            ).fetchall()
-        for (rid,) in rows:
-            self._race_id_cache.add(rid)
-        logger.info(
-            "race_id キャッシュを事前投入しました: %s 件（%s ～ %s）",
-            len(self._race_id_cache),
-            start_date,
-            end_date,
-        )
 
     def _update_interval_days(self) -> None:
         """

@@ -178,38 +178,6 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-01-31 --phase odds
 ```
 
-**オッズを最小限にする場合（--odds-minimal）**
-
-オッズ取得時の負荷を軽減したい場合に指定する。単勝・複勝のみを `odds` テーブルに登録し、`odds_tansyo_series`（単勝オッズ時系列）は登録しない。バッチサイズの拡大と race_id キャッシュの事前投入により処理を高速化する。
-
-```bash
-# 単複オッズのみ・時系列なし（負荷軽減）
-uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-01-31 --odds-minimal
-```
-
-- `--phase odds` または `--phase all` のときのみ有効。馬連・ワイド・馬単・3連複・3連単のオッズは登録されない。
-- 時系列データ（`odds_tansyo_series`）は登録しない。票数・払戻は通常どおり取得・保存する。
-
-**開発用: キャッシュモード（--use-cache）**
-
-- **生成**: `load-data` 実行のたびに、JV-Link から取得したストリームをファイル単位で `.cache` に常に書き出す（オプションなしでも生成される）。
-- **利用**: `--use-cache` を付けたときだけ、要求期間と重なるキャッシュがあれば JVOpen/JVGets をスキップしてキャッシュから再生し、高速化する。
-
-```bash
-# 1 回目: 通常取得しつつキャッシュを書き出す
-uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-01-31 --phase races --use-cache
-
-# 2 回目以降: キャッシュから読み取り（JV-Link を叩かず高速）
-uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-01-31 --phase races --use-cache
-
-```
-
-- **最小単位**: JV-Link の「1 ファイル」（`return_code == -1` で区切られるストリームの 1 区切り）。この単位で `.cache/stream_<競馬場>_<odds>/stream_<index>_<日付範囲>.pkl` に保存する。
-- **期間の再利用**: 要求期間と日付範囲が重なるキャッシュファイルを列挙し、それらの併合範囲が要求期間を包含する場合のみキャッシュを使用する。そのため「完全に同じ期間」でなくても、一度キャッシュした範囲に含まれる期間であれば再利用される。
-- `--phase` は含めず、races と odds で同一キャッシュを共用する。
-- `.cache` は `.gitignore` に含まれており、リポジトリにはコミットしない。
-- **懸念点**: キャッシュは常に生成されるため、実行のたびに `.cache` が増える。ディスク容量に余裕を持たせるか、不要になったら `.cache` を手動削除すること。
-
 - 同一期間を再実行しても UPSERT のためデータは二重にならない。
 - 3 年を超える期間を指定すると警告が出る。3 年分ずつ分割実行することを推奨する。
 - **phase の分離**: マスタのロードとレース・オッズのロードは分離されている。`--phase masters`＝マスタのみ（DIFN）、`--phase races`＝レース・出走馬のみ（RACE。DIFN は開かない）、`--phase odds`＝オッズ・払戻・票数のみ（RACE）、`--phase all`＝マスタ→レース・出走馬→オッズの順に実行（既定）。マスタを先に流したい場合は `--phase masters` を任意の期間で実行したあと、`--phase races` または `--phase all` でレースを取得する。
@@ -271,7 +239,10 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 |----------|------|----------------|
 | `init-db` | データベーススキーマを初期化する（デフォルトで既存データを削除） | `--preserve-data` : 既存データを残す, `--seed-code-masters` : スキーマ初期化後に code_masters シードを投入, `--log-file` : ログ出力先ファイル |
 | `seed-code-masters` | code_masters にシードデータを投入する（冪等） | `--log-file` : ログ出力先ファイル |
-| `load-data` | 指定期間のレースデータを取得して保存する | `--start-date`, `--end-date`（必須）, `--courses`, `--phase`（masters/races/odds/all）, `--odds-minimal`, `--use-cache`（開発用キャッシュ）, `--log-file` |
+| `load-data` | 指定期間のレースデータを取得して保存する | `--start-date`, `--end-date`（必須）, `--courses`, `--phase`（masters/races/odds/all）, `--log-file` |
+| `check-stubs` | 残留ゴースト（3 日以上 is_stub=TRUE）を検知して表示する | `--log-file` |
+
+- 各コマンドとも **`--log-file` 未指定時は `logs/jvstable.log` に出力する**（コンソールにも出力される）。
 
 **init-db の例**
 
@@ -297,11 +268,15 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 # 競馬場指定
 uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-12-31 --courses 01,05,10
 
-# ログファイル出力
+# ログを特定ファイルに出力
 uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-12-31 --log-file logs/load.log
+```
 
-# オッズを最小限（単複のみ・時系列なし、負荷軽減）
-uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-12-31 --odds-minimal
+**check-stubs の例**
+
+```bash
+uv run python -m jvstable.cli check-stubs
+uv run python -m jvstable.cli check-stubs --log-file logs/check-stubs.log
 ```
 
 ---
