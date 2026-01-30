@@ -1,6 +1,6 @@
 # アーキテクチャ・技術設計（テックリーダー視点）
 
-競馬データ取得〜PostgreSQL保存アプリケーションのアーキテクチャ、モジュール構成、データフロー、技術選定、ETL設計を定義する。`docs/database` の設計書を満たす実装方針を示す。
+競馬データ取得〜PostgreSQL保存アプリケーションのアーキテクチャ、モジュール構成、データフロー、技術選定、ETL設計を定義する。`docs/database` の設計書を満たし、[01-product-requirements.md](01-product-requirements.md) の機能要件（F01〜F12）・非機能要件に準拠する実装方針を示す。
 
 ---
 
@@ -9,48 +9,62 @@
 ### 1.1 レイヤー構成
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│  Entry (CLI / 将来: スケジューラ・API)                             │
-│  init-db / load-data の起動、引数検証、ログ設定                    │
-└─────────────────────────────────────────────────────────────────┘
-                                    │
-                                    ▼
-┌─────────────────────────────────────────────────────────────────┐
-│  Orchestration (DataLoader / ETL Pipeline)                        │
-│  期間・種別指定、JV-Link セッション管理、レコード種別ごとのルーティング │
-└─────────────────────────────────────────────────────────────────┘
-         │                    │                    │
-         ▼                    ▼                    ▼
-┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐
-│  JV-Link 層     │  │  Parser 層      │  │  Persistence 層  │
-│  JRAVanAPI      │  │  jv_data_parser │  │  database        │
-│  (COM ラッパー)  │  │  JV-Data → 辞書  │  │  接続・UPSERT    │
-└─────────────────┘  └─────────────────┘  └─────────────────┘
+┌─────────────────────────────────────────────────────────────────────────────┐
+│  Entry (CLI)                                                                 │
+│  init-db / load-data / seed-code-masters / check-stubs の起動、引数検証、ログ │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                        │
+                                        ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│  Orchestration (DataLoader)                                                  │
+│  期間・種別指定、JV-Link セッション（JVOpen/JVGets/JVClose）、phase 分岐、    │
+│  DIFF/DIFN（マスタ）・RACE（レース・オッズ）の読み込みループ、loaders 呼び出し │
+└─────────────────────────────────────────────────────────────────────────────┘
+         │                    │                    │                    │
+         ▼                    ▼                    ▼                    ▼
+┌─────────────────┐  ┌─────────────────┐  ┌─────────────────────────────────┐
+│  JV-Link 層     │  │  Parser 層      │  │  Loaders（永続化責務）            │
+│  jra_api        │  │  jv_data_parser  │  │  masters / races / odds / _common  │
+│  (COM ラッパー)  │  │  JV-Data → 辞書  │  │  UPSERT・冗長同期・バッチ          │
+└─────────────────┘  └─────────────────┘  └─────────────────────────────────┘
          │                    │                    │
          └────────────────────┴────────────────────┘
-                                    │
-                                    ▼
-┌─────────────────────────────────────────────────────────────────┐
-│  PostgreSQL (docs/database スキーマ)                              │
-│  races, race_entries, horses, jockeys, trainers, ...             │
-└─────────────────────────────────────────────────────────────────┘
+                                        │
+                                        ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│  database（接続・スキーマ初期化・シード）                                      │
+│  create_engine_from_env / init_database_schema / seed_code_masters            │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                        │
+                                        ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│  PostgreSQL（schemas/init.sql + docs/database 設計書）                         │
+│  races, race_entries, horses, jockeys, trainers, breeders, owners,          │
+│  odds, odds_tansyo_series, payouts, ticket_counts, courses, ...              │
+└─────────────────────────────────────────────────────────────────────────────┘
 ```
+
+- **load-data** は `--phase` で **masters** / **races** / **odds** / **all** を指定する。all のときはマスタ（DIFF→DIFN）→ レース・出走馬（RACE）→ オッズ・払戻・票数（RACE）の順で実行する。
+- 初回構築時は **load-data --setup** により RACE を option=4（セットアップ）で取得し、保持期間制限を避けつつ races / race_entries とマスタの整合性を確保する（要件 F02 準拠）。
 
 ### 1.2 データ取得の役割分担
 
 | 役割 | 手段 | 目的 |
 |------|------|------|
-| **過去データの蓄積** | **load-data**（本CLI） | 指定期間のレース・出走馬・マスタ・オッズ・払戻・票数を一括取得し、DB に蓄積する。日次・週次・手動のバッチ実行を想定。 |
-| **当日・発売中の継続取得** | **別プログラム（スケジュール用）** | タスクスケジューラで「当日または直近」を短い間隔で取得し、オッズ時系列（odds_tansyo_series）等を複数時点で蓄積する。同一テーブルに UPSERT。実装は別途。 |
+| **過去データの蓄積** | **load-data**（本CLI） | 指定期間のレース・出走馬・マスタ・オッズ・払戻・票数を取得し、DB に蓄積する。`--phase` で masters / races / odds / all を指定可能。日次・週次・手動のバッチ実行を想定。 |
+| **当日・発売中の継続取得** | **別プログラム（スケジュール用）** | タスクスケジューラで「当日または直近」を短い間隔で取得し、オッズ時系列（odds_tansyo_series）等を複数時点で蓄積する。同一テーブルに UPSERT。実装は別途（Phase 2 想定）。 |
 
-load-data は**過去のデータを蓄積させる用**とし、発売中のストリームを継続取得する**スケジュール用の別プログラム**と役割を分ける。詳細は [operations-guide.md](operations-guide.md#44-データ取得の役割分担load-data-とスケジュール用プログラム) を参照。
+load-data は**過去のデータを蓄積させる用**とし、発売中のストリームを継続取得する**スケジュール用の別プログラム**と役割を分ける。詳細は [operations-guide.md](operations-guide.md#45-データ取得の役割分担) を参照する。
 
 ### 1.3 データフロー（load-data 典型）
 
-1. **CLI**: `load-data --start-date YYYY-MM-DD --end-date YYYY-MM-DD [--courses 01,02,...]` を解析。
-2. **Orchestration**: JV-Link で RACE 等のデータ種別を指定して JVOpen → JVGets ループでバイトストリームを取得。
-3. **Parser**: バイト列をレコードヘッダ（RECORD_ID）で判別し、RA/SE/UM 等ごとにパースして辞書化。
-4. **Persistence**: レコード種別に応じてマスタを先に UPSERT（ゴースト対応）、続いて races → race_entries をトランザクション内で UPSERT。冗長フィールド（race_date, jockey_name, trainer_name 等）を同期。
+1. **CLI**: `load-data --start-date YYYY-MM-DD --end-date YYYY-MM-DD [--courses 01,02,...] [--phase all|masters|races|odds] [--setup]` を解析。
+2. **Orchestration**: phase に応じて JV-Link を開く。**masters** 時は DIFF（option=4）→ DIFN（option=4）の順でマスタ全件／長期分を取得。**races** / **odds** / **all** 時は RACE を option=4（--setup 時）または option=1（通常）で指定期間取得。
+3. **Parser**: バイト列をレコードヘッダ（RECORD_ID）で判別し、RA/SE/UM/KS/CH/BN/BR/O1〜O4/HR/H1 等をパースして辞書化（`jv_data_parser.parse_record`）。
+4. **Loaders**: phase に応じてレコード種別をルーティングする。
+   - **masters**: BR→breeders, BN→owners, KS→jockeys, CH→trainers, UM→horses（loaders.masters）。参照先不在時はゴースト（is_stub=TRUE）を loaders.masters.ensure_stub_masters で確保。
+   - **races**: RA→races（loaders.races.upsert_race_from_ra）、RA+SE をバッファして race 単位で flush_race_and_entries。冗長フィールド（race_date, jockey_name, trainer_name 等）は sync_race_entries_redundant で同期。
+   - **odds**: O1〜O4→odds / odds_tansyo_series、HR→payouts、H1→ticket_counts（loaders.odds のバッチ UPSERT）。race 存在チェックは DataLoader のキャッシュ付きコールバックで行う。
 5. **終了**: JVClose、ログ出力。
 
 ---
@@ -61,19 +75,28 @@ load-data は**過去のデータを蓄積させる用**とし、発売中のス
 
 | モジュール | 責務 | 依存 |
 |------------|------|------|
-| `cli` | コマンド解析、init-db / load-data の振り分け、日付・オプション検証。 | data_loader, database |
-| `data_loader` | 期間・競馬場・データ種別に基づく取得オーケストレーション、JV-Link 読み込みループ、パース結果の永続化（レース単位トランザクション）、冗長フィールド同期。 | database, jra_api, jv_data_parser |
-| `database` | 環境変数からの接続、エンジン作成、スキーマ初期化（設計書DDL）、トランザクション実行。 | pg8000, sqlalchemy, dotenv |
+| `cli` | コマンド解析、init-db / load-data / seed-code-masters / check-stubs の振り分け、日付・オプション検証、ログファイル設定。 | data_loader, database, check_stubs |
+| `data_loader` | 期間・競馬場・phase に基づく取得オーケストレーション、JV-Link 読み込みループ、パース結果の loaders へのルーティング、レース存在キャッシュ。CS/HC/WC は当面 data_loader 内の_upsert_course /_upsert_training_record で処理。 | database, jra_api, jv_data_parser, loaders.*, retry |
+| `database` | 環境変数からの接続、エンジン作成、スキーマ初期化（schemas/init.sql の DDL 実行）、code_masters シード（schemas/seeds/code_masters.sql）、テスト用 DB 作成・削除。 | pg8000, sqlalchemy, dotenv |
 | `jra_api` | JV-Link COM ラッパー（JVInit, JVOpen, JVStatus, JVGets, JVClose）。Windows/32bit チェック、ProgID 試行。 | win32com, pythoncom |
-| `jv_data_parser` | JV-Data バイト列のパース（RECORD_ID, RA, SE, UM 等）、Shift-JIS デコード、データクラス・辞書出力。 | 標準のみ（struct, dataclasses） |
+| `jv_data_parser` | JV-Data バイト列のパース（RECORD_ID, RA, SE, UM, KS, CH, BN, BR, CS, HC, WC, O1〜O6, HR, H1, H6）。Shift-JIS デコード、辞書出力。docs/database/materials/JVData_Struct.cs に基づく。 | 標準のみ |
+| `retry` | リトライ付き実行（JV-Link 取得失敗時等）。 | 標準のみ |
+| `check_stubs` | 残留ゴースト（3 日以上 is_stub=TRUE）の検知・出力。 | database |
+| `loaders._common` | 共通ヘルパ（race_id 文字列化、オッズ値変換、発表日時変換、grade_cd 正規化）。 | なし |
+| `loaders.masters` | マスタ UPSERT（BR/BN/KS/CH/UM）、ゴースト確保（ensure_stub_masters）。 | database, _common |
+| `loaders.races` | レース・出走馬の UPSERT とフラッシュ（upsert_race_from_ra, flush_race_and_entries, upsert_race_entry）、冗長フィールド同期（sync_race_entries_redundant）。 | database, _common |
+| `loaders.odds` | オッズ・単勝時系列・払戻・票数のバッチ UPSERT。 | database, _common |
+
+Loaders は _common, masters, races, odds に分割済み（上記 §2.1 の表を参照）。CS/HC/WC は data_loader 内の _upsert_course / _upsert_training_record で処理し、責務が増えたら loaders への移行を検討する。
 
 ### 2.2 新規・拡張モジュール（検討）
 
 | モジュール | 役割 | 検討事項 |
 |------------|------|----------|
-| `etl/pipeline` | レコード種別ごとの ETL パイプライン（RA → races, SE → race_entries 等）を定義し、DataLoader から呼び出す。 | 既存 data_loader をリファクタして分離するか。 |
+| `loaders.courses` / `loaders.training` | CS（コース）・HC/WC（調教記録）の UPSERT を data_loader から分離。 | 現状は data_loader 内の_upsert_course /_upsert_training_record。責務が増えたら loaders に移す。 |
 | `etl/mappers` | JV-Data 辞書から DB 行へのマッピング（jv_data_mapping.csv 連携）。 | マッピングをコード化するか、設定駆動にするか。 |
-| `db/schema` | 設計書の DDL をバージョン管理（SQL ファイルまたは Alembic）。 | 現状は database.init_database_schema 内の文字列。設計書スキーマとの一致をどう保つか。 |
+
+- スキーマ DDL は **schemas/init.sql** でリポジトリ管理し、init-db で読み込んで実行する。Alembic はスキーマ変更が頻繁になってから検討（01-product-requirements Phase 2 で migration を置く方針）。
 
 ---
 
@@ -95,20 +118,21 @@ load-data は**過去のデータを蓄積させる用**とし、発売中のス
 
 FK 制約を満たすため、以下の順で UPSERT する。
 
-1. **マスタ**: courses（CS）→ horses（UM）→ jockeys（KS）→ trainers（CH）→ breeders（BR）→ owners（BN）。参照先不在時はゴーストレコード（is_stub=TRUE）を作成。
-2. **レース**: races（RA）。race_id = YYYYKKJJRRNN 形式。
-3. **出走馬**: race_entries（SE）。race_id, horse_number をキーに、race_date は races.date から冗長化。jockey_name, trainer_name は jockeys / trainers から取得して同期。
+1. **マスタ**（phase=masters 時）: breeders（BR）→ owners（BN）→ jockeys（KS）→ trainers（CH）→ horses（UM）。参照先不在時は loaders.masters でゴーストレコード（is_stub=TRUE）を作成。CS（courses）・HC/WC（training_records）は RACE ストリーム内で随時 UPSERT。
+2. **レース**（phase=races または all 時）: races（RA）。race_id = YYYYKKJJRRNN 形式。RA 到着時に upsert_race_from_ra、SE はバッファして race 単位で flush_race_and_entries。
+3. **出走馬**（同上）: race_entries（SE）。race_id, horse_number をキーに、race_date は races.date から冗長化。jockey_name, trainer_name は jockeys / trainers から sync_race_entries_redundant で同期。
+4. **オッズ・払戻・票数**（phase=odds または all 時）: O1〜O4→odds / odds_tansyo_series、HR→payouts、H1→ticket_counts。バッチサイズ単位で loaders.odds の各 upsert_*_batch を呼ぶ。
 
 ### 4.2 トランザクション方針
 
-- **レース単位**: 1 race_id につき 1 トランザクション。races の UPSERT と、そのレースに属する race_entries の UPSERT を同一トランザクションで実行する。
+- **レース単位**: 1 race_id につき 1 トランザクション。races の UPSERT と、そのレースに属する race_entries の UPSERT を loaders.races.flush_race_and_entries 内で同一トランザクションで実行する。
 - **デッドロック回避**: 複数レースを扱う場合は race_id 順にソートしてから処理する。
 
 ### 4.3 冗長フィールド同期
 
 | フィールド | 取得元 | タイミング |
 |------------|--------|------------|
-| race_entries.race_date | races.date | race_entries 挿入時に races から取得して設定。 |
+| race_entries.race_date | races.date | flush_race_and_entries / sync_race_entries_redundant で races から取得して設定。 |
 | race_entries.jockey_name | jockeys.jockey_name | jockey_cd で jockeys を参照して設定。 |
 | race_entries.trainer_name | trainers.trainer_name | trainer_cd で trainers を参照して設定。 |
 | race_entries.course_cd, track_cd, distance, track_condition_cd | races | race_entries 挿入時に races から取得して設定。 |
@@ -117,7 +141,7 @@ FK 制約を満たすため、以下の順で UPSERT する。
 ### 4.4 エラーハンドリング（Fail-Soft）
 
 - 未知のレコード種別・不明フィールド: スキップし、エラーログテーブル（`error_logs`）に記録する。
-- マスタ参照先不在: ゴーストレコードを作成し、処理を継続する。
+- マスタ参照先不在: ゴーストレコードを作成し、処理を継続する（loaders.masters.ensure_stub_masters）。
 - パース失敗: 当該レコードをスキップし、**エラーログテーブル**（`error_logs`。設計書は [docs/database/tables-auxiliary.md](../database/tables-auxiliary.md#5-error_logsエラーログ)）に記録する。全体は停止しない。
 - JV-Link エラー: リトライ方針は 05-considerations に記載。致命的な場合は例外を上げて終了する。
 
@@ -125,7 +149,7 @@ FK 制約を満たすため、以下の順で UPSERT する。
 
 | 要件 | 方針 |
 |------|------|
-| メモリ・リソース管理 | 大量期間の一括取得時は chunk 単位（例: 1ヶ月ごと）でコミット・リソース解放を行う。JV-Link および Python プロセスのクラッシュを防ぐ。 |
+| メモリ・リソース管理 | 大量期間の一括取得時は chunk 単位（例: 1ヶ月ごと）でコミット・リソース解放を行う。オッズ系は BATCH_SIZE 単位で flush。JV-Link および Python プロセスのクラッシュを防ぐ。 |
 | タイムゾーン | PostgreSQL の日時型は `timestamp with time zone` を使用し、JST として扱うことを設計・ドキュメントで明文化する。 |
 | マスタデータの鮮度 | スタブ（`is_stub = TRUE`）で作成したレコードは、後日正式データが届いたときに UPSERT により `is_stub = FALSE` へ昇格する。 |
 
@@ -133,23 +157,25 @@ FK 制約を満たすため、以下の順で UPSERT する。
 
 ## 5. スキーマとの対応
 
-### 5.1 現状と設計書のギャップ
+### 5.1 現状と設計書の対応
 
-- **現状**: `database.init_database_schema` は `races`, `horses`, `race_results`, `odds` 等の簡易スキーマを定義している。
-- **設計書**: `docs/database/tables-races.md`, `tables-master.md` 等では `race_id`(VARCHAR(12))、`race_entries`（パーティション、冗長フィールド多数）、マスタの is_stub、血統非正規化等が定義されている。
-- **方針**: アプリケーションのスキーマ初期化を設計書の DDL に合わせて移行する。マイグレーションは 04-devops-operations および 05-considerations で扱う。
+- **現状**: `database.init_database_schema` は **schemas/init.sql** を読み込み、`reset_data=True` のときは `_DROP_TABLE_ORDER` に従い既存テーブルを DROP してから DDL を実行する。テーブルは設計書（docs/database/tables-*.md）に沿って races, race_entries, horses, jockeys, trainers, breeders, owners, odds, odds_tansyo_series, payouts, ticket_counts, courses, training_records, code_masters 等を定義している。
+- **設計書**: `docs/database/tables-races.md`, `tables-master.md`, `tables-odds.md` 等で `race_id`(VARCHAR(12))、`race_entries`（冗長フィールド）、マスタの is_stub、オッズ時系列等が定義されている。
+- **シード**: `database.seed_code_masters` で **schemas/seeds/code_masters.sql** を実行する。init-db に `--seed-code-masters` を付与するか、別コマンド `seed-code-masters` で冪等投入する。
+- **方針**: スキーマ変更は init.sql を編集し、必要に応じてマイグレーション手順を 04-devops-operations および 05-considerations で扱う。
 
 ### 5.2 race_id 形式
 
 - 設計書: `race_id` = YYYYKKJJRRNN（年4桁 + 月日4桁 + 競馬場2桁 + 回次2桁 + 日次2桁 + レース番号2桁）。
-- JV-Data: RA の Year, MonthDay, JyoCD, Kaiji, Nichiji, RaceNum を結合して生成する。
+- JV-Data: RA の Year, MonthDay, JyoCD, Kaiji, Nichiji, RaceNum を結合して生成する（loaders._common.race_id_string_from_dict）。
 
 ---
 
 ## 6. 検討事項・決定事項（アーキテクチャ関連）
 
-- **スキーマ DDL の管理方法**（**決定**・C05）: 単一 SQL ファイルでリポジトリ管理し、init-db で読み込んで実行する。Alembic はスキーマ変更が頻繁になってから検討。Phase 2 あたりに migration の仕組みを置く方針（01-product-requirements）。
-- **パーサの拡張**（**決定**・C06）: 同一 `jv_data_parser` 内で種別ごとに関数分離（`parse_ra`, `parse_se`, `parse_um` 等）。種別が 10 以上になったらサブモジュール化を検討する。
+- **スキーマ DDL の管理方法**（**決定**・C05）: 単一 SQL ファイル（schemas/init.sql）でリポジトリ管理し、init-db で読み込んで実行する。Alembic はスキーマ変更が頻繁になってから検討。Phase 2 あたりに migration の仕組みを置く方針（01-product-requirements）。
+- **パーサの拡張**（**決定**・C06）: 同一 `jv_data_parser` 内で種別ごとに関数分離（parse_race_record, parse_se, parse_um, parse_o1 等）。種別が 10 以上になったらサブモジュール化を検討する。
+- **Loaders 分割**（**完了**）: マスタ・レース・オッズの永続化は `loaders.masters` / `loaders.races` / `loaders.odds` に分割済み。§2.1 のモジュール構成を参照。
 - **並列取得**: COM（JV-Link）が並列取得に対応していないため、並列取得は不可。単一スレッドを前提として設計する。
 
 詳細・更新履歴は [05-considerations.md](05-considerations.md) に記載する。

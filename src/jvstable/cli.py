@@ -90,6 +90,7 @@ def load_data(
     log_file: str | None = None,
     *,
     phase: Literal["masters", "races", "odds", "all"] = "all",
+    setup: bool = False,
 ) -> None:
     """
     データを取得して保存.
@@ -103,6 +104,8 @@ def load_data(
                "races"=レース・出走馬のみ（RACE。マスタは取得しない）,
                "odds"=オッズ・払戻・票数のみ（RACE）,
                "all"=マスタ→レース・出走馬→オッズの順に実行（既定）
+        setup: True の場合、RACE をセットアップデータ（option=4）で取得する。
+               初回構築時に推奨。全履歴を一括ストリームし、保持期間制限を避けつつ整合性を確保できる。
     """
     _add_log_file_handler(log_file)
     try:
@@ -130,6 +133,7 @@ def load_data(
         end,
         course_list,
         phase=phase,
+        use_setup_for_race=setup,
     )
 
 
@@ -210,6 +214,11 @@ def main() -> None:
         default="all",
         help="実行する段階: masters=マスタのみ, races=レース・出走馬のみ, odds=オッズ・払戻・票数のみ, all=マスタ→レース→オッズ（既定）",
     )
+    load_parser.add_argument(
+        "--setup",
+        action="store_true",
+        help="RACE をセットアップデータ（option=4）で取得する。初回構築時に推奨。全履歴を一括取得し、保持期間制限を避けつつ整合性を確保する",
+    )
     load_parser.set_defaults(
         func=lambda args: load_data(
             args.start_date,
@@ -217,6 +226,7 @@ def main() -> None:
             args.courses,
             log_file=getattr(args, "log_file", None),
             phase=getattr(args, "phase", "all"),
+            setup=getattr(args, "setup", False),
         )
     )
 

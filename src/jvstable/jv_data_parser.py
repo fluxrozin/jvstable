@@ -6,7 +6,7 @@ C# の MidB2B/MidB2S は開始位置が 1-based（bSt - 1 で 0-based に変換�
 """
 
 from dataclasses import dataclass
-from typing import Any, List, Optional
+from typing import Any, List, Literal, Optional
 
 
 @dataclass
@@ -487,14 +487,16 @@ def _parse_int(s: Optional[str]) -> Optional[int]:
         return None
 
 
-def parse_um(data: bytes) -> Optional[dict[str, Any]]:
+def parse_um(data: bytes, *, use_old_format: bool = False) -> Optional[dict[str, Any]]:
     """
     競走馬マスタ（UM）をパースし、horses 用辞書を返す.
 
     JVData_Specifications_format.csv １３．競走馬マスタ、jv_data_mapping に準拠。
+    DIFF（旧フォーマット）では生産者コードが5バイト。DIFN（2023年8月以降）では8バイトに拡張。
 
     Args:
         data: バイト配列（Shift-JIS）
+        use_old_format: True の場合、DIFF 用の旧フォーマット（生産者コード5バイト）でパースする。
 
     Returns:
         horses テーブル用キー名の辞書。失敗時は None。
@@ -549,7 +551,9 @@ def parse_um(data: bytes) -> Optional[dict[str, Any]]:
         dam_dam_sire_cd, dam_dam_sire_name = pedigree(12)
         dam_dam_dam_cd, dam_dam_dam_name = pedigree(13)
         belonging_cd = _extract_string(data, 848, 1)  # 位置849
-        breeder_cd_raw = _extract_string(data, 882, 8)  # 位置883
+        # 生産者コード: 旧フォーマット（DIFF）5バイト、新フォーマット（DIFN）8バイト。位置883。
+        breeder_cd_len = 5 if use_old_format else 8
+        breeder_cd_raw = _extract_string(data, 882, breeder_cd_len)
         breeder_cd = breeder_cd_raw.strip()[:5] if breeder_cd_raw else ""
         birthplace_name = _extract_string(data, 962, 20)  # 位置963
         breeding_num = (
@@ -739,12 +743,15 @@ def parse_bn(data: bytes) -> Optional[dict[str, Any]]:
         return None
 
 
-def parse_br(data: bytes) -> Optional[dict[str, Any]]:
+def parse_br(data: bytes, *, use_old_format: bool = False) -> Optional[dict[str, Any]]:
     """
     生産者マスタ（BR）をパースし、breeders 用辞書を返す.
 
+    DIFF（旧フォーマット）では生産者コードが5バイト。DIFN（2023年8月以降）では8バイトに拡張。
+
     Args:
         data: バイト配列（Shift-JIS）
+        use_old_format: True の場合、DIFF 用の旧フォーマット（生産者コード5バイト）でパースする。
 
     Returns:
         breeders テーブル用キー名の辞書。失敗時は None。
@@ -755,8 +762,9 @@ def parse_br(data: bytes) -> Optional[dict[str, Any]]:
     if header.record_spec != "BR":
         return None
     try:
-        # 生産者コード 位置12 8バイト、DBはVARCHAR(5)なので先頭5文字
-        breeder_cd_raw = _extract_string(data, 11, 8)
+        # 生産者コード: 旧フォーマット（DIFF）5バイト、新フォーマット（DIFN）8バイト。位置12。DBはVARCHAR(5)なので先頭5文字
+        breeder_cd_len = 5 if use_old_format else 8
+        breeder_cd_raw = _extract_string(data, 11, breeder_cd_len)
         breeder_cd = breeder_cd_raw.strip()[:5] if breeder_cd_raw else ""
         if not breeder_cd:
             return None
@@ -1412,15 +1420,21 @@ def parse_cs(data: bytes) -> Optional[dict[str, Any]]:
         return None
 
 
-def parse_record(data: bytes) -> Optional[dict[str, Any]]:
+def parse_record(
+    data: bytes,
+    *,
+    masters_format: Optional[Literal["old", "new"]] = None,
+) -> Optional[dict[str, Any]]:
     """
     レコード種別（record_spec）に応じて適切なパーサを呼び、辞書を返す.
 
     RA/SE/UM/KS/CH/BN/BR/CS を判別し、対応するパーサを実行する。
     未対応の record_spec の場合は None を返す。
+    masters_format が "old" のとき、UM/BR は DIFF 用の旧フォーマットでパースする。
 
     Args:
         data: バイト配列（Shift-JIS）
+        masters_format: "old" のときマスタ（UM, BR）を旧フォーマット（DIFF）でパースする。None または "new" のときは拡張フォーマット（DIFN）。
 
     Returns:
         パース結果の辞書。record_spec を含む。未対応時は None。
@@ -1428,11 +1442,12 @@ def parse_record(data: bytes) -> Optional[dict[str, Any]]:
     if len(data) < 3:
         return None
     record_spec = _extract_string(data, 0, 2)
+    use_old_format = masters_format == "old"
     if record_spec == "RA":
         out = parse_race_record(data)
         return out
     if record_spec == "UM":
-        out = parse_um(data)
+        out = parse_um(data, use_old_format=use_old_format)
         if out is not None:
             out["record_spec"] = "UM"
         return out
@@ -1452,7 +1467,7 @@ def parse_record(data: bytes) -> Optional[dict[str, Any]]:
             out["record_spec"] = "BN"
         return out
     if record_spec == "BR":
-        out = parse_br(data)
+        out = parse_br(data, use_old_format=use_old_format)
         if out is not None:
             out["record_spec"] = "BR"
         return out

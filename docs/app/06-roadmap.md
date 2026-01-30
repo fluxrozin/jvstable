@@ -8,10 +8,12 @@
 
 | フェーズ | 状態 | 備考 |
 |----------|------|------|
-| **Phase 1** | **完了** | init-db, load-data（RA/SE/UM/KS/CH/BN/BR）、マスタ・races・race_entries の UPSERT、ゴースト・冗長フィールド同期、リトライ・3年超警告・--log-file・LOG_LEVEL、check-stubs CLI、README/TROUBLESHOOTING 整備済み。 |
-| **Phase 2** | **完了** | CS（コース）、O1〜O4（オッズ。O5/O6 は投入しない）、HR（払戻）、H1/H6（票数）、HC/WC（調教）のパースと courses / odds / odds_tansyo_series / payouts / ticket_counts / training_records への保存、check-stubs 実装済み。 |
-| **仕上げ・品質** | **未完了** | ETL カラムギャップ解消、ミニマムデータセット（C23）定義、初回フルロード所要日数・案内のドキュメント化（C04a）。 |
+| **Phase 1** | **完了** | init-db（schemas/init.sql, schemas/seeds/code_masters.sql）、load-data（RA/SE/UM/KS/CH/BN/BR）、マスタ・races・race_entries の UPSERT、ゴースト・冗長フィールド同期、リトライ（retry.with_retry）、3年超警告・--log-file・LOG_LEVEL、check-stubs CLI、seed-code-masters、README/TROUBLESHOOTING/operations-guide 整備済み。結合テストは conftest（db_engine, create_test_database）と test_data_loader_integration（JRAVanAPI モック・RA+SE fixture）で検証。 |
+| **Phase 2** | **完了** | CS（コース）・O1〜O4（オッズ。O5/O6 は投入しない）・HR（払戻）・H1/H6（票数）・HC/WC（調教）のパースと courses / odds / odds_tansyo_series / payouts / ticket_counts / training_records への保存。check-stubs 実装済み。CS/HC/WC は data_loader 内の_upsert_course /_upsert_training_record で処理。永続化は loaders（masters, races, odds, _common）に分割済み（02-architecture §2.1 参照）。load-data は --phase（masters/races/odds/all）・--setup で制御。 |
+| **仕上げ・品質** | **未完了** | ETL カラムギャップ解消、ミニマムデータセット（C23）のドキュメント化、初回フルロード所要日数・案内のドキュメント化（C04a）。C23 は結合テスト内で _build_ra_fixture /_build_se_fixture で fixture を用意済み（[03-quality-testing.md](03-quality-testing.md)、[05-considerations.md](05-considerations.md) §8 参照）。 |
 | **Phase 3** | **未着手** | 増分更新（C10）・監視・パフォーマンス計測（C13）・マイグレーションは将来検討。 |
+
+**実装・プロジェクトとの対応**: 決定済み事項とファイル・モジュールの対応は [05-considerations.md](05-considerations.md) の「実装・プロジェクトとの対応」を参照する。
 
 **仕上げ・品質の詳細**（[etl-column-gap.md](../database/etl-column-gap.md) 参照）:
 
@@ -259,7 +261,7 @@
 | M2.5-1 | ETL カラムギャップ（races） | RA パーサ・ローダー拡張。weather_cd_before, track_condition_cd_before, post_corner_info, post_record_type, post_record_time 等の投入。 | 1〜1.5 人日 |
 | M2.5-2 | ETL カラムギャップ（race_entries） | SE 由来・事後情報の全量投入。body_weight 等は WH 取得、dm_* 等は DM/TM 取得を追加する場合は別タスク。is_cancelled は exception_cd から導出。 | 1.5〜2 人日 |
 | M2.5-3 | ETL カラムギャップ（その他） | training_records の track_condition, evaluation_rank, training_comment, race_id。horses の status, sale_* は必要なら HS 等のパース追加。 | 0.5〜1 人日 |
-| M2.5-4 | ミニマムデータセット（C23） | 開発・CI 用に「特定 1 日分のミニマムデータセット」を定義。RA/SE/UM/KS/CH/BN/BR の最小限 fixture を 1 ファイルまたは 1 ディレクトリにまとめ、結合テスト・ローカルで再利用。レコード数・日付をドキュメント化。 | 0.5〜1 人日 |
+| M2.5-4 | ミニマムデータセット（C23） | 開発・CI 用に「特定 1 日分のミニマムデータセット」を定義。**現状**: 結合テスト内で _build_ra_fixture /_build_se_fixture で RA/SE の最小バイト列を用意済み（test_data_loader_integration）。03-quality-testing・05-considerations §8 に記載。必要に応じて UM/KS/CH/BN/BR の fixture を追加し、レコード数・日付をドキュメント化する。 | 0.5〜1 人日 |
 | M2.5-5 | 初回フルロード案内（C04a） | 3 年分の実測または見積もり（所要日数）を README / TROUBLESHOOTING に記載。長期は 3 年×N 回の分割実行で案内。 | 0.25 人日 |
 
 **仕上げ合計（目安）: 約 4〜7 人日**
@@ -292,11 +294,13 @@
 
 | 依存 | 内容 |
 |------|------|
-| docs/database | スキーマの正本。DDL は tables-races.md, tables-master.md 等から取得する。 |
+| docs/database | スキーマの正本。DDL は tables-races.md, tables-master.md 等から取得する。schemas/init.sql, schemas/seeds/code_masters.sql は設計書に準拠。 |
 | docs/database/materials | JV-Data のバイト仕様。パーサ実装時は JVData_Specifications_format.csv, JVData_Struct.cs を参照する。 |
 | docs/database/etl-strategy.md | レコード種別ごとの ETL 設計・マッピング・冗長フィールド同期ルール。 |
 | docs/database/etl-column-gap.md | 未投入カラム一覧と対応方針。仕上げ・品質タスクで参照する。 |
-| docs/app 01〜05 | 要件・アーキテクチャ・品質・運用・検討事項の決定内容。 |
+| docs/app 01〜05 | 要件・アーキテクチャ・品質・運用・検討事項の決定内容。実装との対応は 05-considerations §8 を参照。 |
+| docs/app acceptance-checklist.md | 受け入れ条件のチェックリスト。リリース判定に利用。 |
+| docs/app operations-guide.md | セットアップ・コマンド一覧・定期実行例。 |
 
 ---
 
@@ -306,9 +310,8 @@
 - アーキテクチャ: [02-architecture.md](02-architecture.md)
 - 品質・テスト: [03-quality-testing.md](03-quality-testing.md)
 - DevOps・運用: [04-devops-operations.md](04-devops-operations.md)
-- 検討事項: [05-considerations.md](05-considerations.md)
-- Phase 1 実装計画: [07-phase1-implementation-plan.md](07-phase1-implementation-plan.md)
-- Phase 2 実装計画: [08-phase2-implementation-plan.md](08-phase2-implementation-plan.md)
+- 検討事項: [05-considerations.md](05-considerations.md)（実装・プロジェクトとの対応は §8 を参照）
+- 受け入れチェックリスト: [acceptance-checklist.md](acceptance-checklist.md)
 - 運用ガイド: [operations-guide.md](operations-guide.md)
 - データベース設計: [../database/overview.md](../database/overview.md)
 - ETL戦略: [../database/etl-strategy.md](../database/etl-strategy.md)
