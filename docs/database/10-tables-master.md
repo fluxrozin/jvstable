@@ -32,7 +32,7 @@
 
 JV-Data の **COMM**（各種解説情報、レコード種別 CS / JV_CS_COURSE）から競馬場・トラック・距離・改修日・コース説明を取得し、courses に UPSERT する。分析に不可欠なコース物理特性（直線距離・高低差等）は JRA 公式サイト等の外部データで補完する。
 
-→ 参照: [etl-strategy.md#コース情報ETL](etl-strategy.md#コース情報etl)
+→ 参照: [41-etl-records.md#7-コース情報cs](41-etl-records.md#7-コース情報cs)
 
 ```sql
 CREATE TABLE courses (
@@ -72,7 +72,7 @@ JV_UM_UMA（競走馬マスタ）1609バイトフル対応。馬の基本情報�
 
 名称変更履歴（History）を保持しない。常に最新の名称のみを管理し、過去のデータを参照する場合も最新の名称を使用する。データ更新時はUPSERT (INSERT ON CONFLICT) を使用して最新状態を維持する。
 
-→ 参照: [key-design.md#名称管理の方針](key-design.md#名称管理の方針)
+→ 参照: [01-design-principles.md#名称管理の方針](01-design-principles.md#名称管理の方針)
 
 ### テーブル定義
 
@@ -529,13 +529,13 @@ CREATE INDEX idx_owners_stub ON owners(is_stub) WHERE is_stub = TRUE;
 
 JV-Dataで使用される各種コード値の意味を管理するマスターテーブルである。
 
-**コードの意味・使用箇所・値の一覧の一元参照**: [code-reference.md](code-reference.md) を参照すること。各コード種別（code_type）の説明、JV-Data 仕様書（CSV）との対応、およびどのテーブル・どのカラムで使われるかはすべて同ドキュメントに集約している。
+**コードの意味・使用箇所・値の一覧の一元参照**: [90-code-reference.md](90-code-reference.md) を参照すること。各コード種別（code_type）の説明、JV-Data 仕様書（CSV）との対応、およびどのテーブル・どのカラムで使われるかはすべて同ドキュメントに集約している。
 
 ### 外部キー制約の方針
 
 トランザクションテーブル（races, race_entries等）からの外部キー制約（FK）は設定しない。速報系・訂正系のETLで未知コードや追加コードが出現してもロードを継続するため（Fail-Soft設計）である。
 
-→ 参照: [key-design.md#コード値管理ポリシー](key-design.md#コード値管理ポリシー)
+→ 参照: [01-design-principles.md#コード値管理ポリシー](01-design-principles.md#コード値管理ポリシー)
 
 ```sql
 CREATE TABLE code_masters (
@@ -559,225 +559,20 @@ CREATE INDEX idx_code_masters_order ON code_masters(code_type, display_order);
 
 ### 初期データ投入手順
 
-`code_masters`テーブルへの初期データ投入は、**JV-Data仕様書（`materials/JVData_Specifications_code.csv`）を正本**として行う。コード種別ごとの説明・使用箇所・値の対応は [code-reference.md](code-reference.md) を参照すること。
+`code_masters`テーブルへの初期データ投入は、**JV-Data仕様書（`materials/JVData_Specifications_code.csv`）を正本**として行う。コード種別ごとの説明・使用箇所・値の対応は [90-code-reference.md](90-code-reference.md) を参照すること。
 
 **投入手順**:
 
-1. **コードリファレンスの確認**: [code-reference.md](code-reference.md) で code_type と JV コード表番号の対応を確認
+1. **コードリファレンスの確認**: [90-code-reference.md](90-code-reference.md) で code_type と JV コード表番号の対応を確認
 2. **CSV の確認**: `docs/database/materials/JVData_Specifications_code.csv` で該当コード表の値を確認
 3. **SQLスクリプトの生成**: CSV から INSERT 文を生成（手動またはスクリプト）。推奨: スクリプトで一括生成
 4. **データ投入**: 生成したSQLスクリプトを実行
 
-**自動生成スクリプト例（Python）**:
-
-```python
-import csv
-
-def generate_code_masters_sql(csv_path: str) -> str:
-    """JVData_Specifications_code.csvからcode_mastersテーブルへのINSERT文を生成"""
-    sql_statements = []
-    
-    with open(csv_path, 'r', encoding='utf-8') as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            code_type = row['code_type']  # 例: 'grade_cd'
-            code_value = row['code_value']
-            code_name = row['code_name']
-            code_name_eng = row.get('code_name_eng', '')
-            display_order = row.get('display_order', '99')
-            
-            sql = f"""
-INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order)
-VALUES ('{code_type}', '{code_value}', '{code_name}', '{code_name_eng}', {display_order})
-ON CONFLICT (code_type, code_value) DO UPDATE
-SET code_name = EXCLUDED.code_name,
-    code_name_eng = EXCLUDED.code_name_eng,
-    display_order = EXCLUDED.display_order,
-    updated_at = CURRENT_TIMESTAMP;
-"""
-            sql_statements.append(sql)
-    
-    return '\n'.join(sql_statements)
-```
-
-**手動投入例**:
-
-```sql
--- グレードコード（JV-Data コード表 2003.グレードコード）
-INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
-('grade_cd', 'A', 'G1（平地競走）', 'Grade 1 (Flat)', 1),
-('grade_cd', 'B', 'G2（平地競走）', 'Grade 2 (Flat)', 2),
-('grade_cd', 'C', 'G3（平地競走）', 'Grade 3 (Flat)', 3),
-('grade_cd', 'D', 'グレードのない重賞', 'Graded Stakes (Non-Graded)', 4),
-('grade_cd', 'E', '重賞以外の特別競走', 'Listed (Non-Graded Stakes)', 5),
-('grade_cd', 'F', 'J･G1（障害競走）', 'J-G1 (Steeple)', 6),
-('grade_cd', 'G', 'J･G2（障害競走）', 'J-G2 (Steeple)', 7),
-('grade_cd', 'H', 'J･G3（障害競走）', 'J-G3 (Steeple)', 8),
-('grade_cd', 'L', 'L（リステッド）', 'Listed (L)', 9),
-('grade_cd', ' ', '一般競走 または未設定', 'Maiden/Allowance or Not Set', 99);
-
--- 天候コード
-INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
-('weather_cd', '1', '晴', 'Fine', 1),
-('weather_cd', '2', '曇', 'Cloudy', 2),
-('weather_cd', '3', '雨', 'Rainy', 3),
-('weather_cd', '4', '小雨', 'Light Rain', 4),
-('weather_cd', '5', '雪', 'Snow', 5),
-('weather_cd', '6', '小雪', 'Light Snow', 6);
-
--- 馬場状態コード
-INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
-('track_condition_cd', '1', '良', 'Good', 1),
-('track_condition_cd', '2', '稍重', 'Yielding', 2),
-('track_condition_cd', '3', '重', 'Soft', 3),
-('track_condition_cd', '4', '不良', 'Heavy', 4);
-
--- 異常区分コード
-INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
-('exception_cd', '0', '異常なし', 'No Exception', 1),
-('exception_cd', '1', '出走取消', 'Scratched', 2),
-('exception_cd', '2', '発走除外', 'Excluded at Start', 3),
-('exception_cd', '3', '競走除外', 'Excluded from Race', 4),
-('exception_cd', '4', '競走中止', 'Did Not Finish', 5),
-('exception_cd', '5', '失格', 'Disqualified', 6),
-('exception_cd', '6', '落馬再騎乗', 'Fell and Remounted', 7);
-
--- 重量種別コード
-INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
-('weight_class_cd', '1', '定量', 'Set Weight', 1),
-('weight_class_cd', '2', '別定', 'Weight for Age', 2),
-('weight_class_cd', '3', '馬齢', 'Age Weight', 3),
-('weight_class_cd', '4', 'ハンデ', 'Handicap', 4);
-
--- 脚質コード
-INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
-('running_style_type', '1', '逃げ', 'Front Runner', 1),
-('running_style_type', '2', '先行', 'Stalker', 2),
-('running_style_type', '3', '差し', 'Closer', 3),
-('running_style_type', '4', '追込', 'Deep Closer', 4),
-('running_style_type', '5', '自在', 'Versatile', 5);
-
--- 競馬場コード（中央）
-INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
-('course_cd', '01', '札幌競馬場', 'SAPPORO', 1),
-('course_cd', '02', '函館競馬場', 'HAKODATE', 2),
-('course_cd', '03', '福島競馬場', 'FUKUSHIMA', 3),
-('course_cd', '04', '新潟競馬場', 'NIIGATA', 4),
-('course_cd', '05', '東京競馬場', 'TOKYO', 5),
-('course_cd', '06', '中山競馬場', 'NAKAYAMA', 6),
-('course_cd', '07', '中京競馬場', 'CHUKYO', 7),
-('course_cd', '08', '京都競馬場', 'KYOTO', 8),
-('course_cd', '09', '阪神競馬場', 'HANSHIN', 9),
-('course_cd', '10', '小倉競馬場', 'KOKURA', 10);
-
--- トラックコード（主要な値のみ、JV-Data仕様書2009参照）
-INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
-('track_cd', '10', '平地　芝　直線', 'Turf Str.', 1),
-('track_cd', '11', '平地　芝　左回り', 'Turf', 2),
-('track_cd', '12', '平地　芝　左回り　外回り', 'Turf', 3),
-('track_cd', '20', '平地　ダート　直線', 'Dirt Str.', 10),
-('track_cd', '21', '平地　ダート　左回り', 'Dirt', 11),
-('track_cd', '30', '障害', 'Steeplechase', 20);
-
--- 競走記号コード（主要な値のみ、JV-Data仕様書2006参照）
-INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
-('qualification_cd', '000', '記号なし', 'No Mark', 1),
-('qualification_cd', '001', '(指定)', 'DSN', 2),
-('qualification_cd', '003', '[指定]', 'DES', 3),
-('qualification_cd', '004', '(特指)', 'SD', 4),
-('qualification_cd', '020', '牝', 'F&M', 5),
-('qualification_cd', '030', '牡・セン', 'C･G', 6),
-('qualification_cd', '040', '牡・牝', 'C･F', 7);
-
--- 競走条件コード（主要な値のみ、JV-Data仕様書2007参照）
-INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
-('race_class_cd', '000', '未設定', 'Not Set', 99),
-('race_class_cd', '001', '１００万円以下', '1,000,000 & LESS', 1),
-('race_class_cd', '002', '２００万円以下', '2,000,000 & LESS', 2),
-('race_class_cd', '003', '３００万円以下', '3,000,000 & LESS', 3),
-('race_class_cd', '005', '５００万円以下　１勝クラス', '5,000,000 & LESS 1 Win Class', 5);
-
--- 着差コード（主要な値のみ、JV-Data仕様書2102参照）
-INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
-('post_margin_cd', '___', '未設定', 'Not Set', 99),
-('post_margin_cd', '_12', '1/2馬身', '1/2', 1),
-('post_margin_cd', '_34', '3/4馬身', '3/4', 2),
-('post_margin_cd', '1__', '１馬身', '１', 3),
-('post_margin_cd', '112', '１1/2馬身', '１1/2', 4),
-('post_margin_cd', '114', '１1/4馬身', '１1/4', 5),
-('post_margin_cd', '2__', '２馬身', '２', 6),
-('post_margin_cd', '3__', '３馬身', '３', 7),
-('post_margin_cd', '4__', '４馬身', '４', 8),
-('post_margin_cd', '5__', '５馬身', '５', 9);
-
--- 品種コード（JV-Data仕様書2201参照）
-INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
-('breed_cd', '0', '未設定', 'Not Set', 99),
-('breed_cd', '1', 'サラブレッド', 'Thoroughbred', 1),
-('breed_cd', '2', 'サラブレッド系種', 'Thoroughbred Type', 2),
-('breed_cd', '5', 'アングロアラブ', 'Anglo-Arabian', 5),
-('breed_cd', '6', 'アラブ系種', 'Arabian Type', 6),
-('breed_cd', '7', 'アラブ', 'Arabian', 7);
-
--- 性別コード（JV-Data仕様書2202参照、馬の性別コード）
--- 注意: code_typeはhorse_sex_cdに統一（horses.horse_sex_cdとrace_entries.horse_sex_cdで使用）
--- 注意: 以下は主要なコード値のみ。全コード値は`materials/JVData_Specifications_code.csv`からの自動生成スクリプトで投入すること。
-INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
-('horse_sex_cd', '0', '未設定', 'Not Set', 99),
-('horse_sex_cd', '1', '牡馬', 'Colt/Stallion', 1),
-('horse_sex_cd', '2', '牝馬', 'Filly/Mare', 2),
-('horse_sex_cd', '3', 'セン馬', 'Gelding', 3);
-
--- 毛色コード（主要な値のみ、JV-Data仕様書2203参照）
-INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
-('coat_color_cd', '00', '未設定', 'Not Set', 99),
-('coat_color_cd', '01', '栗毛', 'chestnut', 1),
-('coat_color_cd', '02', '栃栗毛', 'dark chestnut', 2),
-('coat_color_cd', '03', '鹿毛', 'bay', 3),
-('coat_color_cd', '04', '黒鹿毛', 'dark bay', 4),
-('coat_color_cd', '05', '青鹿毛', 'brown', 5),
-('coat_color_cd', '06', '青毛', 'black', 6),
-('coat_color_cd', '07', '芦毛', 'grey', 7),
-('coat_color_cd', '08', '白毛', 'white', 8);
-
--- 馬記号コード（主要な値のみ、JV-Data仕様書2204参照）
-INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
-('horse_sign_cd', '00', '下記以外', 'Other', 99),
-('horse_sign_cd', '01', '(抽)', '(S)', 1),
-('horse_sign_cd', '02', '[抽]', '[S]', 2),
-('horse_sign_cd', '03', '(父)', '(D)', 3),
-('horse_sign_cd', '04', '(市)', '(A)', 4),
-('horse_sign_cd', '05', '(地)', '(R)', 5),
-('horse_sign_cd', '06', '(外)', '(F)', 6);
-
--- 東西所属コード（JV-Data仕様書2301参照）
-INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
-('belonging_cd', '0', '下記以外', 'Other', 99),
-('belonging_cd', '1', '関東', 'JRA East', 1),
-('belonging_cd', '2', '関西', 'JRA West', 2),
-('belonging_cd', '3', '地方招待', 'NAR Invitation', 3),
-('belonging_cd', '4', '外国招待', 'Overseas Invitation', 4);
-
--- 騎乗資格コード（JV-Data仕様書2302参照）
-INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
-('license_cd', '0', '資格なし', 'No License', 99),
-('license_cd', '1', '平・障', 'Flat & Jump', 1),
-('license_cd', '2', '平地', 'Flat', 2),
-('license_cd', '3', '障害', 'Jump', 3);
-
--- 騎手見習コード（JV-Data仕様書2303参照）
-INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
-('apprentice_cd', '0', '下記以外', 'Other', 99),
-('apprentice_cd', '1', '☆', '☆ (1Kg減)', 1),
-('apprentice_cd', '2', '△', '△ (2Kg減)', 2),
-('apprentice_cd', '3', '▲', '▲ (3Kg減)', 3);
-```
-
-**注意**: 上記のコード値は主要な値のみを記載している。コードの意味・使用箇所・全値の参照先は [code-reference.md](code-reference.md) を、値の一次情報は JV-Data仕様書（`materials/JVData_Specifications_code.csv`）を参照し、必要に応じて追加すること。
+→ 詳細な投入例は [90-code-reference.md](90-code-reference.md) を参照
 
 ### code_type・使用箇所・JVコード表との対応
 
-code_type とフィールド名の対応、JV-Data仕様書のコード表番号との対応、および各コードの使用箇所（テーブル・カラム）は、すべて **[code-reference.md](code-reference.md)** に一元的に記載している。実装・投入時は同ドキュメントを参照すること。
+code_type とフィールド名の対応、JV-Data仕様書のコード表番号との対応、および各コードの使用箇所（テーブル・カラム）は、すべて **[90-code-reference.md](90-code-reference.md)** に一元的に記載している。実装・投入時は同ドキュメントを参照すること。
 
 ### 使用例
 

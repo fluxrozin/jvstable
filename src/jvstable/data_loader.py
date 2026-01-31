@@ -3,7 +3,7 @@
 import json
 import logging
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Dict, Iterator, List, Literal, Optional, Tuple
 
 from sqlalchemy import text
@@ -13,9 +13,11 @@ from jvstable.database import create_engine_from_env, refresh_pedigree_closure
 from jvstable.jra_api import JRAVanAPI
 from jvstable.jv_data_parser import parse_record
 from jvstable.loaders import _common as loaders_common
+from jvstable.loaders import courses as loaders_courses
 from jvstable.loaders import masters as loaders_masters
 from jvstable.loaders import odds as loaders_odds
 from jvstable.loaders import races as loaders_races
+from jvstable.loaders import training as loaders_training
 from jvstable.retry import with_retry
 
 # ルートロガーの設定は cli で行う。ここでは basicConfig を呼ばない（
@@ -152,7 +154,11 @@ class DataLoader:
         logger.info("取得対象: %s%s", target_desc, dev_note)
 
         try:
-            fromtime = start_date.strftime("%Y%m%d") + "000000"
+            # JV-Link の fromtime は「指定時刻より後」のデータのみ返す（指定日を含まない）解釈のため、
+            # 開始日を含めるには前日 00:00:00 を指定する。
+            fromtime = (start_date - timedelta(days=1)).strftime("%Y%m%d") + "000000"
+            # RACE 用: 終了日まで含めるため YYYYMMDDhhmmss-YYYYMMDDhhmmss の範囲形式を使う。
+            race_fromtime = fromtime + "-" + end_date.strftime("%Y%m%d") + "235959"
             dataspec = "RACE"
             # 初回構築時は option=4（セットアップ）で全履歴を一括取得。通常更新は option=1 で指定期間のみ。
             option_race = 4 if use_setup_for_race else 1
@@ -264,7 +270,7 @@ class DataLoader:
             return_code, readcount, downloadcount, lastfiletimestamp = with_retry(
                 lambda: self.api.jv_open(
                     dataspec=dataspec,
-                    fromtime=fromtime,
+                    fromtime=race_fromtime,
                     option=option_race,
                 ),
                 should_retry=lambda r: r[0] != 0,
@@ -314,7 +320,7 @@ class DataLoader:
                 logger.info(
                     "取得・処理開始: データ種別=COMM/SLOP/WOOD（レコード種別 CS→courses, HC/WC→training_records）"
                 )
-                self._load_auxiliary_streams(fromtime, option_race)
+                self._load_auxiliary_streams(race_fromtime, option_race)
                 elapsed = time.monotonic() - started_at
                 logger.info(
                     "データ取得完了: 最終タイムスタンプ=%s（合計 %s）",
@@ -398,6 +404,8 @@ class DataLoader:
         ]
         for dataspec, record_spec, name, handler in streams:
             save_target = "courses" if record_spec == "CS" else "training_records"
+            use_training_batch = record_spec in ("HC", "WC")
+            use_courses_batch = record_spec == "CS"
             try:
                 logger.info(
                     "取得開始: データ種別=%s, レコード種別=%s → 保存先=%s",
@@ -432,17 +440,100 @@ class DataLoader:
                 if downloadcount > 0:
                     self._wait_for_download(downloadcount)
                 count = 0
-                while True:
-                    rec = self.api.jv_gets(buffer_size)
-                    ret, data, _ = rec
-                    if ret <= 0:
-                        break
-                    if not data:
-                        continue
-                    parsed = parse_record(data)
-                    if parsed and parsed.get("record_spec") == record_spec:
-                        handler(parsed)
-                        count += 1
+                training_buffer: List[Dict[str, Any]] = []
+                training_conn_aux: Optional[Any] = None
+                training_trans_aux: Optional[Any] = None
+                training_count_aux = 0
+                courses_buffer_aux: List[Dict[str, Any]] = []
+                courses_conn_aux: Optional[Any] = None
+                courses_trans_aux: Optional[Any] = None
+                courses_count_aux = 0
+                if use_training_batch:
+                    training_conn_aux = self.engine.connect()
+                    training_trans_aux = training_conn_aux.begin()
+                if use_courses_batch:
+                    courses_conn_aux = self.engine.connect()
+                    courses_trans_aux = courses_conn_aux.begin()
+                try:
+                    while True:
+                        rec = self.api.jv_gets(buffer_size)
+                        ret, data, _ = rec
+                        if ret <= 0:
+                            break
+                        if not data:
+                            continue
+                        parsed = parse_record(data)
+                        if parsed and parsed.get("record_spec") == record_spec:
+                            if use_training_batch:
+                                training_buffer.append(parsed)
+                                count += 1
+                                if len(training_buffer) >= _MASTER_BATCH_UPSERT_SIZE:
+                                    loaders_training.upsert_training_records_batch(
+                                        training_conn_aux, training_buffer
+                                    )
+                                    training_count_aux += len(training_buffer)
+                                    training_buffer.clear()
+                                    if (
+                                        training_count_aux % _MASTER_BATCH_COMMIT_SIZE
+                                        == 0
+                                    ):
+                                        assert training_trans_aux is not None
+                                        assert training_conn_aux is not None
+                                        training_trans_aux.commit()
+                                        training_trans_aux = training_conn_aux.begin()
+                            elif use_courses_batch:
+                                courses_buffer_aux.append(parsed)
+                                count += 1
+                                if len(courses_buffer_aux) >= _MASTER_BATCH_UPSERT_SIZE:
+                                    loaders_courses.upsert_courses_batch(
+                                        courses_conn_aux, courses_buffer_aux
+                                    )
+                                    courses_count_aux += len(courses_buffer_aux)
+                                    courses_buffer_aux.clear()
+                                    if (
+                                        courses_count_aux % _MASTER_BATCH_COMMIT_SIZE
+                                        == 0
+                                    ):
+                                        assert courses_trans_aux is not None
+                                        assert courses_conn_aux is not None
+                                        courses_trans_aux.commit()
+                                        courses_trans_aux = courses_conn_aux.begin()
+                            else:
+                                handler(parsed)
+                                count += 1
+                    if use_training_batch and training_conn_aux is not None:
+                        if training_buffer:
+                            loaders_training.upsert_training_records_batch(
+                                training_conn_aux, training_buffer
+                            )
+                        if training_trans_aux is not None:
+                            try:
+                                training_trans_aux.commit()
+                            except Exception:
+                                training_trans_aux.rollback()
+                                raise
+                    if use_courses_batch and courses_conn_aux is not None:
+                        if courses_buffer_aux:
+                            loaders_courses.upsert_courses_batch(
+                                courses_conn_aux, courses_buffer_aux
+                            )
+                        if courses_trans_aux is not None:
+                            try:
+                                courses_trans_aux.commit()
+                            except Exception:
+                                courses_trans_aux.rollback()
+                                raise
+                finally:
+                    if training_conn_aux is not None:
+                        try:
+                            training_conn_aux.close()
+                        except Exception:
+                            pass
+                    if courses_conn_aux is not None:
+                        try:
+                            courses_conn_aux.close()
+                        except Exception:
+                            pass
                 logger.info(
                     "保存完了: データ種別=%s, レコード種別=%s → %s, %s件",
                     dataspec,
@@ -614,7 +705,93 @@ class DataLoader:
         ticket_count_buffer: List[Dict[str, Any]] = []
         BATCH_SIZE = 1000
 
+        # phase=races 時: HC/WC（調教）をバッチUPSERT（200件ごと）＋コミット（1000件ごと）
+        training_records_buffer: List[Dict[str, Any]] = []
+        training_conn: Optional[Any] = None
+        training_trans: Optional[Any] = None
+        training_record_count = 0
+
         buffer_size = 60000
+
+        def _flush_training_buffers() -> None:
+            """調教バッファをすべてフラッシュし、training_record_count を更新する。"""
+            nonlocal training_record_count
+            if training_conn is None or not training_records_buffer:
+                return
+            loaders_training.upsert_training_records_batch(
+                training_conn, training_records_buffer
+            )
+            training_record_count += len(training_records_buffer)
+            training_records_buffer.clear()
+
+        def _close_training_stream() -> None:
+            """調教バッファをフラッシュし、コミット・クローズする。"""
+            nonlocal training_conn, training_trans
+            if training_conn is None:
+                return
+            _flush_training_buffers()
+            try:
+                if training_trans is not None:
+                    training_trans.commit()
+            except Exception:
+                if training_trans is not None:
+                    training_trans.rollback()
+                raise
+            finally:
+                training_conn.close()
+                training_conn = None
+                training_trans = None
+
+        # phase=races 時: CS（コース）をバッチUPSERT（200件ごと）＋コミット（1000件ごと）
+        courses_buffer: List[Dict[str, Any]] = []
+        courses_conn: Optional[Any] = None
+        courses_trans: Optional[Any] = None
+        courses_record_count = 0
+
+        def _flush_courses_buffers() -> None:
+            """コースバッファをすべてフラッシュし、courses_record_count を更新する。"""
+            nonlocal courses_record_count
+            if courses_conn is None or not courses_buffer:
+                return
+            loaders_courses.upsert_courses_batch(courses_conn, courses_buffer)
+            courses_record_count += len(courses_buffer)
+            courses_buffer.clear()
+
+        def _close_courses_stream() -> None:
+            """コースバッファをフラッシュし、コミット・クローズする。"""
+            nonlocal courses_conn, courses_trans
+            if courses_conn is None:
+                return
+            _flush_courses_buffers()
+            try:
+                if courses_trans is not None:
+                    courses_trans.commit()
+            except Exception:
+                if courses_trans is not None:
+                    courses_trans.rollback()
+                raise
+            finally:
+                courses_conn.close()
+                courses_conn = None
+                courses_trans = None
+
+        def _race_in_date_range(
+            race_data: Optional[Dict[str, Any]],
+            s: Optional[date],
+            e: Optional[date],
+        ) -> bool:
+            """指定期間内のレースなら True。s/e が None または race_data から日付が取れない場合は True（フィルタしない）。"""
+            if s is None or e is None or race_data is None:
+                return True
+            ctx = loaders_races.build_race_context(race_data)
+            if ctx is None:
+                return True
+            _, race_date_str, *_ = ctx
+            try:
+                race_date_obj = datetime.strptime(race_date_str, "%Y-%m-%d").date()
+                return s <= race_date_obj <= e
+            except (ValueError, TypeError):
+                return True
 
         # phase=masters 時: 1コネクションでバッチコミット（1000件ごと）＋バッチUPSERT（200件ごと）
         master_conn: Optional[Any] = None
@@ -897,7 +1074,30 @@ class DataLoader:
                             if phase == "masters":
                                 record_count_in_file += 1
                         elif record_spec == "CS":
-                            self._upsert_course(parsed)
+                            if phase == "races":
+                                if courses_conn is None:
+                                    courses_conn = self.engine.connect()
+                                    courses_trans = courses_conn.begin()
+                                courses_buffer.append(parsed)
+                                if len(courses_buffer) >= _MASTER_BATCH_UPSERT_SIZE:
+                                    t_db_start = time.monotonic()
+                                    _flush_courses_buffers()
+                                    db_elapsed_total += time.monotonic() - t_db_start
+                                    if (
+                                        courses_record_count % _MASTER_BATCH_COMMIT_SIZE
+                                        == 0
+                                        and courses_record_count > 0
+                                    ):
+                                        assert courses_trans is not None
+                                        courses_trans.commit()
+                                        courses_trans = courses_conn.begin()
+                                        logger.debug(
+                                            "コース %s 件コミット（累計 %s 件）",
+                                            _MASTER_BATCH_COMMIT_SIZE,
+                                            courses_record_count,
+                                        )
+                            else:
+                                self._upsert_course(parsed)
                             record_count += 1
                             record_count_by_spec["CS"] = (
                                 record_count_by_spec.get("CS", 0) + 1
@@ -905,13 +1105,63 @@ class DataLoader:
                             if phase == "masters":
                                 record_count_in_file += 1
                         elif record_spec == "HC":
-                            self._upsert_training_record(parsed)
+                            if phase == "races":
+                                if training_conn is None:
+                                    training_conn = self.engine.connect()
+                                    training_trans = training_conn.begin()
+                                training_records_buffer.append(parsed)
+                                if (
+                                    len(training_records_buffer)
+                                    >= _MASTER_BATCH_UPSERT_SIZE
+                                ):
+                                    t_db_start = time.monotonic()
+                                    _flush_training_buffers()
+                                    db_elapsed_total += time.monotonic() - t_db_start
+                                    if (
+                                        training_record_count
+                                        % _MASTER_BATCH_COMMIT_SIZE
+                                        == 0
+                                        and training_record_count > 0
+                                    ):
+                                        assert training_trans is not None
+                                        training_trans.commit()
+                                        training_trans = training_conn.begin()
+                                        logger.debug(
+                                            "調教 %s 件コミット（累計 %s 件）",
+                                            _MASTER_BATCH_COMMIT_SIZE,
+                                            training_record_count,
+                                        )
                             record_count += 1
                             record_count_by_spec["HC"] = (
                                 record_count_by_spec.get("HC", 0) + 1
                             )
                         elif record_spec == "WC":
-                            self._upsert_training_record(parsed)
+                            if phase == "races":
+                                if training_conn is None:
+                                    training_conn = self.engine.connect()
+                                    training_trans = training_conn.begin()
+                                training_records_buffer.append(parsed)
+                                if (
+                                    len(training_records_buffer)
+                                    >= _MASTER_BATCH_UPSERT_SIZE
+                                ):
+                                    t_db_start = time.monotonic()
+                                    _flush_training_buffers()
+                                    db_elapsed_total += time.monotonic() - t_db_start
+                                    if (
+                                        training_record_count
+                                        % _MASTER_BATCH_COMMIT_SIZE
+                                        == 0
+                                        and training_record_count > 0
+                                    ):
+                                        assert training_trans is not None
+                                        training_trans.commit()
+                                        training_trans = training_conn.begin()
+                                        logger.debug(
+                                            "調教 %s 件コミット（累計 %s 件）",
+                                            _MASTER_BATCH_COMMIT_SIZE,
+                                            training_record_count,
+                                        )
                             record_count += 1
                             record_count_by_spec["WC"] = (
                                 record_count_by_spec.get("WC", 0) + 1
@@ -1004,13 +1254,17 @@ class DataLoader:
                                     buffer_se_list.clear()
                                     continue
                             # 前のレースがあれば 1 トランザクションで race + race_entries をフラッシュ
+                            # 指定期間外のレースは保存しない（end_date を効かせる）
                             if buffer_race_data is not None:
-                                loaders_races.flush_race_and_entries(
-                                    self.engine,
-                                    buffer_race_data,
-                                    buffer_se_list,
-                                )
-                                record_count += 1 + len(buffer_se_list)
+                                if _race_in_date_range(
+                                    buffer_race_data, start_date, end_date
+                                ):
+                                    loaders_races.flush_race_and_entries(
+                                        self.engine,
+                                        buffer_race_data,
+                                        buffer_se_list,
+                                    )
+                                    record_count += 1 + len(buffer_se_list)
                                 # --dev 時: 指定期間外のレースはカウントせず、期間内のレースが max_races に達するまで続ける
                                 ctx_prev = loaders_races.build_race_context(
                                     buffer_race_data
@@ -1052,6 +1306,8 @@ class DataLoader:
                                                     races_flushed,
                                                     _format_elapsed(phase_elapsed),
                                                 )
+                                                _close_training_stream()
+                                                _close_courses_stream()
                                                 return
                                     except (ValueError, TypeError):
                                         races_flushed += 1
@@ -1073,6 +1329,8 @@ class DataLoader:
                                                 races_flushed,
                                                 _format_elapsed(phase_elapsed),
                                             )
+                                            _close_training_stream()
+                                            _close_courses_stream()
                                             return
                                 else:
                                     races_flushed += 1
@@ -1097,6 +1355,8 @@ class DataLoader:
                                             races_flushed,
                                             _format_elapsed(phase_elapsed),
                                         )
+                                        _close_training_stream()
+                                        _close_courses_stream()
                                         return
                             buffer_race_data = parsed
                             buffer_se_list.clear()
@@ -1104,8 +1364,10 @@ class DataLoader:
                                 record_count_by_spec.get("RA", 0) + 1
                             )
                             # RA 到着時点で races を即時 UPSERT する（SE が先に来て minimal で
-                            # 作成された場合も、後から RA で上書きされフル項目が入る）
-                            loaders_races.upsert_race_from_ra(self.engine, parsed)
+                            # 作成された場合も、後から RA で上書きされフル項目が入る）。
+                            # 指定期間外のレースは保存しない（end_date を効かせる）
+                            if _race_in_date_range(parsed, start_date, end_date):
+                                loaders_races.upsert_race_from_ra(self.engine, parsed)
                         elif record_spec == "SE":
                             se_race_id = loaders_common.race_id_string_from_dict(
                                 parsed.get("race_id")
@@ -1122,12 +1384,18 @@ class DataLoader:
                                         record_count_by_spec.get("SE", 0) + 1
                                     )
                                 else:
-                                    loaders_races.flush_race_and_entries(
-                                        self.engine,
+                                    # 指定期間外のレースは保存しない（end_date を効かせる）
+                                    if _race_in_date_range(
                                         buffer_race_data,
-                                        buffer_se_list,
-                                    )
-                                    record_count += 1 + len(buffer_se_list)
+                                        start_date,
+                                        end_date,
+                                    ):
+                                        loaders_races.flush_race_and_entries(
+                                            self.engine,
+                                            buffer_race_data,
+                                            buffer_se_list,
+                                        )
+                                        record_count += 1 + len(buffer_se_list)
                                     ctx_prev = loaders_races.build_race_context(
                                         buffer_race_data
                                     )
@@ -1173,6 +1441,8 @@ class DataLoader:
                                                 races_flushed,
                                                 _format_elapsed(phase_elapsed),
                                             )
+                                            _close_training_stream()
+                                            _close_courses_stream()
                                             return
                                     buffer_race_data = (
                                         loaders_races.minimal_race_data_from_se(parsed)
@@ -1234,6 +1504,8 @@ class DataLoader:
                             record_count,
                             _format_elapsed(time.monotonic() - phase_started_at),
                         )
+                        _close_training_stream()
+                        _close_courses_stream()
                         return
                     elapsed_sec = time.monotonic() - phase_started_at
                     rate_per_sec = (
@@ -1292,10 +1564,13 @@ class DataLoader:
                     )
                     logger.debug("  累計 %s レコード", record_count)
                     if buffer_race_data is not None:
-                        loaders_races.flush_race_and_entries(
-                            self.engine, buffer_race_data, buffer_se_list
-                        )
-                        record_count += 1 + len(buffer_se_list)
+                        if _race_in_date_range(buffer_race_data, start_date, end_date):
+                            loaders_races.flush_race_and_entries(
+                                self.engine,
+                                buffer_race_data,
+                                buffer_se_list,
+                            )
+                            record_count += 1 + len(buffer_se_list)
                     # odds フェーズ: 残りバッファをフラッシュ
                     if odds_buffer:
                         loaders_odds.upsert_odds_batch(
@@ -1323,6 +1598,9 @@ class DataLoader:
                             self._race_exists_cached,
                         )
                         ticket_count_buffer.clear()
+                    # phase=races 時: 調教・コースバッファをフラッシュしてからコミット・クローズ
+                    _close_training_stream()
+                    _close_courses_stream()
                     # phase=races 時のみ: interval_days（前走からの日数）を一括計算
                     if phase == "races":
                         self._update_interval_days()

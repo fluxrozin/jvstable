@@ -1,6 +1,6 @@
 # ETL カラム取得ギャップ分析
 
-データベース設計書（`tables-races.md`, `tables-master.md`, `tables-odds.md`, `tables-auxiliary.md`）および `schemas/init.sql` で定義されている全テーブル・全カラムのうち、**現行の data_loader / jv_data_parser で取得・投入されていないカラム**を一覧する。  
+データベース設計書（`11-tables-races.md`, `10-tables-master.md`, `12-tables-odds.md`, `13-tables-auxiliary.md`）および `schemas/init.sql` で定義されている全テーブル・全カラムのうち、**現行の data_loader / jv_data_parser で取得・投入されていないカラム**を一覧する。  
 「取得できるような実装になっているか」の確認用である。
 
 ---
@@ -195,3 +195,12 @@
    - interval_days は実装済み。post_speed_figure, post_pace_position_4c_ratio は ml-features のバッチ計算として別途実装する想定でよい。
 
 上記を踏まえ、**「設計書の全カラムを取得できる実装」にするには、少なくとも (1) races のパーサ・ローダー拡張、(2) race_entries の SE 由来カラムの全量投入、(3) 必要に応じた冗長フィールド同期** の実装が必要である。
+
+---
+
+## 関連ドキュメント
+
+- [40-etl-overview.md](40-etl-overview.md): ETL概要
+- [41-etl-records.md](41-etl-records.md): JV-Dataレコード種別と処理方法
+- [11-tables-races.md](11-tables-races.md): レース系テーブル定義
+- [10-tables-master.md](10-tables-master.md): マスタテーブル定義

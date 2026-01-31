@@ -343,7 +343,7 @@ FOR EACH ROW EXECUTE FUNCTION sync_race_date();
 - `races.date`更新時: トリガーにより自動的に`race_entries.race_date`が更新される
 - 整合性チェック: 日次バッチで`race_entries.race_date`と`races.date`の一致を確認する
 
-→ 参照: [etl-strategy.md#冗長フィールドの同期ルール](etl-strategy.md#冗長フィールドの同期ルール)
+→ 参照: [40-etl-overview.md#冗長フィールドの同期ルール](40-etl-overview.md#冗長フィールドの同期ルール)
 
 ### post_winner_info（1着馬(相手馬)情報）のデータ構造
 
@@ -380,13 +380,13 @@ FOR EACH ROW EXECUTE FUNCTION sync_race_date();
 - 分析高速化のため、`post_winner_horse_cd`は保持する
 - GINインデックスにより、JSONB検索が高速化される
 
-→ 参照: [indexes.md#JSONBフィールドの使用一覧](indexes.md#jsonbフィールドの使用一覧)
+→ 参照: [21-indexes.md#JSONBフィールドの使用一覧](21-indexes.md#jsonbフィールドの使用一覧)
 
 ### ゴーストレコード作成トリガー
 
 `race_entries`への挿入時、参照先のマスタ（`horses`, `jockeys`, `trainers`, `owners`）が存在しない場合、自動的にゴーストレコード（スタブ）を作成するトリガーが設定されている。
 
-→ 参照: [relationships.md#ゴーストレコードパターン](relationships.md#ゴーストレコードパターン)
+→ 参照: [20-relationships.md#ゴーストレコードパターン](20-relationships.md#ゴーストレコードパターン)
 
 ### パーティショニング管理
 
@@ -398,9 +398,9 @@ FOR EACH ROW EXECUTE FUNCTION sync_race_date();
 
 **pg_partman設定**:
 
-→ 参照: [capacity-operations.md#パーティショニング戦略](capacity-operations.md#パーティショニング戦略)
+→ 参照: [60-capacity-operations.md#パーティショニング戦略](60-capacity-operations.md#パーティショニング戦略)
 
-パーティションの自動作成・削除、メンテナンス手順については、`capacity-operations.md`を参照すること。
+パーティションの自動作成・削除、メンテナンス手順については、`60-capacity-operations.md`を参照すること。
 
 **pg_partman設定例**:
 
@@ -417,7 +417,7 @@ SELECT partman.create_parent(
 );
 ```
 
-詳細な設定方法とメンテナンス手順については、[capacity-operations.md#各テーブルの設定例](capacity-operations.md#各テーブルの設定例)を参照すること。
+詳細な設定方法とメンテナンス手順については、[60-capacity-operations.md#各テーブルの設定例](60-capacity-operations.md#各テーブルの設定例)を参照すること。
 
 ### 入線順位と確定着順の仕様
 
@@ -430,7 +430,7 @@ SELECT partman.create_parent(
 | 失格 | FALSE | '5' | 1 | NULL | 1位入線だが失格 |
 | 中止 | FALSE | '4' | NULL | NULL | 競走中止（ゴールせず） |
 
-→ 参照: [relationships.md#レース出走状態の遷移](relationships.md#レース出走状態の遷移)
+→ 参照: [20-relationships.md#レース出走状態の遷移](20-relationships.md#レース出走状態の遷移)
 
 ---
 

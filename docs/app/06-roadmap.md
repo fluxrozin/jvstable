@@ -22,6 +22,27 @@
 - **horses**: `status`, `sale_*` は UM 以外（HS 等）または別仕様。必要に応じ別レコードのパースを追加。
 - **training_records**: `track_condition`, `evaluation_rank`, `training_comment`, `race_id` はパーサで取得可能ならローダーに追加可能。
 
+### 1.1 既知のボトルネック（load-data phase=races）
+
+**現象**: `load-data --phase races` 実行時、ログ上「パース+DB」が 99.9% を占め、JV-Link 読取は 0.1% 程度である。出走馬 0 頭のレースは約 40〜150ms/レース、16 頭のレースは約 1.0〜1.8 秒/レースとなり、出走頭数に比例して処理時間が伸びる。**DB 往復がボトルネック**である。
+
+**原因**: `flush_race_and_entries`（`loaders/races.py`）内で、出走馬 1 頭ごとに以下を実行している。
+
+| 処理 | 内容 | 1 レース 16 頭時の往復目安 |
+|------|------|-----------------------------|
+| `ensure_stub_masters(conn, se)` | horse / jockey / trainer / owner の存在確認（SELECT）＋なければ INSERT | 最大 4×2×16 ≒ 128 往復 |
+| `upsert_race_entry(conn, ...)` | `jockey_name` 用 SELECT、`trainer_name` 用 SELECT、race_entry の UPDATE/INSERT | 16×3 ≒ 48 往復 |
+
+レース単位の `sync_race_entries_redundant` は 1 往復のため影響は小さい。合計で 1 レースあたり 100〜200 往復程度となり、16 頭で約 1.5 秒/レースの主因となっている。
+
+**対策の方向性**（Phase 3 でタスク化）:
+
+1. **騎手・調教師名の一括取得**: 1 レース分の `se_list` から `jockey_cd` / `trainer_cd` を集め、`WHERE jockey_cd IN (...)` / `WHERE trainer_cd IN (...)` で 1 レースあたり 2 回の SELECT にまとめる。
+2. **スタブ確保の一括化**: 1 レース分の horse / jockey / trainer / owner をまとめて「存在しないものだけ」を判定し、必要なスタブを一括 INSERT（または `INSERT ... ON CONFLICT DO NOTHING` の一括実行）。
+3. **race_entries の一括 UPSERT**: 1 レース分のパラメータをまとめ、1 回の `INSERT ... ON CONFLICT DO UPDATE`（複数行）または `executemany` で保存する。
+
+上記を実施すると、1 レースあたりの DB 往復を十数回程度に削減できる想定である。トランザクション単位（1 レース = 1 トランザクション）は設計方針のまま維持する。
+
 ---
 
 ## 2. 前提・方針
@@ -282,6 +303,7 @@
 | 項目 | 内容 | 工数（目安） |
 |------|------|----------------|
 | 増分更新（C10） | 初版は「期間指定でフル取得・UPSERT」のまま。JV-Link の fromtime と DB の最大日付を比較し変更分のみ取得するオプションは、Phase 3 で運用必要性が明らかになってから検討。設計・突合ロジック・CLI オプション・テストを含む。 | 3〜5 人日 |
+| **load-data phase=races の DB ボトルネック解消** | 本ロードマップ §1.1 の既知のボトルネックに対応する。騎手・調教師名の一括取得、スタブ確保の一括化、race_entries の一括 UPSERT を実装し、1 レースあたりの DB 往復を十数回程度に削減する。1 レース = 1 トランザクションの設計は維持。loaders/races.py・loaders/masters.py の変更と結合テストの見直しを含む。 | 2〜3 人日 |
 | 監視・メトリクス | 取得レコード数・所要時間・エラー件数等をログまたは外部に送る。集計フォーマットの定義・出力先の選定・ドキュメント化を含む。 | 1.5〜2.5 人日 |
 | パフォーマンス計測（C13） | 初版では CI にパフォーマンス閾値は設けない。必要なら 1 年分 load-data の所要時間・メモリを手動計測し、README や capacity-operations に目安として記載。計測手順の整備・ドキュメント化。 | 0.5〜1 人日 |
 | スキーマ変更（マイグレーション） | データを保持したままカラム追加等ができる migration の仕組み（01-product-requirements 非機能要件）。Alembic 等の導入・既存 init.sql との役割分担・初回適用手順の整備。 | 2〜4 人日 |

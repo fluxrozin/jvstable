@@ -1127,6 +1127,138 @@ def upsert_horses_batch(
     conn.execute(stmt, flat)
 
 
+def ensure_stub_masters_batch(conn: Conn, se_list: List[Dict[str, Any]]) -> None:
+    """
+    se_list 内の race_entry が参照する horse / jockey / trainer / owner について、
+    存在しなければ is_stub=TRUE で一括挿入する。conn は既存トランザクション内の接続。
+
+    1 レース分の se_list を渡す想定。同一コードは先頭の se の名称を使用する。
+    """
+    # コード -> 名称（先頭の se を採用）
+    horse_cd_to_name: Dict[str, str] = {}
+    jockey_cd_to_name: Dict[str, str] = {}
+    trainer_cd_to_name: Dict[str, str] = {}
+    owner_cd_to_name: Dict[str, str] = {}
+    for se in se_list:
+        horse_cd = se.get("horse_cd")
+        if horse_cd and horse_cd not in horse_cd_to_name:
+            horse_cd_to_name[horse_cd] = (
+                se.get("horse_name") or ""
+            ).strip() or horse_cd
+        jockey_cd = se.get("jockey_cd")
+        if jockey_cd and jockey_cd not in jockey_cd_to_name:
+            jockey_cd_to_name[jockey_cd] = (
+                se.get("jockey_short_name") or ""
+            ).strip() or jockey_cd
+        trainer_cd = se.get("trainer_cd")
+        if trainer_cd and trainer_cd not in trainer_cd_to_name:
+            trainer_cd_to_name[trainer_cd] = (
+                se.get("trainer_short_name") or ""
+            ).strip() or trainer_cd
+        owner_cd = se.get("owner_cd")
+        if owner_cd and owner_cd not in owner_cd_to_name:
+            owner_cd_to_name[owner_cd] = (
+                se.get("owner_name") or ""
+            ).strip() or owner_cd
+
+    def _ensure_stubs_horses() -> None:
+        if not horse_cd_to_name:
+            return
+        cds = list(horse_cd_to_name.keys())
+        rows = conn.execute(
+            text("SELECT horse_cd FROM horses WHERE horse_cd = ANY(:cds)"),
+            {"cds": cds},
+        ).fetchall()
+        existing = {row[0] for row in rows}
+        missing_cds = [c for c in cds if c not in existing]
+        if not missing_cds:
+            return
+        missing_names = [horse_cd_to_name[c] for c in missing_cds]
+        conn.execute(
+            text("""
+                INSERT INTO horses (horse_cd, horse_name, is_stub)
+                SELECT t.cd, t.name, TRUE
+                FROM unnest(CAST(:cds AS text[]), CAST(:names AS text[])) AS t(cd, name)
+                ON CONFLICT (horse_cd) DO NOTHING
+            """),
+            {"cds": missing_cds, "names": missing_names},
+        )
+
+    def _ensure_stubs_jockeys() -> None:
+        if not jockey_cd_to_name:
+            return
+        cds = list(jockey_cd_to_name.keys())
+        rows = conn.execute(
+            text("SELECT jockey_cd FROM jockeys WHERE jockey_cd = ANY(:cds)"),
+            {"cds": cds},
+        ).fetchall()
+        existing = {row[0] for row in rows}
+        missing_cds = [c for c in cds if c not in existing]
+        if not missing_cds:
+            return
+        missing_names = [jockey_cd_to_name[c] for c in missing_cds]
+        conn.execute(
+            text("""
+                INSERT INTO jockeys (jockey_cd, jockey_name, is_stub)
+                SELECT t.cd, t.name, TRUE
+                FROM unnest(CAST(:cds AS text[]), CAST(:names AS text[])) AS t(cd, name)
+                ON CONFLICT (jockey_cd) DO NOTHING
+            """),
+            {"cds": missing_cds, "names": missing_names},
+        )
+
+    def _ensure_stubs_trainers() -> None:
+        if not trainer_cd_to_name:
+            return
+        cds = list(trainer_cd_to_name.keys())
+        rows = conn.execute(
+            text("SELECT trainer_cd FROM trainers WHERE trainer_cd = ANY(:cds)"),
+            {"cds": cds},
+        ).fetchall()
+        existing = {row[0] for row in rows}
+        missing_cds = [c for c in cds if c not in existing]
+        if not missing_cds:
+            return
+        missing_names = [trainer_cd_to_name[c] for c in missing_cds]
+        conn.execute(
+            text("""
+                INSERT INTO trainers (trainer_cd, trainer_name, is_stub)
+                SELECT t.cd, t.name, TRUE
+                FROM unnest(CAST(:cds AS text[]), CAST(:names AS text[])) AS t(cd, name)
+                ON CONFLICT (trainer_cd) DO NOTHING
+            """),
+            {"cds": missing_cds, "names": missing_names},
+        )
+
+    def _ensure_stubs_owners() -> None:
+        if not owner_cd_to_name:
+            return
+        cds = list(owner_cd_to_name.keys())
+        rows = conn.execute(
+            text("SELECT owner_cd FROM owners WHERE owner_cd = ANY(:cds)"),
+            {"cds": cds},
+        ).fetchall()
+        existing = {row[0] for row in rows}
+        missing_cds = [c for c in cds if c not in existing]
+        if not missing_cds:
+            return
+        missing_names = [owner_cd_to_name[c] for c in missing_cds]
+        conn.execute(
+            text("""
+                INSERT INTO owners (owner_cd, owner_name, is_stub)
+                SELECT t.cd, t.name, TRUE
+                FROM unnest(CAST(:cds AS text[]), CAST(:names AS text[])) AS t(cd, name)
+                ON CONFLICT (owner_cd) DO NOTHING
+            """),
+            {"cds": missing_cds, "names": missing_names},
+        )
+
+    _ensure_stubs_horses()
+    _ensure_stubs_jockeys()
+    _ensure_stubs_trainers()
+    _ensure_stubs_owners()
+
+
 def ensure_stub_masters(conn: Conn, se: Dict[str, Any]) -> None:
     """race_entry の FK 参照先がなければ is_stub=TRUE でマスタに挿入する。conn は既存トランザクション内の接続."""
     horse_cd = se.get("horse_cd")

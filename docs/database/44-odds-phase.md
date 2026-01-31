@@ -4,6 +4,15 @@
 
 ---
 
+## 目次
+
+1. [レコード別方針（主表）](#1-レコード別方針主表)
+2. [投入先・行数・スキップの詳細](#2-投入先行数スキップの詳細)
+3. [なぜオッズフェーズは時間がかかるか](#3-なぜオッズフェーズは時間がかかるか)
+4. [参照コード](#4-参照コード)
+
+---
+
 ## 1. レコード別方針（主表）
 
 | レコード | 処理アクション | DB 投入方針 | 大口検知・AI への活用 |
@@ -61,3 +70,10 @@ BR, BN, KS, CH, UM, CS, HC, WC, RA, SE はオッズフェーズでは **処理�
 - パース前スキップ（O5/O6/H6）・レコード種別分岐: `src/jvstable/data_loader.py` の `_read_and_save_data`
 - O1 → 単複枠の確定値は `odds`、単勝時系列は `odds_win_history`。O2/O3/O4 → 馬連・ワイド・馬単の確定値は `odds`: 同上
 - パーサ: `src/jvstable/jv_data_parser.py` の `parse_o1` 〜 `parse_o6`, `parse_hr`, `parse_h1`, `parse_h6`（O5/O6/H6 はオッズフェーズでは呼ばれない）
+
+---
+
+## 関連ドキュメント
+
+- [40-etl-overview.md](40-etl-overview.md): ETL概要
+- [12-tables-odds.md](12-tables-odds.md): オッズ・払戻・票数テーブル

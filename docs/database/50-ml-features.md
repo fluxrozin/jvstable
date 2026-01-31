@@ -310,3 +310,11 @@ ORDER BY date DESC;
 | `post_pace_position_4c_ratio` (DECIMAL) | 4コーナー順位率を事後情報として保持 |
 | `interval_days` (INTEGER) | 前走間隔を事前に計算して保持 |
 | 変換関数 `margin_to_length()` | 着差コードから馬身への一貫した変換 |
+
+---
+
+## 関連ドキュメント
+
+- [30-views-analysis.md](30-views-analysis.md): 分析用VIEW
+- [11-tables-races.md](11-tables-races.md): レース系テーブル定義
+- [40-etl-overview.md](40-etl-overview.md): ETL概要

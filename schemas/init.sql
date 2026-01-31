@@ -1,5 +1,5 @@
 -- jvstable Phase 1 スキーマ初期化
--- 設計書: docs/database/tables-master.md, docs/database/tables-races.md
+-- 設計書: docs/database/10-tables-master.md, 11-tables-races.md, 12-tables-odds.md, 13-tables-auxiliary.md
 -- 実行順: マスタ(horses, jockeys, trainers, breeders, owners) → races → race_entries
 
 -- =============================================================================

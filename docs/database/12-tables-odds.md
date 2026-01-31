@@ -19,8 +19,8 @@
     - [取得・蓄積のタイミング](#取得蓄積のタイミング)
   - [3. payouts（払戻金情報）](#3-payouts払戻金情報)
   - [4. ticket\_counts（票数情報）](#4-ticket_counts票数情報)
-  - [5. ticket\_counts\_series（票数履歴）](#5-ticket_counts_history票数履歴)
-  - [6. ticket\_sales\_series（券種別売上履歴）](#6-ticket_sales_history券種別売上履歴)
+  - [5. ticket\_counts\_history（票数履歴）](#5-ticket_counts_history票数履歴)
+  - [6. ticket\_sales\_history（券種別売上履歴）](#6-ticket_sales_history券種別売上履歴)
 
 **対象外**: WIN5結果情報（`win5_results`）は本プロジェクトの分析範囲外のため、テーブル定義・ETL取得を行わない。
 
@@ -38,7 +38,7 @@ JV-Dataの速報系レコード（O1, H1等）は数秒間隔で配信される�
 
 ### 提供タイミングとカラム投入（null になる理由）
 
-オッズ・払戻・票数テーブルに限らず、**レース情報・コース情報・馬・騎手・調教師・馬主など全テーブル**について「いつどのカラムが投入されるか」は、JV-Data の提供タイミングとロード順で決まる。オッズ・払戻・票数以外（races, race_entries, horses, jockeys, trainers, courses 等）も含めた一覧と運用上のポイントは、**`docs/database/etl-strategy.md` の [2.6 テーブル別・提供タイミングとカラム投入](etl-strategy.md#26-テーブル別提供タイミングとカラム投入null-になる理由)** を参照すること。
+オッズ・払戻・票数テーブルに限らず、**レース情報・コース情報・馬・騎手・調教師・馬主など全テーブル**について「いつどのカラムが投入されるか」は、JV-Data の提供タイミングとロード順で決まる。オッズ・払戻・票数以外（races, race_entries, horses, jockeys, trainers, courses 等）も含めた一覧と運用上のポイントは、**[40-etl-overview.md](40-etl-overview.md)** を参照すること。
 
 本節ではオッズ・払戻・票数に絞った要約のみ示す。
 
@@ -275,5 +275,3 @@ CREATE TABLE ticket_sales_history_default PARTITION OF ticket_sales_history DEFA
 
 CREATE INDEX idx_ticket_sales_history_search ON ticket_sales_history(race_id, announcement_time);
 ```
-
----

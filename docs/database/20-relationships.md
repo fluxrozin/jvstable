@@ -96,6 +96,9 @@ FOREIGN KEY (race_id) REFERENCES races(race_id);
 
 ALTER TABLE payouts ADD CONSTRAINT fk_payouts_race_id 
 FOREIGN KEY (race_id) REFERENCES races(race_id);
+
+ALTER TABLE ticket_counts ADD CONSTRAINT fk_ticket_counts_race_id 
+FOREIGN KEY (race_id) REFERENCES races(race_id);
 ```
 
 ### 設定しない外部キー制約
@@ -454,7 +457,7 @@ UNIQUE (race_id, horse_number, race_date);
 
 **目的**: `races.date`が更新された際に、関連する`race_entries.race_date`を自動的に同期する。
 
-**定義場所**: [tables-races.md](tables-races.md#race_dateの同期メカニズム)
+**定義場所**: [11-tables-races.md](11-tables-races.md#race_dateの同期メカニズム)
 
 **動作**: `races.date`が変更された場合、同じ`race_id`を持つすべての`race_entries`レコードの`race_date`を更新する。
 
@@ -462,7 +465,7 @@ UNIQUE (race_id, horse_number, race_date);
 
 **目的**: `horses`テーブルの血統名称（`sire_name`, `dam_name`等）が更新された際に、子孫馬の血統名称を自動的に更新する。
 
-**定義場所**: [tables-master.md](tables-master.md)（血統名称の更新伝播セクション）
+**定義場所**: [10-tables-master.md](10-tables-master.md)（血統名称の更新伝播セクション）
 
 **動作**: 親馬の血統名称が変更された場合、その馬を祖先に持つすべての子孫馬の血統名称を再計算する。
 
@@ -470,7 +473,7 @@ UNIQUE (race_id, horse_number, race_date);
 
 **目的**: `race_entries`への挿入・更新時に、参照先のマスタレコード（`jockeys`, `trainers`, `owners`, `horses`）が存在しない場合、自動的にゴーストレコードを作成する。
 
-**定義場所**: [relationships.md](relationships.md#3-ゴーストレコードパターン)
+**定義場所**: [20-relationships.md](20-relationships.md#3-ゴーストレコードパターン)
 
 **動作**:
 

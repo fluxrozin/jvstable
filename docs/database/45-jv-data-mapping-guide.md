@@ -4,11 +4,22 @@
 
 ---
 
+## 目次
+
+1. [追加された列](#1-追加された列)
+2. [データ補完手順](#2-データ補完手順)
+3. [JV-Data構造体との完全対応確認手順](#3-jv-data構造体との完全対応確認手順)
+4. [実装時の注意事項](#4-実装時の注意事項)
+5. [更新状況](#5-更新状況)
+6. [参考資料](#6-参考資料)
+
+---
+
 ## 1. 追加された列
 
 以下の列が`jv_data_mapping.csv`に追加されている：
 
- | 列名 | 説明 | データソース |
+| 列名 | 説明 | データソース |
 | ------ | ------ | ------------- |
 | `JV_Data_Struct_Field` | `JVData_Struct.cs`の実際のフィールド名（C#構造体のフィールド名） | `materials/JVData_Struct.cs` |
 | `JV_Data_Byte_Position` | JV-Data仕様書のバイト位置 | `materials/JVData_Specifications_format.csv`の「位置」列 |
@@ -31,11 +42,6 @@
    - 一致する場合は、`JV_Data_Struct_Field`列に同じ値を記録
    - 不一致の場合は、`JVData_Struct.cs`の実際のフィールド名を記録し、`Description/Notes`列に理由を明記
 
-**例**:
-
-- `JV-Data Member`列: `KettoNum`
-- `JV_Data_Struct_Field`列: `KettoNum`（一致）
-
 ### 2.2 JV_Data_Byte_Position列の補完
 
 1. **JVData_Specifications_format.csvの確認**:
@@ -46,11 +52,6 @@
 2. **マッピングファイルへの反映**:
    - `jv_data_mapping.csv`の各行に対応するJV-Data仕様書のフィールドを特定
    - 「位置」列の値を`JV_Data_Byte_Position`列に記録
-
-**例**:
-
-- `races.date`: `JV_Data_Byte_Position = 4`
-- `races.course_cd`: `JV_Data_Byte_Position = 20`
 
 ### 2.3 JV_Data_Initial_Value列の補完
 
@@ -63,11 +64,6 @@
    - `jv_data_mapping.csv`の各行に対応するJV-Data仕様書のフィールドを特定
    - 「初期値」列の値を`JV_Data_Initial_Value`列に記録
 
-**例**:
-
-- `races.date`: `JV_Data_Initial_Value = 0`
-- `race_entries.exception_cd`: `JV_Data_Initial_Value = 0`
-
 ### 2.4 JV_Data_Repeat_Count列の補完
 
 1. **JVData_Specifications_format.csvの確認**:
@@ -78,11 +74,6 @@
 2. **マッピングファイルへの反映**:
    - `jv_data_mapping.csv`の各行に対応するJV-Data仕様書のフィールドを特定
    - 「繰返」列の値を`JV_Data_Repeat_Count`列に記録
-
-**例**:
-
-- 通常フィールド: `JV_Data_Repeat_Count = 1`または空欄
-- 配列フィールド（3回繰返し）: `JV_Data_Repeat_Count = 3`
 
 ### 2.5 Mapping_Status列の補完
 
@@ -97,12 +88,6 @@
    - `jv_data_mapping.csv`の各行に対応するマッピング状態を`Mapping_Status`列に記録
    - **Not Mapped**の場合は、`Description/Notes`列に設計意図（不要・未使用・将来対応）を明記
 
-**例**:
-
-- `races.race_id`: `Mapping_Status = Derived`（複合フィールドから生成）
-- `races.date`: `Mapping_Status = Mapped`（直接マッピング）
-- `race_entries.jockey_name`: `Mapping_Status = Redundant`（スナップショット）
-
 ---
 
 ## 3. JV-Data構造体との完全対応確認手順
@@ -111,7 +96,7 @@
 
 以下の構造体について、JV-Data仕様書の全フィールドと`jv_data_mapping.csv`の対応を確認する：
 
- | 構造体 | JV-Data構造体名 | フィールド数 | 対応テーブル | 優先度 |
+| 構造体 | JV-Data構造体名 | フィールド数 | 対応テーブル | 優先度 |
 | ------ | ---------------- | ------------ | ------------ | ------- |
 | 馬毎レース情報 | `JV_SE_RACE_UMA` | 69 | `race_entries` | 最優先 |
 | レース詳細 | `JV_RA_RACE` | 60 | `races` | 高優先度 |
@@ -143,7 +128,7 @@
 
 4. **不足フィールドの追加**:
    - 不足しているフィールドを`jv_data_mapping.csv`に追加
-   - 各列（`JV_Data_Byte_Position`, `JV_Data_Byte_Length`, `JV_Data_Initial_Value`, `JV_Data_Repeat_Count`, `Mapping_Status`）を適切に記入
+   - 各列を適切に記入
    - `JV_Data_Struct_Field`列に、`JVData_Struct.cs`の実際のフィールド名を記録
 
 5. **検証**:
@@ -167,7 +152,9 @@
    - マッピング漏れやデータ型の不整合がないことを確認
 
 4. **ドキュメントの更新**:
-   - `jv_data_mapping.csv`の更新に合わせて、関連ドキュメント（`naming-conventions.md`, `etl-strategy.md`）も更新する
+   - `jv_data_mapping.csv`の更新に合わせて、関連ドキュメント（`02-naming-conventions.md`, `40-etl-overview.md`）も更新する
+
+---
 
 ## 5. 更新状況
 
@@ -192,56 +179,33 @@
 
 ### 5.2 残作業
 
-**✅ 完了**: 以下のフィールドについては、JV-Data仕様書（`materials/JVData_Specifications_format.csv`）を参照して、詳細情報を補完しました：
-
-1. **✅ JV_UM_UMA構造体の残りのフィールド**:
+1. **JV_UM_UMA構造体の残りのフィールド**:
    - ✅ 3代血統情報（`KETTO3_INFO`配列から取得されるフィールド） - 完了
    - ⚠️ 累計賞金情報（`RuikeiHonsyoHeiti`, `RuikeiHonsyoSyogai`等） - データベース設計に含まれていないため、必要に応じて追加
    - ⚠️ 着回数統計情報（`ChakuSogo`, `ChakuChuo`, `ChakuKaisuBa`等） - データベース設計に含まれていないため、必要に応じて追加
 
-2. **✅ JV_RA_RACE構造体の残りのフィールド**:
+2. **JV_RA_RACE構造体の残りのフィールド**:
    - ✅ 変更前情報（`GradeCDBefore`, `KyoriBefore`, `TrackCDBefore`, `CourseKubunCDBefore`, `HassoTimeBefore`等） - 完了
    - ✅ 重賞情報（`TokuNum`, `Nkai`から生成される`graded_race_info`） - 完了
 
-3. **✅ その他の構造体**:
-   - ✅ `JV_HC_HANRO/JV_WC_WOOD`（調教記録）構造体の詳細情報 - 完了（JV_TC_CHOKYOではなく、JV_HC_HANROとJV_WC_WOODの2つの構造体から取得）
+3. **その他の構造体**:
+   - ✅ `JV_HC_HANRO/JV_WC_WOOD`（調教記録）構造体の詳細情報 - 完了
    - ✅ `JV_H1_HYOSU_ZENKAKE`（票数情報）構造体の詳細情報 - 完了
    - ✅ `JV_JC_INFO`（騎手変更情報）構造体の詳細情報 - 完了
    - 対象外: `JV_WF_INFO`（WIN5結果情報）— 分析範囲外のため取得しない
 
-4. **✅ マスタテーブル**:
+4. **マスタテーブル**:
    - ✅ `jockeys`テーブル（`JV_KS_KISYU`構造体） - 完了
    - ✅ `trainers`テーブル（`JV_CH_CHOKYOSI`構造体） - 完了
    - ✅ `owners`テーブル（`JV_BN_BANUSI`構造体） - 完了
    - ✅ `breeders`テーブル（`JV_BR_BREEDER`構造体） - 完了
    - ✅ `courses`テーブル（`JV_CS_COURSE`構造体） - 完了
 
-### 5.3 補完方法
-
-残りのフィールドの詳細情報を補完する際は、以下の手順を推奨します：
-
-1. **JV-Data仕様書の確認**:
-   - `materials/JVData_Specifications_format.csv`を開き、対象構造体の全フィールドを確認
-   - 各フィールドのバイト位置、バイト長、初期値、繰返し回数を確認
-
-2. **C#構造体の確認**:
-   - `materials/JVData_Struct.cs`を開き、対象構造体のフィールド名を確認
-   - サブ構造体（`RACE_INFO`, `RACE_JYOKEN`, `TENKO_BABA_INFO`, `KETTO3_INFO`等）のフィールドも確認
-
-3. **マッピングファイルへの反映**:
-   - `jv_data_mapping.csv`に不足しているフィールドを追加
-   - 各列（`JV_Data_Byte_Position`, `JV_Data_Byte_Length`, `JV_Data_Initial_Value`, `JV_Data_Repeat_Count`, `Mapping_Status`, `JV_Data_Struct_Field`）を適切に記入
-
-4. **検証**:
-   - 全フィールドの対応確認を実施
-   - マッピング漏れがないことを確認
-   - データ型の整合性を確認
-
 ---
 
 ## 6. 参考資料
 
-- `naming-conventions.md`: 命名規則とJV-Dataマッピングルール
-- `etl-strategy.md`: ETL戦略とJV-Data仕様書との詳細対応
+- [02-naming-conventions.md](02-naming-conventions.md): 命名規則とJV-Dataマッピングルール
+- [40-etl-overview.md](40-etl-overview.md): ETL戦略とJV-Data仕様書との詳細対応
 - `materials/JVData_Specifications_format.csv`: JV-Data仕様書（詳細仕様）
 - `materials/JVData_Struct.cs`: JV-Data構造体のC#定義

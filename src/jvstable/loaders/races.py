@@ -2,7 +2,7 @@
 
 import json
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
@@ -324,18 +324,57 @@ def upsert_race(
     )
 
 
-def upsert_race_entry(
+def _fetch_jockey_trainer_names_batch(
     conn: Conn,
+    se_list: List[Dict[str, Any]],
+) -> Tuple[Dict[str, Optional[str]], Dict[str, Optional[str]]]:
+    """
+    se_list から jockey_cd / trainer_cd を集め、jockeys / trainers から名前を一括取得する.
+
+    Returns:
+        (jockey_cd -> jockey_name, trainer_cd -> trainer_name) の2つの辞書。
+        存在しないコードは含まれない（呼び出し側で .get(cd) で None 扱いになる）。
+    """
+    jockey_cds = list({se.get("jockey_cd") for se in se_list if se.get("jockey_cd")})
+    trainer_cds = list({se.get("trainer_cd") for se in se_list if se.get("trainer_cd")})
+    jockey_map: Dict[str, Optional[str]] = {}
+    trainer_map: Dict[str, Optional[str]] = {}
+    if jockey_cds:
+        rows = conn.execute(
+            text(
+                "SELECT jockey_cd, jockey_name FROM jockeys WHERE jockey_cd = ANY(:cds)"
+            ),
+            {"cds": jockey_cds},
+        ).fetchall()
+        jockey_map = {row[0]: row[1] for row in rows}
+    if trainer_cds:
+        rows = conn.execute(
+            text(
+                "SELECT trainer_cd, trainer_name FROM trainers WHERE trainer_cd = ANY(:cds)"
+            ),
+            {"cds": trainer_cds},
+        ).fetchall()
+        trainer_map = {row[0]: row[1] for row in rows}
+    return jockey_map, trainer_map
+
+
+def _build_race_entry_params(
+    se: Dict[str, Any],
     race_id: str,
     race_date: str,
     course_cd: str,
-    se: Dict[str, Any],
-) -> None:
-    """race_entries に UPSERT。馬番未定（0）は仮登録（horse_number=NULL）し、確定後に上書きする。"""
+    jockey_name: Optional[str],
+    trainer_name: Optional[str],
+) -> Optional[Dict[str, Any]]:
+    """
+    SE パース結果と騎手・調教師名から race_entries 用の params 辞書を組み立てる.
+
+    Returns:
+        params 辞書。horse_cd が無い場合は None。
+    """
     horse_cd = se.get("horse_cd")
     if not horse_cd:
-        logger.warning("race_entry: horse_cd が不足")
-        return
+        return None
     raw_horse_number = se.get("horse_number")
     try:
         hn = int(raw_horse_number) if raw_horse_number is not None else 0
@@ -345,22 +384,6 @@ def upsert_race_entry(
     horse_number_for_db: Optional[int] = None if is_tentative else hn
     jockey_cd = se.get("jockey_cd")
     trainer_cd = se.get("trainer_cd")
-    jockey_name = None
-    if jockey_cd:
-        row = conn.execute(
-            text("SELECT jockey_name FROM jockeys WHERE jockey_cd = :cd"),
-            {"cd": jockey_cd},
-        ).fetchone()
-        if row:
-            jockey_name = row[0]
-    trainer_name = None
-    if trainer_cd:
-        row = conn.execute(
-            text("SELECT trainer_name FROM trainers WHERE trainer_cd = :cd"),
-            {"cd": trainer_cd},
-        ).fetchone()
-        if row:
-            trainer_name = row[0]
     impost_weight = se.get("impost_weight")
     if impost_weight is not None and isinstance(impost_weight, str):
         try:
@@ -533,6 +556,59 @@ def upsert_race_entry(
         "dm_error_minus": dm_error_minus,
         "running_style_type": running_style_type,
     }
+    return params
+
+
+def upsert_race_entry(
+    conn: Conn,
+    race_id: str,
+    race_date: str,
+    course_cd: str,
+    se: Dict[str, Any],
+    *,
+    jockey_name_map: Optional[Dict[str, Optional[str]]] = None,
+    trainer_name_map: Optional[Dict[str, Optional[str]]] = None,
+) -> None:
+    """race_entries に UPSERT。馬番未定（0）は仮登録（horse_number=NULL）し、確定後に上書きする。"""
+    jockey_name: Optional[str] = None
+    trainer_name: Optional[str] = None
+    jockey_cd_se = se.get("jockey_cd")
+    if jockey_name_map is not None:
+        jockey_name = (
+            jockey_name_map.get(jockey_cd_se) if isinstance(jockey_cd_se, str) else None
+        )
+    else:
+        jockey_cd = se.get("jockey_cd")
+        if jockey_cd:
+            row = conn.execute(
+                text("SELECT jockey_name FROM jockeys WHERE jockey_cd = :cd"),
+                {"cd": jockey_cd},
+            ).fetchone()
+            if row:
+                jockey_name = row[0]
+    trainer_cd_se = se.get("trainer_cd")
+    if trainer_name_map is not None:
+        trainer_name = (
+            trainer_name_map.get(trainer_cd_se)
+            if isinstance(trainer_cd_se, str)
+            else None
+        )
+    else:
+        trainer_cd = se.get("trainer_cd")
+        if trainer_cd:
+            row = conn.execute(
+                text("SELECT trainer_name FROM trainers WHERE trainer_cd = :cd"),
+                {"cd": trainer_cd},
+            ).fetchone()
+            if row:
+                trainer_name = row[0]
+    params = _build_race_entry_params(
+        se, race_id, race_date, course_cd, jockey_name, trainer_name
+    )
+    if not params:
+        logger.warning("race_entry: horse_cd が不足")
+        return
+    is_tentative = params["horse_number"] is None
     if is_tentative:
         result = conn.execute(
             text("""
@@ -807,6 +883,314 @@ def upsert_race_entry(
         )
 
 
+# race_entries 一括 INSERT/UPDATE で unnest に渡すカラム順（params のキーと一致）
+_RACE_ENTRY_BULK_COLUMNS = (
+    "race_id",
+    "horse_cd",
+    "race_date",
+    "course_cd",
+    "data_kubun",
+    "bracket_number",
+    "horse_number",
+    "horse_name",
+    "horse_sex_cd",
+    "horse_age",
+    "breed_cd",
+    "coat_color_cd",
+    "horse_sign_cd",
+    "belonging_cd",
+    "jockey_cd",
+    "jockey_name",
+    "jockey_short_name",
+    "apprentice_cd",
+    "apprentice_cd_before",
+    "jockey_cd_before",
+    "jockey_name_before",
+    "trainer_cd",
+    "trainer_name",
+    "trainer_short_name",
+    "owner_cd",
+    "owner_name",
+    "clothing_info",
+    "blinker",
+    "impost_weight",
+    "impost_weight_before",
+    "body_weight",
+    "weight_diff_sign",
+    "weight_diff",
+    "odds",
+    "popularity",
+    "exception_cd",
+    "post_finish_order",
+    "post_final_position",
+    "post_is_dead_heat",
+    "post_dead_heat_type",
+    "post_dead_heat_count",
+    "post_time",
+    "post_margin_cd",
+    "post_margin_plus_cd",
+    "post_margin_plus_plus_cd",
+    "post_position_1c",
+    "post_position_2c",
+    "post_position_3c",
+    "post_position_4c",
+    "post_prize_money",
+    "post_prize_money_additional",
+    "post_last_3f_time",
+    "post_last_4f_time",
+    "post_winner_info",
+    "post_winner_horse_cd",
+    "post_time_diff_sec",
+    "post_record_update_type",
+    "dm_type",
+    "dm_time",
+    "dm_rank",
+    "dm_error_plus",
+    "dm_error_minus",
+    "running_style_type",
+)
+
+
+def _params_to_arrays(
+    params_list: List[Dict[str, Any]],
+) -> Dict[str, List[Optional[str]]]:
+    """params_list を unnest 用のカラム別リストに変換する。値は text[] 用に str 化（None はそのまま）。"""
+
+    def _to_str(v: Any) -> Optional[str]:
+        if v is None:
+            return None
+        if isinstance(v, bool):
+            return "t" if v else "f"
+        return str(v)
+
+    if not params_list:
+        return {col: [] for col in _RACE_ENTRY_BULK_COLUMNS}
+    return {
+        col: [_to_str(p.get(col)) for p in params_list]
+        for col in _RACE_ENTRY_BULK_COLUMNS
+    }
+
+
+def upsert_race_entries_batch(
+    conn: Conn,
+    race_id: str,
+    race_date: str,
+    course_cd: str,
+    se_list: List[Dict[str, Any]],
+    *,
+    jockey_name_map: Dict[str, Optional[str]],
+    trainer_name_map: Dict[str, Optional[str]],
+) -> None:
+    """
+    1 レース分の se_list について race_entries を一括 UPSERT する。
+
+    非 tentative（馬番確定）の既存 tentative 行を 1 回の UPDATE で一括更新したあと、
+    全件を 1 回の INSERT ... ON CONFLICT DO UPDATE で投入する。
+    """
+    params_list: List[Dict[str, Any]] = []
+    for se in se_list:
+        jc = se.get("jockey_cd")
+        tc = se.get("trainer_cd")
+        jockey_name = jockey_name_map.get(jc) if isinstance(jc, str) else None
+        trainer_name = trainer_name_map.get(tc) if isinstance(tc, str) else None
+        params = _build_race_entry_params(
+            se, race_id, race_date, course_cd, jockey_name, trainer_name
+        )
+        if params is not None:
+            params_list.append(params)
+    if not params_list:
+        return
+    non_tentative = [p for p in params_list if p.get("horse_number") is not None]
+    if non_tentative:
+        nt_arrays = _params_to_arrays(non_tentative)
+        unnest_args = ", ".join(
+            f"CAST(:{col} AS text[])" for col in _RACE_ENTRY_BULK_COLUMNS
+        )
+        unnest_cols = ", ".join(_RACE_ENTRY_BULK_COLUMNS)
+        set_parts = []
+        for col in _RACE_ENTRY_BULK_COLUMNS:
+            if col == "race_id" or col == "horse_cd" or col == "race_date":
+                continue
+            if col in (
+                "bracket_number",
+                "horse_number",
+                "horse_age",
+                "body_weight",
+                "weight_diff",
+                "popularity",
+                "post_finish_order",
+                "post_final_position",
+                "post_dead_heat_count",
+                "post_position_1c",
+                "post_position_2c",
+                "post_position_3c",
+                "post_position_4c",
+                "post_prize_money",
+                "post_prize_money_additional",
+                "dm_rank",
+            ):
+                set_parts.append(f"{col} = NULLIF(TRIM(t.{col}), '')::integer")
+            elif col in (
+                "impost_weight",
+                "impost_weight_before",
+                "odds",
+                "post_last_3f_time",
+                "post_last_4f_time",
+                "post_time_diff_sec",
+            ):
+                set_parts.append(f"{col} = NULLIF(TRIM(t.{col}), '')::numeric")
+            elif col == "post_is_dead_heat":
+                set_parts.append(
+                    f"{col} = (NULLIF(TRIM(t.{col}), '') = 't' OR NULLIF(TRIM(t.{col}), '') = 'true')"
+                )
+            elif col == "post_winner_info":
+                set_parts.append(
+                    f"{col} = CASE WHEN NULLIF(TRIM(t.{col}), '') IS NOT NULL AND NULLIF(TRIM(t.{col}), '') != '' THEN CAST(NULLIF(TRIM(t.{col}), '') AS jsonb) ELSE NULL END"
+                )
+            else:
+                set_parts.append(f"{col} = NULLIF(TRIM(t.{col}), '')")
+        set_parts.append("updated_at = CURRENT_TIMESTAMP")
+        set_clause = ", ".join(set_parts)
+        conn.execute(
+            text(
+                f"""
+                UPDATE race_entries e SET
+                    {set_clause}
+                FROM (
+                    SELECT * FROM unnest({unnest_args})
+                    AS t({unnest_cols})
+                ) t
+                WHERE e.race_id = t.race_id AND e.horse_cd = t.horse_cd AND e.race_date = t.race_date::date
+                  AND e.horse_number IS NULL
+                """
+            ),
+            nt_arrays,
+        )
+    arrays = _params_to_arrays(params_list)
+    cols = ", ".join(_RACE_ENTRY_BULK_COLUMNS)
+    unnest_args = ", ".join(
+        f"CAST(:{col} AS text[])" for col in _RACE_ENTRY_BULK_COLUMNS
+    )
+    unnest_cols = ", ".join(_RACE_ENTRY_BULK_COLUMNS)
+    select_cols = []
+    for col in _RACE_ENTRY_BULK_COLUMNS:
+        if col in (
+            "bracket_number",
+            "horse_number",
+            "horse_age",
+            "body_weight",
+            "weight_diff",
+            "popularity",
+            "post_finish_order",
+            "post_final_position",
+            "post_dead_heat_count",
+            "post_position_1c",
+            "post_position_2c",
+            "post_position_3c",
+            "post_position_4c",
+            "post_prize_money",
+            "post_prize_money_additional",
+            "dm_rank",
+        ):
+            select_cols.append(f"NULLIF(TRIM(t.{col}), '')::integer")
+        elif col in (
+            "impost_weight",
+            "impost_weight_before",
+            "odds",
+            "post_last_3f_time",
+            "post_last_4f_time",
+            "post_time_diff_sec",
+        ):
+            select_cols.append(f"NULLIF(TRIM(t.{col}), '')::numeric")
+        elif col == "post_is_dead_heat":
+            select_cols.append(
+                "(NULLIF(TRIM(t.post_is_dead_heat), '') = 't' OR NULLIF(TRIM(t.post_is_dead_heat), '') = 'true')"
+            )
+        elif col == "post_winner_info":
+            select_cols.append(
+                "CASE WHEN NULLIF(TRIM(t.post_winner_info), '') IS NOT NULL AND NULLIF(TRIM(t.post_winner_info), '') != '' THEN CAST(NULLIF(TRIM(t.post_winner_info), '') AS jsonb) ELSE NULL END"
+            )
+        elif col == "race_date":
+            select_cols.append("t.race_date::date")
+        else:
+            select_cols.append(f"NULLIF(TRIM(t.{col}), '')")
+    select_list = ", ".join(select_cols)
+    conn.execute(
+        text(
+            f"""
+            INSERT INTO race_entries (
+                {cols}
+            )
+            SELECT {select_list}
+            FROM (
+                SELECT * FROM unnest({unnest_args})
+                AS t({unnest_cols})
+            ) t
+            ON CONFLICT (race_id, horse_number, race_date) DO UPDATE SET
+                data_kubun = EXCLUDED.data_kubun,
+                horse_name = EXCLUDED.horse_name,
+                horse_sex_cd = EXCLUDED.horse_sex_cd,
+                horse_age = EXCLUDED.horse_age,
+                breed_cd = EXCLUDED.breed_cd,
+                coat_color_cd = EXCLUDED.coat_color_cd,
+                horse_sign_cd = EXCLUDED.horse_sign_cd,
+                belonging_cd = EXCLUDED.belonging_cd,
+                jockey_cd = EXCLUDED.jockey_cd,
+                jockey_name = EXCLUDED.jockey_name,
+                jockey_short_name = EXCLUDED.jockey_short_name,
+                apprentice_cd = EXCLUDED.apprentice_cd,
+                apprentice_cd_before = EXCLUDED.apprentice_cd_before,
+                jockey_cd_before = EXCLUDED.jockey_cd_before,
+                jockey_name_before = EXCLUDED.jockey_name_before,
+                trainer_cd = EXCLUDED.trainer_cd,
+                trainer_name = EXCLUDED.trainer_name,
+                trainer_short_name = EXCLUDED.trainer_short_name,
+                owner_cd = EXCLUDED.owner_cd,
+                owner_name = EXCLUDED.owner_name,
+                clothing_info = EXCLUDED.clothing_info,
+                blinker = EXCLUDED.blinker,
+                impost_weight = EXCLUDED.impost_weight,
+                impost_weight_before = EXCLUDED.impost_weight_before,
+                body_weight = EXCLUDED.body_weight,
+                weight_diff_sign = EXCLUDED.weight_diff_sign,
+                weight_diff = EXCLUDED.weight_diff,
+                odds = EXCLUDED.odds,
+                popularity = EXCLUDED.popularity,
+                exception_cd = EXCLUDED.exception_cd,
+                post_finish_order = EXCLUDED.post_finish_order,
+                post_final_position = EXCLUDED.post_final_position,
+                post_is_dead_heat = EXCLUDED.post_is_dead_heat,
+                post_dead_heat_type = EXCLUDED.post_dead_heat_type,
+                post_dead_heat_count = EXCLUDED.post_dead_heat_count,
+                post_time = EXCLUDED.post_time,
+                post_margin_cd = EXCLUDED.post_margin_cd,
+                post_margin_plus_cd = EXCLUDED.post_margin_plus_cd,
+                post_margin_plus_plus_cd = EXCLUDED.post_margin_plus_plus_cd,
+                post_position_1c = EXCLUDED.post_position_1c,
+                post_position_2c = EXCLUDED.post_position_2c,
+                post_position_3c = EXCLUDED.post_position_3c,
+                post_position_4c = EXCLUDED.post_position_4c,
+                post_prize_money = EXCLUDED.post_prize_money,
+                post_prize_money_additional = EXCLUDED.post_prize_money_additional,
+                post_last_3f_time = EXCLUDED.post_last_3f_time,
+                post_last_4f_time = EXCLUDED.post_last_4f_time,
+                post_winner_info = EXCLUDED.post_winner_info,
+                post_winner_horse_cd = EXCLUDED.post_winner_horse_cd,
+                post_time_diff_sec = EXCLUDED.post_time_diff_sec,
+                post_record_update_type = EXCLUDED.post_record_update_type,
+                dm_type = EXCLUDED.dm_type,
+                dm_time = EXCLUDED.dm_time,
+                dm_rank = EXCLUDED.dm_rank,
+                dm_error_plus = EXCLUDED.dm_error_plus,
+                dm_error_minus = EXCLUDED.dm_error_minus,
+                running_style_type = EXCLUDED.running_style_type,
+                updated_at = CURRENT_TIMESTAMP
+            """
+        ),
+        arrays,
+    )
+
+
 def _race_info_strip(v: Any) -> Optional[str]:
     """race_info の文字列を strip して None 化。"""
     if v is None or not isinstance(v, str):
@@ -985,9 +1369,19 @@ def flush_race_and_entries(
                 post_corner_info=race_data.get("post_corner_info"),
                 post_record_update_type=race_data.get("post_record_update_type"),
             )
-            for se in se_list:
-                loaders_masters.ensure_stub_masters(conn, se)
-                upsert_race_entry(conn, race_id, race_date, course_cd, se)
+            loaders_masters.ensure_stub_masters_batch(conn, se_list)
+            jockey_name_map, trainer_name_map = _fetch_jockey_trainer_names_batch(
+                conn, se_list
+            )
+            upsert_race_entries_batch(
+                conn,
+                race_id,
+                race_date,
+                course_cd,
+                se_list,
+                jockey_name_map=jockey_name_map,
+                trainer_name_map=trainer_name_map,
+            )
             sync_race_entries_redundant(conn, race_id)
         logger.debug("レース+出走馬を保存: %s (%s 頭)", race_id, len(se_list))
     except Exception as e:
