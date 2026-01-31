@@ -61,18 +61,11 @@ def _build_se_fixture(horse_number: int, horse_cd: str = "1234567890") -> bytes:
 
 
 def _make_mock_api(ra_bytes: bytes, se_list: list[bytes]) -> MagicMock:
-    """jv_open / jv_gets / jv_close をモックした API を返す."""
-    # phase=all 時の取得順: DIFF（マスタ旧）→ DIFN（マスタ新）→ RACE → RACE第2段階（odds）
-    # jv_gets: DIFF即EOF → DIFN即EOF → RA, SE1, SE2 → RACEのEOF → 第2段階（odds）即EOF
+    """jv_open / jv_gets / jv_close をモックした API を返す。phase=races 用（RACE のみ開く）。"""
     get_results: list[tuple[int, bytes | None, str]] = []
-    get_results.append((0, None, ""))  # DIFF で jv_gets が呼ばれたとき即 EOF
-    get_results.append((0, None, ""))  # DIFN で jv_gets が呼ばれたとき即 EOF
     for b in [ra_bytes] + se_list:
         get_results.append((len(b), b, ""))
-    get_results.append((0, None, ""))  # RACE 第1段階の EOF
-    get_results.append(
-        (0, None, "")
-    )  # RACE 第2段階（odds）で jv_gets が呼ばれたとき即 EOF
+    get_results.append((0, None, ""))  # RACE の EOF
     get_iter = iter(get_results)
 
     mock = MagicMock()

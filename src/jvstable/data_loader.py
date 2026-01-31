@@ -18,10 +18,8 @@ from jvstable.loaders import odds as loaders_odds
 from jvstable.loaders import races as loaders_races
 from jvstable.retry import with_retry
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-)
+# ルートロガーの設定は cli で行う。ここでは basicConfig を呼ばない（
+# cli がターミナル=INFO・ファイル=DEBUG に振り分けるため、ルートは DEBUG にしておく必要がある）
 logger = logging.getLogger(__name__)
 
 
@@ -80,8 +78,10 @@ class DataLoader:
         end_date: date,
         courses: Optional[List[str]] = None,
         *,
-        phase: Literal["masters", "races", "odds", "all"] = "all",
+        phase: Literal["masters", "races", "odds"] = "races",
         use_setup_for_race: bool = False,
+        dev_max_master_files: Optional[int] = None,
+        dev_max_races: Optional[int] = None,
     ) -> None:
         """
         指定期間のレースデータを取得して保存.
@@ -90,21 +90,29 @@ class DataLoader:
             start_date: 開始日
             end_date: 終了日
             courses: 競馬場コードのリスト（Noneの場合は全競馬場）
-            phase: "masters"=マスタのみ（DIFN）,
-                   "races"=レース・出走馬のみ（RACE、DIFNは開かない）,
-                   "odds"=オッズ・払戻・票数のみ（RACE）,
-                   "all"=マスタ→レース・出走馬→オッズの順に実行（既定）
+            phase: "masters"=マスタのみ（DIFF→DIFN）,
+                   "races"=レース・出走馬のみ（RACE。既定）,
+                   "odds"=オッズ・払戻・票数のみ（RACE）
             use_setup_for_race: True の場合、RACE を option=4（セットアップデータ）で取得する。
                                初回構築時に推奨。1986年以降の中央・地方・海外の全履歴を一括ストリームし、
                                保持期間制限を避けつつ races/race_entries とマスタの整合性を確保できる。
+            dev_max_master_files: 開発モード用。マスタ（DIFF/DIFN）で読む最大ファイル数。指定時はこの数で打ち切り。
+            dev_max_races: 開発モード用。RACE phase=races で処理する最大レース数。指定時はこの数で打ち切り。
         """
         started_at = time.monotonic()
+        dev_note = ""
+        if dev_max_master_files is not None or dev_max_races is not None:
+            dev_note = ", dev=マスタ最大%sファイル/レース最大%s件" % (
+                dev_max_master_files if dev_max_master_files is not None else "全",
+                dev_max_races if dev_max_races is not None else "全",
+            )
         logger.info(
-            "データ取得開始: %s ～ %s（phase=%s, RACE option=%s）",
+            "データ取得開始: %s ～ %s（phase=%s, RACE option=%s%s）",
             start_date,
             end_date,
             phase,
             "4(セットアップ)" if use_setup_for_race else "1(通常)",
+            dev_note,
         )
 
         try:
@@ -113,7 +121,7 @@ class DataLoader:
             # 初回構築時は option=4（セットアップ）で全履歴を一括取得。通常更新は option=1 で指定期間のみ。
             option_race = 4 if use_setup_for_race else 1
 
-            if phase in ("masters", "all"):
+            if phase == "masters":
                 # マスタは DIFF（旧フォーマット・1986年以降）→ DIFN（新フォーマット・2023年8月以降）の順で自動取得し、完全なマスタを揃える。
                 option_setup = 4  # 4=ダイアログ無しセットアップ（JV-Data 仕様）。環境・JV-Link によりダイアログが出る場合がある
                 # 第1段階: DIFF（旧フォーマット）で 1986年以降の全履歴を取得
@@ -134,6 +142,7 @@ class DataLoader:
                         courses,
                         phase="masters",
                         masters_format="old",
+                        max_files=dev_max_master_files,
                     )
                     elapsed = time.monotonic() - started_at
                     logger.info(
@@ -167,6 +176,7 @@ class DataLoader:
                         courses,
                         phase="masters",
                         masters_format="new",
+                        max_files=dev_max_master_files,
                     )
                     elapsed = time.monotonic() - started_at
                     logger.info(
@@ -207,17 +217,15 @@ class DataLoader:
             if downloadcount > 0:
                 self._wait_for_download(downloadcount)
 
-            if phase in ("races", "all"):
+            if phase == "races":
                 self._read_and_save_data(
                     readcount,
                     courses,
                     phase="races",
+                    max_races=dev_max_races,
                 )
                 elapsed = time.monotonic() - started_at
-                logger.info(
-                    "第1段階（レース・出走馬）完了（%s）", _format_elapsed(elapsed)
-                )
-            if phase == "races":
+                logger.info("レース・出走馬完了（%s）", _format_elapsed(elapsed))
                 elapsed = time.monotonic() - started_at
                 logger.info(
                     "データ取得完了: 最終タイムスタンプ=%s（合計 %s）",
@@ -233,36 +241,6 @@ class DataLoader:
                     "データ取得完了（phase=odds）: 最終タイムスタンプ=%s（合計 %s）",
                     lastfiletimestamp,
                     _format_elapsed(elapsed),
-                )
-                return
-
-            # phase == "all": 第2段階へ
-            # 一度クローズして同一条件で再オープンし、オッズ・払戻・票数のみ登録
-            try:
-                self.api.jv_close()
-            except Exception as e:
-                logger.debug("JVClose（再オープン前）: %s", e)
-            return_code2, readcount2, downloadcount2, _ = with_retry(
-                lambda: self.api.jv_open(
-                    dataspec=dataspec,
-                    fromtime=fromtime,
-                    option=option_race,
-                ),
-                should_retry=lambda r: r[0] != 0,
-                delays=(1.0, 2.0, 4.0),
-            )
-            if return_code2 == 0 and readcount2 > 0:
-                if downloadcount2 > 0:
-                    self._wait_for_download(downloadcount2)
-                self._read_and_save_data(readcount2, courses, phase="odds")
-                elapsed = time.monotonic() - started_at
-                logger.info(
-                    "第2段階（オッズ・払戻・票数）完了（%s）", _format_elapsed(elapsed)
-                )
-            else:
-                logger.debug(
-                    "第2段階スキップ: 再オープンでデータなし (readcount=%s)",
-                    readcount2,
                 )
 
             elapsed = time.monotonic() - started_at
@@ -289,6 +267,8 @@ class DataLoader:
         Args:
             downloadcount: ダウンロード予定ファイル数
         """
+        download_started_at = time.monotonic()
+        logger.debug("ダウンロード待機開始: %s ファイル", downloadcount)
         logger.info("ダウンロード中: 0/%s ファイル", downloadcount)
         last_log_status = -1
         last_log_time = 0.0
@@ -297,6 +277,11 @@ class DataLoader:
             if status < 0:
                 raise RuntimeError(f"ダウンロードエラー: {status}")
             if status == downloadcount:
+                elapsed = time.monotonic() - download_started_at
+                logger.debug(
+                    "【ボトルネック】ダウンロード待機完了: 経過 %s",
+                    _format_elapsed(elapsed),
+                )
                 logger.info("ダウンロード完了: %s/%s ファイル", status, downloadcount)
                 break
             now = time.monotonic()
@@ -306,6 +291,36 @@ class DataLoader:
                 last_log_status = status
                 last_log_time = now
             time.sleep(0.1)  # 100ms待機
+
+    def _log_bottleneck_summary(
+        self,
+        phase: str,
+        phase_started_at: float,
+        jv_gets_total_phase: float,
+    ) -> None:
+        """フェーズ終了時にボトルネック監査サマリを DEBUG で出力する."""
+        phase_elapsed = time.monotonic() - phase_started_at
+        parse_plus_db_total = max(0.0, phase_elapsed - jv_gets_total_phase)
+        if phase_elapsed <= 0:
+            pct_jv = 0.0
+            pct_parse_db = 0.0
+        else:
+            pct_jv = 100.0 * jv_gets_total_phase / phase_elapsed
+            pct_parse_db = 100.0 * parse_plus_db_total / phase_elapsed
+        main_cause = (
+            "パース+DB" if parse_plus_db_total >= jv_gets_total_phase else "JV-Link読取"
+        )
+        logger.debug(
+            "【ボトルネック監査サマリ】phase=%s: 合計 %s, "
+            "JV-Link読取 %s (%.1f%%), パース+DB %s (%.1f%%). 主因: %s",
+            phase,
+            _format_elapsed(phase_elapsed),
+            _format_elapsed(jv_gets_total_phase),
+            pct_jv,
+            _format_elapsed(parse_plus_db_total),
+            pct_parse_db,
+            main_cause,
+        )
 
     def _read_and_save_data(
         self,
@@ -318,6 +333,8 @@ class DataLoader:
             Iterator[Tuple[int, Optional[bytes], Optional[str]]]
         ] = None,
         total_record_count: Optional[int] = None,
+        max_files: Optional[int] = None,
+        max_races: Optional[int] = None,
     ) -> None:
         """
         データを読み込んで保存.
@@ -331,8 +348,13 @@ class DataLoader:
             masters_format: phase が "masters" のとき "old"（DIFF 用）または "new"（DIFN 用）で UM/BR のパース形式を指定する。
             record_iter: 指定時は JVGets の代わりにこのイテレータから読む
             total_record_count: 全体レコード数（指定時は進捗を「処理済み/全体」で表示）
+            max_files: 開発モード用。このファイル数まで読んだら打ち切り。
+            max_races: 開発モード用。phase=races のとき、このレース数まで処理したら打ち切り。
         """
         phase_started_at = time.monotonic()
+        last_file_at = phase_started_at
+        jv_gets_elapsed_file = 0.0
+        jv_gets_total_phase = 0.0
         logger.info(
             "データ読み込み開始（phase=%s, 予定ファイル数=%s）",
             phase,
@@ -340,6 +362,7 @@ class DataLoader:
         )
         reading_count = 0
         record_count = 0
+        races_flushed = 0
         buffer_race_data: Optional[Dict[str, Any]] = None
         buffer_se_list: List[Dict[str, Any]] = []
 
@@ -356,8 +379,12 @@ class DataLoader:
             try:
                 if record_iter is not None:
                     rec = next(record_iter, (0, None, None))
+                    t_after_get = time.monotonic()
                 else:
+                    t_before_get = time.monotonic()
                     rec = self.api.jv_gets(buffer_size)
+                    t_after_get = time.monotonic()
+                    jv_gets_elapsed_file += t_after_get - t_before_get
                 return_code, data, filename = rec
 
                 if return_code > 0:
@@ -523,6 +550,22 @@ class DataLoader:
                                     buffer_se_list,
                                 )
                                 record_count += 1 + len(buffer_se_list)
+                                races_flushed += 1
+                                if max_races is not None and races_flushed >= max_races:
+                                    self._update_interval_days()
+                                    self._clear_race_id_cache()
+                                    jv_gets_total_phase += jv_gets_elapsed_file
+                                    self._log_bottleneck_summary(
+                                        phase, phase_started_at, jv_gets_total_phase
+                                    )
+                                    phase_elapsed = time.monotonic() - phase_started_at
+                                    logger.info(
+                                        "データ読み込み完了（phase=races, 開発モード打ち切り）: "
+                                        "%s レース処理（%s）",
+                                        races_flushed,
+                                        _format_elapsed(phase_elapsed),
+                                    )
+                                    return
                             buffer_race_data = parsed
                             buffer_se_list.clear()
                             # RA 到着時点で races を即時 UPSERT する（SE が先に来て minimal で
@@ -547,6 +590,29 @@ class DataLoader:
                                         buffer_se_list,
                                     )
                                     record_count += 1 + len(buffer_se_list)
+                                    races_flushed += 1
+                                    if (
+                                        max_races is not None
+                                        and races_flushed >= max_races
+                                    ):
+                                        self._update_interval_days()
+                                        self._clear_race_id_cache()
+                                        jv_gets_total_phase += jv_gets_elapsed_file
+                                        self._log_bottleneck_summary(
+                                            phase,
+                                            phase_started_at,
+                                            jv_gets_total_phase,
+                                        )
+                                        phase_elapsed = (
+                                            time.monotonic() - phase_started_at
+                                        )
+                                        logger.info(
+                                            "データ読み込み完了（phase=races, 開発モード打ち切り）: "
+                                            "%s レース処理（%s）",
+                                            races_flushed,
+                                            _format_elapsed(phase_elapsed),
+                                        )
+                                        return
                                     buffer_race_data = (
                                         loaders_races.minimal_race_data_from_se(parsed)
                                     )
@@ -560,6 +626,49 @@ class DataLoader:
                 elif return_code == -1:
                     # ファイルの切替
                     reading_count += 1
+                    jv_gets_total_phase += jv_gets_elapsed_file
+                    elapsed_file = time.monotonic() - last_file_at
+                    parse_plus_db_elapsed = max(
+                        0.0, elapsed_file - jv_gets_elapsed_file
+                    )
+                    pct_jv = (
+                        100.0 * jv_gets_elapsed_file / elapsed_file
+                        if elapsed_file > 0
+                        else 0.0
+                    )
+                    pct_parse_db = (
+                        100.0 * parse_plus_db_elapsed / elapsed_file
+                        if elapsed_file > 0
+                        else 0.0
+                    )
+                    logger.debug(
+                        "（phase=%s）1ファイル分: 合計 %s "
+                        "(JV-Link読取 %s (%.1f%%), パース+DB %s (%.1f%%)), "
+                        "累計 %s ファイル %s レコード",
+                        phase,
+                        _format_elapsed(elapsed_file),
+                        _format_elapsed(jv_gets_elapsed_file),
+                        pct_jv,
+                        _format_elapsed(parse_plus_db_elapsed),
+                        pct_parse_db,
+                        reading_count,
+                        record_count,
+                    )
+                    last_file_at = time.monotonic()
+                    jv_gets_elapsed_file = 0.0
+                    if max_files is not None and reading_count >= max_files:
+                        self._log_bottleneck_summary(
+                            phase, phase_started_at, jv_gets_total_phase
+                        )
+                        logger.info(
+                            "データ読み込み完了（phase=%s, 開発モード打ち切り）: "
+                            "%s ファイル, %s レコード（%s）",
+                            phase,
+                            reading_count,
+                            record_count,
+                            _format_elapsed(time.monotonic() - phase_started_at),
+                        )
+                        return
                     if total_record_count is not None:
                         logger.info(
                             "（phase=%s）進捗: %s/%s ファイル, %s/%s レコード",
@@ -582,6 +691,33 @@ class DataLoader:
 
                 elif return_code == 0:
                     # 全レコード読み込み終了（EOF）
+                    jv_gets_total_phase += jv_gets_elapsed_file
+                    elapsed_file = time.monotonic() - last_file_at
+                    parse_plus_db_elapsed = max(
+                        0.0, elapsed_file - jv_gets_elapsed_file
+                    )
+                    pct_jv = (
+                        100.0 * jv_gets_elapsed_file / elapsed_file
+                        if elapsed_file > 0
+                        else 0.0
+                    )
+                    pct_parse_db = (
+                        100.0 * parse_plus_db_elapsed / elapsed_file
+                        if elapsed_file > 0
+                        else 0.0
+                    )
+                    logger.debug(
+                        "（phase=%s）最終ファイル分: 合計 %s "
+                        "(JV-Link読取 %s (%.1f%%), パース+DB %s (%.1f%%)), "
+                        "累計 %s レコード",
+                        phase,
+                        _format_elapsed(elapsed_file),
+                        _format_elapsed(jv_gets_elapsed_file),
+                        pct_jv,
+                        _format_elapsed(parse_plus_db_elapsed),
+                        pct_parse_db,
+                        record_count,
+                    )
                     if buffer_race_data is not None:
                         loaders_races.flush_race_and_entries(
                             self.engine, buffer_race_data, buffer_se_list
@@ -619,6 +755,9 @@ class DataLoader:
                         self._update_interval_days()
                     # キャッシュクリア
                     self._clear_race_id_cache()
+                    self._log_bottleneck_summary(
+                        phase, phase_started_at, jv_gets_total_phase
+                    )
                     phase_elapsed = time.monotonic() - phase_started_at
                     if total_record_count is not None:
                         logger.info(

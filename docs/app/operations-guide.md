@@ -103,15 +103,22 @@ uv run python -m jvstable.cli init-db --seed-code-masters
 
 #### 初回構築（推奨）
 
-レース・出走馬・オッズを**全期間**、マスタを**1986年以降**揃えたい場合は `--setup` を付ける。
+レース・出走馬・オッズを**全期間**、マスタを**1986年以降**揃える場合は、**マスタを1回**取得したあと、**レース・出走馬**と**オッズ**をそれぞれ取得する。
 
 ```bash
+# 1. マスタを1回だけ取得（DIFF → DIFN）
+uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 1986-01-01 --phase masters
+
+# 2. レース・出走馬を全期間で取得（--setup で option=4、保持期間制限を避ける）
 uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 2025-12-31 --setup
+
+# 3. オッズ・払戻・票数を同じ期間で取得
+uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 2025-12-31 --phase odds --setup
 ```
 
-- **RACE**: option=4（セットアップ）で 1986年以降の中央・地方・海外の全履歴を一括取得する。
-- **マスタ**: DIFF（旧フォーマット）→ DIFN（新フォーマット）の順に自動で取得し、同一キーで UPSERT する。オプション指定は不要。
-- 保持期間制限を避け、races/race_entries とマスタの整合性を確保できる。
+- **マスタ**: `--phase masters` で DIFF（旧フォーマット）→ DIFN（新フォーマット）の順に取得し、同一キーで UPSERT する。初回に1回実行すればよい。
+- **RACE**: `--setup` を付けると option=4（セットアップ）で 1986年以降の中央・地方・海外の全履歴を一括取得する。`--phase` 省略時はレース・出走馬のみ。
+- 3年を超える期間は分割実行を推奨する（6.3 参照）。その場合もマスタは1回でよい。
 
 #### 通常更新（日次・週次）
 
@@ -121,8 +128,8 @@ uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 2025-
 uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-12-31
 ```
 
-- **RACE**: option=1（通常データ）で指定期間のレース・オッズ等のみ取得する。
-- **マスタ**: 従来どおり DIFF → DIFN の2段階で取得する。
+- **RACE**: option=1（通常データ）で指定期間のレース・オッズ等を取得する。`--phase` を省略すると **races**（レース・出走馬のみ）が実行される。
+- マスタ・オッズも取り込む場合は、先に `--phase masters` を1回実行したあと、同一期間で `--phase races` と `--phase odds` を実行する。
 
 #### その他の指定
 
@@ -137,13 +144,13 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 - 同一期間を再実行しても UPSERT のため二重にならない。
 - 3 年を超える期間を指定すると警告が出る。3 年分ずつ分割実行することを推奨する。
 
-### 4.4 load-data の処理の流れ（phase=all のとき）
+### 4.4 load-data の処理の流れ（phase 別）
 
-1. **マスタ**: DIFF（option=4）で 1986年以降の全履歴を取得 → UPSERT。続けて DIFN（option=4）で 2023年8月以降を取得 → UPSERT。
-2. **レース・出走馬**: RACE（option=1 または 4）を開き、RA/SE を登録。
-3. **オッズ・払戻・票数**: 同一条件で RACE を再オープンし、O1〜O4/HR/H1 等を登録。
+- **phase=masters**: DIFF（option=4）で 1986年以降の全履歴を取得 → UPSERT。続けて DIFN（option=4）で 2023年8月以降を取得 → UPSERT。
+- **phase=races**（既定）: RACE（option=1 または 4）を開き、RA/SE のみ登録。マスタは取得しない。
+- **phase=odds**: RACE を開き、O1〜O4/HR/H1 等のみ登録。レース・出走馬は取得しない。
 
-マスタを先に流すことで、SE 登録時点で馬・騎手・調教師等が DB にあり、スタブ（`is_stub=TRUE`）が減る。
+**複数期間に分けて取り込む場合**（例: 5年分を1年ずつ5回）は、**マスタは1回だけ** `--phase masters` で実行し、各期間では `--phase races` と `--phase odds` をそれぞれ実行する。マスタを毎回流す必要はない。
 
 ### 4.5 データ取得の役割分担
 
@@ -177,23 +184,20 @@ load-data は過去のデータを蓄積させる用である。当日オッズ�
 2. `.env` に `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` / `DB_PASSWORD` を設定する。
 3. `uv sync` で依存をインストールする。
 4. `uv run python -m jvstable.cli init-db` でスキーマを初期化する。
-5. （データが必要な場合）Windows で 32bit Python を用意し、`load-data --setup` でデータを取得する。
+5. （データが必要な場合）Windows で 32bit Python を用意し、4.3「初回構築」の手順（マスタ1回 → レース・出走馬 → オッズ）でデータを取得する。
 
-```bash
-uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 2025-12-31 --setup
-```
-
-通常更新では `--setup` を付けずに期間を指定する。
+通常更新では `--setup` を付けずに期間を指定し、`--phase` 省略でレース・出走馬を取得する。オッズも必要な場合は同一期間で `--phase odds` を実行する。
 
 ### 6.2 定期実行（例: 毎日 1 回）
 
 - 前日〜当日分などを取得する場合、日付を計算して `load-data` を実行する。
 - 例（PowerShell）: `uv run python -m jvstable.cli load-data --start-date $start --end-date $end`
 
-### 6.3 初回フルロード（3 年分など）
+### 6.3 初回フルロード（3 年分・5 年分など）
 
-- 3 年を超える期間は警告が出る。**3 年分ずつ**に分けて実行することを推奨する。
-- 例: 2020-01-01 ～ 2022-12-31、2023-01-01 ～ 2025-12-31 の順に実行する。
+- 3 年を超える期間は警告が出る。**3 年分ずつ**（または1年ずつ）に分けて実行することを推奨する。
+- **マスタは1回だけ** `--phase masters` で実行する。各期間では `--phase races`（既定）と `--phase odds` をそれぞれ実行する。
+- 例（5年を1年ずつ）: まず `--phase masters` を1回。続けて 2020年 → 2021年 → … → 2024年 の順に、各年で `load-data … --phase races` と `load-data … --phase odds` を実行する。
 - UPSERT のため、同じ期間を再実行しても二重にならない。
 
 ### 6.4 障害時・データの再投入
@@ -245,7 +249,7 @@ uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 2025-
 | breeders | BR | DIFF / DIFN | 同上 |
 | courses | CS | COMM | 未取得 |
 
-RACE には UM/KS/CH/BN/BR は含まれない。マスタは `--phase masters` または `--phase all` のときにのみ DIFF/DIFN で取得する。`--phase races` では RACE のみ開き、マスタは取得しない。
+RACE には UM/KS/CH/BN/BR は含まれない。マスタは `--phase masters` のときにのみ DIFF/DIFN で取得する。`--phase races`（既定）では RACE のみ開き、マスタは取得しない。
 
 ---
 

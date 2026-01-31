@@ -9,7 +9,7 @@
 | フェーズ | 状態 | 備考 |
 |----------|------|------|
 | **Phase 1** | **完了** | init-db（schemas/init.sql, schemas/seeds/code_masters.sql）、load-data（RA/SE/UM/KS/CH/BN/BR）、マスタ・races・race_entries の UPSERT、ゴースト・冗長フィールド同期、リトライ（retry.with_retry）、3年超警告・--log-file・LOG_LEVEL、check-stubs CLI、seed-code-masters、README/TROUBLESHOOTING/operations-guide 整備済み。結合テストは conftest（db_engine, create_test_database）と test_data_loader_integration（JRAVanAPI モック・RA+SE fixture）で検証。 |
-| **Phase 2** | **完了** | CS（コース）・O1〜O4（オッズ。O5/O6 は投入しない）・HR（払戻）・H1/H6（票数）・HC/WC（調教）のパースと courses / odds / odds_tansyo_series / payouts / ticket_counts / training_records への保存。check-stubs 実装済み。CS/HC/WC は data_loader 内の_upsert_course /_upsert_training_record で処理。永続化は loaders（masters, races, odds, _common）に分割済み（02-architecture §2.1 参照）。load-data は --phase（masters/races/odds/all）・--setup で制御。 |
+| **Phase 2** | **完了** | CS（コース）・O1〜O4（オッズ。O5/O6 は投入しない）・HR（払戻）・H1/H6（票数）・HC/WC（調教）のパースと courses / odds / odds_tansyo_series / payouts / ticket_counts / training_records への保存。check-stubs 実装済み。CS/HC/WC は data_loader 内の_upsert_course /_upsert_training_record で処理。永続化は loaders（masters, races, odds, _common）に分割済み（02-architecture §2.1 参照）。load-data は --phase（masters/races/odds、既定は races）・--setup で制御。 |
 | **仕上げ・品質** | **未完了** | ETL カラムギャップ解消、ミニマムデータセット（C23）のドキュメント化、初回フルロード所要日数・案内のドキュメント化（C04a）。C23 は結合テスト内で _build_ra_fixture /_build_se_fixture で fixture を用意済み（[03-quality-testing.md](03-quality-testing.md)、[05-considerations.md](05-considerations.md) §8 参照）。 |
 | **Phase 3** | **未着手** | 増分更新（C10）・監視・パフォーマンス計測（C13）・マイグレーションは将来検討。 |
 

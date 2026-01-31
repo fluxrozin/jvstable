@@ -21,13 +21,22 @@ from jvstable.database import (
 _project_root = Path(__file__).parent.parent.parent
 load_dotenv(dotenv_path=_project_root / ".env")
 
-# ログレベル: 環境変数 LOG_LEVEL で切り替え（DEBUG, INFO, WARNING, ERROR）
+# ログレベル: 環境変数 LOG_LEVEL でターミナル出力レベルを切り替え（DEBUG, INFO, WARNING, ERROR）
 _LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
-_LEVEL = getattr(logging, _LOG_LEVEL, logging.INFO)
-logging.basicConfig(
-    level=_LEVEL,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-)
+_CONSOLE_LEVEL = getattr(logging, _LOG_LEVEL, logging.INFO)
+_LOG_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+
+# ルートロガーを DEBUG に設定し、ハンドラごとにレベルを振り分ける
+_root_logger = logging.getLogger()
+_root_logger.setLevel(logging.DEBUG)
+
+# コンソール（StreamHandler）: 既存のハンドラをクリアして明示的に追加
+_root_logger.handlers.clear()
+_console_handler = logging.StreamHandler()
+_console_handler.setLevel(_CONSOLE_LEVEL)
+_console_handler.setFormatter(logging.Formatter(_LOG_FORMAT))
+_root_logger.addHandler(_console_handler)
+
 logger = logging.getLogger(__name__)
 
 # 3年（うるう年含め約1096日以上で警告）
@@ -49,11 +58,14 @@ def _add_log_file_handler(log_file: str | Path | None) -> None:
     path = path.resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     handler = logging.FileHandler(path, encoding="utf-8")
+    handler.setLevel(logging.DEBUG)
     handler.setFormatter(
         logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
     )
-    logging.getLogger().addHandler(handler)
-    logger.info("ログをファイルに出力します: %s", path)
+    root = logging.getLogger()
+    root.setLevel(logging.DEBUG)
+    root.addHandler(handler)
+    logger.info("ログをファイルに出力します: %s（DEBUG 以上を記録）", path)
 
 
 def init_db(
@@ -89,8 +101,9 @@ def load_data(
     courses: str | None = None,
     log_file: str | None = None,
     *,
-    phase: Literal["masters", "races", "odds", "all"] = "all",
+    phase: Literal["masters", "races", "odds"] = "races",
     setup: bool = False,
+    dev: bool = False,
 ) -> None:
     """
     データを取得して保存.
@@ -100,12 +113,13 @@ def load_data(
         end_date: 終了日（YYYY-MM-DD形式）
         courses: 競馬場コード（カンマ区切りの文字列、例: "01,02,03"）
         log_file: ログ出力先ファイルパス（省略時はコンソールのみ）
-        phase: "masters"=マスタのみ（DIFN）,
-               "races"=レース・出走馬のみ（RACE。マスタは取得しない）,
-               "odds"=オッズ・払戻・票数のみ（RACE）,
-               "all"=マスタ→レース・出走馬→オッズの順に実行（既定）
+        phase: "masters"=マスタのみ（DIFF→DIFN）,
+               "races"=レース・出走馬のみ（RACE。既定）,
+               "odds"=オッズ・払戻・票数のみ（RACE）
         setup: True の場合、RACE をセットアップデータ（option=4）で取得する。
                初回構築時に推奨。全履歴を一括ストリームし、保持期間制限を避けつつ整合性を確保できる。
+        dev: True の場合、開発モード（1日・1場・マスタ各1ファイル・レース1件で打ち切り）。
+             検証用の必要最小限のデータセットのみ読み込む。
     """
     _add_log_file_handler(log_file)
     try:
@@ -115,17 +129,25 @@ def load_data(
         logger.error("日付の形式が正しくありません: %s", e)
         return
 
-    if (end - start).days > _DAYS_3_YEARS:
+    if dev:
+        end = start
+        course_list = ["01"] if not courses else [c.strip() for c in courses.split(",")]
+        dev_max_master_files = 1
+        dev_max_races = 1
+    else:
+        course_list = None
+        if courses:
+            course_list = [c.strip() for c in courses.split(",")]
+        dev_max_master_files = None
+        dev_max_races = None
+
+    if not dev and (end - start).days > _DAYS_3_YEARS:
         logger.warning(
             "指定期間が3年を超えています（%s ～ %s）。"
             "初回フルロードは3年分ずつ分割実行することを推奨します。",
             start_date,
             end_date,
         )
-
-    course_list = None
-    if courses:
-        course_list = [c.strip() for c in courses.split(",")]
 
     loader = DataLoader()
     loader.load_race_data(
@@ -134,6 +156,8 @@ def load_data(
         course_list,
         phase=phase,
         use_setup_for_race=setup,
+        dev_max_master_files=dev_max_master_files,
+        dev_max_races=dev_max_races,
     )
 
 
@@ -210,14 +234,19 @@ def main() -> None:
     )
     load_parser.add_argument(
         "--phase",
-        choices=["masters", "races", "odds", "all"],
-        default="all",
-        help="実行する段階: masters=マスタのみ, races=レース・出走馬のみ, odds=オッズ・払戻・票数のみ, all=マスタ→レース→オッズ（既定）",
+        choices=["masters", "races", "odds"],
+        default="races",
+        help="実行する段階: masters=マスタのみ, races=レース・出走馬のみ（既定）, odds=オッズ・払戻・票数のみ",
     )
     load_parser.add_argument(
         "--setup",
         action="store_true",
         help="RACE をセットアップデータ（option=4）で取得する。初回構築時に推奨。全履歴を一括取得し、保持期間制限を避けつつ整合性を確保する",
+    )
+    load_parser.add_argument(
+        "--dev",
+        action="store_true",
+        help="開発モード。1日・1場（東京）・マスタ各1ファイル・レース1件で打ち切り。検証用の必要最小限のデータのみ読み込む",
     )
     load_parser.set_defaults(
         func=lambda args: load_data(
@@ -225,8 +254,9 @@ def main() -> None:
             args.end_date,
             args.courses,
             log_file=getattr(args, "log_file", None),
-            phase=getattr(args, "phase", "all"),
+            phase=getattr(args, "phase", "races"),
             setup=getattr(args, "setup", False),
+            dev=getattr(args, "dev", False),
         )
     )
 

@@ -44,22 +44,22 @@
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **load-data** は `--phase` で **masters** / **races** / **odds** / **all** を指定する。all のときはマスタ（DIFF→DIFN）→ レース・出走馬（RACE）→ オッズ・払戻・票数（RACE）の順で実行する。
+- **load-data** は `--phase` で **masters** / **races**（既定）/ **odds** を指定する。マスタは `masters` のときのみ DIFF→DIFN で取得。レース・出走馬は `races`、オッズ・払戻・票数は `odds` でそれぞれ RACE を開いて取得する。
 - 初回構築時は **load-data --setup** により RACE を option=4（セットアップ）で取得し、保持期間制限を避けつつ races / race_entries とマスタの整合性を確保する（要件 F02 準拠）。
 
 ### 1.2 データ取得の役割分担
 
 | 役割 | 手段 | 目的 |
 |------|------|------|
-| **過去データの蓄積** | **load-data**（本CLI） | 指定期間のレース・出走馬・マスタ・オッズ・払戻・票数を取得し、DB に蓄積する。`--phase` で masters / races / odds / all を指定可能。日次・週次・手動のバッチ実行を想定。 |
+| **過去データの蓄積** | **load-data**（本CLI） | 指定期間のレース・出走馬・マスタ・オッズ・払戻・票数を取得し、DB に蓄積する。`--phase` で masters / races（既定）/ odds を指定可能。日次・週次・手動のバッチ実行を想定。 |
 | **当日・発売中の継続取得** | **別プログラム（スケジュール用）** | タスクスケジューラで「当日または直近」を短い間隔で取得し、オッズ時系列（odds_tansyo_series）等を複数時点で蓄積する。同一テーブルに UPSERT。実装は別途（Phase 2 想定）。 |
 
 load-data は**過去のデータを蓄積させる用**とし、発売中のストリームを継続取得する**スケジュール用の別プログラム**と役割を分ける。詳細は [operations-guide.md](operations-guide.md#45-データ取得の役割分担) を参照する。
 
 ### 1.3 データフロー（load-data 典型）
 
-1. **CLI**: `load-data --start-date YYYY-MM-DD --end-date YYYY-MM-DD [--courses 01,02,...] [--phase all|masters|races|odds] [--setup]` を解析。
-2. **Orchestration**: phase に応じて JV-Link を開く。**masters** 時は DIFF（option=4）→ DIFN（option=4）の順でマスタ全件／長期分を取得。**races** / **odds** / **all** 時は RACE を option=4（--setup 時）または option=1（通常）で指定期間取得。
+1. **CLI**: `load-data --start-date YYYY-MM-DD --end-date YYYY-MM-DD [--courses 01,02,...] [--phase masters|races|odds] [--setup]` を解析。既定は phase=races。
+2. **Orchestration**: phase に応じて JV-Link を開く。**masters** 時は DIFF（option=4）→ DIFN（option=4）の順でマスタ全件／長期分を取得。**races** / **odds** 時は RACE を option=4（--setup 時）または option=1（通常）で指定期間取得。
 3. **Parser**: バイト列をレコードヘッダ（RECORD_ID）で判別し、RA/SE/UM/KS/CH/BN/BR/O1〜O4/HR/H1 等をパースして辞書化（`jv_data_parser.parse_record`）。
 4. **Loaders**: phase に応じてレコード種別をルーティングする。
    - **masters**: BR→breeders, BN→owners, KS→jockeys, CH→trainers, UM→horses（loaders.masters）。参照先不在時はゴースト（is_stub=TRUE）を loaders.masters.ensure_stub_masters で確保。
@@ -119,9 +119,9 @@ Loaders は _common, masters, races, odds に分割済み（上記 §2.1 の表�
 FK 制約を満たすため、以下の順で UPSERT する。
 
 1. **マスタ**（phase=masters 時）: breeders（BR）→ owners（BN）→ jockeys（KS）→ trainers（CH）→ horses（UM）。参照先不在時は loaders.masters でゴーストレコード（is_stub=TRUE）を作成。CS（courses）・HC/WC（training_records）は RACE ストリーム内で随時 UPSERT。
-2. **レース**（phase=races または all 時）: races（RA）。race_id = YYYYKKJJRRNN 形式。RA 到着時に upsert_race_from_ra、SE はバッファして race 単位で flush_race_and_entries。
+2. **レース**（phase=races 時）: races（RA）。race_id = YYYYKKJJRRNN 形式。RA 到着時に upsert_race_from_ra、SE はバッファして race 単位で flush_race_and_entries。
 3. **出走馬**（同上）: race_entries（SE）。race_id, horse_number をキーに、race_date は races.date から冗長化。jockey_name, trainer_name は jockeys / trainers から sync_race_entries_redundant で同期。
-4. **オッズ・払戻・票数**（phase=odds または all 時）: O1〜O4→odds / odds_tansyo_series、HR→payouts、H1→ticket_counts。バッチサイズ単位で loaders.odds の各 upsert_*_batch を呼ぶ。
+4. **オッズ・払戻・票数**（phase=odds 時）: O1〜O4→odds / odds_tansyo_series、HR→payouts、H1→ticket_counts。バッチサイズ単位で loaders.odds の各 upsert_*_batch を呼ぶ。
 
 ### 4.2 トランザクション方針
 

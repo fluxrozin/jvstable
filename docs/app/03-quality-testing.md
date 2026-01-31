@@ -55,7 +55,7 @@
 | 対象 | 内容 |
 |------|------|
 | **JV-Link 実機** | Windows・32bit Python 環境で JVOpen 〜 JVGets 〜 JVClose を実行し、実際にデータが取得・保存されることを確認。 |
-| **期間指定** | 過去の特定期間で load-data（--phase all / races / odds）を実行し、件数・代表レースの内容を DB 上で確認。 |
+| **期間指定** | 過去の特定期間で load-data（--phase masters / races / odds）を実行し、件数・代表レースの内容を DB 上で確認。 |
 
 ---
 
