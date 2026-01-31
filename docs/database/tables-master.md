@@ -87,7 +87,7 @@ JV_UM_UMA（競走馬マスタ）1609バイトフル対応。馬の基本情報�
 CREATE TABLE horses (
     horse_cd VARCHAR(10) PRIMARY KEY,  -- 血統登録番号（KettoNum）
     horse_name VARCHAR(100) NOT NULL,
-    horse_name_kana VARCHAR(80),       -- 馬名カナ
+    horse_name_phonetic VARCHAR(80),       -- 馬名カナ
     horse_name_eng VARCHAR(160),       -- 馬名英字
     
     -- 基本情報（JV_UM_UMA）
@@ -120,16 +120,16 @@ CREATE TABLE horses (
     total_steeple_obtained_prize BIGINT,-- 障害収得賞金累計（RuikeiSyutokuSyogai）
     
     -- 着回数（CHAKUKAISU3_INFO: 1着〜5着+着外の6要素、JSONB配列）
-    chaku_sogo JSONB,                   -- 総合着回数（中央+地方+海外）
-    chaku_chuo JSONB,                   -- 中央合計着回数
-    chaku_kaisu_ba JSONB,               -- 馬場別着回数（7要素: 芝直・芝右・芝左・ダ直・ダ右・ダ左・障害）
-    chaku_kaisu_jyotai JSONB,           -- 馬場状態別着回数（12要素）
-    chaku_kaisu_kyori JSONB,            -- 距離別着回数（6要素: 芝16下・芝22下・芝22超・ダ16下・ダ22下・ダ22超）
+    finish_summary JSONB,                   -- 総合着回数（中央+地方+海外）
+    finish_center JSONB,                   -- 中央合計着回数
+    finish_count_by_track JSONB,               -- 馬場別着回数（7要素: 芝直・芝右・芝左・ダ直・ダ右・ダ左・障害）
+    finish_count_by_condition JSONB,           -- 馬場状態別着回数（12要素）
+    finish_count_by_distance JSONB,            -- 距離別着回数（6要素: 芝16下・芝22下・芝22超・ダ16下・ダ22下・ダ22超）
     -- 脚質傾向（中央レースのみ・過去出走の脚質判定回数、JV: 1593, 4×3B）
-    kyakusitu_nige INTEGER,             -- 逃げ回数（running_style_type=1）
-    kyakusitu_senko INTEGER,            -- 先行回数（running_style_type=2）
-    kyakusitu_sashi INTEGER,            -- 差し回数（running_style_type=3）
-    kyakusitu_oikomi INTEGER,           -- 追込回数（running_style_type=4）
+    running_style_front_count INTEGER,             -- 逃げ回数（running_style_type=1）
+    running_style_stalker_count INTEGER,            -- 先行回数（running_style_type=2）
+    running_style_closer_count INTEGER,            -- 差し回数（running_style_type=3）
+    running_style_finisher_count INTEGER,           -- 追込回数（running_style_type=4）
     race_count INTEGER,                 -- 登録レース数（RaceCount）
     
     -- JV-Data元データ保持用
@@ -316,7 +316,7 @@ JV_KS_KISYU（騎手マスタ）4173バイトフル対応。騎手の基本情�
 CREATE TABLE jockeys (
     jockey_cd VARCHAR(5) PRIMARY KEY,    -- 騎手コード
     jockey_name VARCHAR(34) NOT NULL,    -- 騎手名漢字
-    jockey_name_kana VARCHAR(30),        -- 騎手名半角カナ
+    jockey_name_phonetic VARCHAR(30),        -- 騎手名半角カナ
     jockey_name_eng VARCHAR(80),         -- 騎手名欧字
     jockey_short_name VARCHAR(8),        -- 騎手名略称
     
@@ -339,13 +339,13 @@ CREATE TABLE jockeys (
     deletion_type VARCHAR(1),            -- 抹消区分
     
     -- 騎手マスタフル仕様（JV_KS_KISYU 4173バイト）
-    data_kubun VARCHAR(1),               -- データ区分（レコードヘッダ）
-    hatu_ki_jyo JSONB,                   -- 初騎乗情報（2件: 平地・障害 HATUKIJYO_INFO）
-    hatu_syori JSONB,                    -- 初勝利情報（2件: 平地・障害 HATUSYORI_INFO）
-    saikin_jyusyo JSONB,                 -- 最近重賞勝利情報（3件 SAIKIN_JYUSYO_INFO）
-    hon_ruikei JSONB,                    -- 本年成績（HON_ZEN_RUIKEISEI_INFO 1件目）
-    zen_ruikei JSONB,                    -- 前年成績（HON_ZEN_RUIKEISEI_INFO 2件目）
-    ruikei JSONB,                        -- 累計成績（HON_ZEN_RUIKEISEI_INFO 3件目）
+    record_type VARCHAR(1),             -- データ区分（レコードヘッダ DataKubun）
+    license_history JSONB,                   -- 初騎乗情報（2件: 平地・障害 HATUKIJYO_INFO）
+    race_debut_history JSONB,                    -- 初勝利情報（2件: 平地・障害 HATUSYORI_INFO）
+    recent_results JSONB,                 -- 最近重賞勝利情報（3件 SAIKIN_JYUSYO_INFO）
+    current_season_record JSONB,                    -- 本年成績（HON_ZEN_RUIKEISEI_INFO 1件目）
+    prior_season_record JSONB,                    -- 前年成績（HON_ZEN_RUIKEISEI_INFO 2件目）
+    career_record JSONB,                        -- 累計成績（HON_ZEN_RUIKEISEI_INFO 3件目）
     
     -- メタデータ
     is_stub BOOLEAN DEFAULT FALSE,       -- ゴーストレコードフラグ
@@ -416,7 +416,7 @@ JV_CH_CHOKYOSI（調教師マスタ）構造体に対応する。調教師の基
 CREATE TABLE trainers (
     trainer_cd VARCHAR(5) PRIMARY KEY,    -- 調教師コード
     trainer_name VARCHAR(34) NOT NULL,    -- 調教師名漢字
-    trainer_name_kana VARCHAR(30),        -- 調教師名半角カナ
+    trainer_name_phonetic VARCHAR(30),        -- 調教師名半角カナ
     trainer_name_eng VARCHAR(80),         -- 調教師名欧字
     trainer_short_name VARCHAR(8),        -- 調教師名略称
     
@@ -434,10 +434,10 @@ CREATE TABLE trainers (
     
     -- 拡張（CH 3862バイトフル）
     data_kubun VARCHAR(1),                -- データ区分（ヘッダ）
-    saikin_jyusyo JSONB,                  -- 最近重賞勝利 SAIKIN_JYUSYO_INFO×3（位置216、各163B）
-    hon_ruikei JSONB,                     -- 本年成績 HON_ZEN_RUIKEISEI_INFO（位置705、1052B）
-    zen_ruikei JSONB,                     -- 前年成績 HON_ZEN_RUIKEISEI_INFO（位置1757、1052B）
-    ruikei JSONB,                         -- 累計成績 HON_ZEN_RUIKEISEI_INFO（位置2809、1052B）
+    recent_results JSONB,                  -- 最近重賞勝利 SAIKIN_JYUSYO_INFO×3（位置216、各163B）
+    current_season_record JSONB,                     -- 本年成績 HON_ZEN_RUIKEISEI_INFO（位置705、1052B）
+    prior_season_record JSONB,                     -- 前年成績 HON_ZEN_RUIKEISEI_INFO（位置1757、1052B）
+    career_record JSONB,                         -- 累計成績 HON_ZEN_RUIKEISEI_INFO（位置2809、1052B）
     
     -- メタデータ
     is_stub BOOLEAN DEFAULT FALSE,        -- ゴーストレコードフラグ
@@ -459,7 +459,7 @@ JV_BR_BREEDER構造体に対応する。生産者の基本情報および本年�
 
 **名称の扱い**: Current Master Policy に従い、表示用には `breeder_name`（法人格無）を推奨する。法人格有は `breeder_name_co` に格納する。
 
-**hon_ruikei / ruikei**: 1段ネストなし。本年成績（SEI_RUIKEI_INFO 1件目、JV: 424, 60B）を `hon_ruikei`、累計成績（2件目、JV: 484, 60B）を `ruikei` に各1件の JSONB で保持する。各オブジェクトは `set_year`（設定年4）、`hon_syokin_total`（本賞金合計10）、`fuka_syokin`（付加賞金合計10）、`chaku_kaisu`（着回数6要素の配列）を持つ。
+**current_season_record / career_record**: 1段ネストなし。本年成績（SEI_RUIKEI_INFO 1件目、JV: 424, 60B）を `current_season_record`、累計成績（2件目、JV: 484, 60B）を `career_record` に各1件の JSONB で保持する。各オブジェクトは `set_year`（設定年4）、`finish_count`（着回数6要素の配列）、`main_prize_total`（本賞金合計10）、`additional_prize_total`（付加賞金合計10）をこの順で持つ。
 
 ```sql
 CREATE TABLE breeders (
@@ -468,13 +468,13 @@ CREATE TABLE breeders (
     -- 名称（JV_BR_BREEDER）
     breeder_name_co VARCHAR(72),           -- 生産者名(法人格有)（JV: 20, 72バイト）
     breeder_name VARCHAR(72) NOT NULL,    -- 生産者名(法人格無)（JV: 92, 72バイト）
-    breeder_name_kana VARCHAR(72),        -- 生産者名半角カナ（JV: 164, 72バイト）
+    breeder_name_phonetic VARCHAR(72),        -- 生産者名半角カナ（JV: 164, 72バイト）
     breeder_name_eng VARCHAR(168),        -- 生産者名欧字（JV: 236, 168バイト）
     
     -- 住所・成績（1段ネストなし）
     address VARCHAR(20),                   -- 生産者住所自治省名（JV: 404, 20バイト）
-    hon_ruikei JSONB,                      -- 本年成績 SEI_RUIKEI_INFO 1件目（JV: 424, 60B）
-    ruikei JSONB,                          -- 累計成績 SEI_RUIKEI_INFO 2件目（JV: 484, 60B）
+    current_season_record JSONB,                      -- 本年成績 SEI_RUIKEI_INFO 1件目（JV: 424, 60B）
+    career_record JSONB,                          -- 累計成績 SEI_RUIKEI_INFO 2件目（JV: 484, 60B）
     
     -- メタデータ
     is_stub BOOLEAN DEFAULT FALSE,        -- ゴーストレコードフラグ
@@ -484,11 +484,11 @@ CREATE TABLE breeders (
 
 -- 基本インデックス
 CREATE INDEX idx_breeders_name ON breeders(breeder_name);
-CREATE INDEX idx_breeders_name_kana ON breeders(breeder_name_kana);
+CREATE INDEX idx_breeders_name_phonetic ON breeders(breeder_name_phonetic);
 CREATE INDEX idx_breeders_stub ON breeders(is_stub) WHERE is_stub = TRUE;
 
 -- 成績検索用（必要に応じて GIN を追加）
--- CREATE INDEX idx_breeders_hon_ruikei ON breeders USING GIN (hon_ruikei);
+-- CREATE INDEX idx_breeders_current_season_record ON breeders USING GIN (current_season_record);
 ```
 
 ---
@@ -499,7 +499,7 @@ JV_BN_BANUSI（馬主マスタ）構造体に対応する。馬主の基本情�
 
 **名称の扱い**: Current Master Policy に従い、表示用には `owner_name`（法人格無）を推奨する。法人格有は `owner_name_co` に格納する。
 
-**hon_ruikei / ruikei**: 1段ネストなし。本年成績（SEI_RUIKEI_INFO 1件目、JV: 356, 60B）を `hon_ruikei`、累計成績（2件目、JV: 416, 60B）を `ruikei` に各1件の JSONB で保持する。各オブジェクトは breeders と同様に `set_year`, `hon_syokin_total`, `fuka_syokin`, `chaku_kaisu` を持つ。
+**current_season_record / career_record**: 1段ネストなし。本年成績（SEI_RUIKEI_INFO 1件目、JV: 356, 60B）を `current_season_record`、累計成績（2件目、JV: 416, 60B）を `career_record` に各1件の JSONB で保持する。各オブジェクトは breeders と同様に `set_year`, `finish_count`, `main_prize_total`, `additional_prize_total` をこの順で持つ。
 
 ```sql
 CREATE TABLE owners (
@@ -508,9 +508,9 @@ CREATE TABLE owners (
     owner_name_co VARCHAR(64),           -- 馬主名(法人格有)（JV: 18, 64）
     owner_name_kana VARCHAR(50),         -- 馬主名半角カナ（JV: 146, 50）
     owner_name_eng VARCHAR(100),         -- 馬主名欧字（JV: 196, 100）
-    fukusyoku VARCHAR(60),               -- 服色標示（JV: 296, 60）
-    hon_ruikei JSONB,                     -- 本年成績 SEI_RUIKEI_INFO 1件目（JV: 356, 60B）
-    ruikei JSONB,                        -- 累計成績 SEI_RUIKEI_INFO 2件目（JV: 416, 60B）
+    racing_colors VARCHAR(60),           -- 服色標示（JV: 296, 60）
+    current_season_record JSONB,                     -- 本年成績 SEI_RUIKEI_INFO 1件目（JV: 356, 60B）
+    career_record JSONB,                        -- 累計成績 SEI_RUIKEI_INFO 2件目（JV: 416, 60B）
     
     -- メタデータ
     is_stub BOOLEAN DEFAULT FALSE,        -- ゴーストレコードフラグ

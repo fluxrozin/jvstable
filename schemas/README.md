@@ -60,7 +60,7 @@
 | `post_corner_info.schema.json` | `post_corner_info` | `races` | コーナー通過順位配列 |
 | `post_record_horse_info.schema.json` | `post_record_horse_info` | `races` | レコード保持馬情報配列（最大3頭） |
 | `post_winner_info.schema.json` | `post_winner_info` | `race_entries` | 1着馬（相手馬）情報 |
-| `horse_numbers.schema.json` | `horse_numbers` | `odds`, `odds_tansyo_series`, `payouts`, `ticket_counts` | 馬番配列（1-3要素） |
+| `horse_numbers.schema.json` | `horse_numbers` | `odds`, `odds_win_history`, `payouts`, `ticket_counts` | 馬番配列（1-3要素） |
 
 ## 使用方法
 

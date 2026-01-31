@@ -105,10 +105,10 @@ uv run python -m jvstable.cli init-db --seed-code-masters
 |------|----------|--------|
 | **マスタ** | breeders, owners, jockeys, trainers, horses, courses, code_masters, jockey_transfers | tables-master.md |
 | **レース** | races, race_entries, race_entries_extra, race_events, race_entry_snapshots | tables-races.md |
-| **オッズ** | odds, odds_tansyo_series, payouts, ticket_counts, ticket_counts_series, ticket_sales_series | tables-odds.md |
+| **オッズ** | odds, odds_win_history, payouts, ticket_counts, ticket_counts_history, ticket_sales_history | tables-odds.md |
 | **補助** | training_records, pedigree_closure, error_logs, audit_logs | tables-auxiliary.md |
 
-- **パーティション**: race_entries, race_events, race_entry_snapshots, odds_tansyo_series, ticket_counts_series, ticket_sales_series はレンジパーティションを持ち、init.sql 内の `DO $$ ...` で子パーティションを作成する。
+- **パーティション**: race_entries, race_events, race_entry_snapshots, odds_win_history, ticket_counts_history, ticket_sales_history はレンジパーティションを持ち、init.sql 内の `DO $$ ...` で子パーティションを作成する。
 - **マテリアライズドビュー**（mv_horse_statistics 等）: 設計書にはあるが init.sql では作成しない。必要に応じて別途作成する。
 - **reset_data 時**: オプションなしで `init-db` を実行すると、**public スキーマ内の既存ベーステーブルをすべて DROP**（パーティション子は親 DROP で連鎖削除）してから init.sql が実行される。初回実行時も同様に全テーブルが init.sql で再作成される。
 

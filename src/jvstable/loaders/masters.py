@@ -26,47 +26,49 @@ def upsert_breeder(
         return
     breeder_name = (data.get("breeder_name") or "").strip() or str(breeder_cd)
     breeder_name_co = (data.get("breeder_name_co") or "").strip() or None
-    breeder_name_kana = (data.get("breeder_name_kana") or "").strip() or None
+    breeder_name_phonetic = (data.get("breeder_name_phonetic") or "").strip() or None
     breeder_name_eng = (data.get("breeder_name_eng") or "").strip() or None
     address = (data.get("address") or "").strip() or None
-    hon_ruikei_raw = data.get("hon_ruikei")
-    hon_ruikei = (
-        json.dumps(hon_ruikei_raw, ensure_ascii=False)
-        if hon_ruikei_raw is not None
+    current_season_record_raw = data.get("current_season_record")
+    current_season_record = (
+        json.dumps(current_season_record_raw, ensure_ascii=False)
+        if current_season_record_raw is not None
         else None
     )
-    ruikei_raw = data.get("ruikei")
-    ruikei = (
-        json.dumps(ruikei_raw, ensure_ascii=False) if ruikei_raw is not None else None
+    career_record_raw = data.get("career_record")
+    career_record = (
+        json.dumps(career_record_raw, ensure_ascii=False)
+        if career_record_raw is not None
+        else None
     )
     params = {
         "breeder_cd": breeder_cd,
         "breeder_name": breeder_name,
         "breeder_name_co": breeder_name_co,
-        "breeder_name_kana": breeder_name_kana,
+        "breeder_name_phonetic": breeder_name_phonetic,
         "breeder_name_eng": breeder_name_eng,
         "address": address,
-        "hon_ruikei": hon_ruikei,
-        "ruikei": ruikei,
+        "current_season_record": current_season_record,
+        "career_record": career_record,
         "is_stub": is_stub,
     }
     stmt = text("""
                 INSERT INTO breeders (
-                    breeder_cd, breeder_name, breeder_name_co, breeder_name_kana,
-                    breeder_name_eng, address, hon_ruikei, ruikei, is_stub
+                    breeder_cd, breeder_name, breeder_name_co, breeder_name_phonetic,
+                    breeder_name_eng, address, current_season_record, career_record, is_stub
                 )
                 VALUES (
-                    :breeder_cd, :breeder_name, :breeder_name_co, :breeder_name_kana,
-                    :breeder_name_eng, :address, CAST(:hon_ruikei AS jsonb), CAST(:ruikei AS jsonb), :is_stub
+                    :breeder_cd, :breeder_name, :breeder_name_co, :breeder_name_phonetic,
+                    :breeder_name_eng, :address, CAST(:current_season_record AS jsonb), CAST(:career_record AS jsonb), :is_stub
                 )
                 ON CONFLICT (breeder_cd) DO UPDATE SET
                     breeder_name = EXCLUDED.breeder_name,
                     breeder_name_co = EXCLUDED.breeder_name_co,
-                    breeder_name_kana = EXCLUDED.breeder_name_kana,
+                    breeder_name_phonetic = EXCLUDED.breeder_name_phonetic,
                     breeder_name_eng = EXCLUDED.breeder_name_eng,
                     address = EXCLUDED.address,
-                    hon_ruikei = EXCLUDED.hon_ruikei,
-                    ruikei = EXCLUDED.ruikei,
+                    current_season_record = EXCLUDED.current_season_record,
+                    career_record = EXCLUDED.career_record,
                     is_stub = EXCLUDED.is_stub,
                     updated_at = CURRENT_TIMESTAMP
             """)
@@ -93,13 +95,24 @@ def _breeder_row_params(
         f"breeder_cd_{i}": breeder_cd,
         f"breeder_name_{i}": breeder_name,
         f"breeder_name_co_{i}": (data.get("breeder_name_co") or "").strip() or None,
-        f"breeder_name_kana_{i}": (data.get("breeder_name_kana") or "").strip() or None,
+        f"breeder_name_phonetic_{i}": (data.get("breeder_name_phonetic") or "").strip()
+        or None,
         f"breeder_name_eng_{i}": (data.get("breeder_name_eng") or "").strip() or None,
         f"address_{i}": (data.get("address") or "").strip() or None,
-        f"hon_ruikei_{i}": _j(data.get("hon_ruikei")),
-        f"ruikei_{i}": _j(data.get("ruikei")),
+        f"current_season_record_{i}": _j(data.get("current_season_record")),
+        f"career_record_{i}": _j(data.get("career_record")),
         f"is_stub_{i}": is_stub,
     }
+
+
+def _dedupe_rows_by_key(rows: List[Dict[str, Any]], key: str) -> List[Dict[str, Any]]:
+    """CONFLICT キーで重複を除く。同一キーは最後の行を採用する（upsert の意味と一致）。"""
+    seen: Dict[str, Dict[str, Any]] = {}
+    for data in rows:
+        k = data.get(key)
+        if k is not None:
+            seen[k] = data
+    return list(seen.values())
 
 
 def upsert_breeders_batch(
@@ -109,6 +122,9 @@ def upsert_breeders_batch(
     is_stub: bool = False,
 ) -> None:
     """breeders を複数行で 1 回の INSERT ON CONFLICT で UPSERT する。conn 必須."""
+    if not rows:
+        return
+    rows = _dedupe_rows_by_key(rows, "breeder_cd")
     if not rows:
         return
     params_list: List[Dict[str, Any]] = []
@@ -125,23 +141,23 @@ def upsert_breeders_batch(
     for p in params_list:
         flat.update(p)
     placeholders = [
-        f"(:breeder_cd_{i}, :breeder_name_{i}, :breeder_name_co_{i}, :breeder_name_kana_{i},"
-        f" :breeder_name_eng_{i}, :address_{i}, CAST(:hon_ruikei_{i} AS jsonb), CAST(:ruikei_{i} AS jsonb), :is_stub_{i})"
+        f"(:breeder_cd_{i}, :breeder_name_{i}, :breeder_name_co_{i}, :breeder_name_phonetic_{i},"
+        f" :breeder_name_eng_{i}, :address_{i}, CAST(:current_season_record_{i} AS jsonb), CAST(:career_record_{i} AS jsonb), :is_stub_{i})"
         for i in range(n)
     ]
     stmt = text(
-        "INSERT INTO breeders (breeder_cd, breeder_name, breeder_name_co, breeder_name_kana,"
-        " breeder_name_eng, address, hon_ruikei, ruikei, is_stub) VALUES "
+        "INSERT INTO breeders (breeder_cd, breeder_name, breeder_name_co, breeder_name_phonetic,"
+        " breeder_name_eng, address, current_season_record, career_record, is_stub) VALUES "
         + ", ".join(placeholders)
         + """
         ON CONFLICT (breeder_cd) DO UPDATE SET
             breeder_name = EXCLUDED.breeder_name,
             breeder_name_co = EXCLUDED.breeder_name_co,
-            breeder_name_kana = EXCLUDED.breeder_name_kana,
+            breeder_name_phonetic = EXCLUDED.breeder_name_phonetic,
             breeder_name_eng = EXCLUDED.breeder_name_eng,
             address = EXCLUDED.address,
-            hon_ruikei = EXCLUDED.hon_ruikei,
-            ruikei = EXCLUDED.ruikei,
+            current_season_record = EXCLUDED.current_season_record,
+            career_record = EXCLUDED.career_record,
             is_stub = EXCLUDED.is_stub,
             updated_at = CURRENT_TIMESTAMP
         """
@@ -162,36 +178,38 @@ def upsert_owner(
         return
     owner_name = (data.get("owner_name") or "").strip() or str(owner_cd)
     owner_name_co = (data.get("owner_name_co") or "").strip() or None
-    owner_name_kana = (data.get("owner_name_kana") or "").strip() or None
+    owner_name_phonetic = (data.get("owner_name_phonetic") or "").strip() or None
     owner_name_eng = (data.get("owner_name_eng") or "").strip() or None
-    fukusyoku = (data.get("fukusyoku") or "").strip() or None
-    hon_ruikei_raw = data.get("hon_ruikei")
-    hon_ruikei = (
-        json.dumps(hon_ruikei_raw, ensure_ascii=False)
-        if hon_ruikei_raw is not None
+    racing_colors = (data.get("racing_colors") or "").strip() or None
+    current_season_record_raw = data.get("current_season_record")
+    current_season_record = (
+        json.dumps(current_season_record_raw, ensure_ascii=False)
+        if current_season_record_raw is not None
         else None
     )
-    ruikei_raw = data.get("ruikei")
-    ruikei = (
-        json.dumps(ruikei_raw, ensure_ascii=False) if ruikei_raw is not None else None
+    career_record_raw = data.get("career_record")
+    career_record = (
+        json.dumps(career_record_raw, ensure_ascii=False)
+        if career_record_raw is not None
+        else None
     )
     stmt = text("""
                 INSERT INTO owners (
-                    owner_cd, owner_name, owner_name_co, owner_name_kana,
-                    owner_name_eng, fukusyoku, hon_ruikei, ruikei, is_stub
+                    owner_cd, owner_name, owner_name_co, owner_name_phonetic,
+                    owner_name_eng, racing_colors, current_season_record, career_record, is_stub
                 )
                 VALUES (
-                    :owner_cd, :owner_name, :owner_name_co, :owner_name_kana,
-                    :owner_name_eng, :fukusyoku, CAST(:hon_ruikei AS jsonb), CAST(:ruikei AS jsonb), :is_stub
+                    :owner_cd, :owner_name, :owner_name_co, :owner_name_phonetic,
+                    :owner_name_eng, :racing_colors, CAST(:current_season_record AS jsonb), CAST(:career_record AS jsonb), :is_stub
                 )
                 ON CONFLICT (owner_cd) DO UPDATE SET
                     owner_name = EXCLUDED.owner_name,
                     owner_name_co = EXCLUDED.owner_name_co,
-                    owner_name_kana = EXCLUDED.owner_name_kana,
+                    owner_name_phonetic = EXCLUDED.owner_name_phonetic,
                     owner_name_eng = EXCLUDED.owner_name_eng,
-                    fukusyoku = EXCLUDED.fukusyoku,
-                    hon_ruikei = EXCLUDED.hon_ruikei,
-                    ruikei = EXCLUDED.ruikei,
+                    racing_colors = EXCLUDED.racing_colors,
+                    current_season_record = EXCLUDED.current_season_record,
+                    career_record = EXCLUDED.career_record,
                     is_stub = EXCLUDED.is_stub,
                     updated_at = CURRENT_TIMESTAMP
             """)
@@ -199,11 +217,11 @@ def upsert_owner(
         "owner_cd": owner_cd,
         "owner_name": owner_name,
         "owner_name_co": owner_name_co,
-        "owner_name_kana": owner_name_kana,
+        "owner_name_phonetic": owner_name_phonetic,
         "owner_name_eng": owner_name_eng,
-        "fukusyoku": fukusyoku,
-        "hon_ruikei": hon_ruikei,
-        "ruikei": ruikei,
+        "racing_colors": racing_colors,
+        "current_season_record": current_season_record,
+        "career_record": career_record,
         "is_stub": is_stub,
     }
     if conn is not None:
@@ -229,11 +247,12 @@ def _owner_row_params(
         f"owner_cd_{i}": owner_cd,
         f"owner_name_{i}": owner_name,
         f"owner_name_co_{i}": (data.get("owner_name_co") or "").strip() or None,
-        f"owner_name_kana_{i}": (data.get("owner_name_kana") or "").strip() or None,
+        f"owner_name_phonetic_{i}": (data.get("owner_name_phonetic") or "").strip()
+        or None,
         f"owner_name_eng_{i}": (data.get("owner_name_eng") or "").strip() or None,
-        f"fukusyoku_{i}": (data.get("fukusyoku") or "").strip() or None,
-        f"hon_ruikei_{i}": _j(data.get("hon_ruikei")),
-        f"ruikei_{i}": _j(data.get("ruikei")),
+        f"racing_colors_{i}": (data.get("racing_colors") or "").strip() or None,
+        f"current_season_record_{i}": _j(data.get("current_season_record")),
+        f"career_record_{i}": _j(data.get("career_record")),
         f"is_stub_{i}": is_stub,
     }
 
@@ -245,6 +264,9 @@ def upsert_owners_batch(
     is_stub: bool = False,
 ) -> None:
     """owners を複数行で 1 回の INSERT ON CONFLICT で UPSERT する。conn 必須."""
+    if not rows:
+        return
+    rows = _dedupe_rows_by_key(rows, "owner_cd")
     if not rows:
         return
     params_list: List[Dict[str, Any]] = []
@@ -261,23 +283,23 @@ def upsert_owners_batch(
     for p in params_list:
         flat.update(p)
     placeholders = [
-        f"(:owner_cd_{i}, :owner_name_{i}, :owner_name_co_{i}, :owner_name_kana_{i},"
-        f" :owner_name_eng_{i}, :fukusyoku_{i}, CAST(:hon_ruikei_{i} AS jsonb), CAST(:ruikei_{i} AS jsonb), :is_stub_{i})"
+        f"(:owner_cd_{i}, :owner_name_{i}, :owner_name_co_{i}, :owner_name_phonetic_{i},"
+        f" :owner_name_eng_{i}, :racing_colors_{i}, CAST(:current_season_record_{i} AS jsonb), CAST(:career_record_{i} AS jsonb), :is_stub_{i})"
         for i in range(n)
     ]
     stmt = text(
-        "INSERT INTO owners (owner_cd, owner_name, owner_name_co, owner_name_kana,"
-        " owner_name_eng, fukusyoku, hon_ruikei, ruikei, is_stub) VALUES "
+        "INSERT INTO owners (owner_cd, owner_name, owner_name_co, owner_name_phonetic,"
+        " owner_name_eng, racing_colors, current_season_record, career_record, is_stub) VALUES "
         + ", ".join(placeholders)
         + """
         ON CONFLICT (owner_cd) DO UPDATE SET
             owner_name = EXCLUDED.owner_name,
             owner_name_co = EXCLUDED.owner_name_co,
-            owner_name_kana = EXCLUDED.owner_name_kana,
+            owner_name_phonetic = EXCLUDED.owner_name_phonetic,
             owner_name_eng = EXCLUDED.owner_name_eng,
-            fukusyoku = EXCLUDED.fukusyoku,
-            hon_ruikei = EXCLUDED.hon_ruikei,
-            ruikei = EXCLUDED.ruikei,
+            racing_colors = EXCLUDED.racing_colors,
+            current_season_record = EXCLUDED.current_season_record,
+            career_record = EXCLUDED.career_record,
             is_stub = EXCLUDED.is_stub,
             updated_at = CURRENT_TIMESTAMP
         """
@@ -305,7 +327,7 @@ def upsert_jockey(
     params = {
         "jockey_cd": jockey_cd,
         "jockey_name": jockey_name,
-        "jockey_name_kana": data.get("jockey_name_kana"),
+        "jockey_name_phonetic": data.get("jockey_name_phonetic"),
         "jockey_name_eng": data.get("jockey_name_eng"),
         "jockey_short_name": data.get("jockey_short_name"),
         "birth_date": data.get("birth_date"),
@@ -320,36 +342,36 @@ def upsert_jockey(
         "issue_date": data.get("issue_date"),
         "deletion_date": data.get("deletion_date"),
         "deletion_type": data.get("deletion_type"),
-        "data_kubun": data.get("data_kubun"),
-        "hatu_ki_jyo": _json("hatu_ki_jyo"),
-        "hatu_syori": _json("hatu_syori"),
-        "saikin_jyusyo": _json("saikin_jyusyo"),
-        "hon_ruikei": _json("hon_ruikei"),
-        "zen_ruikei": _json("zen_ruikei"),
-        "ruikei": _json("ruikei"),
+        "record_type": data.get("record_type"),
+        "license_history": _json("license_history"),
+        "race_debut_history": _json("race_debut_history"),
+        "recent_results": _json("recent_results"),
+        "current_season_record": _json("current_season_record"),
+        "prior_season_record": _json("prior_season_record"),
+        "career_record": _json("career_record"),
         "is_stub": is_stub,
     }
     stmt = text("""
                 INSERT INTO jockeys (
-                    jockey_cd, jockey_name, jockey_name_kana, jockey_name_eng,
+                    jockey_cd, jockey_name, jockey_name_phonetic, jockey_name_eng,
                     jockey_short_name, birth_date, gender_cd, license_cd, apprentice_cd,
                     region_cd, belonging_cd, invitation_area, trainer_cd, trainer_short_name,
-                    issue_date, deletion_date, deletion_type, data_kubun,
-                    hatu_ki_jyo, hatu_syori, saikin_jyusyo,
-                    hon_ruikei, zen_ruikei, ruikei, is_stub
+                    issue_date, deletion_date, deletion_type, record_type,
+                    license_history, race_debut_history, recent_results,
+                    current_season_record, prior_season_record, career_record, is_stub
                 ) VALUES (
-                    :jockey_cd, :jockey_name, :jockey_name_kana, :jockey_name_eng,
+                    :jockey_cd, :jockey_name, :jockey_name_phonetic, :jockey_name_eng,
                     :jockey_short_name, :birth_date, :gender_cd, :license_cd, :apprentice_cd,
                     :region_cd, :belonging_cd, :invitation_area, :trainer_cd, :trainer_short_name,
-                    :issue_date, :deletion_date, :deletion_type, :data_kubun,
-                    CAST(:hatu_ki_jyo AS jsonb), CAST(:hatu_syori AS jsonb),
-                    CAST(:saikin_jyusyo AS jsonb),
-                    CAST(:hon_ruikei AS jsonb), CAST(:zen_ruikei AS jsonb), CAST(:ruikei AS jsonb),
+                    :issue_date, :deletion_date, :deletion_type, :record_type,
+                    CAST(:license_history AS jsonb), CAST(:race_debut_history AS jsonb),
+                    CAST(:recent_results AS jsonb),
+                    CAST(:current_season_record AS jsonb), CAST(:prior_season_record AS jsonb), CAST(:career_record AS jsonb),
                     :is_stub
                 )
                 ON CONFLICT (jockey_cd) DO UPDATE SET
                     jockey_name = EXCLUDED.jockey_name,
-                    jockey_name_kana = EXCLUDED.jockey_name_kana,
+                    jockey_name_phonetic = EXCLUDED.jockey_name_phonetic,
                     jockey_name_eng = EXCLUDED.jockey_name_eng,
                     jockey_short_name = EXCLUDED.jockey_short_name,
                     birth_date = EXCLUDED.birth_date,
@@ -364,13 +386,13 @@ def upsert_jockey(
                     issue_date = EXCLUDED.issue_date,
                     deletion_date = EXCLUDED.deletion_date,
                     deletion_type = EXCLUDED.deletion_type,
-                    data_kubun = EXCLUDED.data_kubun,
-                    hatu_ki_jyo = EXCLUDED.hatu_ki_jyo,
-                    hatu_syori = EXCLUDED.hatu_syori,
-                    saikin_jyusyo = EXCLUDED.saikin_jyusyo,
-                    hon_ruikei = EXCLUDED.hon_ruikei,
-                    zen_ruikei = EXCLUDED.zen_ruikei,
-                    ruikei = EXCLUDED.ruikei,
+                    record_type = EXCLUDED.record_type,
+                    license_history = EXCLUDED.license_history,
+                    race_debut_history = EXCLUDED.race_debut_history,
+                    recent_results = EXCLUDED.recent_results,
+                    current_season_record = EXCLUDED.current_season_record,
+                    prior_season_record = EXCLUDED.prior_season_record,
+                    career_record = EXCLUDED.career_record,
                     is_stub = EXCLUDED.is_stub,
                     updated_at = CURRENT_TIMESTAMP
             """)
@@ -397,7 +419,7 @@ def _jockey_row_params(
     return {
         f"jockey_cd_{i}": jockey_cd,
         f"jockey_name_{i}": jockey_name,
-        f"jockey_name_kana_{i}": data.get("jockey_name_kana"),
+        f"jockey_name_phonetic_{i}": data.get("jockey_name_phonetic"),
         f"jockey_name_eng_{i}": data.get("jockey_name_eng"),
         f"jockey_short_name_{i}": data.get("jockey_short_name"),
         f"birth_date_{i}": data.get("birth_date"),
@@ -412,13 +434,13 @@ def _jockey_row_params(
         f"issue_date_{i}": data.get("issue_date"),
         f"deletion_date_{i}": data.get("deletion_date"),
         f"deletion_type_{i}": data.get("deletion_type"),
-        f"data_kubun_{i}": data.get("data_kubun"),
-        f"hatu_ki_jyo_{i}": _j("hatu_ki_jyo"),
-        f"hatu_syori_{i}": _j("hatu_syori"),
-        f"saikin_jyusyo_{i}": _j("saikin_jyusyo"),
-        f"hon_ruikei_{i}": _j("hon_ruikei"),
-        f"zen_ruikei_{i}": _j("zen_ruikei"),
-        f"ruikei_{i}": _j("ruikei"),
+        f"record_type_{i}": data.get("record_type"),
+        f"license_history_{i}": _j("license_history"),
+        f"race_debut_history_{i}": _j("race_debut_history"),
+        f"recent_results_{i}": _j("recent_results"),
+        f"current_season_record_{i}": _j("current_season_record"),
+        f"prior_season_record_{i}": _j("prior_season_record"),
+        f"career_record_{i}": _j("career_record"),
         f"is_stub_{i}": is_stub,
     }
 
@@ -430,6 +452,9 @@ def upsert_jockeys_batch(
     is_stub: bool = False,
 ) -> None:
     """jockeys を複数行で 1 回の INSERT ON CONFLICT で UPSERT する。conn 必須."""
+    if not rows:
+        return
+    rows = _dedupe_rows_by_key(rows, "jockey_cd")
     if not rows:
         return
     params_list: List[Dict[str, Any]] = []
@@ -446,19 +471,19 @@ def upsert_jockeys_batch(
     for p in params_list:
         flat.update(p)
     cols = (
-        "jockey_cd, jockey_name, jockey_name_kana, jockey_name_eng, jockey_short_name,"
+        "jockey_cd, jockey_name, jockey_name_phonetic, jockey_name_eng, jockey_short_name,"
         " birth_date, gender_cd, license_cd, apprentice_cd, region_cd, belonging_cd,"
         " invitation_area, trainer_cd, trainer_short_name, issue_date, deletion_date,"
-        " deletion_type, data_kubun, hatu_ki_jyo, hatu_syori, saikin_jyusyo,"
-        " hon_ruikei, zen_ruikei, ruikei, is_stub"
+        " deletion_type, record_type, license_history, race_debut_history, recent_results,"
+        " current_season_record, prior_season_record, career_record, is_stub"
     )
     placeholders = [
-        f"(:jockey_cd_{i}, :jockey_name_{i}, :jockey_name_kana_{i}, :jockey_name_eng_{i},"
+        f"(:jockey_cd_{i}, :jockey_name_{i}, :jockey_name_phonetic_{i}, :jockey_name_eng_{i},"
         f" :jockey_short_name_{i}, :birth_date_{i}, :gender_cd_{i}, :license_cd_{i}, :apprentice_cd_{i},"
         f" :region_cd_{i}, :belonging_cd_{i}, :invitation_area_{i}, :trainer_cd_{i}, :trainer_short_name_{i},"
-        f" :issue_date_{i}, :deletion_date_{i}, :deletion_type_{i}, :data_kubun_{i},"
-        f" CAST(:hatu_ki_jyo_{i} AS jsonb), CAST(:hatu_syori_{i} AS jsonb), CAST(:saikin_jyusyo_{i} AS jsonb),"
-        f" CAST(:hon_ruikei_{i} AS jsonb), CAST(:zen_ruikei_{i} AS jsonb), CAST(:ruikei_{i} AS jsonb), :is_stub_{i})"
+        f" :issue_date_{i}, :deletion_date_{i}, :deletion_type_{i}, :record_type_{i},"
+        f" CAST(:license_history_{i} AS jsonb), CAST(:race_debut_history_{i} AS jsonb), CAST(:recent_results_{i} AS jsonb),"
+        f" CAST(:current_season_record_{i} AS jsonb), CAST(:prior_season_record_{i} AS jsonb), CAST(:career_record_{i} AS jsonb), :is_stub_{i})"
         for i in range(n)
     ]
     stmt = text(
@@ -467,7 +492,7 @@ def upsert_jockeys_batch(
         + """
         ON CONFLICT (jockey_cd) DO UPDATE SET
             jockey_name = EXCLUDED.jockey_name,
-            jockey_name_kana = EXCLUDED.jockey_name_kana,
+            jockey_name_phonetic = EXCLUDED.jockey_name_phonetic,
             jockey_name_eng = EXCLUDED.jockey_name_eng,
             jockey_short_name = EXCLUDED.jockey_short_name,
             birth_date = EXCLUDED.birth_date,
@@ -482,13 +507,13 @@ def upsert_jockeys_batch(
             issue_date = EXCLUDED.issue_date,
             deletion_date = EXCLUDED.deletion_date,
             deletion_type = EXCLUDED.deletion_type,
-            data_kubun = EXCLUDED.data_kubun,
-            hatu_ki_jyo = EXCLUDED.hatu_ki_jyo,
-            hatu_syori = EXCLUDED.hatu_syori,
-            saikin_jyusyo = EXCLUDED.saikin_jyusyo,
-            hon_ruikei = EXCLUDED.hon_ruikei,
-            zen_ruikei = EXCLUDED.zen_ruikei,
-            ruikei = EXCLUDED.ruikei,
+            record_type = EXCLUDED.record_type,
+            license_history = EXCLUDED.license_history,
+            race_debut_history = EXCLUDED.race_debut_history,
+            recent_results = EXCLUDED.recent_results,
+            current_season_record = EXCLUDED.current_season_record,
+            prior_season_record = EXCLUDED.prior_season_record,
+            career_record = EXCLUDED.career_record,
             is_stub = EXCLUDED.is_stub,
             updated_at = CURRENT_TIMESTAMP
         """
@@ -516,7 +541,7 @@ def upsert_trainer(
     params = {
         "trainer_cd": trainer_cd,
         "trainer_name": trainer_name,
-        "trainer_name_kana": data.get("trainer_name_kana"),
+        "trainer_name_phonetic": data.get("trainer_name_phonetic"),
         "trainer_name_eng": data.get("trainer_name_eng"),
         "trainer_short_name": data.get("trainer_short_name"),
         "birth_date": data.get("birth_date"),
@@ -528,29 +553,29 @@ def upsert_trainer(
         "deletion_date": data.get("deletion_date"),
         "deletion_type": data.get("deletion_type"),
         "data_kubun": data.get("data_kubun"),
-        "saikin_jyusyo": _json("saikin_jyusyo"),
-        "hon_ruikei": _json("hon_ruikei"),
-        "zen_ruikei": _json("zen_ruikei"),
-        "ruikei": _json("ruikei"),
+        "recent_results": _json("recent_results"),
+        "current_season_record": _json("current_season_record"),
+        "prior_season_record": _json("prior_season_record"),
+        "career_record": _json("career_record"),
         "is_stub": is_stub,
     }
     stmt = text("""
                 INSERT INTO trainers (
-                    trainer_cd, trainer_name, trainer_name_kana, trainer_name_eng,
+                    trainer_cd, trainer_name, trainer_name_phonetic, trainer_name_eng,
                     trainer_short_name, birth_date, gender_cd, region_cd, belonging_cd,
                     invitation_area, issue_date, deletion_date, deletion_type,
-                    data_kubun, saikin_jyusyo, hon_ruikei, zen_ruikei, ruikei, is_stub
+                    data_kubun, recent_results, current_season_record, prior_season_record, career_record, is_stub
                 ) VALUES (
-                    :trainer_cd, :trainer_name, :trainer_name_kana, :trainer_name_eng,
+                    :trainer_cd, :trainer_name, :trainer_name_phonetic, :trainer_name_eng,
                     :trainer_short_name, :birth_date, :gender_cd, :region_cd, :belonging_cd,
                     :invitation_area, :issue_date, :deletion_date, :deletion_type,
                     :data_kubun,
-                    CAST(:saikin_jyusyo AS jsonb), CAST(:hon_ruikei AS jsonb),
-                    CAST(:zen_ruikei AS jsonb), CAST(:ruikei AS jsonb), :is_stub
+                    CAST(:recent_results AS jsonb), CAST(:current_season_record AS jsonb),
+                    CAST(:prior_season_record AS jsonb), CAST(:career_record AS jsonb), :is_stub
                 )
                 ON CONFLICT (trainer_cd) DO UPDATE SET
                     trainer_name = EXCLUDED.trainer_name,
-                    trainer_name_kana = EXCLUDED.trainer_name_kana,
+                    trainer_name_phonetic = EXCLUDED.trainer_name_phonetic,
                     trainer_name_eng = EXCLUDED.trainer_name_eng,
                     trainer_short_name = EXCLUDED.trainer_short_name,
                     birth_date = EXCLUDED.birth_date,
@@ -562,10 +587,10 @@ def upsert_trainer(
                     deletion_date = EXCLUDED.deletion_date,
                     deletion_type = EXCLUDED.deletion_type,
                     data_kubun = EXCLUDED.data_kubun,
-                    saikin_jyusyo = EXCLUDED.saikin_jyusyo,
-                    hon_ruikei = EXCLUDED.hon_ruikei,
-                    zen_ruikei = EXCLUDED.zen_ruikei,
-                    ruikei = EXCLUDED.ruikei,
+                    recent_results = EXCLUDED.recent_results,
+                    current_season_record = EXCLUDED.current_season_record,
+                    prior_season_record = EXCLUDED.prior_season_record,
+                    career_record = EXCLUDED.career_record,
                     is_stub = EXCLUDED.is_stub,
                     updated_at = CURRENT_TIMESTAMP
             """)
@@ -592,7 +617,7 @@ def _trainer_row_params(
     return {
         f"trainer_cd_{i}": trainer_cd,
         f"trainer_name_{i}": trainer_name,
-        f"trainer_name_kana_{i}": data.get("trainer_name_kana"),
+        f"trainer_name_phonetic_{i}": data.get("trainer_name_phonetic"),
         f"trainer_name_eng_{i}": data.get("trainer_name_eng"),
         f"trainer_short_name_{i}": data.get("trainer_short_name"),
         f"birth_date_{i}": data.get("birth_date"),
@@ -604,10 +629,10 @@ def _trainer_row_params(
         f"deletion_date_{i}": data.get("deletion_date"),
         f"deletion_type_{i}": data.get("deletion_type"),
         f"data_kubun_{i}": data.get("data_kubun"),
-        f"saikin_jyusyo_{i}": _j("saikin_jyusyo"),
-        f"hon_ruikei_{i}": _j("hon_ruikei"),
-        f"zen_ruikei_{i}": _j("zen_ruikei"),
-        f"ruikei_{i}": _j("ruikei"),
+        f"recent_results_{i}": _j("recent_results"),
+        f"current_season_record_{i}": _j("current_season_record"),
+        f"prior_season_record_{i}": _j("prior_season_record"),
+        f"career_record_{i}": _j("career_record"),
         f"is_stub_{i}": is_stub,
     }
 
@@ -619,6 +644,9 @@ def upsert_trainers_batch(
     is_stub: bool = False,
 ) -> None:
     """trainers を複数行で 1 回の INSERT ON CONFLICT で UPSERT する。conn 必須."""
+    if not rows:
+        return
+    rows = _dedupe_rows_by_key(rows, "trainer_cd")
     if not rows:
         return
     params_list: List[Dict[str, Any]] = []
@@ -635,23 +663,23 @@ def upsert_trainers_batch(
     for p in params_list:
         flat.update(p)
     placeholders = [
-        f"(:trainer_cd_{i}, :trainer_name_{i}, :trainer_name_kana_{i}, :trainer_name_eng_{i},"
+        f"(:trainer_cd_{i}, :trainer_name_{i}, :trainer_name_phonetic_{i}, :trainer_name_eng_{i},"
         f" :trainer_short_name_{i}, :birth_date_{i}, :gender_cd_{i}, :region_cd_{i}, :belonging_cd_{i},"
         f" :invitation_area_{i}, :issue_date_{i}, :deletion_date_{i}, :deletion_type_{i}, :data_kubun_{i},"
-        f" CAST(:saikin_jyusyo_{i} AS jsonb), CAST(:hon_ruikei_{i} AS jsonb),"
-        f" CAST(:zen_ruikei_{i} AS jsonb), CAST(:ruikei_{i} AS jsonb), :is_stub_{i})"
+        f" CAST(:recent_results_{i} AS jsonb), CAST(:current_season_record_{i} AS jsonb),"
+        f" CAST(:prior_season_record_{i} AS jsonb), CAST(:career_record_{i} AS jsonb), :is_stub_{i})"
         for i in range(n)
     ]
     stmt = text(
-        "INSERT INTO trainers (trainer_cd, trainer_name, trainer_name_kana, trainer_name_eng,"
+        "INSERT INTO trainers (trainer_cd, trainer_name, trainer_name_phonetic, trainer_name_eng,"
         " trainer_short_name, birth_date, gender_cd, region_cd, belonging_cd, invitation_area,"
-        " issue_date, deletion_date, deletion_type, data_kubun, saikin_jyusyo, hon_ruikei, zen_ruikei, ruikei, is_stub)"
+        " issue_date, deletion_date, deletion_type, data_kubun, recent_results, current_season_record, prior_season_record, career_record, is_stub)"
         " VALUES "
         + ", ".join(placeholders)
         + """
         ON CONFLICT (trainer_cd) DO UPDATE SET
             trainer_name = EXCLUDED.trainer_name,
-            trainer_name_kana = EXCLUDED.trainer_name_kana,
+            trainer_name_phonetic = EXCLUDED.trainer_name_phonetic,
             trainer_name_eng = EXCLUDED.trainer_name_eng,
             trainer_short_name = EXCLUDED.trainer_short_name,
             birth_date = EXCLUDED.birth_date,
@@ -663,10 +691,10 @@ def upsert_trainers_batch(
             deletion_date = EXCLUDED.deletion_date,
             deletion_type = EXCLUDED.deletion_type,
             data_kubun = EXCLUDED.data_kubun,
-            saikin_jyusyo = EXCLUDED.saikin_jyusyo,
-            hon_ruikei = EXCLUDED.hon_ruikei,
-            zen_ruikei = EXCLUDED.zen_ruikei,
-            ruikei = EXCLUDED.ruikei,
+            recent_results = EXCLUDED.recent_results,
+            current_season_record = EXCLUDED.current_season_record,
+            prior_season_record = EXCLUDED.prior_season_record,
+            career_record = EXCLUDED.career_record,
             is_stub = EXCLUDED.is_stub,
             updated_at = CURRENT_TIMESTAMP
         """
@@ -703,7 +731,7 @@ def upsert_horse(
     params = {
         "horse_cd": horse_cd,
         "horse_name": horse_name,
-        "horse_name_kana": data.get("horse_name_kana"),
+        "horse_name_phonetic": data.get("horse_name_phonetic"),
         "horse_name_eng": data.get("horse_name_eng"),
         "birth_date": data.get("birth_date"),
         "horse_sex_cd": data.get("horse_sex_cd"),
@@ -730,15 +758,15 @@ def upsert_horse(
         "total_steeple_added_prize": data.get("total_steeple_added_prize"),
         "total_flat_obtained_prize": data.get("total_flat_obtained_prize"),
         "total_steeple_obtained_prize": data.get("total_steeple_obtained_prize"),
-        "chaku_sogo": _json("chaku_sogo"),
-        "chaku_chuo": _json("chaku_chuo"),
-        "chaku_kaisu_ba": _json("chaku_kaisu_ba"),
-        "chaku_kaisu_jyotai": _json("chaku_kaisu_jyotai"),
-        "chaku_kaisu_kyori": _json("chaku_kaisu_kyori"),
-        "kyakusitu_nige": data.get("kyakusitu_nige"),
-        "kyakusitu_senko": data.get("kyakusitu_senko"),
-        "kyakusitu_sashi": data.get("kyakusitu_sashi"),
-        "kyakusitu_oikomi": data.get("kyakusitu_oikomi"),
+        "finish_summary": _json("finish_summary"),
+        "finish_center": _json("finish_center"),
+        "finish_count_by_track": _json("finish_count_by_track"),
+        "finish_count_by_condition": _json("finish_count_by_condition"),
+        "finish_count_by_distance": _json("finish_count_by_distance"),
+        "running_style_front_count": data.get("running_style_front_count"),
+        "running_style_stalker_count": data.get("running_style_stalker_count"),
+        "running_style_closer_count": data.get("running_style_closer_count"),
+        "running_style_finisher_count": data.get("running_style_finisher_count"),
         "race_count": data.get("race_count"),
         "breeding_num": data.get("breeding_num"),
         "sire_cd": data.get("sire_cd"),
@@ -773,15 +801,15 @@ def upsert_horse(
     }
     stmt = text("""
                 INSERT INTO horses (
-                    horse_cd, horse_name, horse_name_kana, horse_name_eng,
+                    horse_cd, horse_name, horse_name_phonetic, horse_name_eng,
                     birth_date, horse_sex_cd, breed_cd, coat_color_cd, horse_symbol_cd,
                     belonging_cd, status, data_kubun, registration_date, deletion_date,
                     jra_facility_flag, trainer_cd, trainer_short_name, invitation_area,
                     breeder_cd, breeder_name, birthplace_name, owner_cd, owner_name,
                     total_flat_prize, total_steeple_prize, total_flat_added_prize,
                     total_steeple_added_prize, total_flat_obtained_prize, total_steeple_obtained_prize,
-                    chaku_sogo, chaku_chuo, chaku_kaisu_ba, chaku_kaisu_jyotai, chaku_kaisu_kyori,
-                    kyakusitu_nige, kyakusitu_senko, kyakusitu_sashi, kyakusitu_oikomi,
+                    finish_summary, finish_center, finish_count_by_track, finish_count_by_condition, finish_count_by_distance,
+                    running_style_front_count, running_style_stalker_count, running_style_closer_count, running_style_finisher_count,
                     race_count,
                     breeding_num,
                     sire_cd, sire_name, dam_cd, dam_name,
@@ -793,16 +821,16 @@ def upsert_horse(
                     dam_dam_sire_cd, dam_dam_sire_name, dam_dam_dam_cd, dam_dam_dam_name,
                     is_stub
                 ) VALUES (
-                    :horse_cd, :horse_name, :horse_name_kana, :horse_name_eng,
+                    :horse_cd, :horse_name, :horse_name_phonetic, :horse_name_eng,
                     :birth_date, :horse_sex_cd, :breed_cd, :coat_color_cd, :horse_symbol_cd,
                     :belonging_cd, :status, :data_kubun, :registration_date, :deletion_date,
                     :jra_facility_flag, :trainer_cd, :trainer_short_name, :invitation_area,
                     :breeder_cd, :breeder_name, :birthplace_name, :owner_cd, :owner_name,
                     :total_flat_prize, :total_steeple_prize, :total_flat_added_prize,
                     :total_steeple_added_prize, :total_flat_obtained_prize, :total_steeple_obtained_prize,
-                    CAST(:chaku_sogo AS jsonb), CAST(:chaku_chuo AS jsonb), CAST(:chaku_kaisu_ba AS jsonb),
-                    CAST(:chaku_kaisu_jyotai AS jsonb), CAST(:chaku_kaisu_kyori AS jsonb),
-                    :kyakusitu_nige, :kyakusitu_senko, :kyakusitu_sashi, :kyakusitu_oikomi,
+                    CAST(:finish_summary AS jsonb), CAST(:finish_center AS jsonb), CAST(:finish_count_by_track AS jsonb),
+                    CAST(:finish_count_by_condition AS jsonb), CAST(:finish_count_by_distance AS jsonb),
+                    :running_style_front_count, :running_style_stalker_count, :running_style_closer_count, :running_style_finisher_count,
                     :race_count,
                     :breeding_num,
                     :sire_cd, :sire_name, :dam_cd, :dam_name,
@@ -816,7 +844,7 @@ def upsert_horse(
                 )
                 ON CONFLICT (horse_cd) DO UPDATE SET
                     horse_name = EXCLUDED.horse_name,
-                    horse_name_kana = EXCLUDED.horse_name_kana,
+                    horse_name_phonetic = EXCLUDED.horse_name_phonetic,
                     horse_name_eng = EXCLUDED.horse_name_eng,
                     birth_date = EXCLUDED.birth_date,
                     horse_sex_cd = EXCLUDED.horse_sex_cd,
@@ -843,15 +871,15 @@ def upsert_horse(
                     total_steeple_added_prize = EXCLUDED.total_steeple_added_prize,
                     total_flat_obtained_prize = EXCLUDED.total_flat_obtained_prize,
                     total_steeple_obtained_prize = EXCLUDED.total_steeple_obtained_prize,
-                    chaku_sogo = EXCLUDED.chaku_sogo,
-                    chaku_chuo = EXCLUDED.chaku_chuo,
-                    chaku_kaisu_ba = EXCLUDED.chaku_kaisu_ba,
-                    chaku_kaisu_jyotai = EXCLUDED.chaku_kaisu_jyotai,
-                    chaku_kaisu_kyori = EXCLUDED.chaku_kaisu_kyori,
-                    kyakusitu_nige = EXCLUDED.kyakusitu_nige,
-                    kyakusitu_senko = EXCLUDED.kyakusitu_senko,
-                    kyakusitu_sashi = EXCLUDED.kyakusitu_sashi,
-                    kyakusitu_oikomi = EXCLUDED.kyakusitu_oikomi,
+                    finish_summary = EXCLUDED.finish_summary,
+                    finish_center = EXCLUDED.finish_center,
+                    finish_count_by_track = EXCLUDED.finish_count_by_track,
+                    finish_count_by_condition = EXCLUDED.finish_count_by_condition,
+                    finish_count_by_distance = EXCLUDED.finish_count_by_distance,
+                    running_style_front_count = EXCLUDED.running_style_front_count,
+                    running_style_stalker_count = EXCLUDED.running_style_stalker_count,
+                    running_style_closer_count = EXCLUDED.running_style_closer_count,
+                    running_style_finisher_count = EXCLUDED.running_style_finisher_count,
                     race_count = EXCLUDED.race_count,
                     breeding_num = EXCLUDED.breeding_num,
                     sire_cd = EXCLUDED.sire_cd, sire_name = EXCLUDED.sire_name,
@@ -902,7 +930,7 @@ def _horse_row_params(
     return {
         f"horse_cd_{i}": horse_cd,
         f"horse_name_{i}": horse_name,
-        f"horse_name_kana_{i}": data.get("horse_name_kana"),
+        f"horse_name_phonetic_{i}": data.get("horse_name_phonetic"),
         f"horse_name_eng_{i}": data.get("horse_name_eng"),
         f"birth_date_{i}": data.get("birth_date"),
         f"horse_sex_cd_{i}": data.get("horse_sex_cd"),
@@ -929,15 +957,15 @@ def _horse_row_params(
         f"total_steeple_added_prize_{i}": data.get("total_steeple_added_prize"),
         f"total_flat_obtained_prize_{i}": data.get("total_flat_obtained_prize"),
         f"total_steeple_obtained_prize_{i}": data.get("total_steeple_obtained_prize"),
-        f"chaku_sogo_{i}": _j("chaku_sogo"),
-        f"chaku_chuo_{i}": _j("chaku_chuo"),
-        f"chaku_kaisu_ba_{i}": _j("chaku_kaisu_ba"),
-        f"chaku_kaisu_jyotai_{i}": _j("chaku_kaisu_jyotai"),
-        f"chaku_kaisu_kyori_{i}": _j("chaku_kaisu_kyori"),
-        f"kyakusitu_nige_{i}": data.get("kyakusitu_nige"),
-        f"kyakusitu_senko_{i}": data.get("kyakusitu_senko"),
-        f"kyakusitu_sashi_{i}": data.get("kyakusitu_sashi"),
-        f"kyakusitu_oikomi_{i}": data.get("kyakusitu_oikomi"),
+        f"finish_summary_{i}": _j("finish_summary"),
+        f"finish_center_{i}": _j("finish_center"),
+        f"finish_count_by_track_{i}": _j("finish_count_by_track"),
+        f"finish_count_by_condition_{i}": _j("finish_count_by_condition"),
+        f"finish_count_by_distance_{i}": _j("finish_count_by_distance"),
+        f"running_style_front_count_{i}": data.get("running_style_front_count"),
+        f"running_style_stalker_count_{i}": data.get("running_style_stalker_count"),
+        f"running_style_closer_count_{i}": data.get("running_style_closer_count"),
+        f"running_style_finisher_count_{i}": data.get("running_style_finisher_count"),
         f"race_count_{i}": data.get("race_count"),
         f"breeding_num_{i}": data.get("breeding_num"),
         f"sire_cd_{i}": data.get("sire_cd"),
@@ -981,6 +1009,9 @@ def upsert_horses_batch(
     """horses を複数行で 1 回の INSERT ON CONFLICT で UPSERT する。conn 必須."""
     if not rows:
         return
+    rows = _dedupe_rows_by_key(rows, "horse_cd")
+    if not rows:
+        return
     params_list: List[Dict[str, Any]] = []
     idx = 0
     for data in rows:
@@ -995,16 +1026,16 @@ def upsert_horses_batch(
     for p in params_list:
         flat.update(p)
     val_row = (
-        "(:horse_cd_{i}, :horse_name_{i}, :horse_name_kana_{i}, :horse_name_eng_{i},"
+        "(:horse_cd_{i}, :horse_name_{i}, :horse_name_phonetic_{i}, :horse_name_eng_{i},"
         " :birth_date_{i}, :horse_sex_cd_{i}, :breed_cd_{i}, :coat_color_cd_{i}, :horse_symbol_cd_{i},"
         " :belonging_cd_{i}, :status_{i}, :data_kubun_{i}, :registration_date_{i}, :deletion_date_{i},"
         " :jra_facility_flag_{i}, :trainer_cd_{i}, :trainer_short_name_{i}, :invitation_area_{i},"
         " :breeder_cd_{i}, :breeder_name_{i}, :birthplace_name_{i}, :owner_cd_{i}, :owner_name_{i},"
         " :total_flat_prize_{i}, :total_steeple_prize_{i}, :total_flat_added_prize_{i},"
         " :total_steeple_added_prize_{i}, :total_flat_obtained_prize_{i}, :total_steeple_obtained_prize_{i},"
-        " CAST(:chaku_sogo_{i} AS jsonb), CAST(:chaku_chuo_{i} AS jsonb), CAST(:chaku_kaisu_ba_{i} AS jsonb),"
-        " CAST(:chaku_kaisu_jyotai_{i} AS jsonb), CAST(:chaku_kaisu_kyori_{i} AS jsonb),"
-        " :kyakusitu_nige_{i}, :kyakusitu_senko_{i}, :kyakusitu_sashi_{i}, :kyakusitu_oikomi_{i},"
+        " CAST(:finish_summary_{i} AS jsonb), CAST(:finish_center_{i} AS jsonb), CAST(:finish_count_by_track_{i} AS jsonb),"
+        " CAST(:finish_count_by_condition_{i} AS jsonb), CAST(:finish_count_by_distance_{i} AS jsonb),"
+        " :running_style_front_count_{i}, :running_style_stalker_count_{i}, :running_style_closer_count_{i}, :running_style_finisher_count_{i},"
         " :race_count_{i}, :breeding_num_{i},"
         " :sire_cd_{i}, :sire_name_{i}, :dam_cd_{i}, :dam_name_{i},"
         " :sire_sire_cd_{i}, :sire_sire_name_{i}, :sire_dam_cd_{i}, :sire_dam_name_{i},"
@@ -1017,13 +1048,13 @@ def upsert_horses_batch(
     )
     placeholders = [val_row.format(i=i) for i in range(n)]
     cols = (
-        "horse_cd, horse_name, horse_name_kana, horse_name_eng, birth_date, horse_sex_cd, breed_cd,"
+        "horse_cd, horse_name, horse_name_phonetic, horse_name_eng, birth_date, horse_sex_cd, breed_cd,"
         " coat_color_cd, horse_symbol_cd, belonging_cd, status, data_kubun, registration_date, deletion_date,"
         " jra_facility_flag, trainer_cd, trainer_short_name, invitation_area, breeder_cd, breeder_name,"
         " birthplace_name, owner_cd, owner_name, total_flat_prize, total_steeple_prize, total_flat_added_prize,"
         " total_steeple_added_prize, total_flat_obtained_prize, total_steeple_obtained_prize,"
-        " chaku_sogo, chaku_chuo, chaku_kaisu_ba, chaku_kaisu_jyotai, chaku_kaisu_kyori,"
-        " kyakusitu_nige, kyakusitu_senko, kyakusitu_sashi, kyakusitu_oikomi, race_count, breeding_num,"
+        " finish_summary, finish_center, finish_count_by_track, finish_count_by_condition, finish_count_by_distance,"
+        " running_style_front_count, running_style_stalker_count, running_style_closer_count, running_style_finisher_count, race_count, breeding_num,"
         " sire_cd, sire_name, dam_cd, dam_name, sire_sire_cd, sire_sire_name, sire_dam_cd, sire_dam_name,"
         " dam_sire_cd, dam_sire_name, dam_dam_cd, dam_dam_name,"
         " sire_sire_sire_cd, sire_sire_sire_name, sire_sire_dam_cd, sire_sire_dam_name,"
@@ -1037,7 +1068,7 @@ def upsert_horses_batch(
         + """
         ON CONFLICT (horse_cd) DO UPDATE SET
             horse_name = EXCLUDED.horse_name,
-            horse_name_kana = EXCLUDED.horse_name_kana,
+            horse_name_phonetic = EXCLUDED.horse_name_phonetic,
             horse_name_eng = EXCLUDED.horse_name_eng,
             birth_date = EXCLUDED.birth_date,
             horse_sex_cd = EXCLUDED.horse_sex_cd,
@@ -1064,15 +1095,15 @@ def upsert_horses_batch(
             total_steeple_added_prize = EXCLUDED.total_steeple_added_prize,
             total_flat_obtained_prize = EXCLUDED.total_flat_obtained_prize,
             total_steeple_obtained_prize = EXCLUDED.total_steeple_obtained_prize,
-            chaku_sogo = EXCLUDED.chaku_sogo,
-            chaku_chuo = EXCLUDED.chaku_chuo,
-            chaku_kaisu_ba = EXCLUDED.chaku_kaisu_ba,
-            chaku_kaisu_jyotai = EXCLUDED.chaku_kaisu_jyotai,
-            chaku_kaisu_kyori = EXCLUDED.chaku_kaisu_kyori,
-            kyakusitu_nige = EXCLUDED.kyakusitu_nige,
-            kyakusitu_senko = EXCLUDED.kyakusitu_senko,
-            kyakusitu_sashi = EXCLUDED.kyakusitu_sashi,
-            kyakusitu_oikomi = EXCLUDED.kyakusitu_oikomi,
+            finish_summary = EXCLUDED.finish_summary,
+            finish_center = EXCLUDED.finish_center,
+            finish_count_by_track = EXCLUDED.finish_count_by_track,
+            finish_count_by_condition = EXCLUDED.finish_count_by_condition,
+            finish_count_by_distance = EXCLUDED.finish_count_by_distance,
+            running_style_front_count = EXCLUDED.running_style_front_count,
+            running_style_stalker_count = EXCLUDED.running_style_stalker_count,
+            running_style_closer_count = EXCLUDED.running_style_closer_count,
+            running_style_finisher_count = EXCLUDED.running_style_finisher_count,
             race_count = EXCLUDED.race_count,
             breeding_num = EXCLUDED.breeding_num,
             sire_cd = EXCLUDED.sire_cd, sire_name = EXCLUDED.sire_name,

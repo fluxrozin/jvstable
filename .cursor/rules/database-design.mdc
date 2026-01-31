@@ -128,7 +128,7 @@ alwaysApply: true
 
 - **JSONB型**: 配列データ、可変長データ、疎なデータに使用
 - **GINインデックス**: JSONBフィールドの高速検索用
-- **パーティショニング**: 年単位でパーティショニング（`race_entries`, `odds_tansyo_series`等）
+- **パーティショニング**: 年単位でパーティショニング（`race_entries`, `odds_win_history`等）
 - **マテリアライズドビュー**: 統計データの事前計算（`mv_horse_statistics`等）
 - **配列型**: `NUMERIC[]`型でラップタイム等を保持
 
@@ -202,7 +202,7 @@ alwaysApply: true
 
 - `races`: 年単位（`date`カラム）
 - `race_entries`: 年単位（`race_date`カラム）
-- `odds_tansyo_series`: 年単位（`race_date`カラム）
+- `odds_win_history`: 年単位（`race_date`カラム）
 - `training_records`: 年単位（`training_date`カラム）
 
 **パーティションキー**:

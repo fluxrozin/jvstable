@@ -124,8 +124,8 @@ def test_parse_ks_all_fields() -> None:
     assert result["jockey_cd"] == "05678"
     assert "武" in (result.get("jockey_name") or "")
     assert (
-        result.get("jockey_name_kana") is not None
-        and "タケ" in result["jockey_name_kana"]
+        result.get("jockey_name_phonetic") is not None
+        and "タケ" in result["jockey_name_phonetic"]
     )
     assert (
         result.get("jockey_short_name") is not None
@@ -198,8 +198,8 @@ def test_parse_ch_all_fields() -> None:
     assert result["trainer_cd"] == "00123"
     assert "藤原" in (result.get("trainer_name") or "")
     assert (
-        result.get("trainer_name_kana") is not None
-        and "フジワラ" in result["trainer_name_kana"]
+        result.get("trainer_name_phonetic") is not None
+        and "フジワラ" in result["trainer_name_phonetic"]
     )
     assert (
         result.get("trainer_short_name") is not None
@@ -232,7 +232,7 @@ def test_parse_bn_minimal() -> None:
 
 
 def test_parse_bn_full() -> None:
-    """parse_bn: 477バイトフルで owner_name_co / kana / eng / fukusyoku / hon_ruikei / ruikei が取れる."""
+    """parse_bn: 477バイトフルで owner_name_co / phonetic / eng / racing_colors / current_season_record / career_record が取れる."""
     base = bytearray(477)
     base[0:2] = b"BN"
     base[2:3] = b"1"
@@ -242,7 +242,7 @@ def test_parse_bn_full() -> None:
     base[81:145] = _sjis("テスト馬主").ljust(64)  # owner_name 位置82, 64
     base[145:195] = _sjis("テストバヌシ").ljust(50)  # owner_name_kana 位置146, 50
     base[195:295] = b"Test Owner Co.".ljust(100)  # owner_name_eng 位置196, 100
-    base[295:355] = _sjis("青・白").ljust(60)  # fukusyoku 位置296, 60
+    base[295:355] = _sjis("青・白").ljust(60)  # racing_colors 位置296, 60
     base[355:359] = b"2024"  # HonRuikei[0] set_year
     base[359:369] = b"1111111111"  # hon_syokin_total
     base[369:379] = b"2222222222"  # fuka_syokin
@@ -257,17 +257,17 @@ def test_parse_bn_full() -> None:
     assert result.get("owner_cd") == "999888"
     assert "テスト馬主" in (result.get("owner_name") or "")
     assert "有限会社" in (result.get("owner_name_co") or "")
-    assert "テストバヌシ" in (result.get("owner_name_kana") or "")
+    assert "テストバヌシ" in (result.get("owner_name_phonetic") or "")
     assert "Test Owner" in (result.get("owner_name_eng") or "")
-    assert "青" in (result.get("fukusyoku") or "")
-    hon = result.get("hon_ruikei")
+    assert "青" in (result.get("racing_colors") or "")
+    hon = result.get("current_season_record")
     assert isinstance(hon, dict)
     assert hon.get("set_year") == "2024"
-    assert hon.get("hon_syokin_total") == "1111111111"
-    ruikei = result.get("ruikei")
-    assert isinstance(ruikei, dict)
-    assert ruikei.get("set_year") == "0000"
-    assert ruikei.get("hon_syokin_total") == "9999999999"
+    assert hon.get("main_prize_total") == "1111111111"
+    career = result.get("career_record")
+    assert isinstance(career, dict)
+    assert career.get("set_year") == "0000"
+    assert career.get("main_prize_total") == "9999999999"
 
 
 def test_parse_br_minimal() -> None:
@@ -285,12 +285,12 @@ def test_parse_br_minimal() -> None:
     assert "テスト" in (result.get("breeder_name") or "")
     assert result.get("breeder_name_co") is None  # 91バイト未満で name_co は取らない
     assert (
-        "hon_ruikei" not in result and "ruikei" not in result
+        "current_season_record" not in result and "career_record" not in result
     )  # 544未満なので成績なし
 
 
 def test_parse_br_full() -> None:
-    """parse_br: フル仕様で breeder_name_co / kana / eng / address / hon_ruikei / ruikei が取れる（1段ネストなし）."""
+    """parse_br: フル仕様で breeder_name_co / phonetic / eng / address / current_season_record / career_record が取れる（1段ネストなし）."""
     base = bytearray(600)
     base[0:2] = b"BR"
     base[2:3] = b"1"
@@ -319,15 +319,17 @@ def test_parse_br_full() -> None:
     assert result.get("breeder_cd") == "87654"
     assert "テスト牧場" in (result.get("breeder_name") or "")
     assert "有限会社" in (result.get("breeder_name_co") or "")
-    assert "テストボクジョウ" in (result.get("breeder_name_kana") or "")
+    assert "テストボクジョウ" in (result.get("breeder_name_phonetic") or "")
     assert "Test Farm" in (result.get("breeder_name_eng") or "")
     assert "北海道" in (result.get("address") or "")
-    hon = result.get("hon_ruikei")
-    assert isinstance(hon, dict), "hon_ruikei は1件オブジェクト（1段ネストなし）"
+    hon = result.get("current_season_record")
+    assert isinstance(hon, dict), (
+        "current_season_record は1件オブジェクト（1段ネストなし）"
+    )
     assert hon.get("set_year") == "2024"
-    assert hon.get("hon_syokin_total") == "1234567890"
-    assert hon.get("fuka_syokin") == "0000123456"
-    assert hon.get("chaku_kaisu") == [
+    assert hon.get("main_prize_total") == "1234567890"
+    assert hon.get("additional_prize_total") == "0000123456"
+    assert hon.get("finish_count") == [
         "000000",
         "000001",
         "000002",
@@ -335,10 +337,10 @@ def test_parse_br_full() -> None:
         "000004",
         "000005",
     ]
-    ruikei = result.get("ruikei")
-    assert isinstance(ruikei, dict), "ruikei は1件オブジェクト（1段ネストなし）"
-    assert ruikei.get("set_year") == "0000"
-    assert ruikei.get("hon_syokin_total") == "9999999999"
+    career = result.get("career_record")
+    assert isinstance(career, dict), "career_record は1件オブジェクト（1段ネストなし）"
+    assert career.get("set_year") == "0000"
+    assert career.get("main_prize_total") == "9999999999"
 
 
 def test_parse_record_routes_um() -> None:
@@ -615,14 +617,16 @@ def test_parse_o1_minimal() -> None:
     assert result.get("announcement_time") == "01291530"
     rows = result.get("rows") or []
     assert len(rows) >= 1
-    tansyo = next((r for r in rows if r.get("odds_type") == "tansyo"), None)
-    assert tansyo is not None
-    assert tansyo.get("horse_numbers") == [1]
-    assert tansyo.get("odds_value") == 35.0
-    assert tansyo.get("announcement_time") == "01291530"
-    wakuren = next((r for r in rows if r.get("odds_type") == "wakuren"), None)
-    assert wakuren is not None
-    assert wakuren.get("horse_numbers") == [1, 2], (
+    win_row = next((r for r in rows if r.get("odds_type") == "win"), None)
+    assert win_row is not None
+    assert win_row.get("horse_numbers") == [1]
+    assert win_row.get("odds_value") == 35.0
+    assert win_row.get("announcement_time") == "01291530"
+    quinella_bracket = next(
+        (r for r in rows if r.get("odds_type") == "quinella_bracket"), None
+    )
+    assert quinella_bracket is not None
+    assert quinella_bracket.get("horse_numbers") == [1, 2], (
         "枠連組番2桁(12)を枠番2つ[1,2]に分割して格納"
     )
 
@@ -654,7 +658,7 @@ def test_parse_o2_minimal() -> None:
     rows = result.get("rows") or []
     assert len(rows) >= 1
     row = rows[0]
-    assert row.get("odds_type") == "umaren"
+    assert row.get("odds_type") == "quinella"
     assert row.get("horse_numbers") == [1, 2]
     assert row.get("odds_value") == 1234.5  # 012345 → 1234.5
 
@@ -684,7 +688,7 @@ def test_parse_hr_minimal() -> None:
     rows = result.get("rows") or []
     assert len(rows) >= 1
     row = rows[0]
-    assert row.get("payout_type") == "tansyo"
+    assert row.get("payout_type") == "win"
     assert row.get("horse_numbers") == [3]
     assert row.get("payout_amount") == 120  # JV-Data Pay は円単位でそのまま保存
 
@@ -714,7 +718,7 @@ def test_parse_h1_minimal() -> None:
     rows = result.get("rows") or []
     assert len(rows) >= 1
     row = rows[0]
-    assert row.get("ticket_type") == "tansyo"
+    assert row.get("ticket_type") == "win"
     assert row.get("horse_numbers") == [1]
     assert row.get("ticket_count") == 1234567
 
@@ -743,7 +747,7 @@ def test_parse_h6_minimal() -> None:
     rows = result.get("rows") or []
     assert len(rows) >= 1
     row = rows[0]
-    assert row.get("ticket_type") == "sanrentan"
+    assert row.get("ticket_type") == "trifecta"
     assert row.get("horse_numbers") == [1, 2, 3]
     assert row.get("ticket_count") == 1234567
 

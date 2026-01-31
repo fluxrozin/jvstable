@@ -25,7 +25,7 @@
 erDiagram
     races ||--|{ race_entries : "contains"
     races ||--|{ odds : "has"
-    races ||--|{ odds_tansyo_series : "has"
+    races ||--|{ odds_win_history : "has"
     races ||--|{ payouts : "has"
     races ||--|{ ticket_counts : "has"
     races }|--|| courses : "held_at"
@@ -56,7 +56,7 @@ owners (1) ----< (N) race_entries
 trainers (1) ----< (N) jockeys (所属騎手)
 horses (1) ----< (N) training_records
 races (1) ----< (N) odds
-races (1) ----< (N) odds_tansyo_series
+races (1) ----< (N) odds_win_history
 races (1) ----< (N) payouts
 
 race_entries (1) ----< (1) race_entries_extra (race_id, horse_numberで結合)

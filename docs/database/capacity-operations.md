@@ -77,7 +77,7 @@
 | テーブル名 | 年間レコード数 | 1行サイズ(byte) | 年間データ量(MB) | 10年データ量(GB) | 備考 |
 |---|---:|---:|---:|---:|---|
 | `odds` | 350,000 | 128 | 42.72 | 0.42 | 各種オッズの最新値 |
-| `odds_tansyo_series` | 1,750,000 | 256 | 427.25 | 4.17 | 最も容量を消費、年単位パーティション |
+| `odds_win_history` | 1,750,000 | 256 | 427.25 | 4.17 | 最も容量を消費、年単位パーティション |
 | `payouts` | 350,000 | 128 | 42.72 | 0.42 | 払戻金情報 |
 | `ticket_counts` | 350,000 | 128 | 42.72 | 0.42 | 票数情報 |
 
@@ -116,7 +116,7 @@
 
 **インデックス・管理オーバーヘッド込み (x2.5)**: **約 16.8 GB**
 
-**注**: オッズ・払戻金テーブルが全体の約80%を占める。特に`odds_tansyo_series`が最大の容量を消費する。
+**注**: オッズ・払戻金テーブルが全体の約80%を占める。特に`odds_win_history`が最大の容量を消費する。
 
 ### 2.4 分析
 
@@ -126,12 +126,12 @@
     * Synology NASのストレージ容量（通常数TB）に対しては極めて軽微であり、ディスク容量の心配は不要
 
 2. **ボトルネック候補**:
-    * `odds_tansyo_series` が全体の約80%を占める（10年で約4.17 GB）
+    * `odds_win_history` が全体の約80%を占める（10年で約4.17 GB）
     * このテーブルへの検索（時系列分析）がパフォーマンスの要となるため、パーティショニングが有効
     * **書き込み負荷**: オッズ更新頻度を「最短5分」に制限することで、I/OボトルネックとWAL肥大化を回避する
 
 3. **テーブル別の容量分析**:
-    * **大規模テーブル（1GB以上）**: `odds_tansyo_series` のみ
+    * **大規模テーブル（1GB以上）**: `odds_win_history` のみ
     * **中規模テーブル（0.1GB以上1GB未満）**: `race_entries`, `training_records`, `odds`, `payouts`, `ticket_counts`
     * **小規模テーブル（0.1GB未満）**: その他のテーブル（マスタテーブル、補助テーブル等）
 
@@ -151,7 +151,7 @@
 |---|---|---|
 | `races` | 年 (Yearly) | 検索の基本単位が「年」であるため |
 | `race_entries` | 年 (Yearly) | `races` と合わせることでJOIN効率を維持 |
-| `odds_tansyo_series` | **年 (Yearly)** | レコード数が多いため必須。インデックスサイズ抑制効果が高い |
+| `odds_win_history` | **年 (Yearly)** | レコード数が多いため必須。インデックスサイズ抑制効果が高い |
 | `training_records` | 年 (Yearly) | 時系列分析用 |
 
 **パーティション数上限のガイドライン**:
@@ -188,7 +188,7 @@ UPDATE partman.part_config
 SET retention = '10 years',
     retention_keep_table = false,
     retention_keep_index = false
-WHERE parent_table IN ('public.race_entries', 'public.races', 'public.odds_tansyo_series');
+WHERE parent_table IN ('public.race_entries', 'public.races', 'public.odds_win_history');
 ```
 
 ### 3.4 パーティション外部キー制約の検証
@@ -233,7 +233,7 @@ FOREIGN KEY (race_id) REFERENCES races(race_id);
 |:---|:---|:---|:---|
 | `races` | 毎年1月1日 | 2年分 | 新年度開始前に翌年分を準備 |
 | `race_entries` | 毎年1月1日 | 2年分 | `races`と同期 |
-| `odds_tansyo_series` | 毎年1月1日 | 2年分 | 大量データのため事前準備 |
+| `odds_win_history` | 毎年1月1日 | 2年分 | 大量データのため事前準備 |
 | `training_records` | 毎年1月1日 | 2年分 | 時系列データのため事前準備 |
 
 **自動削除タイミング**:
@@ -242,7 +242,7 @@ FOREIGN KEY (race_id) REFERENCES races(race_id);
 |:---|:---|:---|:---|
 | `races` | 10年 | 10年経過後 | `pg_partman`の`retention`設定で自動削除 |
 | `race_entries` | 10年 | 10年経過後 | 同上 |
-| `odds_tansyo_series` | 10年 | 10年経過後 | 同上 |
+| `odds_win_history` | 10年 | 10年経過後 | 同上 |
 | `training_records` | 10年 | 10年経過後 | 同上 |
 
 **パーティション保持期間の設定**:
@@ -256,7 +256,7 @@ SET retention = '10 years',
 WHERE parent_table IN (
     'public.races',
     'public.race_entries',
-    'public.odds_tansyo_series',
+    'public.odds_win_history',
     'public.training_records'
 );
 ```
@@ -365,7 +365,7 @@ SELECT partman.create_parent(
 );
 ```
 
-##### odds_tansyo_seriesテーブル（パーティションキー: `race_date`）
+##### odds_win_historyテーブル（パーティションキー: `race_date`）
 
 **注意**: 時系列データの特性を考慮し、月単位パーティションの採用も検討可能。
 
@@ -375,7 +375,7 @@ SELECT partman.create_parent(
 ```sql
 -- 年単位パーティション（推奨: データ量が少ない場合）
 SELECT partman.create_parent(
-    p_parent_table => 'public.odds_tansyo_series',
+    p_parent_table => 'public.odds_win_history',
     p_control => 'race_date',
     p_type => 'range',
     p_interval => '1 year',
@@ -386,7 +386,7 @@ SELECT partman.create_parent(
 
 -- 月単位パーティション（オプション: データ量が多い場合）
 -- SELECT partman.create_parent(
---     p_parent_table => 'public.odds_tansyo_series',
+--     p_parent_table => 'public.odds_win_history',
 --     p_control => 'race_date',
 --     p_type => 'range',
 --     p_interval => '1 month',
@@ -490,7 +490,7 @@ WHERE parent_table = 'public.race_entries';
 * **見積もり工数**: 1週間 ～ 2週間
 * **内容**:
     1. `odds` - オッズ情報（最新値）
-    2. `odds_tansyo_series` - 単勝オッズ時系列データ（年単位パーティショニング）
+    2. `odds_win_history` - 単勝オッズ履歴データ（年単位パーティショニング）
     3. `payouts` - 払戻金情報
     4. `ticket_counts` - 票数情報
     5. `pedigree_closure` - 血統閉包テーブル（3代以上・クロス判定用）
@@ -536,7 +536,7 @@ WHERE parent_table = 'public.race_entries';
 | リスク項目 | 影響度 | 発生確率 | 対策 |
 |---|---|---|---|
 | **JV-Data仕様変更** | 高 | 低 | JV-Link APIの変更情報を定期確認。マッピング層（`jv_data_mapping.csv`）による抽象化で影響範囲を局所化 |
-| **データ量増大による遅延** | 中 | 中 | パーティショニングの適用。`odds_tansyo_series`のデータ保持期間見直し。定期的なインデックス再構築 |
+| **データ量増大による遅延** | 中 | 中 | パーティショニングの適用。`odds_win_history`のデータ保持期間見直し。定期的なインデックス再構築 |
 | **Dockerリソース不足** | 中 | 中 | Synology NASのメモリ増設検討。Dockerコンテナのリソース制限設定。不要なコンテナの停止 |
 | **初期ロードの長時間化** | 中 | 高 | 分割ダウンロードとレジューム機能の実装。不要な過去データのロード除外 |
 
@@ -672,8 +672,8 @@ CREATE TABLE race_entries (
     ...
 ) PARTITION BY RANGE (race_date);
 
--- 3. odds_tansyo_seriesテーブル
-CREATE TABLE odds_tansyo_series (
+-- 3. odds_win_historyテーブル
+CREATE TABLE odds_win_history (
     ...
     race_date DATE NOT NULL,
     ...
@@ -712,9 +712,9 @@ SELECT partman.create_parent(
     p_jobmon => true
 );
 
--- odds_tansyo_series
+-- odds_win_history
 SELECT partman.create_parent(
-    p_parent_table => 'public.odds_tansyo_series',
+    p_parent_table => 'public.odds_win_history',
     p_control => 'race_date',
     p_type => 'range',
     p_interval => '1 year',
@@ -865,7 +865,7 @@ LIMIT 5;
 ### 推奨構成の特徴
 
 * **コアテーブル**: 6テーブル（races, horses, jockeys, trainers, race_entries, race_entries_extra）
-* **オッズ・払戻金テーブル**: 4テーブル（odds, odds_tansyo_series, payouts, ticket_counts）
+* **オッズ・払戻金テーブル**: 4テーブル（odds, odds_win_history, payouts, ticket_counts）
 * **追加テーブル**: 4テーブル（breeders, owners, code_masters, training_records）
 * **統計マテリアライズドビュー**: 5ビュー
 * **結合VIEW**: 多数

@@ -153,7 +153,7 @@ JV-Data 仕様書の「特記事項」「データ提供タイミング」に基
 
 | 検討カテゴリ | 内容 |
 | -------------- | ------ |
-| DB 設計 | オッズ時系列は `docs/database/tables-odds.md` のとおり **odds_tansyo_series**（単勝オッズ時系列）および正本の **ticket_counts_series** / **ticket_sales_series** で定義済み。外部データ補完用の拡張カラムは `etl-column-gap.md` の「設計のみ」として必要に応じて追加する。 |
+| DB 設計 | オッズ時系列は `docs/database/tables-odds.md` のとおり **odds_win_history**（単勝オッズ時系列）および正本の **ticket_counts_history** / **ticket_sales_history** で定義済み。外部データ補完用の拡張カラムは `etl-column-gap.md` の「設計のみ」として必要に応じて追加する。 |
 | パフォーマンス | 1か月分のロードに約1時間かかる見込み（約4.5年分なら約54時間≒2〜3日）。インデックスはロード完了後に付与する。 |
 | セキュリティ | DB 接続情報（パスワード）は .env で管理し、.gitignore に含めている。 |
 | テストデータ | 開発・CI 環境用に、特定の1日分だけの「ミニマムデータセット」を用意する（推奨）。 |

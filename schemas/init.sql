@@ -11,11 +11,11 @@ CREATE TABLE IF NOT EXISTS breeders (
     breeder_cd VARCHAR(5) PRIMARY KEY,
     breeder_name_co VARCHAR(72),
     breeder_name VARCHAR(72) NOT NULL,
-    breeder_name_kana VARCHAR(72),
+    breeder_name_phonetic VARCHAR(72),
     breeder_name_eng VARCHAR(168),
     address VARCHAR(20),
-    hon_ruikei JSONB,   -- 本年成績 SEI_RUIKEI_INFO 1件目（JV: 424, 60B）
-    ruikei JSONB,        -- 累計成績 SEI_RUIKEI_INFO 2件目（JV: 484, 60B）
+    current_season_record JSONB,   -- 本年成績 SEI_RUIKEI_INFO 1件目（JV: 424, 60B）
+    career_record JSONB,           -- 累計成績 SEI_RUIKEI_INFO 2件目（JV: 484, 60B）
     is_stub BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -26,11 +26,11 @@ CREATE TABLE IF NOT EXISTS owners (
     owner_cd VARCHAR(6) PRIMARY KEY,
     owner_name VARCHAR(64) NOT NULL,
     owner_name_co VARCHAR(64),
-    owner_name_kana VARCHAR(50),
+    owner_name_phonetic VARCHAR(50),
     owner_name_eng VARCHAR(100),
-    fukusyoku VARCHAR(60),
-    hon_ruikei JSONB,
-    ruikei JSONB,
+    racing_colors VARCHAR(60),
+    current_season_record JSONB,
+    career_record JSONB,
     is_stub BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS owners (
 CREATE TABLE IF NOT EXISTS jockeys (
     jockey_cd VARCHAR(5) PRIMARY KEY,
     jockey_name VARCHAR(34) NOT NULL,
-    jockey_name_kana VARCHAR(30),
+    jockey_name_phonetic VARCHAR(30),
     jockey_name_eng VARCHAR(80),
     jockey_short_name VARCHAR(8),
     birth_date DATE,
@@ -55,13 +55,13 @@ CREATE TABLE IF NOT EXISTS jockeys (
     issue_date DATE,
     deletion_date DATE,
     deletion_type VARCHAR(1),
-    data_kubun VARCHAR(1),
-    hatu_ki_jyo JSONB,
-    hatu_syori JSONB,
-    saikin_jyusyo JSONB,
-    hon_ruikei JSONB,
-    zen_ruikei JSONB,
-    ruikei JSONB,
+    record_type VARCHAR(1),
+    license_history JSONB,
+    race_debut_history JSONB,
+    recent_results JSONB,
+    current_season_record JSONB,
+    prior_season_record JSONB,
+    career_record JSONB,
     is_stub BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -71,7 +71,7 @@ CREATE TABLE IF NOT EXISTS jockeys (
 CREATE TABLE IF NOT EXISTS trainers (
     trainer_cd VARCHAR(5) PRIMARY KEY,
     trainer_name VARCHAR(34) NOT NULL,
-    trainer_name_kana VARCHAR(30),
+    trainer_name_phonetic VARCHAR(30),
     trainer_name_eng VARCHAR(80),
     trainer_short_name VARCHAR(8),
     birth_date DATE,
@@ -83,10 +83,10 @@ CREATE TABLE IF NOT EXISTS trainers (
     deletion_date DATE,
     deletion_type VARCHAR(1),
     data_kubun VARCHAR(1),
-    saikin_jyusyo JSONB,
-    hon_ruikei JSONB,
-    zen_ruikei JSONB,
-    ruikei JSONB,
+    recent_results JSONB,
+    current_season_record JSONB,
+    prior_season_record JSONB,
+    career_record JSONB,
     is_stub BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -96,7 +96,7 @@ CREATE TABLE IF NOT EXISTS trainers (
 CREATE TABLE IF NOT EXISTS horses (
     horse_cd VARCHAR(10) PRIMARY KEY,
     horse_name VARCHAR(100) NOT NULL,
-    horse_name_kana VARCHAR(80),
+    horse_name_phonetic VARCHAR(80),
     horse_name_eng VARCHAR(160),
     birth_date DATE,
     horse_sex_cd VARCHAR(1),
@@ -123,15 +123,15 @@ CREATE TABLE IF NOT EXISTS horses (
     total_steeple_added_prize BIGINT,
     total_flat_obtained_prize BIGINT,
     total_steeple_obtained_prize BIGINT,
-    chaku_sogo JSONB,
-    chaku_chuo JSONB,
-    chaku_kaisu_ba JSONB,
-    chaku_kaisu_jyotai JSONB,
-    chaku_kaisu_kyori JSONB,
-    kyakusitu_nige INTEGER,
-    kyakusitu_senko INTEGER,
-    kyakusitu_sashi INTEGER,
-    kyakusitu_oikomi INTEGER,
+    finish_summary JSONB,
+    finish_center JSONB,
+    finish_count_by_track JSONB,
+    finish_count_by_condition JSONB,
+    finish_count_by_distance JSONB,
+    running_style_front_count INTEGER,
+    running_style_stalker_count INTEGER,
+    running_style_closer_count INTEGER,
+    running_style_finisher_count INTEGER,
     race_count INTEGER,
     breeding_num VARCHAR(10),
     broodmare_type VARCHAR(1),
@@ -437,11 +437,8 @@ CREATE TABLE IF NOT EXISTS odds (
     UNIQUE(race_id, odds_type, horse_numbers)
 );
 
--- 旧名称のテーブルを削除（odds_tansyo_timeseries → odds_tansyo_series リネーム後のクリーンアップ）
-DROP TABLE IF EXISTS odds_tansyo_timeseries CASCADE;
-
--- 3.3 odds_tansyo_series（単勝オッズ時系列）
-CREATE TABLE IF NOT EXISTS odds_tansyo_series (
+-- 3.3 odds_win_history（単勝オッズ履歴）
+CREATE TABLE IF NOT EXISTS odds_win_history (
     id SERIAL,
     race_id VARCHAR(12) NOT NULL,
     horse_numbers JSONB NOT NULL,
@@ -457,20 +454,20 @@ CREATE TABLE IF NOT EXISTS odds_tansyo_series (
 ) PARTITION BY RANGE (race_date);
 DO $$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_tansyo_series_2023') THEN
-        CREATE TABLE odds_tansyo_series_2023 PARTITION OF odds_tansyo_series FOR VALUES FROM ('2023-01-01') TO ('2024-01-01');
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_win_history_2023') THEN
+        CREATE TABLE odds_win_history_2023 PARTITION OF odds_win_history FOR VALUES FROM ('2023-01-01') TO ('2024-01-01');
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_tansyo_series_2024') THEN
-        CREATE TABLE odds_tansyo_series_2024 PARTITION OF odds_tansyo_series FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_win_history_2024') THEN
+        CREATE TABLE odds_win_history_2024 PARTITION OF odds_win_history FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_tansyo_series_2025') THEN
-        CREATE TABLE odds_tansyo_series_2025 PARTITION OF odds_tansyo_series FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_win_history_2025') THEN
+        CREATE TABLE odds_win_history_2025 PARTITION OF odds_win_history FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_tansyo_series_2026') THEN
-        CREATE TABLE odds_tansyo_series_2026 PARTITION OF odds_tansyo_series FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_win_history_2026') THEN
+        CREATE TABLE odds_win_history_2026 PARTITION OF odds_win_history FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_tansyo_series_default') THEN
-        CREATE TABLE odds_tansyo_series_default PARTITION OF odds_tansyo_series DEFAULT;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_win_history_default') THEN
+        CREATE TABLE odds_win_history_default PARTITION OF odds_win_history DEFAULT;
     END IF;
 END $$;
 
@@ -644,8 +641,8 @@ BEGIN
     END IF;
 END $$;
 
--- 4.9 ticket_counts_series（票数時系列）
-CREATE TABLE IF NOT EXISTS ticket_counts_series (
+-- 4.9 ticket_counts_history（票数履歴）
+CREATE TABLE IF NOT EXISTS ticket_counts_history (
     id SERIAL,
     race_id VARCHAR(12) NOT NULL,
     announcement_time TIMESTAMP NOT NULL,
@@ -657,50 +654,50 @@ CREATE TABLE IF NOT EXISTS ticket_counts_series (
 ) PARTITION BY RANGE (announcement_time);
 DO $$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_counts_series_2024') THEN
-        CREATE TABLE ticket_counts_series_2024 PARTITION OF ticket_counts_series FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_counts_history_2024') THEN
+        CREATE TABLE ticket_counts_history_2024 PARTITION OF ticket_counts_history FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_counts_series_2025') THEN
-        CREATE TABLE ticket_counts_series_2025 PARTITION OF ticket_counts_series FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_counts_history_2025') THEN
+        CREATE TABLE ticket_counts_history_2025 PARTITION OF ticket_counts_history FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_counts_series_2026') THEN
-        CREATE TABLE ticket_counts_series_2026 PARTITION OF ticket_counts_series FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_counts_history_2026') THEN
+        CREATE TABLE ticket_counts_history_2026 PARTITION OF ticket_counts_history FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_counts_series_default') THEN
-        CREATE TABLE ticket_counts_series_default PARTITION OF ticket_counts_series DEFAULT;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_counts_history_default') THEN
+        CREATE TABLE ticket_counts_history_default PARTITION OF ticket_counts_history DEFAULT;
     END IF;
 END $$;
 
--- 4.10 ticket_sales_series（券種別売上時系列）
-CREATE TABLE IF NOT EXISTS ticket_sales_series (
+-- 4.10 ticket_sales_history（券種別売上履歴）
+CREATE TABLE IF NOT EXISTS ticket_sales_history (
     id SERIAL,
     race_id VARCHAR(12) NOT NULL,
     announcement_time TIMESTAMP NOT NULL,
-    tansyo_total BIGINT DEFAULT 0,
-    fukusyo_total BIGINT DEFAULT 0,
-    wakuren_total BIGINT DEFAULT 0,
-    umaren_total BIGINT DEFAULT 0,
+    win_total BIGINT DEFAULT 0,
+    place_total BIGINT DEFAULT 0,
+    quinella_bracket_total BIGINT DEFAULT 0,
+    quinella_total BIGINT DEFAULT 0,
     wide_total BIGINT DEFAULT 0,
-    umatan_total BIGINT DEFAULT 0,
-    sanrenpuku_total BIGINT DEFAULT 0,
-    sanrentan_total BIGINT DEFAULT 0,
+    exacta_total BIGINT DEFAULT 0,
+    trio_total BIGINT DEFAULT 0,
+    trifecta_total BIGINT DEFAULT 0,
     total_turnover BIGINT DEFAULT 0,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id, announcement_time)
 ) PARTITION BY RANGE (announcement_time);
 DO $$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_sales_series_2024') THEN
-        CREATE TABLE ticket_sales_series_2024 PARTITION OF ticket_sales_series FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_sales_history_2024') THEN
+        CREATE TABLE ticket_sales_history_2024 PARTITION OF ticket_sales_history FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_sales_series_2025') THEN
-        CREATE TABLE ticket_sales_series_2025 PARTITION OF ticket_sales_series FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_sales_history_2025') THEN
+        CREATE TABLE ticket_sales_history_2025 PARTITION OF ticket_sales_history FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_sales_series_2026') THEN
-        CREATE TABLE ticket_sales_series_2026 PARTITION OF ticket_sales_series FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_sales_history_2026') THEN
+        CREATE TABLE ticket_sales_history_2026 PARTITION OF ticket_sales_history FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_sales_series_default') THEN
-        CREATE TABLE ticket_sales_series_default PARTITION OF ticket_sales_series DEFAULT;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_sales_history_default') THEN
+        CREATE TABLE ticket_sales_history_default PARTITION OF ticket_sales_history DEFAULT;
     END IF;
 END $$;
 

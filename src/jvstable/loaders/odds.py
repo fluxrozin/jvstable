@@ -33,7 +33,7 @@ def upsert_odds_batch(
                 continue
             if not race_exists_cb(conn, race_id):
                 continue
-            if odds_type == "umatan":
+            if odds_type == "exacta":
                 horse_numbers_json = json.dumps(horse_numbers)
             else:
                 horse_numbers_json = json.dumps(sorted(horse_numbers))
@@ -78,12 +78,12 @@ def upsert_odds_batch(
             )
 
 
-def upsert_odds_tansyo_series_batch(
+def upsert_odds_win_history_batch(
     engine: Engine,
     rows: List[Dict[str, Any]],
     race_exists_cb: RaceExistsCb,
 ) -> None:
-    """odds_tansyo_series にバッチ UPSERT（パフォーマンス最適化版）。"""
+    """odds_win_history にバッチ UPSERT（パフォーマンス最適化版）。"""
     if not rows:
         return
     valid_rows: List[Dict[str, Any]] = []
@@ -126,7 +126,7 @@ def upsert_odds_tansyo_series_batch(
         if valid_rows:
             conn.execute(
                 text("""
-                    INSERT INTO odds_tansyo_series (
+                    INSERT INTO odds_win_history (
                         race_id, horse_numbers, odds_value, popularity,
                         announcement_time, announcement_timestamp, race_date
                     ) VALUES (
@@ -161,7 +161,7 @@ def upsert_payout_batch(
                 continue
             if not race_exists_cb(conn, race_id):
                 continue
-            if payout_type in ("umatan", "sanrentan"):
+            if payout_type in ("exacta", "trifecta"):
                 horse_numbers_json = json.dumps(horse_numbers)
             else:
                 horse_numbers_json = json.dumps(sorted(horse_numbers))

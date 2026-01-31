@@ -705,7 +705,7 @@ def parse_um(data: bytes, *, use_old_format: bool = False) -> Optional[dict[str,
         return {
             "horse_cd": horse_cd.strip(),
             "horse_name": horse_name.strip() or horse_cd,
-            "horse_name_kana": horse_name_kana.strip() or None,
+            "horse_name_phonetic": horse_name_kana.strip() or None,
             "horse_name_eng": horse_name_eng.strip() or None,
             "birth_date": birth_date,
             "horse_sex_cd": horse_sex_cd.strip() or None,
@@ -733,15 +733,15 @@ def parse_um(data: bytes, *, use_old_format: bool = False) -> Optional[dict[str,
             "total_steeple_added_prize": total_steeple_added_prize,
             "total_flat_obtained_prize": total_flat_obtained_prize,
             "total_steeple_obtained_prize": total_steeple_obtained_prize,
-            "chaku_sogo": chaku_sogo,
-            "chaku_chuo": chaku_chuo,
-            "chaku_kaisu_ba": chaku_kaisu_ba,
-            "chaku_kaisu_jyotai": chaku_kaisu_jyotai,
-            "chaku_kaisu_kyori": chaku_kaisu_kyori,
-            "kyakusitu_nige": kyakusitu_nige,
-            "kyakusitu_senko": kyakusitu_senko,
-            "kyakusitu_sashi": kyakusitu_sashi,
-            "kyakusitu_oikomi": kyakusitu_oikomi,
+            "finish_summary": chaku_sogo,
+            "finish_center": chaku_chuo,
+            "finish_count_by_track": chaku_kaisu_ba,
+            "finish_count_by_condition": chaku_kaisu_jyotai,
+            "finish_count_by_distance": chaku_kaisu_kyori,
+            "running_style_front_count": kyakusitu_nige,
+            "running_style_stalker_count": kyakusitu_senko,
+            "running_style_closer_count": kyakusitu_sashi,
+            "running_style_finisher_count": kyakusitu_oikomi,
             "race_count": race_count,
             "sire_cd": sire_cd or None,
             "sire_name": sire_name.strip() or None,
@@ -888,7 +888,7 @@ def parse_ks(data: bytes) -> Optional[dict[str, Any]]:
         return {
             "jockey_cd": jockey_cd.strip(),
             "jockey_name": _extract_string(data, 41, 34).strip() or jockey_cd,  # 位置42
-            "jockey_name_kana": _extract_string(data, 109, 30).strip()
+            "jockey_name_phonetic": _extract_string(data, 109, 30).strip()
             or None,  # 位置110
             "jockey_short_name": _extract_string(data, 139, 8).strip()
             or None,  # 位置140
@@ -911,13 +911,13 @@ def parse_ks(data: bytes) -> Optional[dict[str, Any]]:
             "issue_date": _ymd_to_date(issue_ymd) if issue_ymd else None,
             "deletion_date": _ymd_to_date(deletion_ymd) if deletion_ymd else None,
             "deletion_type": del_kubun if del_kubun else None,
-            "data_kubun": header.data_kubun.strip() or None,
-            "hatu_ki_jyo": hatu_ki_jyo,
-            "hatu_syori": hatu_syori,
-            "saikin_jyusyo": saikin_jyusyo,
-            "hon_ruikei": hon_ruikei,
-            "zen_ruikei": zen_ruikei,
-            "ruikei": ruikei,
+            "record_type": header.data_kubun.strip() or None,
+            "license_history": hatu_ki_jyo,
+            "race_debut_history": hatu_syori,
+            "recent_results": saikin_jyusyo,
+            "current_season_record": hon_ruikei,
+            "prior_season_record": zen_ruikei,
+            "career_record": ruikei,
         }
     except Exception:
         return None
@@ -1014,7 +1014,7 @@ def parse_ch(data: bytes) -> Optional[dict[str, Any]]:
             "trainer_cd": trainer_cd.strip(),
             "trainer_name": _extract_string(data, 41, 34).strip()
             or trainer_cd,  # 位置42 ChokyosiName
-            "trainer_name_kana": _extract_string(data, 75, 30).strip()
+            "trainer_name_phonetic": _extract_string(data, 75, 30).strip()
             or None,  # 位置76 ChokyosiNameKana
             "trainer_short_name": _extract_string(data, 105, 8).strip()
             or None,  # 位置106 ChokyosiRyakusyo
@@ -1029,10 +1029,10 @@ def parse_ch(data: bytes) -> Optional[dict[str, Any]]:
             "deletion_date": _ymd_to_date(deletion_ymd) if deletion_ymd else None,
             "deletion_type": del_kubun if del_kubun else None,
             "data_kubun": header.data_kubun.strip() or None,
-            "saikin_jyusyo": saikin_jyusyo,
-            "hon_ruikei": hon_ruikei,
-            "zen_ruikei": zen_ruikei,
-            "ruikei": ruikei,
+            "recent_results": saikin_jyusyo,
+            "current_season_record": hon_ruikei,
+            "prior_season_record": zen_ruikei,
+            "career_record": ruikei,
         }
     except Exception:
         return None
@@ -1071,7 +1071,9 @@ def parse_bn(data: bytes) -> Optional[dict[str, Any]]:
         owner_name_eng = (
             _extract_string(data, 195, 100).strip() if len(data) >= 295 else ""
         )
-        fukusyoku = _extract_string(data, 295, 60).strip() if len(data) >= 355 else ""
+        racing_colors = (
+            _extract_string(data, 295, 60).strip() if len(data) >= 355 else ""
+        )
         # 本年・累計成績 HonRuikei 356, 416 各60バイト（1段ネストなし）
         hon_ruikei_obj: dict[str, Any] | None = None
         ruikei_obj: dict[str, Any] | None = None
@@ -1088,14 +1090,14 @@ def parse_bn(data: bytes) -> Optional[dict[str, Any]]:
             "owner_cd": owner_cd,
             "owner_name": owner_name,
             "owner_name_co": owner_name_co or None,
-            "owner_name_kana": owner_name_kana or None,
+            "owner_name_phonetic": owner_name_kana or None,
             "owner_name_eng": owner_name_eng or None,
-            "fukusyoku": fukusyoku or None,
+            "racing_colors": racing_colors or None,
         }
         if hon_ruikei_obj is not None:
-            out["hon_ruikei"] = hon_ruikei_obj
+            out["current_season_record"] = hon_ruikei_obj
         if ruikei_obj is not None:
-            out["ruikei"] = ruikei_obj
+            out["career_record"] = ruikei_obj
         return out
     except Exception:
         return None
@@ -1107,16 +1109,17 @@ def _parse_sei_ruikei_info(chunk: bytes) -> dict[str, Any]:
 
     JVData_Struct.cs: SetYear(1,4), HonSyokinTotal(5,10), FukaSyokin(15,10),
     ChakuKaisu(25+6*i,6) x6。0-based: 0-4, 4-14, 14-24, 24-60.
+    キーは英語。着回数→本賞金→付加賞金の順。
     """
     if len(chunk) < 60:
         return {}
     return {
         "set_year": _extract_string(chunk, 0, 4).strip() or None,
-        "hon_syokin_total": _extract_string(chunk, 4, 10).strip() or None,
-        "fuka_syokin": _extract_string(chunk, 14, 10).strip() or None,
-        "chaku_kaisu": [
+        "finish_count": [
             _extract_string(chunk, 24 + 6 * i, 6).strip() or None for i in range(6)
         ],
+        "main_prize_total": _extract_string(chunk, 4, 10).strip() or None,
+        "additional_prize_total": _extract_string(chunk, 14, 10).strip() or None,
     }
 
 
@@ -1175,14 +1178,14 @@ def parse_br(data: bytes, *, use_old_format: bool = False) -> Optional[dict[str,
             "breeder_cd": breeder_cd,
             "breeder_name": breeder_name,
             "breeder_name_co": breeder_name_co or None,
-            "breeder_name_kana": breeder_name_kana or None,
+            "breeder_name_phonetic": breeder_name_kana or None,
             "breeder_name_eng": breeder_name_eng or None,
             "address": address or None,
         }
         if hon_ruikei_obj is not None:
-            out["hon_ruikei"] = hon_ruikei_obj
+            out["current_season_record"] = hon_ruikei_obj
         if ruikei_obj is not None:
-            out["ruikei"] = ruikei_obj
+            out["career_record"] = ruikei_obj
         return out
     except Exception:
         return None
@@ -1329,7 +1332,7 @@ def parse_o1(data: bytes) -> Optional[dict[str, Any]]:
         rows.append(
             {
                 "race_id": race_id,
-                "odds_type": "tansyo",
+                "odds_type": "win",
                 "horse_numbers": [n],
                 "odds_value": _odds_jv_to_float(odds_s) if odds_s else None,
                 "odds_low": None,
@@ -1353,7 +1356,7 @@ def parse_o1(data: bytes) -> Optional[dict[str, Any]]:
         rows.append(
             {
                 "race_id": race_id,
-                "odds_type": "fukusyo",
+                "odds_type": "place",
                 "horse_numbers": [n],
                 "odds_value": None,
                 "odds_low": _odds_jv_to_float(odds_lo) if odds_lo else None,
@@ -1376,7 +1379,7 @@ def parse_o1(data: bytes) -> Optional[dict[str, Any]]:
         rows.append(
             {
                 "race_id": race_id,
-                "odds_type": "wakuren",
+                "odds_type": "quinella_bracket",
                 "horse_numbers": [n1, n2],
                 "odds_value": _odds_jv_to_float(odds_s) if odds_s else None,
                 "odds_low": None,
@@ -1429,7 +1432,7 @@ def parse_o2(data: bytes) -> Optional[dict[str, Any]]:
         rows.append(
             {
                 "race_id": race_id,
-                "odds_type": "umaren",
+                "odds_type": "quinella",
                 "horse_numbers": horse_nums,
                 "odds_value": _odds_jv_to_float(odds_s) if odds_s else None,
                 "odds_low": None,
@@ -1518,7 +1521,7 @@ def parse_o4(data: bytes) -> Optional[dict[str, Any]]:
         rows.append(
             {
                 "race_id": race_id,
-                "odds_type": "umatan",
+                "odds_type": "exacta",
                 "horse_numbers": horse_nums,
                 "odds_value": _odds_jv_to_float(odds_s) if odds_s else None,
                 "odds_low": None,
@@ -1561,7 +1564,7 @@ def parse_o5(data: bytes) -> Optional[dict[str, Any]]:
         rows.append(
             {
                 "race_id": race_id,
-                "odds_type": "sanrenpuku",
+                "odds_type": "trio",
                 "horse_numbers": [x for x in nums if x is not None],
                 "odds_value": _odds_jv_to_float(odds_s) if odds_s else None,
                 "odds_low": None,
@@ -1604,7 +1607,7 @@ def parse_o6(data: bytes) -> Optional[dict[str, Any]]:
         rows.append(
             {
                 "race_id": race_id,
-                "odds_type": "sanrentan",
+                "odds_type": "trifecta",
                 "horse_numbers": [x for x in nums if x is not None],
                 "odds_value": _odds_jv_to_float(odds_s) if odds_s else None,
                 "odds_low": None,
@@ -1643,14 +1646,14 @@ def parse_hr(data: bytes) -> Optional[dict[str, Any]]:
     # JVData_Struct.cs は 1-based 位置。Python は 0-based のため -1。
     # PAY_INFO1 at 103+13*i, PAY_INFO2 at 246+16*i 等（JV_HR_PAY.SetDataB 参照）
     types_and_ranges: List[tuple[str, int, int, int]] = [
-        ("tansyo", 3, 102, 13),
-        ("fukusyo", 5, 141, 13),
-        ("wakuren", 3, 206, 13),
-        ("umaren", 3, 245, 16),
+        ("win", 3, 102, 13),
+        ("place", 5, 141, 13),
+        ("quinella_bracket", 3, 206, 13),
+        ("quinella", 3, 245, 16),
         ("wide", 7, 293, 16),
-        ("umatan", 6, 453, 16),
-        ("sanrenpuku", 3, 549, 18),
-        ("sanrentan", 6, 603, 19),
+        ("exacta", 6, 453, 16),
+        ("trio", 3, 549, 18),
+        ("trifecta", 6, 603, 19),
     ]
     for payout_type, count, start, size in types_and_ranges:
         for i in range(count):
@@ -1660,7 +1663,7 @@ def parse_hr(data: bytes) -> Optional[dict[str, Any]]:
             if size == 13:
                 umaban = _extract_string(data, base, 2).strip()
                 pay = _extract_string(data, base + 2, 9).strip()
-                if payout_type == "wakuren" and len(umaban) >= 2:
+                if payout_type == "quinella_bracket" and len(umaban) >= 2:
                     # 枠連: 組番は「枠番-枠番」の2桁（1-1～8-8）。1桁ずつに分解
                     horse_nums = [_parse_int(umaban[0:1]), _parse_int(umaban[1:2])]
                 else:
@@ -1719,7 +1722,7 @@ def parse_h1(data: bytes) -> Optional[dict[str, Any]]:
         return None
     rows: List[dict[str, Any]] = []
     # JVData_Struct 1-based → 0-based: 84→83, 504→503
-    for ticket_type, start in [("tansyo", 83), ("fukusyo", 503)]:
+    for ticket_type, start in [("win", 83), ("place", 503)]:
         for i in range(28):
             base = start + 15 * i
             umaban = _extract_string(data, base, 2).strip()
@@ -1775,7 +1778,7 @@ def parse_h6(data: bytes) -> Optional[dict[str, Any]]:
         rows.append(
             {
                 "race_id": race_id,
-                "ticket_type": "sanrentan",
+                "ticket_type": "trifecta",
                 "horse_numbers": horse_nums,
                 "ticket_count": cnt if cnt is not None else 0,
             }

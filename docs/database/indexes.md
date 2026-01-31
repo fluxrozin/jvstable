@@ -44,12 +44,12 @@ ON race_entries(trainer_cd, race_date DESC);
 
 ```sql
 -- 単勝オッズの最新値取得
-CREATE INDEX idx_odds_tansyo_race_timestamp 
-ON odds_tansyo_series(race_id, announcement_timestamp DESC);
+CREATE INDEX idx_odds_win_race_timestamp 
+ON odds_win_history(race_id, announcement_timestamp DESC);
 
 -- 特定馬番の時系列推移
-CREATE INDEX idx_odds_tansyo_race_horse_timestamp 
-ON odds_tansyo_series(race_id, horse_numbers, announcement_timestamp DESC);
+CREATE INDEX idx_odds_win_race_horse_timestamp 
+ON odds_win_history(race_id, horse_numbers, announcement_timestamp DESC);
 
 -- 調教記録の最新値取得
 CREATE INDEX idx_training_records_horse_timestamp 
@@ -235,7 +235,7 @@ FOR EACH ROW EXECUTE FUNCTION sync_race_date();
 
 ```sql
 CREATE INDEX idx_race_entries_horse_date ON race_entries(horse_cd, race_date DESC);
-CREATE INDEX idx_odds_tansyo_race_timestamp ON odds_tansyo_series(race_id, announcement_timestamp DESC);
+CREATE INDEX idx_odds_win_race_timestamp ON odds_win_history(race_id, announcement_timestamp DESC);
 ```
 
 ---
@@ -266,7 +266,7 @@ WHERE horse_numbers @> '[1]';
 -- 馬連で1-2番の組み合わせを検索
 SELECT race_id, odds_value
 FROM odds
-WHERE odds_type = 'umaren'
+WHERE odds_type = 'quinella'
   AND horse_numbers @> '[1, 2]';
 ```
 
@@ -281,7 +281,7 @@ WHERE odds_type = 'umaren'
 | `races` | `post_corner_info` | コーナー通過順位 | 事後情報 |
 | `race_entries` | `post_winner_info` | 1着馬情報 | 事後情報 |
 | `odds` | `horse_numbers` | 馬番配列 | 事前情報 |
-| `odds_tansyo_series` | `horse_numbers` | 馬番 | 事前情報 |
+| `odds_win_history` | `horse_numbers` | 馬番 | 事前情報 |
 | `payouts` | `horse_numbers` | 馬番配列 | 事後情報 |
 | `ticket_counts` | `horse_numbers` | 馬番配列 | 事前情報 |
 
@@ -299,7 +299,7 @@ CREATE INDEX idx_races_graded_race_info ON races USING GIN (graded_race_info);
 CREATE INDEX idx_race_entries_winner_info ON race_entries USING GIN (post_winner_info);
 -- oddsテーブルは更新頻度が高いため、GINインデックスは最小限
 -- CREATE INDEX idx_odds_horse_numbers ON odds USING GIN (horse_numbers);  -- 必要に応じて追加
-CREATE INDEX idx_odds_tansyo_horse_numbers ON odds_tansyo_series USING GIN (horse_numbers);
+CREATE INDEX idx_odds_win_horse_numbers ON odds_win_history USING GIN (horse_numbers);
 CREATE INDEX idx_payouts_horse_numbers ON payouts USING GIN (horse_numbers);
 CREATE INDEX idx_ticket_counts_horse_numbers ON ticket_counts USING GIN (horse_numbers);
 CREATE INDEX idx_training_records_lap_times ON training_records USING GIN (lap_times);
@@ -312,7 +312,7 @@ CREATE INDEX idx_training_records_lap_times ON training_records USING GIN (lap_t
 | `races` | `graded_race_info` | 高 | 低 | ✅ 推奨 |
 | `race_entries` | `post_winner_info` | 中 | 低 | ✅ 推奨 |
 | `odds` | `horse_numbers` | 中 | **高** | ⚠️ 慎重に検討（更新オーバーヘッド） |
-| `odds_tansyo_series` | `horse_numbers` | 高 | 中 | ✅ 推奨 |
+| `odds_win_history` | `horse_numbers` | 高 | 中 | ✅ 推奨 |
 | `payouts` | `horse_numbers` | 中 | 低 | ✅ 推奨 |
 | `ticket_counts` | `horse_numbers` | 中 | 中 | ✅ 推奨 |
 | `training_records` | `lap_times` | 低 | 低 | ⚠️ 必要に応じて追加 |

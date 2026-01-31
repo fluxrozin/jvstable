@@ -447,6 +447,11 @@ def upsert_race_entry(
         and post_dead_count > 0
     )
     body_weight = se.get("body_weight")
+    # DB制約 chk_body_weight: NULL または 300〜700。JV-Data の未発表(0等)は NULL に正規化する
+    if body_weight is not None and (
+        not isinstance(body_weight, int) or body_weight < 300 or body_weight > 700
+    ):
+        body_weight = None
     weight_diff_sign = se.get("weight_diff_sign")
     weight_diff = se.get("weight_diff")
     post_winner_info = se.get("post_winner_info")

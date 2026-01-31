@@ -40,7 +40,7 @@
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │  PostgreSQL（schemas/init.sql + docs/database 設計書）                         │
 │  races, race_entries, horses, jockeys, trainers, breeders, owners,          │
-│  odds, odds_tansyo_series, payouts, ticket_counts, courses, ...              │
+│  odds, odds_win_history, payouts, ticket_counts, courses, ...              │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -52,7 +52,7 @@
 | 役割 | 手段 | 目的 |
 |------|------|------|
 | **過去データの蓄積** | **load-data**（本CLI） | 指定期間のレース・出走馬・マスタ・オッズ・払戻・票数を取得し、DB に蓄積する。`--phase` で masters / races（既定）/ odds を指定可能。日次・週次・手動のバッチ実行を想定。 |
-| **当日・発売中の継続取得** | **別プログラム（スケジュール用）** | タスクスケジューラで「当日または直近」を短い間隔で取得し、オッズ時系列（odds_tansyo_series）等を複数時点で蓄積する。同一テーブルに UPSERT。実装は別途（Phase 2 想定）。 |
+| **当日・発売中の継続取得** | **別プログラム（スケジュール用）** | タスクスケジューラで「当日または直近」を短い間隔で取得し、オッズ時系列（odds_win_history）等を複数時点で蓄積する。同一テーブルに UPSERT。実装は別途（Phase 2 想定）。 |
 
 load-data は**過去のデータを蓄積させる用**とし、発売中のストリームを継続取得する**スケジュール用の別プログラム**と役割を分ける。詳細は [operations-guide.md](operations-guide.md#45-データ取得の役割分担) を参照する。
 
@@ -64,7 +64,7 @@ load-data は**過去のデータを蓄積させる用**とし、発売中のス
 4. **Loaders**: phase に応じてレコード種別をルーティングする。
    - **masters**: BR→breeders, BN→owners, KS→jockeys, CH→trainers, UM→horses（loaders.masters）。参照先不在時はゴースト（is_stub=TRUE）を loaders.masters.ensure_stub_masters で確保。
    - **races**: RA→races（loaders.races.upsert_race_from_ra）、RA+SE をバッファして race 単位で flush_race_and_entries。冗長フィールド（race_date, jockey_name, trainer_name 等）は sync_race_entries_redundant で同期。
-   - **odds**: O1〜O4→odds / odds_tansyo_series、HR→payouts、H1→ticket_counts（loaders.odds のバッチ UPSERT）。race 存在チェックは DataLoader のキャッシュ付きコールバックで行う。
+   - **odds**: O1〜O4→odds / odds_win_history、HR→payouts、H1→ticket_counts（loaders.odds のバッチ UPSERT）。race 存在チェックは DataLoader のキャッシュ付きコールバックで行う。
 5. **終了**: JVClose、ログ出力。
 
 ---
@@ -121,7 +121,7 @@ FK 制約を満たすため、以下の順で UPSERT する。
 1. **マスタ**（phase=masters 時）: breeders（BR）→ owners（BN）→ jockeys（KS）→ trainers（CH）→ horses（UM）。参照先不在時は loaders.masters でゴーストレコード（is_stub=TRUE）を作成。CS（courses）・HC/WC（training_records）は RACE ストリーム内で随時 UPSERT。
 2. **レース**（phase=races 時）: races（RA）。race_id = YYYYKKJJRRNN 形式。RA 到着時に upsert_race_from_ra、SE はバッファして race 単位で flush_race_and_entries。
 3. **出走馬**（同上）: race_entries（SE）。race_id, horse_number をキーに、race_date は races.date から冗長化。jockey_name, trainer_name は jockeys / trainers から sync_race_entries_redundant で同期。
-4. **オッズ・払戻・票数**（phase=odds 時）: O1〜O4→odds / odds_tansyo_series、HR→payouts、H1→ticket_counts。バッチサイズ単位で loaders.odds の各 upsert_*_batch を呼ぶ。
+4. **オッズ・払戻・票数**（phase=odds 時）: O1〜O4→odds / odds_win_history、HR→payouts、H1→ticket_counts。バッチサイズ単位で loaders.odds の各 upsert_*_batch を呼ぶ。
 
 ### 4.2 トランザクション方針
 
@@ -159,7 +159,7 @@ FK 制約を満たすため、以下の順で UPSERT する。
 
 ### 5.1 現状と設計書の対応
 
-- **現状**: `database.init_database_schema` は **schemas/init.sql** を読み込み、`reset_data=True` のときは `_DROP_TABLE_ORDER` に従い既存テーブルを DROP してから DDL を実行する。テーブルは設計書（docs/database/tables-*.md）に沿って races, race_entries, horses, jockeys, trainers, breeders, owners, odds, odds_tansyo_series, payouts, ticket_counts, courses, training_records, code_masters 等を定義している。
+- **現状**: `database.init_database_schema` は **schemas/init.sql** を読み込み、`reset_data=True` のときは `_DROP_TABLE_ORDER` に従い既存テーブルを DROP してから DDL を実行する。テーブルは設計書（docs/database/tables-*.md）に沿って races, race_entries, horses, jockeys, trainers, breeders, owners, odds, odds_win_history, payouts, ticket_counts, courses, training_records, code_masters 等を定義している。
 - **設計書**: `docs/database/tables-races.md`, `tables-master.md`, `tables-odds.md` 等で `race_id`(VARCHAR(12))、`race_entries`（冗長フィールド）、マスタの is_stub、オッズ時系列等が定義されている。
 - **シード**: `database.seed_code_masters` で **schemas/seeds/code_masters.sql** を実行する。init-db に `--seed-code-masters` を付与するか、別コマンド `seed-code-masters` で冪等投入する。
 - **方針**: スキーマ変更は init.sql を編集し、必要に応じてマイグレーション手順を 04-devops-operations および 05-considerations で扱う。

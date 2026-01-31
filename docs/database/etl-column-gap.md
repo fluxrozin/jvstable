@@ -87,7 +87,7 @@
 
 | カラム | 状態 | 備考 |
 |--------|------|------|
-| jockey_cd, jockey_name, jockey_name_kana, jockey_name_eng, jockey_short_name | ✅ | _upsert_jockey で投入 |
+| jockey_cd, jockey_name, jockey_name_phonetic, jockey_name_eng, jockey_short_name | ✅ | _upsert_jockey で投入 |
 | birth_date, gender_cd, license_cd, apprentice_cd, region_cd, belonging_cd | ✅ | 同上 |
 | invitation_area, trainer_cd, trainer_short_name, issue_date, deletion_date, deletion_type, is_stub | ✅ | 同上 |
 | created_at, updated_at | ✅ | DEFAULT / ON CONFLICT |
@@ -134,11 +134,11 @@
 
 ---
 
-## 10. odds_tansyo_series
+## 10. odds_win_history
 
 | カラム | 状態 | 備考 |
 |--------|------|------|
-| race_id, horse_numbers, odds_value, popularity, announcement_time, announcement_timestamp, race_date | ✅ | _upsert_odds_tansyo_series で投入（O1 単勝のみ） |
+| race_id, horse_numbers, odds_value, popularity, announcement_time, announcement_timestamp, race_date | ✅ | upsert_odds_win_history_batch で投入（O1 単勝のみ） |
 | created_at, updated_at | ✅ | DEFAULT / ON CONFLICT |
 
 ---

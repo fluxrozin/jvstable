@@ -33,7 +33,7 @@
 | `owners` | `owner_cd` | ナチュラルキー | 馬主コード（JV-Dataで一意） |
 | `race_entries` | `id` (SERIAL) | サロゲートキー | 複合ユニーク制約（race_id, horse_number）で一意性を保証 |
 | `odds` | `id` (SERIAL) | サロゲートキー | 複合ユニーク制約で一意性を保証 |
-| `odds_tansyo_series` | `id` (SERIAL) | サロゲートキー | 時系列データ、複合ユニーク制約で一意性を保証 |
+| `odds_win_history` | `id` (SERIAL) | サロゲートキー | 履歴データ、複合ユニーク制約で一意性を保証 |
 | `payouts` | `id` (SERIAL) | サロゲートキー | 複合ユニーク制約で一意性を保証 |
 | `ticket_counts` | `id` (SERIAL) | サロゲートキー | 複合ユニーク制約で一意性を保証 |
 | `training_records` | `id` (SERIAL) | サロゲートキー | 時系列データ、複合ユニーク制約で一意性を保証 |
@@ -136,8 +136,8 @@
 
 | JV-Data構造体 | 用途 | テーブル名 | 備考 |
 |--------------|------|----------|------|
-| **JV_O1_ODDS_TANFUKUWAKU** | 単勝オッズ（時系列） | `odds_tansyo_series` | 時系列として保存 |
-| **JV_O1_ODDS_TANFUKUWAKU** | 単勝・複勝・枠連オッズ（確定値） | `odds` | 単複枠の確定値（事後情報）を odds に保存。単勝時系列は odds_tansyo_series |
+| **JV_O1_ODDS_TANFUKUWAKU** | 単勝オッズ（履歴） | `odds_win_history` | 履歴として保存 |
+| **JV_O1_ODDS_TANFUKUWAKU** | 単勝・複勝・枠連オッズ（確定値） | `odds` | 単複枠の確定値（事後情報）を odds に保存。単勝履歴は odds_win_history |
 | **JV_O2_ODDS_UMAREN** など | 馬連・ワイド・馬単（最終値） | `odds` | O2/O3/O4 のみ。O5/O6 は投入しない |
 | **JV_HR_PAY** | 払戻金情報 | `payouts` | 最新値のみ保存 |
 | **JV_H1_HYOSU_ZENKAKE** | 票数（単勝・複勝） | `ticket_counts` | H1 のみ。H6 は投入しない |
@@ -328,10 +328,10 @@ JV-Data仕様書に定義される多種多様な区分コード（天候、馬�
 ### オッズ・払戻金テーブル
 
 1. **odds (オッズ情報 - 最新値)**: すべてのオッズタイプの最新値
-2. **odds_tansyo_series (単勝オッズ時系列)**: 単勝オッズの時系列データ（パーティショニング対応）
+2. **odds_win_history (単勝オッズ履歴)**: 単勝オッズの履歴データ（パーティショニング対応）
 3. **payouts (払戻金情報)**: 各種払戻金情報
-4. **ticket_counts_series (単複票数時系列)**: 単勝・複勝の馬番別票数時系列
-5. **ticket_sales_series (券種別売上時系列)**: 券種別合計票数の時系列
+4. **ticket_counts_history (単複票数履歴)**: 単勝・複勝の馬番別票数履歴
+5. **ticket_sales_history (券種別売上履歴)**: 券種別合計票数の履歴
 
 → 参照: [tables-odds.md](tables-odds.md)
 

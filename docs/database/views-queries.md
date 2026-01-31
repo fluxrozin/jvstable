@@ -875,7 +875,7 @@ SELECT DISTINCT ON (horse_numbers)
     odds_value,
     popularity,
     announcement_timestamp
-FROM odds_tansyo_series
+FROM odds_win_history
 WHERE race_id = '202606010812'
 ORDER BY horse_numbers, announcement_timestamp DESC;
 
@@ -884,7 +884,7 @@ SELECT
     announcement_timestamp,
     odds_value,
     popularity
-FROM odds_tansyo_series
+FROM odds_win_history
 WHERE race_id = '202606010812'
   AND horse_numbers @> '[1]'::jsonb
 ORDER BY announcement_timestamp ASC;
@@ -894,8 +894,8 @@ ORDER BY announcement_timestamp ASC;
 
 - **JOIN回数**: 0回（JOIN不要）
 - **インデックス使用状況**:
-  - `idx_odds_tansyo_race_id`: `race_id`による検索に使用
-  - `idx_odds_tansyo_horse_numbers`: JSONB GINインデックスによる`horse_numbers`検索に使用
+  - `idx_odds_win_race_id`: `race_id`による検索に使用
+  - `idx_odds_win_horse_numbers`: JSONB GINインデックスによる`horse_numbers`検索に使用
 - **DISTINCT ONの効果**: 最新のオッズデータを効率的に取得
 - **実行時間**: 通常、50-200msで完了（出走頭数18頭の場合）
 - **パフォーマンス最適化のポイント**:

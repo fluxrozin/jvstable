@@ -43,7 +43,7 @@ _RECORD_SPEC_TO_SAVE_TARGET: Dict[str, str] = {
     "WC": "training_records",
     "RA": "races",
     "SE": "race_entries",
-    "O1": "odds/odds_tansyo_series",
+    "O1": "odds/odds_win_history",
     "O2": "odds",
     "O3": "odds",
     "O4": "odds",
@@ -917,10 +917,10 @@ class DataLoader:
                                 record_count_by_spec.get("WC", 0) + 1
                             )
                         elif record_spec == "O1":
-                            # O1: 単勝・複勝・枠連の確定値は odds に、単勝の時系列は odds_tansyo_series に投入
+                            # O1: 単勝・複勝・枠連の確定値は odds に、単勝の履歴は odds_win_history に投入
                             for row in parsed.get("rows") or []:
                                 if (
-                                    row.get("odds_type") == "tansyo"
+                                    row.get("odds_type") == "win"
                                     and row.get("race_date")
                                     and row.get("announcement_time")
                                 ):
@@ -929,7 +929,7 @@ class DataLoader:
                                     row
                                 )  # 単複枠の確定値（最後の値が UPSERT で残る）
                             if len(odds_timeseries_buffer) >= BATCH_SIZE:
-                                loaders_odds.upsert_odds_tansyo_series_batch(
+                                loaders_odds.upsert_odds_win_history_batch(
                                     self.engine,
                                     odds_timeseries_buffer,
                                     self._race_exists_cached,
@@ -1303,7 +1303,7 @@ class DataLoader:
                         )
                         odds_buffer.clear()
                     if odds_timeseries_buffer:
-                        loaders_odds.upsert_odds_tansyo_series_batch(
+                        loaders_odds.upsert_odds_win_history_batch(
                             self.engine,
                             odds_timeseries_buffer,
                             self._race_exists_cached,

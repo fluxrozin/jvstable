@@ -2,7 +2,7 @@
 
 本ドキュメントでは、オッズ、払戻金、票数関連テーブルの詳細な設計を定義する。速報系データのUPSERT処理とパーティショニングによる大規模時系列データ対応を実現する。
 
-**時系列データ**: 時系列の正本は **ticket_counts_series（票数時系列）** と **ticket_sales_series（券種別売上時系列）** とする。この2つから各時点のオッズは算出可能なため、単勝オッズ時系列（odds_tansyo_series）は任意である。
+**履歴データ**: 履歴の正本は **ticket_counts_history（票数履歴）** と **ticket_sales_history（券種別売上履歴）** とする。この2つから各時点のオッズは算出可能なため、単勝オッズ履歴（odds_win_history）は任意である。
 
 ---
 
@@ -15,12 +15,12 @@
     - [提供タイミングとカラム投入（null になる理由）](#提供タイミングとカラム投入null-になる理由)
   - [1. odds（オッズ情報）](#1-oddsオッズ情報)
     - [馬番・枠番フィールドの設計](#馬番枠番フィールドの設計)
-  - [2. odds\_tansyo\_series（単勝オッズ時系列）【任意・派生可能】](#2-odds_tansyo_series単勝オッズ時系列任意派生可能)
+  - [2. odds_win_history（単勝オッズ履歴）【任意・派生可能】](#2-odds_win_history単勝オッズ履歴任意派生可能)
     - [取得・蓄積のタイミング](#取得蓄積のタイミング)
   - [3. payouts（払戻金情報）](#3-payouts払戻金情報)
   - [4. ticket\_counts（票数情報）](#4-ticket_counts票数情報)
-  - [5. ticket\_counts\_series（票数時系列）](#5-ticket_counts_series票数時系列)
-  - [6. ticket\_sales\_series（券種別売上時系列）](#6-ticket_sales_series券種別売上時系列)
+  - [5. ticket\_counts\_series（票数履歴）](#5-ticket_counts_history票数履歴)
+  - [6. ticket\_sales\_series（券種別売上履歴）](#6-ticket_sales_history券種別売上履歴)
 
 **対象外**: WIN5結果情報（`win5_results`）は本プロジェクトの分析範囲外のため、テーブル定義・ETL取得を行わない。
 
@@ -44,7 +44,7 @@ JV-Dataの速報系レコード（O1, H1等）は数秒間隔で配信される�
 
 | テーブル | 主な null になりうるカラム | 提供タイミング（JV-Data） |
 |----------|---------------------------|---------------------------|
-| **odds** | `odds_value`, `odds_low`, `odds_high`, `popularity` | **事後情報**。単勝・複勝・枠連・馬連・ワイド・馬単の**確定値**を格納する。O1 から単複枠、O2〜O4 から馬連・ワイド・馬単を投入。O1 時系列は odds_tansyo_series。O5/O6 は投入しない。発表前・未確定時は null。 |
+| **odds** | `odds_value`, `odds_low`, `odds_high`, `popularity` | **事後情報**。単勝・複勝・枠連・馬連・ワイド・馬単の**確定値**を格納する。O1 から単複枠、O2〜O4 から馬連・ワイド・馬単を投入。O1 時系列は odds_win_history。O5/O6 は投入しない。発表前・未確定時は null。 |
 | **payouts** | `payout_amount`, `popularity` | **レース後**（HR）。レース前・発売中に HR を取っても null。 |
 | **ticket_counts** | `ticket_count`（未発表時は 0） | **確定後**（H1 のみ。H6 は投入しない）。確定前は 0 またはレコードなし。 |
 
@@ -58,9 +58,9 @@ JV_OD_ODDS構造体に対応する。**単勝・複勝・枠連・馬連・ワ�
 CREATE TABLE odds (
     id SERIAL PRIMARY KEY,
     race_id VARCHAR(12) NOT NULL REFERENCES races(race_id),
-    odds_type VARCHAR(20) NOT NULL,     -- 単勝・複勝・枠連・馬連・ワイド・馬単の確定値: 'tansyo','fukusyo','wakuren'（O1）, 'umaren','wide','umatan'（O2〜O4）。sanrenpuku/sanrentan は投入しない
+    odds_type VARCHAR(20) NOT NULL,     -- 単勝・複勝・枠連・馬連・ワイド・馬単の確定値: 'win','place','quinella_bracket'（O1）, 'quinella','wide','exacta'（O2〜O4）。trio/trifecta は投入しない
     
-    -- 馬番または枠番（ハイブリッド方式）。枠連(wakuren)のときは枠番、それ以外は馬番
+    -- 馬番または枠番（ハイブリッド方式）。枠連(quinella_bracket)のときは枠番、それ以外は馬番
     horse_number_1 INTEGER,              -- 1要素目（馬番または枠番）
     horse_number_2 INTEGER,              -- 2要素目（馬番または枠番）
     horse_number_3 INTEGER,              -- 3要素目（馬番または枠番）
@@ -91,11 +91,11 @@ CREATE INDEX idx_odds_horse_number_1 ON odds(horse_number_1);
 
 | odds_type | 格納する値 | 要素数 |
 |-----------|------------|--------|
-| tansyo, fukusyo | 馬番 | 1 |
-| wakuren | **枠番**（JV-Data の組番2桁を1桁ずつ分割して格納。例: "12"→[1,2]） | 2 |
-| umaren, wide, umatan | 馬番 | 2 |
+| win, place | 馬番 | 1 |
+| quinella_bracket | **枠番**（JV-Data の組番2桁を1桁ずつ分割して格納。例: "12"→[1,2]） | 2 |
+| quinella, wide, exacta | 馬番 | 2 |
 
-枠連（wakuren）のみ枠番を格納し、単勝・複勝・馬連・ワイド・馬単は馬番を格納する。カラム名は歴史的経緯で `horse_number_*` だが、枠連のときは枠番が入る。
+枠連（quinella_bracket）のみ枠番を格納し、単勝・複勝・馬連・ワイド・馬単は馬番を格納する。カラム名は歴史的経緯で `horse_number_*` だが、枠連のときは枠番が入る。
 
 | 方式 | ストレージ | 検索効率 | 推奨用途 |
 |------|----------|---------|---------|
@@ -105,23 +105,23 @@ CREATE INDEX idx_odds_horse_number_1 ON odds(horse_number_1);
 
 ---
 
-## 2. odds_tansyo_series（単勝オッズ時系列）【任意・派生可能】
+## 2. odds_win_history（単勝オッズ履歴）【任意・派生可能】
 
 単勝オッズを時系列で保持するテーブルである。
 
-**時系列データの方針**: 時系列の**正本**は **5. ticket_counts_series（票数時系列）** と **6. ticket_sales_series（券種別売上時系列）** とする。この2つがあれば、各発表時点の票数と売上（プール）からオッズを算出できる（オッズ ∝ プール／票数）。したがって **odds_tansyo_series は必須ではなく、必要に応じて 5 と 6 から算出すれば十分**である。利便性のために本テーブルを用意する場合は、O1 の単勝発表データをそのまま投入してもよいが、取得を省略する運用でよい。
+**時系列データの方針**: 時系列の**正本**は **5. ticket_counts_history（票数履歴）** と **6. ticket_sales_history（券種別売上履歴）** とする。この2つがあれば、各発表時点の票数と売上（プール）からオッズを算出できる（オッズ ∝ プール／票数）。したがって **odds_win_history は必須ではなく、必要に応じて 5 と 6 から算出すれば十分**である。利便性のために本テーブルを用意する場合は、O1 の単勝発表データをそのまま投入してもよいが、取得を省略する運用でよい。
 
 ### 取得・蓄積のタイミング
 
 | 項目 | 説明 |
 |------|------|
-| **load-data（過去蓄積用）** | `load-data` を **`--phase odds`** で実行したとき、O1 を読むたびに単勝行（`announcement_time` あり）を `odds_tansyo_series` に蓄積する。**過去のデータを蓄積させる用**であり、期間指定のバッチ実行を想定する。 |
+| **load-data（過去蓄積用）** | `load-data` を **`--phase odds`** で実行したとき、O1 を読むたびに単勝行（`announcement_time` あり）を `odds_win_history` に蓄積する。**過去のデータを蓄積させる用**であり、期間指定のバッチ実行を想定する。 |
 | **スケジュール用プログラム（継続取得用）** | 当日・発売中の時系列を多く残す場合は、**load-data とは別のスケジュール用プログラム**をタスクスケジューラで動かし、「当日または直近」を数分間隔で取得する。同一テーブルに UPSERT する。実装は別途。 |
 | **JV-Data の O1** | O1 は「発売中」に **数秒〜数十秒間隔**で配信される（HappyoTime = 発表日時 MMDDHHMM）。同一レースの O1 が複数回届けば、その都度 1 時点分が蓄積される。 |
 | **過去一括のみの場合** | 過去期間を `load-data` で一括取得するだけだと、JV-Data がレースごとに **最終 O1 のみ** 返す仕様では 1 レースあたり 1 時点になりがち。複数時点を残すには上記スケジュール用プログラムで発売中に継続取得する。 |
 
 ```sql
-CREATE TABLE odds_tansyo_series (
+CREATE TABLE odds_win_history (
     id SERIAL,
     race_id VARCHAR(12) NOT NULL,
     horse_numbers JSONB NOT NULL,
@@ -139,16 +139,16 @@ CREATE TABLE odds_tansyo_series (
 ) PARTITION BY RANGE (race_date);
 
 -- パーティション定義（本テーブルを運用する場合のみ作成）
-CREATE TABLE odds_tansyo_series_2023 PARTITION OF odds_tansyo_series FOR VALUES FROM ('2023-01-01') TO ('2024-01-01');
-CREATE TABLE odds_tansyo_series_2024 PARTITION OF odds_tansyo_series FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
-CREATE TABLE odds_tansyo_series_2025 PARTITION OF odds_tansyo_series FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
-CREATE TABLE odds_tansyo_series_2026 PARTITION OF odds_tansyo_series FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
-CREATE TABLE odds_tansyo_series_default PARTITION OF odds_tansyo_series DEFAULT;
+CREATE TABLE odds_win_history_2023 PARTITION OF odds_win_history FOR VALUES FROM ('2023-01-01') TO ('2024-01-01');
+CREATE TABLE odds_win_history_2024 PARTITION OF odds_win_history FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
+CREATE TABLE odds_win_history_2025 PARTITION OF odds_win_history FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
+CREATE TABLE odds_win_history_2026 PARTITION OF odds_win_history FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+CREATE TABLE odds_win_history_default PARTITION OF odds_win_history DEFAULT;
 
-CREATE INDEX idx_odds_tansyo_race_id ON odds_tansyo_series(race_id);
-CREATE INDEX idx_odds_tansyo_race_date ON odds_tansyo_series(race_date);
-CREATE INDEX idx_odds_tansyo_race_timestamp ON odds_tansyo_series(race_id, announcement_timestamp DESC);
-CREATE INDEX idx_odds_tansyo_horse_numbers ON odds_tansyo_series USING GIN (horse_numbers);
+CREATE INDEX idx_odds_win_race_id ON odds_win_history(race_id);
+CREATE INDEX idx_odds_win_race_date ON odds_win_history(race_date);
+CREATE INDEX idx_odds_win_race_timestamp ON odds_win_history(race_id, announcement_timestamp DESC);
+CREATE INDEX idx_odds_win_horse_numbers ON odds_win_history USING GIN (horse_numbers);
 ```
 
 ---
@@ -161,7 +161,7 @@ JV_HR_PAY構造体に対応する。事後情報としてレース後の払戻�
 CREATE TABLE payouts (
     id SERIAL PRIMARY KEY,
     race_id VARCHAR(12) NOT NULL REFERENCES races(race_id),
-    payout_type VARCHAR(20) NOT NULL,    -- 'tansyo', 'fukusyo', 'wakuren', 'umaren', 'wide', 'umatan', 'sanrenpuku', 'sanrentan'
+    payout_type VARCHAR(20) NOT NULL,    -- 'win', 'place', 'quinella_bracket', 'quinella', 'wide', 'exacta', 'trio', 'trifecta'
     horse_numbers JSONB NOT NULL,
     payout_amount BIGINT,                 -- 3連単等で億円級になるため BIGINT（単位: 円）
     popularity INTEGER,
@@ -181,9 +181,9 @@ CREATE INDEX idx_payouts_horse_numbers ON payouts USING GIN (horse_numbers);
 **horse_numbers（JSONB 配列）の順序**  
 馬番のリスト（例: `[1, 7]`, `[3, 5, 12]`）を JSON 配列として格納する。順序の意味は払戻種別により異なる。
 
-- **馬単（umatan）**: 要素は **[1着馬番, 2着馬番]** の順。順序は固定（入れ替えると別の組み合わせになる）。
-- **三連単（sanrentan）**: 要素は **[1着馬番, 2着馬番, 3着馬番]** の順。順序は固定。
-- **馬連・ワイド・三連複（umaren, wide, sanrenpuku）**: 着順に意味はないため、ローダーは一意化のため昇順で格納する。単勝・複勝・枠連は 1 要素。
+- **馬単（exacta）**: 要素は **[1着馬番, 2着馬番]** の順。順序は固定（入れ替えると別の組み合わせになる）。
+- **三連単（trifecta）**: 要素は **[1着馬番, 2着馬番, 3着馬番]** の順。順序は固定。
+- **馬連・ワイド・三連複（quinella, wide, trio）**: 着順に意味はないため、ローダーは一意化のため昇順で格納する。単勝・複勝・枠連は 1 要素。
 
 ---
 
@@ -195,7 +195,7 @@ JV_H1_HYOSU構造体に対応する。各馬の最新の票数を管理する。
 CREATE TABLE ticket_counts (
     id SERIAL PRIMARY KEY,
     race_id VARCHAR(12) NOT NULL REFERENCES races(race_id),
-    ticket_type VARCHAR(10) NOT NULL,    -- 'tansyo', 'fukusyo'
+    ticket_type VARCHAR(10) NOT NULL,    -- 'win', 'place'
     horse_numbers JSONB NOT NULL,
     ticket_count BIGINT NOT NULL,
     
@@ -211,12 +211,12 @@ CREATE INDEX idx_ticket_counts_horse_numbers ON ticket_counts USING GIN (horse_n
 
 ---
 
-## 5. ticket_counts_series（票数時系列）
+## 5. ticket_counts_history（票数履歴）
 
 JV_H1_HYOSU構造体に対応し、時系列での票数推移を記録する。異常投票検知やオッズ推移の分析に使用する。
 
 ```sql
-CREATE TABLE ticket_counts_series (
+CREATE TABLE ticket_counts_history (
     id SERIAL,
     race_id VARCHAR(12) NOT NULL,
     announcement_time TIMESTAMP NOT NULL,
@@ -230,36 +230,36 @@ CREATE TABLE ticket_counts_series (
 ) PARTITION BY RANGE (announcement_time);
 
 -- パーティション定義
-CREATE TABLE ticket_counts_series_2024 PARTITION OF ticket_counts_series FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
-CREATE TABLE ticket_counts_series_2025 PARTITION OF ticket_counts_series FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
-CREATE TABLE ticket_counts_series_2026 PARTITION OF ticket_counts_series FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
-CREATE TABLE ticket_counts_series_default PARTITION OF ticket_counts_series DEFAULT;
+CREATE TABLE ticket_counts_history_2024 PARTITION OF ticket_counts_history FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
+CREATE TABLE ticket_counts_history_2025 PARTITION OF ticket_counts_history FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
+CREATE TABLE ticket_counts_history_2026 PARTITION OF ticket_counts_history FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+CREATE TABLE ticket_counts_history_default PARTITION OF ticket_counts_history DEFAULT;
 
-CREATE INDEX idx_ticket_counts_series_search ON ticket_counts_series(race_id, ticket_type, announcement_time);
-CREATE INDEX idx_ticket_counts_series_horse ON ticket_counts_series USING GIN (horse_numbers);
+CREATE INDEX idx_ticket_counts_history_search ON ticket_counts_history(race_id, ticket_type, announcement_time);
+CREATE INDEX idx_ticket_counts_history_horse ON ticket_counts_history USING GIN (horse_numbers);
 ```
 
 ---
 
-## 6. ticket_sales_series（券種別売上時系列）
+## 6. ticket_sales_history（券種別売上履歴）
 
 レースごとの券種別合計票数（売上プール）の推移を記録する。
 
 ```sql
-CREATE TABLE ticket_sales_series (
+CREATE TABLE ticket_sales_history (
     id SERIAL,
     race_id VARCHAR(12) NOT NULL,
     announcement_time TIMESTAMP NOT NULL,
     
     -- 各券種の合計票数
-    tansyo_total BIGINT DEFAULT 0,
-    fukusyo_total BIGINT DEFAULT 0,
-    wakuren_total BIGINT DEFAULT 0,
-    umaren_total BIGINT DEFAULT 0,
+    win_total BIGINT DEFAULT 0,
+    place_total BIGINT DEFAULT 0,
+    quinella_bracket_total BIGINT DEFAULT 0,
+    quinella_total BIGINT DEFAULT 0,
     wide_total BIGINT DEFAULT 0,
-    umatan_total BIGINT DEFAULT 0,
-    sanrenpuku_total BIGINT DEFAULT 0,
-    sanrentan_total BIGINT DEFAULT 0,
+    exacta_total BIGINT DEFAULT 0,
+    trio_total BIGINT DEFAULT 0,
+    trifecta_total BIGINT DEFAULT 0,
     total_turnover BIGINT DEFAULT 0,
     
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -268,12 +268,12 @@ CREATE TABLE ticket_sales_series (
 ) PARTITION BY RANGE (announcement_time);
 
 -- パーティション定義
-CREATE TABLE ticket_sales_series_2024 PARTITION OF ticket_sales_series FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
-CREATE TABLE ticket_sales_series_2025 PARTITION OF ticket_sales_series FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
-CREATE TABLE ticket_sales_series_2026 PARTITION OF ticket_sales_series FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
-CREATE TABLE ticket_sales_series_default PARTITION OF ticket_sales_series DEFAULT;
+CREATE TABLE ticket_sales_history_2024 PARTITION OF ticket_sales_history FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
+CREATE TABLE ticket_sales_history_2025 PARTITION OF ticket_sales_history FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
+CREATE TABLE ticket_sales_history_2026 PARTITION OF ticket_sales_history FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+CREATE TABLE ticket_sales_history_default PARTITION OF ticket_sales_history DEFAULT;
 
-CREATE INDEX idx_ticket_sales_series_search ON ticket_sales_series(race_id, announcement_time);
+CREATE INDEX idx_ticket_sales_history_search ON ticket_sales_history(race_id, announcement_time);
 ```
 
 ---

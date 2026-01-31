@@ -4,7 +4,7 @@
 
 -- 1. マスタ
 CREATE INDEX IF NOT EXISTS idx_breeders_name ON breeders(breeder_name);
-CREATE INDEX IF NOT EXISTS idx_breeders_name_kana ON breeders(breeder_name_kana);
+CREATE INDEX IF NOT EXISTS idx_breeders_name_phonetic ON breeders(breeder_name_phonetic);
 CREATE INDEX IF NOT EXISTS idx_breeders_stub ON breeders(is_stub) WHERE is_stub = TRUE;
 
 CREATE INDEX IF NOT EXISTS idx_owners_name ON owners(owner_name);
@@ -57,10 +57,10 @@ CREATE INDEX IF NOT EXISTS idx_odds_type ON odds(odds_type);
 CREATE INDEX IF NOT EXISTS idx_odds_race_type ON odds(race_id, odds_type);
 CREATE INDEX IF NOT EXISTS idx_odds_horse_number_1 ON odds(horse_number_1);
 
--- 3.3 odds_tansyo_series
-CREATE INDEX IF NOT EXISTS idx_odds_tansyo_race_id ON odds_tansyo_series(race_id);
-CREATE INDEX IF NOT EXISTS idx_odds_tansyo_race_date ON odds_tansyo_series(race_date);
-CREATE INDEX IF NOT EXISTS idx_odds_tansyo_race_timestamp ON odds_tansyo_series(race_id, announcement_timestamp DESC);
+-- 3.3 odds_win_history
+CREATE INDEX IF NOT EXISTS idx_odds_win_race_id ON odds_win_history(race_id);
+CREATE INDEX IF NOT EXISTS idx_odds_win_race_date ON odds_win_history(race_date);
+CREATE INDEX IF NOT EXISTS idx_odds_win_race_timestamp ON odds_win_history(race_id, announcement_timestamp DESC);
 
 -- 3.4 payouts
 CREATE INDEX IF NOT EXISTS idx_payouts_race_id ON payouts(race_id);
@@ -94,10 +94,10 @@ CREATE INDEX IF NOT EXISTS idx_race_events_search ON race_events(race_id, event_
 
 CREATE INDEX IF NOT EXISTS idx_race_entry_snapshots_key ON race_entry_snapshots(race_id, horse_number, snapshot_timing);
 
-CREATE INDEX IF NOT EXISTS idx_ticket_counts_series_search ON ticket_counts_series(race_id, ticket_type, announcement_time);
-CREATE INDEX IF NOT EXISTS idx_ticket_counts_series_horse ON ticket_counts_series USING GIN (horse_numbers);
+CREATE INDEX IF NOT EXISTS idx_ticket_counts_history_search ON ticket_counts_history(race_id, ticket_type, announcement_time);
+CREATE INDEX IF NOT EXISTS idx_ticket_counts_history_horse ON ticket_counts_history USING GIN (horse_numbers);
 
-CREATE INDEX IF NOT EXISTS idx_ticket_sales_series_search ON ticket_sales_series(race_id, announcement_time);
+CREATE INDEX IF NOT EXISTS idx_ticket_sales_history_search ON ticket_sales_history(race_id, announcement_time);
 
 CREATE INDEX IF NOT EXISTS idx_error_logs_occurred_at ON error_logs(occurred_at DESC);
 CREATE INDEX IF NOT EXISTS idx_error_logs_unresolved ON error_logs(occurred_at) WHERE resolved_at IS NULL;
