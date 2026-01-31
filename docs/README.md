@@ -76,7 +76,7 @@ JRA-VAN Data Lab. SDKのJV-Data構造体を基にしたデータベース設計�
 
 - **コアテーブル**: 5テーブル（races, horses, jockeys, trainers, race_entries）
 - **オッズ・払戻金テーブル**: 4テーブル（odds, odds_tansyo_series, payouts, ticket_counts）
-- **追加テーブル**: 4テーブル（breeders, owners, horses_detail, training_records）
+- **追加テーブル**: 4テーブル（breeders, owners, training_records, code_masters 等）
 - **統計マテリアライズドビュー**: 3ビュー（mv_horse_statistics, mv_jockey_statistics, mv_trainer_statistics）
 - **前走データVIEW**: 4ビュー（v_horse_previous_races, v_jockey_previous_races, v_race_entries_with_history, mv_ml_features）
 - **機械学習用VIEW**: 1ビュー（v_ml_race_entries）

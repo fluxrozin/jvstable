@@ -71,6 +71,7 @@
 | カラム | 状態 | 備考 |
 |--------|------|------|
 | breeder_cd, breeder_name, is_stub, created_at, updated_at | ✅ | _upsert_breeder で全件投入 |
+| breeder_name_co, breeder_name_kana, breeder_name_eng, address, hon_ruikei | ⚠️ ETL要拡張 | JV_BR_BREEDER フル仕様。BR 受信時に上記をパースして投入すること |
 
 ---
 
@@ -111,7 +112,7 @@
 | breeder_cd, breeding_num, birthplace_name | ✅ | 同上 |
 | sire_*dam_* （3代血統） | ✅ | 同上 |
 | is_stub, created_at, updated_at | ✅ | 同上 |
-| status, sale_price, sale_name, sale_cd, sale_date | ⚠️ 未投入 | UM 以外（HS 等）または別仕様。設計書・init.sql にあり。現状未取得 |
+| status | ⚠️ 未投入 | UM 以外（HS 等）または別仕様。設計書・init.sql にあり。現状未取得 |
 
 ---
 

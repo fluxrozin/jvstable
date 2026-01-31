@@ -86,7 +86,6 @@
 | テーブル名 | 年間レコード数 | 1行サイズ(byte) | 年間データ量(MB) | 10年データ量(GB) | 備考 |
 |---|---:|---:|---:|---:|---|
 | `training_records` | 100,000 | 512 | 48.83 | 0.48 | 出走数の2倍と仮定、年単位パーティション |
-| `horses_detail` | 8,000 | 1,024 | 7.81 | 0.08 | 3代血統等の詳細情報 |
 | `pedigree_closure` | 50,000 | 64 | 3.05 | 0.03 | 血統閉包テーブル |
 | `race_events` | 10,000 | 256 | 2.44 | 0.02 | 騎手変更等のイベント |
 | `error_logs` | 10,000 | 512 | 4.88 | 0.05 | エラーログ（90日保持） |
@@ -861,13 +860,13 @@ LIMIT 5;
 | `sire_cd`, `dam_cd`で`horse_cd`を直接参照 | インデックスが`horse_cd`系のみで統一 |
 | 馬名を非正規化（`sire_name`等） | 血統取得時のJOINが完全に不要 |
 | 2代血統を`horses`テーブルに保持 | 出馬表+血統の取得が1回のJOINで完結 |
-| 3代血統は`horses_detail`に分離 | 通常のクエリを軽量化、必要時のみ取得 |
+| 3代血統は`horses`に非正規化 | 血統取得時JOIN不要 |
 
 ### 推奨構成の特徴
 
 * **コアテーブル**: 6テーブル（races, horses, jockeys, trainers, race_entries, race_entries_extra）
 * **オッズ・払戻金テーブル**: 4テーブル（odds, odds_tansyo_series, payouts, ticket_counts）
-* **追加テーブル**: 5テーブル（breeders, owners, code_masters, horses_detail, training_records）
+* **追加テーブル**: 4テーブル（breeders, owners, code_masters, training_records）
 * **統計マテリアライズドビュー**: 5ビュー
 * **結合VIEW**: 多数
 * **グラフ分析VIEW**: 4ビュー

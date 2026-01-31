@@ -222,7 +222,7 @@ WHERE re.race_id = r.race_id
 | `interval_days` | race_entries | データ取り込み時 | レース登録時 |
 | `post_pace_position_4c_ratio` | race_entries | 結果確定時 | レース後 |
 | `post_speed_figure` | race_entries | 結果確定時 | レース後 |
-| `aptitude_*` | horses_detail | 定期バッチ | 週次 |
+| `aptitude_*` | （廃止: horses_detail を廃止したため、必要時は horses にカラム追加または MV で集計） | 定期バッチ | 週次 |
 
 ```sql
 CREATE OR REPLACE PROCEDURE update_ml_features()

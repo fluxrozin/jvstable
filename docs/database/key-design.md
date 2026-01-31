@@ -143,7 +143,7 @@
 | **JV_H1_HYOSU_ZENKAKE** | 票数（単勝・複勝） | `ticket_counts` | H1 のみ。H6 は投入しない |
 | **JV_BR_BREEDER** | 生産者情報 | `breeders` | マスターテーブル |
 | **JV_BN_BANUSI** | 馬主情報 | `owners` | マスターテーブル |
-| **JV_UM_UMA** | 馬マスタ詳細情報 | `horses_detail` | 独立テーブル |
+| **JV_UM_UMA** | 馬マスタ（賞金・着回数・3代血統含む） | `horses` | マスターテーブル |
 | **JV_HC_HANRO** | 走路調教の情報 | `training_records` | 独立テーブル、時系列データ |
 | **JV_CK_UMA** | 出走別着度数（馬） | `mv_horse_statistics` | マテリアライズドビュー |
 | **JV_CK_KISYU** | 出走別着度数（騎手） | `mv_jockey_statistics` | マテリアライズドビュー |
@@ -338,7 +338,7 @@ JV-Data仕様書に定義される多種多様な区分コード（天候、馬�
 ### 補助テーブル
 
 1. **pedigree_closure (血統閉包テーブル)**: 5代血統のクロス判定用
-2. **horses_detail (馬詳細情報)**: 3代血統・成績統計・適性スコア
+2. **horses (馬情報)**: JV_UM_UMA 由来の賞金・着回数・3代血統まで保持。horses_detail は廃止
 3. **training_records (調教記録)**: 走路調教の情報（時系列データ）
 
 → 参照: [tables-auxiliary.md](tables-auxiliary.md)

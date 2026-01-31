@@ -1,17 +1,16 @@
 # 補助テーブル定義
 
-本ドキュメントでは、血統閉包、馬詳細情報、調教記録、統計マテリアライズドビューなどの補助テーブルの詳細な設計を定義する。
+本ドキュメントでは、血統閉包、調教記録、統計マテリアライズドビューなどの補助テーブルの詳細な設計を定義する。馬の詳細（賞金・着回数・適性等）は `horses` テーブルに含まれるため、`horses_detail` は廃止している。
 
 ---
 
 ## 目次
 
 1. [pedigree_closure（血統閉包テーブル）](#1-pedigree_closure血統閉包テーブル)
-2. [horses_detail（馬詳細情報）](#2-horses_detail馬詳細情報)
-3. [training_records（調教記録）](#3-training_records調教記録)
-4. [統計マテリアライズドビュー](#4-統計マテリアライズドビュー)
-5. [error_logs（エラーログ）](#5-error_logsエラーログ)
-6. [audit_logs（データ監査ログ）](#6-audit_logsデータ監査ログ)
+2. [training_records（調教記録）](#2-training_records調教記録)
+3. [統計マテリアライズドビュー](#3-統計マテリアライズドビュー)
+4. [error_logs（エラーログ）](#4-error_logsエラーログ)
+5. [audit_logs（データ監査ログ）](#5-audit_logsデータ監査ログ)
 
 ---
 
@@ -47,14 +46,17 @@ CREATE INDEX idx_pedigree_closure_descendant ON pedigree_closure(descendant_cd, 
 
 ### データ構築プロシージャ
 
-遅延バッチ更新を採用する。horsesテーブルへの取り込み時は更新せず、夜間バッチで再構築する。
+**更新タイミング**:
+
+- **自動実行**: `load-data --phase masters` 実行時にマスタ（UM/KS/CH/BN/BR）投入完了後、自動で `refresh_pedigree_closure()` が呼ばれ再構築される。
+- **手動実行**: 閉包だけ再構築したいときは `uv run python -m jvstable.cli refresh-pedigree` を実行する。日次夜間バッチでマスタを流さずに閉包だけ更新する場合などに使用する。
 
 **リフレッシュ頻度とパフォーマンス**:
 
-- **更新頻度**: 日次夜間バッチ（推奨: 毎日午前2時）
+- **更新頻度**: マスタ投入時（phase=masters）に自動実行。必要に応じて日次夜間バッチで `refresh-pedigree` を手動実行可能。
 - **更新タイミング**:
-  - 新規馬登録（JV_UM_UMA）が大量に取り込まれた後
-  - 血統データの修正が行われた後
+  - 新規馬登録（JV_UM_UMA）が大量に取り込まれた後（phase=masters で自動）
+  - 血統データの修正が行われた後（手動で refresh-pedigree）
 - **パフォーマンス特性**:
   - 全件再構築（`TRUNCATE` → `INSERT`）方式を採用
   - 10,000頭の馬データで約5-10秒で完了
@@ -76,37 +78,38 @@ BEGIN
 
     INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
     WITH RECURSIVE ancestor_tree AS (
-        -- ベースケース: 直接の親
-        SELECT h.horse_cd AS descendant_cd, h.sire_cd AS ancestor_cd, 1 AS generation,
-               h.horse_name AS descendant_name, s.horse_name AS ancestor_name
-        FROM horses h
-        LEFT JOIN horses s ON h.sire_cd = s.horse_cd
-        WHERE h.sire_cd IS NOT NULL
+        -- 非再帰項: 1代目（直接の父・母）のみ。CTE を参照しない。
+        (
+            SELECT h.horse_cd AS descendant_cd, h.sire_cd AS ancestor_cd, 1 AS generation,
+                   h.horse_name AS descendant_name, s.horse_name AS ancestor_name
+            FROM horses h
+            LEFT JOIN horses s ON h.sire_cd = s.horse_cd
+            WHERE h.sire_cd IS NOT NULL
+            UNION ALL
+            SELECT h.horse_cd AS descendant_cd, h.dam_cd AS ancestor_cd, 1 AS generation,
+                   h.horse_name AS descendant_name, d.horse_name AS ancestor_name
+            FROM horses h
+            LEFT JOIN horses d ON h.dam_cd = d.horse_cd
+            WHERE h.dam_cd IS NOT NULL
+        )
         UNION ALL
-        SELECT h.horse_cd AS descendant_cd, h.dam_cd AS ancestor_cd, 1 AS generation,
-               h.horse_name AS descendant_name, d.horse_name AS ancestor_name
-        FROM horses h
-        LEFT JOIN horses d ON h.dam_cd = d.horse_cd
-        WHERE h.dam_cd IS NOT NULL
-        
-        UNION ALL
-        
-        -- 再帰ケース: 親の親
-        SELECT t.descendant_cd, h.sire_cd AS ancestor_cd, t.generation + 1,
-               t.descendant_name, s.horse_name AS ancestor_name
+        -- 再帰項: 2代目以降。ancestor_tree は1回だけ参照する（PostgreSQL の制約）。
+        SELECT t.descendant_cd, parent.ancestor_cd, t.generation + 1, t.descendant_name, parent.ancestor_name
         FROM ancestor_tree t
-        JOIN horses h ON t.ancestor_cd = h.horse_cd
-        LEFT JOIN horses s ON h.sire_cd = s.horse_cd
-        WHERE h.sire_cd IS NOT NULL AND t.generation < 5
-        UNION ALL
-        SELECT t.descendant_cd, h.dam_cd AS ancestor_cd, t.generation + 1,
-               t.descendant_name, d.horse_name AS ancestor_name
-        FROM ancestor_tree t
-        JOIN horses h ON t.ancestor_cd = h.horse_cd
-        LEFT JOIN horses d ON h.dam_cd = d.horse_cd
-        WHERE h.dam_cd IS NOT NULL AND t.generation < 5
+        CROSS JOIN LATERAL (
+            SELECT h.sire_cd AS ancestor_cd, s.horse_name AS ancestor_name
+            FROM horses h
+            LEFT JOIN horses s ON h.sire_cd = s.horse_cd
+            WHERE h.horse_cd = t.ancestor_cd AND h.sire_cd IS NOT NULL
+            UNION ALL
+            SELECT h.dam_cd, d.horse_name
+            FROM horses h
+            LEFT JOIN horses d ON h.dam_cd = d.horse_cd
+            WHERE h.horse_cd = t.ancestor_cd AND h.dam_cd IS NOT NULL
+        ) parent
+        WHERE t.generation < 5
     )
-    SELECT DISTINCT ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name 
+    SELECT DISTINCT ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name
     FROM ancestor_tree;
     
     GET DIAGNOSTICS row_count = ROW_COUNT;
@@ -118,9 +121,16 @@ END;
 $$;
 ```
 
-### JV-Data からの構築（HN・SK）
+### 現行の構築元（UM のみ）
 
-`pedigree_closure` は、現行どおり **horses テーブル**（UM 由来の `sire_cd` / `dam_cd`）を元にした上記プロシージャで構築するほか、**JV-Data の繁殖馬マスタ（HN）と産駒マスタ（SK）** から直接構築することも可能である。
+- **現行実装では** `pedigree_closure` は **horses テーブル（UM 由来の `sire_cd` / `dam_cd`）のみ**から上記プロシージャで構築する。HN・SK は取得・使用していない。
+- **5代まで UM だけで構築可能**である。プロシージャは horses の行を `(horse_cd, sire_cd, dam_cd)` で再帰し、最大 5 世代まで辿る。
+- **条件**: 各世代の祖先が horses に行として存在すること。UM の 1 件が持つ血統は **3 代まで**（父・母、祖父母 4 頭、曾祖父母 8 頭）のため、4 代・5 代を閉包に入れるには、その祖先馬の UM が horses に別行で存在している必要がある。
+- **データの現実**: `load-data --phase masters` では DIFF/DIFN で馬マスタを取得するため、血統で参照される父・母・祖父母等もマスタに含まれることが多く、多くの枝で 5 代まで埋まる。外国繁殖馬などマスタに存在しない祖先は、その枝は途中で止まる。
+
+### JV-Data からの構築（HN・SK）— 代替案
+
+HN・SK は**現行では使用していない**。以下の記述は、UM に依存しない**代替 ETL** を用意する場合の参照用である。**JV-Data の繁殖馬マスタ（HN）と産駒マスタ（SK）** から直接閉包を構築することも可能である。
 
 | 仕様 | レコード種別 | 主な項目 | 閉包への使われ方 |
 |------|-------------|----------|------------------|
@@ -135,143 +145,14 @@ $$;
 
 **運用上の選択**
 
-- horses を UM で運用している場合は、現行どおり horses ベースの `refresh_pedigree_closure()` で問題ない。
-- HN/SK を先行してロードする構成（繁殖系統のみ・血統分析専用など）では、HN+SK から閉包を構築する**代替ETL**を用意すれば、UM に依存せずに `pedigree_closure` を維持できる。
+- **現行**: horses を UM で運用しており、horses ベースの `refresh_pedigree_closure()` のみで 5 代まで閉包を構築している。HN/SK は不要である。
+- **代替案**: HN/SK を先行してロードする構成（繁殖系統のみ・血統分析専用など）では、HN+SK から閉包を構築する**代替 ETL** を用意すれば、UM に依存せずに `pedigree_closure` を維持できる。
 
 ---
 
-## 2. horses_detail（馬詳細情報）
+## 2. training_records（調教記録）
 
-JV_UM_UMA構造体に対応する。累計成績や適性スコアなどの分析情報を保持する。
-
-```sql
-CREATE TABLE horses_detail (
-    horse_cd VARCHAR(10) PRIMARY KEY,
-    
-    -- 累計賞金
-    total_prize_heichi BIGINT,
-    total_prize_shogai BIGINT,
-    
-    -- 着回数統計（総合）
-    total_starts INTEGER,
-    total_wins INTEGER,
-    total_seconds INTEGER,
-    total_thirds INTEGER,
-    
-    -- 着回数統計（馬場別）
-    turf_starts INTEGER,
-    turf_wins INTEGER,
-    dirt_starts INTEGER,
-    dirt_wins INTEGER,
-    
-    -- 着回数統計（距離別）
-    sprint_starts INTEGER,
-    sprint_wins INTEGER,
-    mile_starts INTEGER,
-    mile_wins INTEGER,
-    middle_starts INTEGER,
-    middle_wins INTEGER,
-    long_starts INTEGER,
-    long_wins INTEGER,
-    
-    -- 脚質傾向
-    running_style_cd VARCHAR(1),
-    running_style_ratio DECIMAL(5,2),
-    
-    -- ============================================
-    -- 機械学習用適性スコア（0-1）
-    -- ============================================
-    -- コース適性
-    aptitude_tokyo DECIMAL(4, 3),
-    aptitude_nakayama DECIMAL(4, 3),
-    aptitude_hanshin DECIMAL(4, 3),
-    aptitude_kyoto DECIMAL(4, 3),
-    aptitude_chukyo DECIMAL(4, 3),
-    aptitude_kokura DECIMAL(4, 3),
-    aptitude_sapporo DECIMAL(4, 3),
-    aptitude_hakodate DECIMAL(4, 3),
-    aptitude_niigata DECIMAL(4, 3),
-    aptitude_fukushima DECIMAL(4, 3),
-    
-    -- 距離適性
-    aptitude_sprint DECIMAL(4, 3),
-    aptitude_mile DECIMAL(4, 3),
-    aptitude_middle DECIMAL(4, 3),
-    aptitude_long DECIMAL(4, 3),
-    
-    -- トラック適性
-    aptitude_turf DECIMAL(4, 3),
-    aptitude_dirt DECIMAL(4, 3),
-    
-    -- 馬場状態適性
-    aptitude_good DECIMAL(4, 3),
-    aptitude_heavy DECIMAL(4, 3),
-    
-    aptitude_updated_at DATE,
-    
-    -- メタデータ
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    
-    FOREIGN KEY (horse_cd) REFERENCES horses(horse_cd) ON DELETE CASCADE
-);
-```
-
-### 更新タイミング
-
-`horses_detail`テーブルは、以下のタイミングで更新される：
-
-- **レース結果確定後の夜間バッチ**: レース結果が確定した後、夜間バッチ処理で累計成績（着回数、賞金等）を更新
-- **週次バッチ**: 適性スコア（`aptitude_*`フィールド）を週次で再計算・更新
-- **手動更新**: 必要に応じて`update_aptitude_scores()`プロシージャを手動実行可能
-
-**更新頻度**:
-
-- 累計成績: レース確定後、即座に更新（リアルタイム更新）
-- 適性スコア: 週次更新（毎週日曜日の夜間バッチ）
-
-### 適性スコア更新プロシージャ
-
-```sql
-CREATE OR REPLACE PROCEDURE update_aptitude_scores()
-LANGUAGE plpgsql AS $$
-BEGIN
-    -- 東京適性スコアの計算例
-    UPDATE horses_detail hd
-    SET aptitude_tokyo = (
-        SELECT 
-            CASE 
-                WHEN COUNT(*) >= 3 THEN
-                    (COUNT(*) FILTER (WHERE re.post_final_position = 1) * 3.0 +
-                     COUNT(*) FILTER (WHERE re.post_final_position = 2) * 2.0 +
-                     COUNT(*) FILTER (WHERE re.post_final_position = 3) * 1.0) / 
-                    (COUNT(*) * 3.0)
-                ELSE NULL
-            END
-        FROM race_entries re
-        JOIN races r ON re.race_id = r.race_id
-        WHERE re.horse_cd = hd.horse_cd
-          AND r.course_cd = '05'
-          AND re.post_final_position IS NOT NULL
-    );
-    
-    -- 他の適性スコアも同様に更新
-    
-    UPDATE horses_detail
-    SET aptitude_updated_at = CURRENT_DATE
-    WHERE aptitude_updated_at IS NULL 
-       OR aptitude_updated_at < CURRENT_DATE - INTERVAL '7 days';
-    
-    RAISE NOTICE 'Aptitude scores updated at %', NOW();
-END;
-$$;
-```
-
----
-
-## 3. training_records（調教記録）
-
-JV_HC_HANRO（坂路）およびJV_WC_WOOD（ウッドチップ等）構造体に対応する。
+JV-Data の **SLOP**（坂路調教情報、レコード種別 HC / JV_HC_HANRO）および **WOOD**（ウッドチップ調教情報、レコード種別 WC / JV_WC_WOOD）構造体に対応する。
 
 ```sql
 CREATE TABLE training_records (
@@ -316,11 +197,11 @@ CREATE INDEX idx_training_records_horse_timestamp ON training_records(horse_cd, 
 
 ---
 
-## 4. 統計マテリアライズドビュー
+## 3. 統計マテリアライズドビュー
 
 統計データはrace_entriesテーブルから集計可能なため、マテリアライズドビューとして実装する。
 
-### 4-1. mv_horse_statistics（馬統計情報）
+### 3-1. mv_horse_statistics（馬統計情報）
 
 ```sql
 CREATE MATERIALIZED VIEW mv_horse_statistics AS
@@ -342,7 +223,7 @@ CREATE UNIQUE INDEX idx_mv_horse_statistics_pk ON mv_horse_statistics(horse_cd);
 CREATE INDEX idx_mv_horse_statistics_wins ON mv_horse_statistics(total_wins DESC);
 ```
 
-### 4-2. mv_jockey_statistics（騎手統計情報）
+### 3-2. mv_jockey_statistics（騎手統計情報）
 
 ```sql
 CREATE MATERIALIZED VIEW mv_jockey_statistics AS
@@ -365,7 +246,7 @@ CREATE UNIQUE INDEX idx_mv_jockey_statistics_pk ON mv_jockey_statistics(jockey_c
 CREATE INDEX idx_mv_jockey_statistics_wins ON mv_jockey_statistics(total_wins DESC);
 ```
 
-### 4-3. mv_trainer_statistics（調教師統計情報）
+### 3-3. mv_trainer_statistics（調教師統計情報）
 
 ```sql
 CREATE MATERIALIZED VIEW mv_trainer_statistics AS
@@ -385,7 +266,7 @@ GROUP BY trainer_cd;
 CREATE UNIQUE INDEX idx_mv_trainer_statistics_pk ON mv_trainer_statistics(trainer_cd);
 ```
 
-### 4-4. mv_jockey_trainer_statistics（騎手×調教師コンビ統計）
+### 3-4. mv_jockey_trainer_statistics（騎手×調教師コンビ統計）
 
 ```sql
 CREATE MATERIALIZED VIEW mv_jockey_trainer_statistics AS
@@ -405,7 +286,7 @@ GROUP BY jockey_cd, trainer_cd;
 CREATE UNIQUE INDEX idx_mv_jockey_trainer_statistics_pk ON mv_jockey_trainer_statistics(jockey_cd, trainer_cd);
 ```
 
-### 4-5. mv_jockey_course_statistics（騎手別コース成績統計）
+### 3-5. mv_jockey_course_statistics（騎手別コース成績統計）
 
 ```sql
 CREATE MATERIALIZED VIEW mv_jockey_course_statistics AS
@@ -426,7 +307,7 @@ GROUP BY jockey_cd, course_cd, track_cd;
 CREATE UNIQUE INDEX idx_mv_jockey_course_statistics_pk ON mv_jockey_course_statistics(jockey_cd, course_cd, track_cd);
 ```
 
-### 4-6. mv_jockey_statistics_period（騎手期間別統計）
+### 3-6. mv_jockey_statistics_period（騎手期間別統計）
 
 騎手の直近30日/90日/365日の期間別統計を提供する。
 
@@ -530,7 +411,7 @@ $$;
 
 ---
 
-## 5. error_logs（エラーログ）
+## 4. error_logs（エラーログ）
 
 ETL処理中のエラーやデータ品質問題を記録する。Fail-Soft設計の中核となる。
 
@@ -565,7 +446,7 @@ CREATE INDEX idx_error_logs_process ON error_logs(process_name);
 
 ---
 
-## 6. audit_logs（データ監査ログ）
+## 5. audit_logs（データ監査ログ）
 
 マスタデータの変更履歴を保持する。
 

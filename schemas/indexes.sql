@@ -4,6 +4,7 @@
 
 -- 1. マスタ
 CREATE INDEX IF NOT EXISTS idx_breeders_name ON breeders(breeder_name);
+CREATE INDEX IF NOT EXISTS idx_breeders_name_kana ON breeders(breeder_name_kana);
 CREATE INDEX IF NOT EXISTS idx_breeders_stub ON breeders(is_stub) WHERE is_stub = TRUE;
 
 CREATE INDEX IF NOT EXISTS idx_owners_name ON owners(owner_name);
@@ -78,6 +79,8 @@ CREATE INDEX IF NOT EXISTS idx_training_records_horse_timestamp ON training_reco
 -- 4. 追加マスタ・補助
 CREATE INDEX IF NOT EXISTS idx_jockey_transfers_jockey_cd ON jockey_transfers(jockey_cd, start_date);
 CREATE INDEX IF NOT EXISTS idx_jockey_transfers_trainer_cd ON jockey_transfers(trainer_cd);
+CREATE INDEX IF NOT EXISTS idx_jockey_transfers_belonging_cd ON jockey_transfers(belonging_cd);
+CREATE INDEX IF NOT EXISTS idx_jockey_transfers_is_free ON jockey_transfers(is_free) WHERE is_free = TRUE;
 
 CREATE INDEX IF NOT EXISTS idx_code_masters_type ON code_masters(code_type);
 CREATE INDEX IF NOT EXISTS idx_code_masters_order ON code_masters(code_type, display_order);
@@ -86,9 +89,6 @@ CREATE INDEX IF NOT EXISTS idx_pedigree_closure_ancestor ON pedigree_closure(anc
 CREATE INDEX IF NOT EXISTS idx_pedigree_closure_descendant ON pedigree_closure(descendant_cd, generation);
 
 CREATE INDEX IF NOT EXISTS idx_race_entries_extra_race_id ON race_entries_extra(race_id);
-
-CREATE INDEX IF NOT EXISTS idx_special_entries_race ON special_entries(race_id);
-CREATE INDEX IF NOT EXISTS idx_special_entries_horse ON special_entries(horse_cd);
 
 CREATE INDEX IF NOT EXISTS idx_race_events_search ON race_events(race_id, event_type, happened_at);
 

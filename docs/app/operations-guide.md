@@ -97,6 +97,21 @@ uv run python -m jvstable.cli init-db --preserve-data
 uv run python -m jvstable.cli init-db --seed-code-masters
 ```
 
+#### init-db で作成されるテーブル（必要十分の確認）
+
+`init-db` 実行時、`schemas/init.sql` により以下の **23 テーブル**が作成される（`CREATE TABLE IF NOT EXISTS`）。設計書（tables-master / tables-races / tables-odds / tables-auxiliary）で定義されたベーステーブルはすべて含まれる。
+
+| 区分 | テーブル | 設計書 |
+|------|----------|--------|
+| **マスタ** | breeders, owners, jockeys, trainers, horses, courses, code_masters, jockey_transfers | tables-master.md |
+| **レース** | races, race_entries, race_entries_extra, race_events, race_entry_snapshots | tables-races.md |
+| **オッズ** | odds, odds_tansyo_series, payouts, ticket_counts, ticket_counts_series, ticket_sales_series | tables-odds.md |
+| **補助** | training_records, pedigree_closure, error_logs, audit_logs | tables-auxiliary.md |
+
+- **パーティション**: race_entries, race_events, race_entry_snapshots, odds_tansyo_series, ticket_counts_series, ticket_sales_series はレンジパーティションを持ち、init.sql 内の `DO $$ ...` で子パーティションを作成する。
+- **マテリアライズドビュー**（mv_horse_statistics 等）: 設計書にはあるが init.sql では作成しない。必要に応じて別途作成する。
+- **reset_data 時**: オプションなしで `init-db` を実行すると、**public スキーマ内の既存ベーステーブルをすべて DROP**（パーティション子は親 DROP で連鎖削除）してから init.sql が実行される。初回実行時も同様に全テーブルが init.sql で再作成される。
+
 ### 4.3 データの取得（load-data）
 
 **Windows（32bit Python）** で JV-Link を使って実行する。指定期間のレース・出走馬・マスタ・オッズ等を取得し、DB に保存する。
@@ -130,6 +145,7 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 
 - **RACE**: option=1（通常データ）で指定期間のレース・オッズ等を取得する。`--phase` を省略すると **races**（レース・出走馬のみ）が実行される。
 - マスタ・オッズも取り込む場合は、先に `--phase masters` を1回実行したあと、同一期間で `--phase races` と `--phase odds` を実行する。
+- **重要**: `--phase odds` は「その race_id が races に既に存在する場合のみ」オッズを保存する。**オッズだけを流す前に、同じ期間で `--phase races` を実行しておく必要がある。** 先に races を入れていないとオッズは1件も登録されない。
 
 #### その他の指定
 
@@ -143,16 +159,29 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 
 - 同一期間を再実行しても UPSERT のため二重にならない。
 - 3 年を超える期間を指定すると警告が出る。3 年分ずつ分割実行することを推奨する。
+- **--setup --dev と指定日の関係**: `--setup`（option=4）ではストリームが過去から流れるため、`--dev` で「1レースで打ち切り」にすると、**その1レースは指定日ではなくストリーム先頭の過去の日付**になる。指定日（例: 2026-01-25）のオッズを開発で試す場合は、**--setup を外して** `--phase races --dev` → `--phase odds --dev` を実行する（option=1 で指定期間のみ取得するため、1レースは指定日のレースになる）。
 
 ### 4.4 load-data の処理の流れ（phase 別）
 
-- **phase=masters**: DIFF（option=4）で 1986年以降の全履歴を取得 → UPSERT。続けて DIFN（option=4）で 2023年8月以降を取得 → UPSERT。
-- **phase=races**（既定）: RACE（option=1 または 4）を開き、RA/SE のみ登録。マスタは取得しない。
-- **phase=odds**: RACE を開き、O1〜O4/HR/H1 等のみ登録。レース・出走馬は取得しない。
+- **phase=masters**: データ種別は **DIFF**（旧フォーマット）→ **DIFN**（新フォーマット）の順で開く。処理するレコード種別は **UM（馬）・KS（騎手）・CH（調教師）・BN（馬主）・BR（生産者）の 5 種のみ**。HN（繁殖馬マスタ）・SK（産駒マスタ）・**COMM（CS＝コース）・SLOP（HC＝坂路調教）・WOOD（WC＝ウッドチップ調教）**はこの phase では取得・処理しない（これらは RACE ストリーム由来で、phase=races / phase=odds 実行時に **courses** および **training_records** に格納する）。DIFF（option=4）で 1986 年以降の全履歴を取得 → UPSERT。続けて DIFN（option=4）で 2023 年 8 月以降を取得 → UPSERT。**完了後に pedigree_closure（血統閉包）を自動で再構築する**。
+- **phase=races**（既定）: RACE（option=1 または 4）を開き、RA/SE を races・race_entries に登録。RACE ストリーム内に CS/HC/WC があれば随時 courses / training_records に格納する。続けて **COMM**（CS＝コース）・**SLOP**（HC＝坂路調教）・**WOOD**（WC＝ウッドチップ調教）を**別ストリームとして開き**、CS を **courses** に、HC/WC を **training_records** に格納する。UM/KS/CH/BN/BR はこの phase では登録しない。
+- **phase=odds**: RACE を開き、O1〜O4/HR/H1 等を登録。レース・出走馬は取得しない。CS/HC/WC は phase=odds ではスキップするため、**courses / training_records への格納は phase=races 実行時のみ**行う。
 
 **複数期間に分けて取り込む場合**（例: 5年分を1年ずつ5回）は、**マスタは1回だけ** `--phase masters` で実行し、各期間では `--phase races` と `--phase odds` をそれぞれ実行する。マスタを毎回流す必要はない。
 
-### 4.5 データ取得の役割分担
+### 4.5 pedigree_closure（血統閉包）の再構築
+
+- **構築元**: 閉包は **horses テーブル（UM の sire_cd / dam_cd）のみ**から、ストアドプロシージャで再帰的に 5 代まで構築する。HN・SK は使用しない。
+- **自動実行**: `load-data --phase masters` を実行すると、マスタ（UM/KS/CH/BN/BR）投入完了後に **pedigree_closure が自動で再構築**される。通常は手動実行不要である。
+- **手動実行**: マスタを流さずに閉包だけ更新したいとき（例: 日次バッチで閉包だけ再計算する場合）は、次を実行する。
+
+```bash
+uv run python -m jvstable.cli refresh-pedigree
+```
+
+- テーブル定義・プロシージャの詳細は [../database/tables-auxiliary.md](../database/tables-auxiliary.md) を参照する。
+
+### 4.6 データ取得の役割分担
 
 | 役割 | 手段 | 実行例 |
 |------|------|--------|
@@ -169,7 +198,8 @@ load-data は過去のデータを蓄積させる用である。当日オッズ�
 |----------|------|----------------|
 | `init-db` | スキーマを初期化する | `--preserve-data`, `--seed-code-masters`, `--log-file` |
 | `seed-code-masters` | code_masters にシードを投入する（冪等） | `--log-file` |
-| `load-data` | 指定期間のデータを取得して保存する | `--start-date`, `--end-date`（必須）, `--courses`, `--phase`, `--setup`, `--log-file` |
+| `load-data` | 指定期間のデータを取得して保存する。phase=masters 時は完了後に pedigree_closure を自動再構築する | `--start-date`, `--end-date`（必須）, `--courses`, `--phase`, `--setup`, `--log-file` |
+| `refresh-pedigree` | pedigree_closure（血統閉包）だけを再構築する。load-data --phase masters 時は自動実行されるため、閉包だけ更新したいとき用 | `--log-file` |
 | `check-stubs` | 残留ゴースト（3 日以上 is_stub=TRUE）を検知する | `--log-file` |
 
 `--log-file` を省略した場合は `logs/jvstable.log` に出力する（コンソールにも出る）。
@@ -240,16 +270,42 @@ load-data は過去のデータを蓄積させる用である。当日オッズ�
 
 ### 7.3 マスタテーブルとデータ種別
 
-| マスタテーブル | レコード種別 | データ種別 | 備考 |
-|----------------|-------------|------------|------|
+| テーブル | レコード種別 | データ種別（JV-Data） | 備考 |
+|----------|-------------|------------------------|------|
 | horses | UM | DIFF / DIFN | 2段階で自動取得 |
 | jockeys | KS | DIFF / DIFN | 同上 |
 | trainers | CH | DIFF / DIFN | 同上 |
 | owners | BN | DIFF / DIFN | 同上 |
 | breeders | BR | DIFF / DIFN | 同上 |
-| courses | CS | COMM | 未取得 |
+| courses | CS | **COMM**（各種解説情報） | phase=races 時に **COMM** を開き **courses** に格納。RACE 内の CS も随時格納 |
+| training_records | HC / WC | **SLOP**（坂路調教） / **WOOD**（ウッドチップ調教） | phase=races 時に **SLOP**・**WOOD** を開き **training_records** に格納。RACE 内の HC/WC も随時格納 |
 
-RACE には UM/KS/CH/BN/BR は含まれない。マスタは `--phase masters` のときにのみ DIFF/DIFN で取得する。`--phase races`（既定）では RACE のみ開き、マスタは取得しない。
+RACE には UM/KS/CH/BN/BR は含まれない。マスタは `--phase masters` のときにのみ DIFF/DIFN で取得する。`--phase races`（既定）では RACE を開いて RA/SE を登録したあと、**COMM・SLOP・WOOD を別ストリームとして開き**、CS を **courses** へ、HC/WC を **training_records** へ格納する。phase=odds では CS/HC/WC はスキップする。
+
+### 7.4 load-data のボトルネック診断と改善策
+
+**ログの見方**
+
+- **【ボトルネック監査サマリ】**（DEBUG）: JV-Link読取と「パース+DB」の割合。主因が「パース+DB」の場合は読み込みより処理・保存が遅い。
+- **【パース vs DB】**（INFO、phase=masters 時のみ）: 「パース+DB」の内訳。**パース**（バイト列のパース・辞書化）と **DB**（INSERT/UPDATE の実行）のどちらが主因かが分かる。
+
+**診断の目安**
+
+- **JV-Link読取** が 1% 未満で **パース+DB** が 99% 以上 → 取得は速く、処理・保存がボトルネック。
+- **【パース vs DB】** で **DB** が大部分（例: 90% 以上）→ **DB が主因**。DB のラウンドトリップ・コミット負荷を減らすと効果が大きい。
+- **【パース vs DB】** で **パース** が大部分 → パース処理（Python 側）の最適化やバッチ化を検討する。
+
+**改善策（DB が主因の場合）**
+
+1. **バッチトランザクション**（実装済み）: マスタフェーズでは **1000 件ごとに 1 コミット** している。1 件ごとコミットから変更すると約 10 倍速くなるケースがある。
+2. **バッチ UPSERT（複数行 1 回 INSERT）**: 現状は 1 レコードごとに 1 回 `execute()` している。同一テーブル（例: horses）のレコードを N 件バッファに溜め、`INSERT INTO t (...) VALUES (...), (...), ... ON CONFLICT DO UPDATE` を 1 回で実行すると、ラウンドトリップ回数が 1/N になる。レコード種別（BR/BN/KS/CH/UM）ごとにバッファを持ち、N 件でフラッシュする形が考えられる。
+3. **コミット間隔の微調整**: 1000 件のままでも十分な場合が多いが、メモリとロールバックコストのトレードオフで 2000〜5000 件にするとさらに速くなる可能性がある（`_MASTER_BATCH_COMMIT_SIZE` の変更）。
+4. **COPY + 一時テーブル**: 大量フルロード時は PostgreSQL の COPY で一時テーブルに流し込み、`INSERT ... SELECT ... ON CONFLICT` で本テーブルに反映する方法もある。スキーマ・一時テーブル管理が必要。
+5. **PostgreSQL の work_mem**: セッション単位で `SET work_mem = '256MB'` などにすると、ソート・ハッシュが大きい UPSERT で効く場合がある。
+
+**改善策（パースが主因の場合）**
+
+- パース処理の見直し（不要な変換の削減、バイト列のスライス最小化）、または C 拡張・PyPy の検討。
 
 ---
 

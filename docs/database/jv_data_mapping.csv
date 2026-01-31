@@ -5,15 +5,20 @@ races,course_cd,JV_RA_RACE,JyoCD,JyoCD,競馬場コード,VARCHAR,2,NOT NULL,Cod
 races,kai,JV_RA_RACE,Kaiji,Kaiji,回次,VARCHAR,2,NOT NULL,,String,2,TRUE,0,22,0,1,Mapped
 races,nichi,JV_RA_RACE,Nichiji,Nichiji,日次,VARCHAR,2,NOT NULL,,String,2,TRUE,0,24,0,1,Mapped
 races,race_number,JV_RA_RACE,RaceNum,RaceNum,レース番号,INTEGER,,NOT NULL,,Integer,2,TRUE,0,26,0,1,Mapped
+races,data_kubun,JV_RA_RACE,DataKubun,DataKubun,データ区分（1:出走馬名表 2:出馬表 3-7:速報〜成績 9:中止 0:削除）,VARCHAR,1,NULL,,String,1,FALSE,3,1,0,1,Mapped
 races,weekday_cd,JV_RA_RACE,YoubiCD,YoubiCD,曜日コード（RACE_INFO構造体）,VARCHAR,1,NULL,,String,1,FALSE,28,1,0,1,Mapped
 races,race_name,JV_RA_RACE,Hondai,Hondai,レース名本題（RACE_INFO構造体）,VARCHAR,200,NULL,,String,200,FALSE,33,60,Ｓ,1,Mapped
 races,race_name_sub,JV_RA_RACE,Fukudai,Fukudai,レース名副題（RACE_INFO構造体）,VARCHAR,200,NULL,,String,200,FALSE,93,60,Ｓ,1,Mapped
 races,race_name_bracket,JV_RA_RACE,Kakko,Kakko,レース名括弧（RACE_INFO構造体）,VARCHAR,200,NULL,,String,200,FALSE,153,60,Ｓ,1,Mapped
+races,race_name_eng,JV_RA_RACE,HondaiEng,HondaiEng,競走名本題欧字（RACE_INFO構造体）,VARCHAR,120,NULL,,String,120,FALSE,213,120,sp,1,Mapped
+races,race_name_sub_eng,JV_RA_RACE,FukudaiEng,FukudaiEng,競走名副題欧字（RACE_INFO構造体）,VARCHAR,120,NULL,,String,120,FALSE,333,120,sp,1,Mapped
+races,race_name_bracket_eng,JV_RA_RACE,KakkoEng,KakkoEng,競走名カッコ内欧字（RACE_INFO構造体）,VARCHAR,120,NULL,,String,120,FALSE,453,120,sp,1,Mapped
 races,race_name_short_10,JV_RA_RACE,HondaiRyakusyo10,Ryakusyo10,レース名略称10文字（RACE_INFO構造体）,VARCHAR,20,NULL,,String,20,FALSE,573,20,Ｓ,1,Mapped
 races,race_name_short_6,JV_RA_RACE,HondaiRyakusyo6,Ryakusyo6,レース名略称6文字（RACE_INFO構造体）,VARCHAR,12,NULL,,String,12,FALSE,593,12,Ｓ,1,Mapped
 races,race_name_short_3,JV_RA_RACE,HondaiRyakusyo3,Ryakusyo3,レース名略称3文字（RACE_INFO構造体）,VARCHAR,6,NULL,,String,6,FALSE,605,6,Ｓ,1,Mapped
 races,race_type,JV_RA_RACE,Kubun,Kubun,レース名区分（RACE_INFO構造体）,VARCHAR,1,NULL,,String,1,FALSE,611,1,0,1,Mapped
 races,grade_cd,JV_RA_RACE,GradeCD,GradeCD,グレードコード,VARCHAR,1,NULL,Code 2003,String,1,FALSE,615,1,sp,1,Mapped
+races,grade_cd_before,JV_RA_RACE,GradeCDBefore,GradeCDBefore,変更前グレードコード,VARCHAR,1,NULL,Code 2003,String,1,FALSE,616,1,sp,1,Mapped
 races,race_class_cd,JV_RA_RACE,JyokenCD,SyubetuCD,種別コード（RACE_JYOKEN構造体のSyubetuCD）,VARCHAR,2,NULL,Code 2004,String,2,FALSE,617,2,0,1,Mapped
 races,distance,JV_RA_RACE,Kyori,Kyori,距離（メートル）,INTEGER,,NULL,,Integer,4,FALSE,698,4,0,1,Mapped
 races,track_cd,JV_RA_RACE,TrackCD,TrackCD,トラックコード,VARCHAR,2,NULL,Code 2001,String,2,FALSE,706,2,0,1,Mapped
@@ -24,6 +29,7 @@ races,starter_count,JV_RA_RACE,ShussoTosu,SyussoTosu,出走頭数,INTEGER,,NULL,
 races,weather_cd,JV_RA_RACE,TenkoCD,TenkoCD,天候コード（TENKO_BABA_INFO構造体）,VARCHAR,1,NULL,Code 2011,String,1,FALSE,888,1,0,1,Mapped
 races,track_condition_cd,JV_RA_RACE,BabaJoutaiCD,SibaBabaCD,馬場状態コード（TENKO_BABA_INFO構造体の芝馬場状態コード）,VARCHAR,1,NULL,Code 2010,String,1,FALSE,889,1,0,1,Mapped
 races,weight_class_cd,JV_RA_RACE,JyuryoCD,JyuryoCD,重量種別コード（RACE_JYOKEN構造体）,VARCHAR,1,NULL,Code 2009,String,1,FALSE,622,1,0,1,Mapped
+races,condition_codes,JV_RA_RACE,JyokenInfo.JyokenCD,JyokenCD,競走条件コード（RACE_JYOKEN 5要素、各3バイト、2歳/3歳/4歳/5歳以上/最若年）,JSONB,,NULL,,Array,3,FALSE,623,3,0,5,Mapped
 races,year,JV_RA_RACE,Year,Year,開催年（GENERATED ALWAYS AS、RACE_ID構造体）,VARCHAR,4,NOT NULL,,String,4,TRUE,12,4,0,1,Derived
 races,month_day,JV_RA_RACE,MonthDay,MonthDay,開催月日（GENERATED ALWAYS AS、RACE_ID構造体）,VARCHAR,4,NOT NULL,,String,4,TRUE,16,4,0,1,Derived
 races,qualification_cd,JV_RA_RACE,KigoCD,KigoCD,競走記号コード（RACE_JYOKEN構造体）,VARCHAR,3,NULL,Code 2006,String,3,FALSE,619,3,0,1,Mapped
@@ -38,12 +44,20 @@ races,weather_cd_before,JV_WE_WEATHER,TenkoCDBefore,TenkoCDBefore,変更前天�
 races,track_condition_cd_before,JV_WE_WEATHER,BabaJoutaiCDBefore,BabaJoutaiCDBefore,変更前馬場状態コード（JV_WE_WEATHER構造体）,VARCHAR,1,NULL,,String,1,FALSE,,,Mapped
 races,post_finisher_count,JV_RA_RACE,NyusenTosu,NyusenTosu,入線頭数（出走頭数から競走中止を除いた頭数）,INTEGER,,NULL,,Integer,2,FALSE,886,2,0,1,Mapped
 races,post_lap_time,JV_RA_RACE,LapTime,LapTime,ラップタイム（NUMERIC[]配列、25回繰返し、99.9秒）,NUMERIC[],,NULL,,Array,3,FALSE,891,3,0,25,Mapped
+races,post_steeplechase_mile_time,JV_RA_RACE,SyogaiMileTime,SyogaiMileTime,障害マイルタイム（障害競走のみ、分+秒4桁）,VARCHAR,4,NULL,,String,4,FALSE,966,4,0,1,Mapped
 races,post_first_3f_time,JV_RA_RACE,HaronTimeS3,HaronTimeS3,前3ハロンタイム（99.9秒）,VARCHAR,3,NULL,,String,3,FALSE,970,3,0,1,Mapped
+races,post_first_4f_time,JV_RA_RACE,HaronTimeS4,HaronTimeS4,前4ハロンタイム（99.9秒）,VARCHAR,3,NULL,,String,3,FALSE,973,3,0,1,Mapped
 races,post_last_3f_time,JV_RA_RACE,HaronTimeL3,HaronTimeL3,後3ハロンタイム（99.9秒）,VARCHAR,3,NULL,,String,3,FALSE,976,3,0,1,Mapped
+races,post_last_4f_time,JV_RA_RACE,HaronTimeL4,HaronTimeL4,後4ハロンタイム（99.9秒）,VARCHAR,3,NULL,,String,3,FALSE,979,3,0,1,Mapped
 races,post_prize_money,JV_RA_RACE,Honsyokin,Honsyokin,本賞金（JSONB配列、7回繰返し、単位:百円）,JSONB,,NULL,,Array,8,FALSE,714,8,0,7,Mapped
+races,post_prize_money_before,JV_RA_RACE,HonsyokinBefore,HonsyokinBefore,変更前本賞金（5回繰返し、単位:百円）,JSONB,,NULL,,Array,8,FALSE,770,8,0,5,Mapped
+races,post_prize_money_additional,JV_RA_RACE,Fukasyokin,Fukasyokin,付加賞金（5回繰返し、単位:百円）,JSONB,,NULL,,Array,8,FALSE,810,8,0,5,Mapped
+races,post_prize_money_additional_before,JV_RA_RACE,FukasyokinBefore,FukasyokinBefore,変更前付加賞金（3回繰返し、単位:百円）,JSONB,,NULL,,Array,8,FALSE,850,8,0,3,Mapped
 races,post_corner_info,JV_RA_RACE,CornerInfo,CornerInfo,コーナー通過順位（JSONB配列、4回繰返し、CORNER_INFO構造体）,JSONB,,NULL,,Array,72,FALSE,982,72,0,4,Mapped
+races,post_record_update_type,JV_RA_RACE,RecordUpKubun,RecordUpKubun,レコード更新区分（0:初期値 1:基準タイム 2:コースレコード）,VARCHAR,1,NULL,,String,1,FALSE,1270,1,0,1,Mapped
 races,post_record_type,JV_RC_RECORD,RecordInfoKubun,RecordInfoKubun,レコード区分（JV_RC_RECORD構造体から取得）,VARCHAR,1,NULL,,String,1,FALSE,,,Mapped
 races,post_record_time,JV_RC_RECORD,RecordTime,RecordTime,レコードタイム（JV_RC_RECORD構造体から取得）,VARCHAR,4,NULL,,String,4,FALSE,,,Mapped
+race_entries,data_kubun,JV_SE_RACE_UMA,DataKubun,DataKubun,データ区分（1:出走馬名表 2:出馬表 3-7:速報〜成績 9:中止 0:削除）,VARCHAR,1,NULL,,String,1,FALSE,3,1,0,1,Mapped
 race_entries,horse_cd,JV_SE_RACE_UMA,KettoNum,KettoNum,血統登録番号,VARCHAR,10,NOT NULL,,String,10,TRUE,0,31,0,1,Mapped
 race_entries,bracket_number,JV_SE_RACE_UMA,Wakuban,Wakuban,枠番,INTEGER,,NULL,,Integer,1,FALSE,28,1,0,1,Mapped
 race_entries,horse_number,JV_SE_RACE_UMA,Umaban,Umaban,馬番,INTEGER,,NOT NULL,,Integer,1,TRUE,29,2,0,1,Mapped
@@ -110,6 +124,33 @@ horses,birth_date,JV_UM_UMA,SeinenGappi,BirthDate,生年月日（YMD構造体）
 horses,horse_sex_cd,JV_UM_UMA,SexCD,SexCD,性別コード（race_entries.horse_sex_cdと統一）,VARCHAR,1,NULL,Code 2202,String,1,FALSE,201,1,0,1,Mapped
 horses,breed_cd,JV_UM_UMA,HinsyuCD,HinsyuCD,品種コード,VARCHAR,1,NULL,,String,1,FALSE,202,1,0,1,Mapped
 horses,coat_color_cd,JV_UM_UMA,MouSyokuCD,KeiroCD,毛色コード,VARCHAR,2,NULL,,String,2,FALSE,203,2,0,1,Mapped
+horses,horse_symbol_cd,JV_UM_UMA,UmaKigoCD,UmaKigoCD,馬記号コード,VARCHAR,2,NULL,Code 2204,String,2,FALSE,199,2,0,1,Mapped
+horses,data_kubun,JV_UM_UMA,DataKubun,DataKubun,データ区分（レコードヘッダ）,VARCHAR,1,NULL,,String,1,FALSE,3,1,0,1,Mapped
+horses,registration_date,JV_UM_UMA,RegDate,RegDate,競走馬登録年月日,DATE,,NULL,,Date,8,FALSE,23,8,0,1,Mapped
+horses,deletion_date,JV_UM_UMA,DelDate,DelDate,競走馬抹消年月日,DATE,,NULL,,Date,8,FALSE,31,8,0,1,Mapped
+horses,jra_facility_flag,JV_UM_UMA,ZaikyuFlag,ZaikyuFlag,JRA施設在きゅうフラグ,VARCHAR,1,NULL,,String,1,FALSE,179,1,sp,1,Mapped
+horses,trainer_cd,JV_UM_UMA,ChokyosiCode,ChokyosiCode,調教師コード,VARCHAR,5,NULL,,String,5,FALSE,850,5,0,1,Mapped
+horses,trainer_short_name,JV_UM_UMA,ChokyosiRyakusyo,ChokyosiRyakusyo,調教師名略称,VARCHAR,8,NULL,,String,8,FALSE,855,8,Ｓ,1,Mapped
+horses,invitation_area,JV_UM_UMA,Syotai,Syotai,招待地域名,VARCHAR,20,NULL,,String,20,FALSE,863,20,Ｓ,1,Mapped
+horses,breeder_name,JV_UM_UMA,BreederName,BreederName,生産者名（法人格無）,VARCHAR,72,NULL,,String,72,FALSE,891,72,Ｓ sp,1,Mapped
+horses,owner_cd,JV_UM_UMA,BanusiCode,BanusiCode,馬主コード,VARCHAR,6,NULL,,String,6,FALSE,983,6,0,1,Mapped
+horses,owner_name,JV_UM_UMA,BanusiName,BanusiName,馬主名（法人格無）,VARCHAR,64,NULL,,String,64,FALSE,989,64,Ｓ sp,1,Mapped
+horses,total_flat_prize,JV_UM_UMA,RuikeiHonsyoHeiti,RuikeiHonsyoHeiti,平地本賞金累計（単位百円）,BIGINT,,NULL,,String,9,FALSE,1053,9,0,1,Mapped
+horses,total_steeple_prize,JV_UM_UMA,RuikeiHonsyoSyogai,RuikeiHonsyoSyogai,障害本賞金累計（単位百円）,BIGINT,,NULL,,String,9,FALSE,1062,9,0,1,Mapped
+horses,total_flat_added_prize,JV_UM_UMA,RuikeiFukaHeichi,RuikeiFukaHeichi,平地付加賞金累計（単位百円）,BIGINT,,NULL,,String,9,FALSE,1071,9,0,1,Mapped
+horses,total_steeple_added_prize,JV_UM_UMA,RuikeiFukaSyogai,RuikeiFukaSyogai,障害付加賞金累計（単位百円）,BIGINT,,NULL,,String,9,FALSE,1080,9,0,1,Mapped
+horses,total_flat_obtained_prize,JV_UM_UMA,RuikeiSyutokuHeichi,RuikeiSyutokuHeichi,平地収得賞金累計（単位百円）,BIGINT,,NULL,,String,9,FALSE,1089,9,0,1,Mapped
+horses,total_steeple_obtained_prize,JV_UM_UMA,RuikeiSyutokuSyogai,RuikeiSyutokuSyogai,障害収得賞金累計（単位百円）,BIGINT,,NULL,,String,9,FALSE,1098,9,0,1,Mapped
+horses,chaku_sogo,JV_UM_UMA,ChakuSogo,ChakuSogo,総合着回数（1着〜5着+着外 6要素×3バイト）,JSONB,,NULL,,CHAKUKAISU3_INFO,18,FALSE,1107,18,0,1,Mapped
+horses,chaku_chuo,JV_UM_UMA,ChakuChuo,ChakuChuo,中央合計着回数,JSONB,,NULL,,CHAKUKAISU3_INFO,18,FALSE,1125,18,0,1,Mapped
+horses,chaku_kaisu_ba,JV_UM_UMA,ChakuKaisuBa,ChakuKaisuBa,馬場別着回数（7要素×18バイト）,JSONB,,NULL,,CHAKUKAISU3_INFO,18,FALSE,1143,18,0,7,Mapped
+horses,chaku_kaisu_jyotai,JV_UM_UMA,ChakuKaisuJyotai,ChakuKaisuJyotai,馬場状態別着回数（12要素×18バイト）,JSONB,,NULL,,CHAKUKAISU3_INFO,18,FALSE,1269,18,0,12,Mapped
+horses,chaku_kaisu_kyori,JV_UM_UMA,ChakuKaisuKyori,ChakuKaisuKyori,距離別着回数（6要素×18バイト）,JSONB,,NULL,,CHAKUKAISU3_INFO,18,FALSE,1485,18,0,6,Mapped
+horses,kyakusitu_nige,JV_UM_UMA,Kyakusitu[0],Kyakusitu,脚質傾向・逃げ回数（中央レースのみ）,INTEGER,,NULL,,String,3,FALSE,1593,3,0,1,Mapped
+horses,kyakusitu_senko,JV_UM_UMA,Kyakusitu[1],Kyakusitu,脚質傾向・先行回数（中央レースのみ）,INTEGER,,NULL,,String,3,FALSE,1596,3,0,1,Mapped
+horses,kyakusitu_sashi,JV_UM_UMA,Kyakusitu[2],Kyakusitu,脚質傾向・差し回数（中央レースのみ）,INTEGER,,NULL,,String,3,FALSE,1599,3,0,1,Mapped
+horses,kyakusitu_oikomi,JV_UM_UMA,Kyakusitu[3],Kyakusitu,脚質傾向・追込回数（中央レースのみ）,INTEGER,,NULL,,String,3,FALSE,1602,3,0,1,Mapped
+horses,race_count,JV_UM_UMA,RaceCount,RaceCount,登録レース数,INTEGER,,NULL,,String,3,FALSE,1605,3,0,1,Mapped
 horses,sire_cd,JV_UM_UMA,Ketto3Info[0].HansyokuNum,HansyokuNum,父馬の繁殖登録番号（KETTO3_INFO配列[0]から取得、血統登録番号に変換、バイト位置205+1=206）,VARCHAR,10,NULL,,String,10,FALSE,206,10,0,1,Derived
 horses,dam_cd,JV_UM_UMA,Ketto3Info[1].HansyokuNum,HansyokuNum,母馬の繁殖登録番号（KETTO3_INFO配列[1]から取得、血統登録番号に変換、バイト位置251+1=252）,VARCHAR,10,NULL,,String,10,FALSE,252,10,0,1,Derived
 horses,breeding_num,JV_UM_UMA,HansyokuNum,HansyokuNum,繁殖登録番号（KETTO3_INFO配列[0]のHansyokuNumから取得）,VARCHAR,10,NULL,,String,10,FALSE,206,10,0,1,Derived
@@ -149,15 +190,34 @@ jockeys,birth_date,JV_KS_KISYU,SeinenGappi,BirthDate,生年月日（YMD構造体
 jockeys,license_cd,JV_KS_KISYU,SikakuCD,SikakuCD,資格コード,VARCHAR,1,NULL,,String,1,FALSE,229,1,0,1,Mapped
 jockeys,belonging_cd,JV_KS_KISYU,TozaiCD,TozaiCD,所属コード,VARCHAR,1,NULL,,String,1,FALSE,231,1,0,1,Mapped
 jockeys,trainer_cd,JV_KS_KISYU,ChokyosiCode,ChokyosiCode,調教師コード,VARCHAR,5,NULL,,String,5,FALSE,252,5,0,1,Mapped
+jockeys,data_kubun,JV_KS_KISYU,DataKubun,DataKubun,データ区分（レコードヘッダ）,VARCHAR,1,NULL,,String,1,FALSE,3,1,0,1,Mapped
+jockeys,hatu_ki_jyo,JV_KS_KISYU,HatuKiJyo,HatuKiJyo,初騎乗情報（2件: 平地・障害 HATUKIJYO_INFO 各67バイト）,JSONB,,NULL,,HATUKIJYO_INFO,67,FALSE,265,67,0,2,Mapped
+jockeys,hatu_syori,JV_KS_KISYU,HatuSyori,HatuSyori,初勝利情報（2件: 平地・障害 HATUSYORI_INFO 各64バイト）,JSONB,,NULL,,HATUSYORI_INFO,64,FALSE,399,64,0,2,Mapped
+jockeys,saikin_jyusyo,JV_KS_KISYU,SaikinJyusyo,SaikinJyusyo,最近重賞勝利情報（3件 SAIKIN_JYUSYO_INFO 各163バイト）,JSONB,,NULL,,SAIKIN_JYUSYO_INFO,163,FALSE,527,163,0,3,Mapped
+jockeys,hon_ruikei,JV_KS_KISYU,HonZenRuikei[0],HonZenRuikei,本年成績（HON_ZEN_RUIKEISEI_INFO 1件目 位置1016）,JSONB,,NULL,,HON_ZEN_RUIKEISEI_INFO,1052,FALSE,1016,1052,0,1,Mapped
+jockeys,zen_ruikei,JV_KS_KISYU,HonZenRuikei[1],HonZenRuikei,前年成績（HON_ZEN_RUIKEISEI_INFO 2件目 位置2068）,JSONB,,NULL,,HON_ZEN_RUIKEISEI_INFO,1052,FALSE,2068,1052,0,1,Mapped
+jockeys,ruikei,JV_KS_KISYU,HonZenRuikei[2],HonZenRuikei,累計成績（HON_ZEN_RUIKEISEI_INFO 3件目 位置3120）,JSONB,,NULL,,HON_ZEN_RUIKEISEI_INFO,1052,FALSE,3120,1052,0,1,Mapped
 trainers,trainer_cd,JV_CH_CHOKYOSI,ChokyosiCode,ChokyosiCode,調教師コード,VARCHAR,5,NOT NULL,,String,5,TRUE,12,5,0,1,Mapped
 trainers,trainer_name,JV_CH_CHOKYOSI,ChokyosiName,ChokyosiName,調教師名,VARCHAR,34,NOT NULL,,String,34,TRUE,42,34,0,1,Mapped
 trainers,trainer_name_kana,JV_CH_CHOKYOSI,ChokyosiNameKana,ChokyosiNameKana,調教師名カナ,VARCHAR,68,NULL,,String,68,FALSE,76,30,0,1,Mapped
 trainers,trainer_short_name,JV_CH_CHOKYOSI,ChokyosiRyakusyo,ChokyosiRyakusyo,調教師名略称,VARCHAR,8,NULL,,String,8,FALSE,106,8,0,1,Mapped
 trainers,belonging_cd,JV_CH_CHOKYOSI,TozaiCD,TozaiCD,所属コード,VARCHAR,1,NULL,,String,1,FALSE,195,1,0,1,Mapped
 owners,owner_cd,JV_BN_BANUSI,BanusiCode,BanusiCode,馬主コード,VARCHAR,6,NOT NULL,,String,6,TRUE,12,6,0,1,Mapped
-owners,owner_name,JV_BN_BANUSI,BanusiName,BanusiName,馬主名,VARCHAR,64,NOT NULL,,String,64,TRUE,82,64,0,1,Mapped
+owners,owner_name,JV_BN_BANUSI,BanusiName,BanusiName,馬主名(法人格無),VARCHAR,64,NOT NULL,,String,64,TRUE,82,64,0,1,Mapped
+owners,owner_name_co,JV_BN_BANUSI,BanusiName_Co,BanusiName_Co,馬主名(法人格有),VARCHAR,64,NULL,,String,64,FALSE,18,64,0,1,Mapped
+owners,owner_name_kana,JV_BN_BANUSI,BanusiNameKana,BanusiNameKana,馬主名半角カナ,VARCHAR,50,NULL,,String,50,FALSE,146,50,0,1,Mapped
+owners,owner_name_eng,JV_BN_BANUSI,BanusiNameEng,BanusiNameEng,馬主名欧字,VARCHAR,100,NULL,,String,100,FALSE,196,100,0,1,Mapped
+owners,fukusyoku,JV_BN_BANUSI,Fukusyoku,Fukusyoku,服色標示,VARCHAR,60,NULL,,String,60,FALSE,296,60,0,1,Mapped
+owners,hon_ruikei,JV_BN_BANUSI,HonRuikei,HonRuikei[0],本年成績（SEI_RUIKEI_INFO 1件目、JV: 356, 60B）,JSONB,,NULL,,SEI_RUIKEI_INFO,60,FALSE,356,60,0,1,Derived
+owners,ruikei,JV_BN_BANUSI,HonRuikei,HonRuikei[1],累計成績（SEI_RUIKEI_INFO 2件目、JV: 416, 60B）,JSONB,,NULL,,SEI_RUIKEI_INFO,60,FALSE,416,60,0,1,Derived
 breeders,breeder_cd,JV_BR_BREEDER,BreederCode,BreederCode,生産者コード,VARCHAR,5,NOT NULL,,String,5,TRUE,12,8,0,1,Mapped
-breeders,breeder_name,JV_BR_BREEDER,BreederName,BreederName,生産者名,VARCHAR,64,NOT NULL,,String,64,TRUE,92,72,0,1,Mapped
+breeders,breeder_name_co,JV_BR_BREEDER,BreederName_Co,BreederName_Co,生産者名(法人格有),VARCHAR,72,NULL,,String,72,FALSE,20,72,0,1,Mapped
+breeders,breeder_name,JV_BR_BREEDER,BreederName,BreederName,生産者名(法人格無),VARCHAR,72,NOT NULL,,String,72,TRUE,92,72,0,1,Mapped
+breeders,breeder_name_kana,JV_BR_BREEDER,BreederNameKana,BreederNameKana,生産者名半角カナ,VARCHAR,72,NULL,,String,72,FALSE,164,72,0,1,Mapped
+breeders,breeder_name_eng,JV_BR_BREEDER,BreederNameEng,BreederNameEng,生産者名欧字,VARCHAR,168,NULL,,String,168,FALSE,236,168,0,1,Mapped
+breeders,address,JV_BR_BREEDER,Address,Address,生産者住所自治省名,VARCHAR,20,NULL,,String,20,FALSE,404,20,0,1,Mapped
+breeders,hon_ruikei,JV_BR_BREEDER,HonRuikei,HonRuikei[0],本年成績（SEI_RUIKEI_INFO 1件目、JV: 424, 60B）,JSONB,,NULL,,SEI_RUIKEI_INFO,60,FALSE,424,60,0,1,Derived
+breeders,ruikei,JV_BR_BREEDER,HonRuikei,HonRuikei[1],累計成績（SEI_RUIKEI_INFO 2件目、JV: 484, 60B）,JSONB,,NULL,,SEI_RUIKEI_INFO,60,FALSE,484,60,0,1,Derived
 courses,course_cd,JV_CS_COURSE,JyoCD,JyoCD,競馬場コード,VARCHAR,2,NOT NULL,Code 2000,String,2,TRUE,12,2,0,1,Mapped
 courses,track_cd,JV_CS_COURSE,TrackCD,TrackCD,トラックコード,VARCHAR,2,NOT NULL,Code 2001,String,2,TRUE,18,2,0,1,Mapped
 courses,modification_date,JV_CS_COURSE,KaishuDate,KaishuDate,コース改修年月日（YMD構造体）,DATE,,NULL,,Date,8,FALSE,20,8,0,1,Mapped

@@ -18,86 +18,101 @@
     - [入線順位と確定着順の仕様](#入線順位と確定着順の仕様)
   - [3. race\_entries\_extra（出走馬追加情報）](#3-race_entries_extra出走馬追加情報)
     - [結合VIEW](#結合view)
-  - [4. special\_entries（特別登録馬）](#4-special_entries特別登録馬)
-  - [5. race\_events（レース変更イベントログ）](#5-race_eventsレース変更イベントログ)
+  - [4. race\_events（レース変更イベントログ）](#4-race_eventsレース変更イベントログ)
     - [イベント種別とペイロード構造](#イベント種別とペイロード構造)
-  - [6. race\_entry\_snapshots（出走馬スナップショット履歴）](#6-race_entry_snapshots出走馬スナップショット履歴)
+  - [5. race\_entry\_snapshots（出走馬スナップショット履歴）](#5-race_entry_snapshots出走馬スナップショット履歴)
     - [利用方針](#利用方針)
 
 ---
 
 ## 1. races（レース情報）
 
-JV_RA_RACE構造体に対応する。事前情報と事後情報の両方を含む。
+JV_RA_RACE構造体（レース詳細フォーマット仕様1272バイト）にフル対応する。事前情報と事後情報の両方を含む。
 
 ```sql
 CREATE TABLE races (
     race_id VARCHAR(12) PRIMARY KEY,  -- YYYYKKJJRRNN形式
     
     -- ============================================
-    -- 事前情報（レース前の情報）
+    -- 識別・開催情報（RACE_ID / レコードヘッダー）
     -- ============================================
-    date DATE NOT NULL,                -- レース開催日
+    date DATE NOT NULL,                -- レース開催日（KaisaiNengappi）
     year VARCHAR(4) GENERATED ALWAYS AS (TO_CHAR(date, 'YYYY')) STORED,
     month_day VARCHAR(4) GENERATED ALWAYS AS (TO_CHAR(date, 'MMDD')) STORED,
     course_cd VARCHAR(2) NOT NULL,     -- 競馬場コード
     kai VARCHAR(2) NOT NULL,           -- 回次
     nichi VARCHAR(2) NOT NULL,         -- 日次
     race_number INTEGER NOT NULL,      -- レース番号
+    data_kubun VARCHAR(1),              -- データ区分（1:出走馬名表 2:出馬表 3-7:速報〜成績 9:中止 0:削除）
     weekday_cd VARCHAR(1),             -- 曜日コード
-    qualification_cd VARCHAR(3),       -- 競走記号コード
-    weight_class_cd VARCHAR(1),        -- 重量種別コード
-    graded_race_info JSONB,            -- 重賞情報（JSONB配列）
+    qualification_cd VARCHAR(3),       -- 競走記号コード（RACE_JYOKEN.KigoCD）
+    weight_class_cd VARCHAR(1),        -- 重量種別コード（RACE_JYOKEN.JyuryoCD）
+    condition_codes JSONB,             -- 競走条件コード（RACE_JYOKEN.JyokenCD 5要素、各3バイト）
+    graded_race_info JSONB,            -- 重賞情報（TokuNum+Nkai から生成）
     
-    -- レース基本情報
-    race_name VARCHAR(200),            -- レース名本題
-    race_name_sub VARCHAR(200),        -- レース名副題
+    -- レース名（RACE_INFO）
+    race_name VARCHAR(200),            -- レース名本題（Hondai）
+    race_name_sub VARCHAR(200),        -- レース名副題（Fukudai）
+    race_name_bracket VARCHAR(200),    -- レース名括弧（Kakko）
+    race_name_eng VARCHAR(120),        -- レース名本題欧字（HondaiEng）
+    race_name_sub_eng VARCHAR(120),    -- レース名副題欧字（FukudaiEng）
+    race_name_bracket_eng VARCHAR(120), -- レース名括弧欧字（KakkoEng）
     race_name_short_10 VARCHAR(20),    -- レース名略称10文字
     race_name_short_6 VARCHAR(12),     -- レース名略称6文字
-    grade_cd VARCHAR(1),               -- グレードコード（JV-Data コード表 2003: A〜L, スペース）
-    race_class_cd VARCHAR(2),          -- 種別コード
-    distance SMALLINT,                  -- 距離（メートル、最大32767m）
+    race_name_short_3 VARCHAR(6),      -- レース名略称3文字
+    race_type VARCHAR(1),              -- 競走名区分（Kubun: 0:初期値 1:本題 2:副題 3:カッコ内）
+    grade_cd VARCHAR(1),               -- グレードコード（コード表 2003）
+    grade_cd_before VARCHAR(1),        -- 変更前グレードコード
+    race_class_cd VARCHAR(2),         -- 種別コード（RACE_JYOKEN.SyubetuCD）
+    distance SMALLINT,                 -- 距離（メートル）
     track_cd VARCHAR(2),               -- トラックコード
     course_type_cd VARCHAR(2),         -- コース区分コード
-    condition_name VARCHAR(60),        -- 競走条件名称
+    condition_name VARCHAR(60),        -- 競走条件名称（地方競馬時等）
     
-    -- コース変更情報
+    -- 変更前（コース・発走時刻）
     distance_before INTEGER,           -- 変更前距離
     track_cd_before VARCHAR(2),        -- 変更前トラックコード
     course_type_cd_before VARCHAR(2),  -- 変更前コース区分コード
-    
-    -- レース実施情報
     start_time VARCHAR(4),             -- 発走時刻（HHMM形式）
     start_time_value TIME GENERATED ALWAYS AS (
-        MAKE_TIME(
-            CAST(SUBSTRING(start_time, 1, 2) AS INTEGER),
-            CAST(SUBSTRING(start_time, 3, 2) AS INTEGER),
-            0
-        )
+        CASE WHEN start_time IS NOT NULL AND LENGTH(start_time) >= 4 THEN
+            MAKE_TIME(
+                (SUBSTRING(start_time FROM 1 FOR 2))::INTEGER,
+                (SUBSTRING(start_time FROM 3 FOR 2))::INTEGER,
+                0
+            )
+        ELSE NULL END
     ) STORED,
     start_time_before VARCHAR(4),      -- 変更前発走時刻
     entry_count INTEGER,               -- 登録頭数
     starter_count INTEGER,             -- 出走頭数
     
-    -- 天候・馬場状態
+    -- 天候・馬場状態（TENKO_BABA_INFO）
     weather_cd VARCHAR(1),             -- 天候コード
-    track_condition_cd VARCHAR(1),     -- 馬場コード
-    track_moisture VARCHAR(1),         -- 馬場状態
+    track_condition_cd VARCHAR(1),    -- 芝馬場状態コード
+    track_moisture VARCHAR(1),         -- ダート馬場状態コード
     weather_cd_before VARCHAR(1),      -- 変更前天候コード
     track_condition_cd_before VARCHAR(1),
     track_moisture_before VARCHAR(1),
     
     -- ============================================
-    -- 事後情報（レース後の情報、post_プレフィックス）
+    -- 事後情報（post_プレフィックス）
     -- ============================================
-    post_finisher_count INTEGER,       -- 入線頭数
-    post_lap_time NUMERIC[],           -- ラップタイム（数値配列）
+    post_finisher_count INTEGER,      -- 入線頭数
+    post_lap_time NUMERIC[],           -- ラップタイム（25要素、99.9秒形式）
+    post_steeplechase_mile_time VARCHAR(4), -- 障害マイルタイム（障害競走のみ、例: 1572=1分57秒2）
     post_first_3f_time VARCHAR(3),     -- 前3ハロンタイム
+    post_first_4f_time VARCHAR(3),     -- 前4ハロンタイム
     post_last_3f_time VARCHAR(3),      -- 後3ハロンタイム
-    post_prize_money JSONB,            -- 本賞金
-    post_corner_info JSONB,            -- コーナー通過順位
-    post_record_type VARCHAR(1),       -- レコード区分
-    post_record_time VARCHAR(4),       -- レコードタイム
+    post_last_4f_time VARCHAR(3),      -- 後4ハロンタイム
+    post_prize_money JSONB,            -- 本賞金（7要素、単位:百円）
+    post_prize_money_before JSONB,     -- 変更前本賞金（5要素）
+    post_prize_money_additional JSONB, -- 付加賞金（5要素、単位:百円）
+    post_prize_money_additional_before JSONB, -- 変更前付加賞金（3要素）
+    post_corner_info JSONB,           -- コーナー通過順位（4x CORNER_INFO）
+    post_record_update_type VARCHAR(1), -- レコード更新区分（0:初期値 1:基準タイム 2:コースレコード）
+    post_record_type VARCHAR(1),      -- レコード区分（JV_RC_RECORD 由来）
+    post_record_time VARCHAR(4),      -- レコードタイム（JV_RC_RECORD 由来）
     
     -- メタデータ
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -105,7 +120,8 @@ CREATE TABLE races (
     
     CONSTRAINT uk_races_unique UNIQUE (year, month_day, course_cd, kai, nichi, race_number),
     CONSTRAINT chk_race_number CHECK (race_number >= 1 AND race_number <= 12),
-    CONSTRAINT chk_grade_cd CHECK (grade_cd IS NULL OR grade_cd IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' '))
+    CONSTRAINT chk_grade_cd CHECK (grade_cd IS NULL OR grade_cd IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' ')),
+    CONSTRAINT chk_grade_cd_before CHECK (grade_cd_before IS NULL OR grade_cd_before IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' '))
 );
 
 -- インデックス
@@ -120,7 +136,7 @@ CREATE INDEX idx_races_graded_race_info ON races USING GIN (graded_race_info);
 
 ## 2. race_entries（出走馬情報）
 
-JV_SE_RACE_UMA構造体に対応する。レースごとの出走馬情報を管理する。年単位でパーティショニングを行う。
+JV_SE_RACE_UMA構造体（馬毎レース情報フォーマット仕様555バイト）にフル対応する。レースごとの出走馬情報を管理する。年単位でパーティショニングを行う。
 
 ```sql
 CREATE TABLE race_entries (
@@ -129,6 +145,7 @@ CREATE TABLE race_entries (
     horse_cd VARCHAR(10) NOT NULL,
     race_date DATE NOT NULL,            -- パーティションキー（races.dateから冗長化）
     interval_days INTEGER,              -- 前走からの日数（ETL計算）
+    data_kubun VARCHAR(1),              -- データ区分（1:出走馬名表 2:出馬表 3-7:速報〜成績 9:中止 0:削除）
     
     -- 検索用非正規化カラム
     course_cd VARCHAR(2),
@@ -459,45 +476,7 @@ LEFT JOIN race_entries_extra rex
 
 ---
 
-## 4. special_entries（特別登録馬）
-
-JV_TK_TOKUUMA構造体に対応する。出馬表発表前（特別登録段階）の馬情報を管理する。
-
-```sql
-CREATE TABLE special_entries (
-    race_id VARCHAR(12) NOT NULL,
-    horse_cd VARCHAR(10) NOT NULL,
-    
-    -- 馬情報
-    horse_name VARCHAR(36),
-    horse_sign_cd VARCHAR(2),
-    sex_cd VARCHAR(1),
-    
-    -- 調教師情報
-    trainer_cd VARCHAR(5),
-    trainer_name_abbr VARCHAR(8),
-    trainer_belonging_cd VARCHAR(1),
-    
-    -- 登録情報
-    burden_weight DECIMAL(3, 1),
-    exchange_class_cd VARCHAR(1),
-    entry_number INTEGER,
-    
-    -- メタデータ
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    
-    PRIMARY KEY (race_id, horse_cd),
-    FOREIGN KEY (race_id) REFERENCES races(race_id)
-);
-
-CREATE INDEX idx_special_entries_race ON special_entries(race_id);
-CREATE INDEX idx_special_entries_horse ON special_entries(horse_cd);
-```
-
----
-
-## 5. race_events（レース変更イベントログ）
+## 4. race_events（レース変更イベントログ）
 
 オッズ変動の要因分析やAI予測のために、レースに関する変更イベントを時系列で記録する。
 
@@ -535,7 +514,7 @@ CREATE INDEX idx_race_events_search ON race_events(race_id, event_type, happened
 
 ---
 
-## 6. race_entry_snapshots（出走馬スナップショット履歴）
+## 5. race_entry_snapshots（出走馬スナップショット履歴）
 
 予想AIの学習用に、レース直前の状態とレース確定後の状態を保持する。
 

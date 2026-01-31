@@ -9,7 +9,7 @@ from typing import Any
 import pg8000
 from dotenv import load_dotenv
 from sqlalchemy import create_engine, text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 # プロジェクトルートの.envファイルを読み込む
 _project_root = Path(__file__).parent.parent.parent
@@ -133,22 +133,19 @@ def get_pg8000_connection(
     )
 
 
-# リセット時に DROP するテーブル（FK 依存順: 子→親）
-_DROP_TABLE_ORDER = (
-    "odds_tansyo_series",  # パーティション親
-    "ticket_counts",
-    "payouts",
-    "odds",
-    "training_records",
-    "courses",
-    "race_entries",
-    "races",
-    "horses",
-    "jockeys",
-    "trainers",
-    "owners",
-    "breeders",
-)
+def _get_public_base_tables(conn: Connection) -> list[str]:
+    """DB に存在する public 内の全ベーステーブル名を返す（定義リストに依存せず pg_class から取得。パーティション子は除く）。"""
+    result = conn.execute(
+        text("""
+        SELECT c.relname
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' AND c.relkind = 'r'
+        AND NOT EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = c.oid)
+        ORDER BY c.relname
+        """)
+    )
+    return [row[0] for row in result]
 
 
 def init_database_schema(
@@ -165,7 +162,7 @@ def init_database_schema(
     Args:
         engine: SQLAlchemy エンジン
         schema_path: DDL ファイルのパス。None の場合は既定の init.sql を使用
-        reset_data: True のとき既存テーブルを DROP してから再作成（データ削除）。
+        reset_data: True のとき DB に存在する public 内の全テーブルを DROP してから再作成（定義リストに依存せず、実際に存在するテーブルのみ削除）。
             False のときは CREATE TABLE IF NOT EXISTS のみで既存データを残す。
     """
     path = Path(schema_path) if schema_path is not None else _DEFAULT_SCHEMA_PATH
@@ -178,8 +175,10 @@ def init_database_schema(
 
     with engine.begin() as conn:
         if reset_data:
-            for table in _DROP_TABLE_ORDER:
-                conn.execute(text(f"DROP TABLE IF EXISTS {table} CASCADE"))
+            for table in _get_public_base_tables(conn):
+                conn.execute(
+                    text(f"DROP TABLE IF EXISTS {_quote_ident(table)} CASCADE")
+                )
         conn.execute(text(schema_sql))
 
 
@@ -205,3 +204,17 @@ def seed_code_masters(
     seed_sql = path.read_text(encoding="utf-8")
     with engine.begin() as conn:
         conn.execute(text(seed_sql))
+
+
+def refresh_pedigree_closure(engine: Engine) -> None:
+    """pedigree_closure テーブルを再構築する。
+
+    horses テーブルの sire_cd / dam_cd を元に、ストアドプロシージャ
+    refresh_pedigree_closure() を呼び出し、5代までの祖先-子孫関係を
+    TRUNCATE → INSERT で一括投入する。日次夜間バッチや馬マスタ投入後に実行する。
+
+    Args:
+        engine: SQLAlchemy エンジン
+    """
+    with engine.begin() as conn:
+        conn.execute(text("CALL refresh_pedigree_closure()"))

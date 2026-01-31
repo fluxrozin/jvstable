@@ -31,8 +31,8 @@ def _pad(length: int, char: str = " ") -> bytes:
 
 def test_parse_um_minimal() -> None:
     """parse_um: 最小限の UM バイト列で horse_cd / horse_name / birth_date が取れる."""
-    # UM レコード: ヘッダ + horse_cd(10) + ... + 馬名(36) + 以降 3代血統等
-    base = bytearray(1100)  # 0埋め
+    # UM レコード1609バイト: 競走馬マスタフル対応のため 1607 バイト以上必要
+    base = bytearray(1610)
     base[0:2] = b"UM"
     base[2:3] = b"1"
     base[3:11] = b"20240101"
@@ -49,7 +49,7 @@ def test_parse_um_minimal() -> None:
 
 def test_parse_um_deletion_type() -> None:
     """parse_um: 競走馬抹消区分（deletion_type）が取れる."""
-    base = bytearray(1000)
+    base = bytearray(1610)
     base[0:2] = b"UM"
     base[2:3] = b"1"
     base[3:11] = b"20240101"
@@ -81,7 +81,8 @@ def test_parse_um_short_data_returns_none() -> None:
 
 def test_parse_ks_minimal() -> None:
     """parse_ks: 最小限の KS で jockey_cd / jockey_name が取れる."""
-    base = bytearray(300)
+    # 騎手マスタ4173バイトフル対応のため 4172 バイト以上必要
+    base = bytearray(4173)
     base[0:2] = b"KS"
     base[2:3] = b"1"
     base[3:11] = b"20240101"
@@ -97,7 +98,7 @@ def test_parse_ks_minimal() -> None:
 
 def test_parse_ks_all_fields() -> None:
     """parse_ks: KS 全フィールドが jockeys 用辞書に投入される."""
-    base = bytearray(300)
+    base = bytearray(4173)
     base[0:2] = b"KS"
     base[2:3] = b"1"
     base[3:11] = b"20240101"
@@ -160,7 +161,8 @@ def test_parse_ks_wrong_spec_returns_none() -> None:
 
 def test_parse_ch_minimal() -> None:
     """parse_ch: 最小限の CH で trainer_cd / trainer_name が取れる."""
-    base = bytearray(250)
+    # 調教師マスタ3862バイトフル対応のため 3862 バイト必要
+    base = bytearray(3862)
     base[0:2] = b"CH"
     base[2:3] = b"1"
     base[3:11] = b"20240101"
@@ -176,7 +178,7 @@ def test_parse_ch_minimal() -> None:
 
 def test_parse_ch_all_fields() -> None:
     """parse_ch: CH 全フィールドが trainers 用辞書に投入される."""
-    base = bytearray(220)
+    base = bytearray(3862)
     base[0:2] = b"CH"
     base[2:3] = b"1"
     base[3:11] = b"20240101"
@@ -209,7 +211,7 @@ def test_parse_ch_all_fields() -> None:
     )
     assert result.get("birth_date") == "1955-08-10"
     assert result.get("region_cd") == "1"
-    assert result.get("belonging_cd") is None
+    assert result.get("belonging_cd") == "1"  # TozaiCD 東西＝region_cd と同値
     assert result.get("issue_date") == "1990-04-01"
     assert result.get("deletion_type") == "0"
 
@@ -221,12 +223,51 @@ def test_parse_bn_minimal() -> None:
     base[2:3] = b"1"
     base[3:11] = b"20240101"
     base[11:17] = b"123456"  # owner_cd (6)
-    base[82:146] = _sjis("有限会社サンプル").ljust(64)
+    base[82:146] = _sjis("有限会社サンプル").ljust(64)  # owner_name 位置82, 64
     data = bytes(base)
     result = parse_bn(data)
     assert result is not None
     assert result.get("owner_cd") == "123456"
     assert "サンプル" in (result.get("owner_name") or "")
+
+
+def test_parse_bn_full() -> None:
+    """parse_bn: 477バイトフルで owner_name_co / kana / eng / fukusyoku / hon_ruikei / ruikei が取れる."""
+    base = bytearray(477)
+    base[0:2] = b"BN"
+    base[2:3] = b"1"
+    base[3:11] = b"20240101"
+    base[11:17] = b"999888"  # owner_cd
+    base[17:81] = _sjis("有限会社テスト馬主").ljust(64)  # owner_name_co 位置18, 64
+    base[81:145] = _sjis("テスト馬主").ljust(64)  # owner_name 位置82, 64
+    base[145:195] = _sjis("テストバヌシ").ljust(50)  # owner_name_kana 位置146, 50
+    base[195:295] = b"Test Owner Co.".ljust(100)  # owner_name_eng 位置196, 100
+    base[295:355] = _sjis("青・白").ljust(60)  # fukusyoku 位置296, 60
+    base[355:359] = b"2024"  # HonRuikei[0] set_year
+    base[359:369] = b"1111111111"  # hon_syokin_total
+    base[369:379] = b"2222222222"  # fuka_syokin
+    for i in range(6):
+        base[379 + 6 * i : 385 + 6 * i] = str(i).zfill(6).encode()  # chaku_kaisu
+    base[415:419] = b"0000"  # HonRuikei[1] set_year
+    base[419:429] = b"9999999999"
+    base[429:439] = b"8888888888"
+    data = bytes(base)
+    result = parse_bn(data)
+    assert result is not None
+    assert result.get("owner_cd") == "999888"
+    assert "テスト馬主" in (result.get("owner_name") or "")
+    assert "有限会社" in (result.get("owner_name_co") or "")
+    assert "テストバヌシ" in (result.get("owner_name_kana") or "")
+    assert "Test Owner" in (result.get("owner_name_eng") or "")
+    assert "青" in (result.get("fukusyoku") or "")
+    hon = result.get("hon_ruikei")
+    assert isinstance(hon, dict)
+    assert hon.get("set_year") == "2024"
+    assert hon.get("hon_syokin_total") == "1111111111"
+    ruikei = result.get("ruikei")
+    assert isinstance(ruikei, dict)
+    assert ruikei.get("set_year") == "0000"
+    assert ruikei.get("hon_syokin_total") == "9999999999"
 
 
 def test_parse_br_minimal() -> None:
@@ -236,17 +277,73 @@ def test_parse_br_minimal() -> None:
     base[2:3] = b"1"
     base[3:11] = b"20240101"
     base[11:19] = b"12345678"  # breeder_cd (8)、DBは5文字
-    base[92:164] = _sjis("テスト牧場").ljust(72)
+    base[91:163] = _sjis("テスト牧場").ljust(72)  # breeder_name (0-based 91, 72バイト)
     data = bytes(base)
     result = parse_br(data)
     assert result is not None
     assert result.get("breeder_cd") == "12345"  # 先頭5文字
     assert "テスト" in (result.get("breeder_name") or "")
+    assert result.get("breeder_name_co") is None  # 91バイト未満で name_co は取らない
+    assert (
+        "hon_ruikei" not in result and "ruikei" not in result
+    )  # 544未満なので成績なし
+
+
+def test_parse_br_full() -> None:
+    """parse_br: フル仕様で breeder_name_co / kana / eng / address / hon_ruikei / ruikei が取れる（1段ネストなし）."""
+    base = bytearray(600)
+    base[0:2] = b"BR"
+    base[2:3] = b"1"
+    base[3:11] = b"20240101"
+    base[11:19] = b"87654321"  # breeder_cd
+    base[19:91] = _sjis("有限会社テスト牧場").ljust(
+        72
+    )  # breeder_name_co (0-based 19, 72)
+    base[91:163] = _sjis("テスト牧場").ljust(72)  # breeder_name
+    base[163:235] = _sjis("テストボクジョウ").ljust(72)  # breeder_name_kana
+    base[235:403] = b"Test Farm Co.".ljust(168)  # breeder_name_eng
+    base[403:423] = _sjis("北海道").ljust(20)  # address
+    # HonRuikei[0]: 本年
+    base[423:427] = b"2024"  # set_year
+    base[427:437] = b"1234567890"  # hon_syokin_total
+    base[437:447] = b"0000123456"  # fuka_syokin
+    for i in range(6):
+        base[447 + 6 * i : 453 + 6 * i] = b"00000" + str(i).encode()  # chaku_kaisu
+    # HonRuikei[1]: 累計
+    base[483:487] = b"0000"  # set_year
+    base[487:497] = b"9999999999"
+    base[497:507] = b"0000987654"
+    data = bytes(base)
+    result = parse_br(data)
+    assert result is not None
+    assert result.get("breeder_cd") == "87654"
+    assert "テスト牧場" in (result.get("breeder_name") or "")
+    assert "有限会社" in (result.get("breeder_name_co") or "")
+    assert "テストボクジョウ" in (result.get("breeder_name_kana") or "")
+    assert "Test Farm" in (result.get("breeder_name_eng") or "")
+    assert "北海道" in (result.get("address") or "")
+    hon = result.get("hon_ruikei")
+    assert isinstance(hon, dict), "hon_ruikei は1件オブジェクト（1段ネストなし）"
+    assert hon.get("set_year") == "2024"
+    assert hon.get("hon_syokin_total") == "1234567890"
+    assert hon.get("fuka_syokin") == "0000123456"
+    assert hon.get("chaku_kaisu") == [
+        "000000",
+        "000001",
+        "000002",
+        "000003",
+        "000004",
+        "000005",
+    ]
+    ruikei = result.get("ruikei")
+    assert isinstance(ruikei, dict), "ruikei は1件オブジェクト（1段ネストなし）"
+    assert ruikei.get("set_year") == "0000"
+    assert ruikei.get("hon_syokin_total") == "9999999999"
 
 
 def test_parse_record_routes_um() -> None:
     """parse_record: UM バイト列で parse_um が呼ばれ record_spec が付く."""
-    base = bytearray(1100)
+    base = bytearray(1610)
     base[0:2] = b"UM"
     base[2:3] = b"1"
     base[3:11] = b"20240101"
@@ -262,7 +359,7 @@ def test_parse_record_routes_um() -> None:
 
 def test_parse_record_routes_ks() -> None:
     """parse_record: KS バイト列で parse_ks が呼ばれ record_spec が付く."""
-    base = bytearray(300)
+    base = bytearray(4173)
     base[0:2] = b"KS"
     base[11:16] = b"11111"
     base[42:76] = _sjis("騎手名").ljust(34)

@@ -9,7 +9,7 @@
 | # | 実施内容 | 期待結果 | 確認 |
 |---|----------|----------|------|
 | 1 | `uv run python -m jvstable.cli init-db` を実行する | エラーなく完了すること | ☐ |
-| 2 | 指定 DB に `races`, `race_entries`, `horses`, `jockeys`, `trainers`, `breeders`, `owners` が存在する | 各テーブルが作成されていること | ☐ |
+| 2 | 指定 DB に設計書で定義された全ベーステーブル（23テーブル）が存在する | races, race_entries, horses, jockeys, trainers, breeders, owners に加え、courses, code_masters, odds, pedigree_closure 等が作成されていること。一覧は [operations-guide.md](operations-guide.md) の「init-db で作成されるテーブル」を参照 | ☐ |
 | 3 | `race_entries` のパーティションが年単位で存在する | 設計書どおりのパーティションが作成されていること | ☐ |
 | 4 | 必須インデックス・FK が存在する | 設計書どおりのインデックス・FK が作成されていること | ☐ |
 

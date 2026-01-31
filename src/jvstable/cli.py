@@ -14,6 +14,7 @@ from jvstable.data_loader import DataLoader
 from jvstable.database import (
     create_engine_from_env,
     init_database_schema,
+    refresh_pedigree_closure,
     seed_code_masters,
 )
 
@@ -170,6 +171,15 @@ def seed_code_masters_cmd(log_file: str | None = None) -> None:
     logger.info("code_masters シードの投入が完了しました")
 
 
+def refresh_pedigree_cmd(log_file: str | None = None) -> None:
+    """pedigree_closure テーブルを再構築する（horses の sire_cd / dam_cd から5代まで閉包を生成）。"""
+    _add_log_file_handler(log_file)
+    logger.info("pedigree_closure を再構築しています...")
+    engine = create_engine_from_env()
+    refresh_pedigree_closure(engine)
+    logger.info("pedigree_closure の再構築が完了しました")
+
+
 def check_stubs_cmd(log_file: str | None = None) -> None:
     """
     残留ゴースト（3 日以上 is_stub=TRUE）を検知して出力する.
@@ -271,6 +281,21 @@ def main() -> None:
     )
     seed_cm_parser.set_defaults(
         func=lambda args: seed_code_masters_cmd(
+            log_file=getattr(args, "log_file", None)
+        ),
+    )
+
+    # refresh-pedigreeコマンド（手動実行用。load-data --phase masters のときは自動実行される）
+    refresh_pedigree_parser = subparsers.add_parser(
+        "refresh-pedigree",
+        help="pedigree_closure を再構築する（手動用）。load-data --phase masters 実行時は自動で実行される。閉包だけ再構築したいときに使用",
+    )
+    refresh_pedigree_parser.add_argument(
+        "--log-file",
+        help="ログ出力先ファイルパス",
+    )
+    refresh_pedigree_parser.set_defaults(
+        func=lambda args: refresh_pedigree_cmd(
             log_file=getattr(args, "log_file", None)
         ),
     )

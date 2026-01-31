@@ -31,9 +31,9 @@ if sys.platform != "win32":
     print("このスクリプトは Windows 専用です。")
     sys.exit(1)
 
-import win32api  # noqa: E402
+import win32api  # noqa: E402  # type: ignore[import-untyped]
 import win32con  # noqa: E402
-import win32gui  # noqa: E402
+import win32gui  # noqa: E402  # type: ignore[import-untyped]
 
 
 def _enum_callback(hwnd: int, results: list[tuple[int, str, str]]) -> bool:

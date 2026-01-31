@@ -8,8 +8,8 @@ if platform.system() != "Windows":
 
 
 try:
+    import pythoncom
     import win32com.client
-    import pythoncom  # type: ignore[import-untyped]
 except ImportError:
     raise ImportError(
         "win32com.clientのインポートに失敗しました。"
@@ -53,7 +53,7 @@ class JRAVanAPI:
             try:
                 # win32com.client.dynamic.DumbDispatchを使用して、
                 # 出力パラメータを正しく処理できるようにする
-                import win32com.client.dynamic  # type: ignore[import-untyped]
+                import win32com.client.dynamic
 
                 self.api = win32com.client.dynamic.DumbDispatch(progid)
                 # JVInitを呼び出して初期化

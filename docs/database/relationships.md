@@ -32,7 +32,6 @@ erDiagram
 
     horses ||--|{ race_entries : "enters"
     horses ||--|{ training_records : "has"
-    horses ||--|| horses_detail : "has_detail"
     
     jockeys |o--|{ race_entries : "rides"
     trainers |o--|{ race_entries : "trains"
@@ -51,7 +50,6 @@ erDiagram
 ```
 races (1) ----< (N) race_entries
 horses (1) ----< (N) race_entries
-horses (1) ----< (1) horses_detail
 jockeys (1) ----< (N) race_entries
 trainers (1) ----< (N) race_entries
 owners (1) ----< (N) race_entries

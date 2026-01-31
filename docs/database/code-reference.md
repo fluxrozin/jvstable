@@ -700,7 +700,7 @@
 
 馬の脚質（走法）を表すコード。分析用。
 
-**使用箇所**: `race_entries.running_style_type`, `horses_detail.running_style_type`
+**使用箇所**: `race_entries.running_style_type`
 
 | 値 | 内容（日本語） | 内容（英語） |
 |----|----------------|--------------|

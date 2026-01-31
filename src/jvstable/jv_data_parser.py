@@ -296,20 +296,36 @@ def parse_race_record(data: bytes) -> Optional[dict[str, Any]]:
                     "youbi_cd": race_info.youbi_cd,
                     "hondai": race_info.hondai,
                     "fukudai": race_info.fukudai,
+                    "kakko": race_info.kakko,
+                    "hondai_eng": race_info.hondai_eng,
+                    "fukudai_eng": race_info.fukudai_eng,
+                    "kakko_eng": race_info.kakko_eng,
                     "ryakusyo10": race_info.ryakusyo10,
                     "ryakusyo6": race_info.ryakusyo6,
                     "ryakusyo3": race_info.ryakusyo3,
+                    "kubun": race_info.kubun,
                     "toku_num": race_info.toku_num,
                     "nkai": race_info.nkai,
                 },
             }
 
-        # 615-890: GradeCD, JyokenInfo, JyokenName, Kyori, TrackCD, CourseKubunCD, Honsyokin, HassoTime, TorokuTosu, SyussoTosu, NyusenTosu, TenkoBaba
+        # 615-890: GradeCD, GradeCDBefore, JyokenInfo, JyokenName, Kyori, TrackCD, CourseKubunCD, Honsyokin, HassoTime, TorokuTosu, SyussoTosu, NyusenTosu, TenkoBaba
         grade_cd = _extract_string(data, 614, 1).strip() or None
+        grade_cd_before = _extract_string(data, 615, 1).strip() or None
         # RACE_JYOKEN: 617-637 (0-based 616, 21 bytes) SyubetuCD 2, KigoCD 3, JyuryoCD 1, JyokenCD 3*5
         race_class_cd = _extract_string(data, 616, 2).strip() or None
         qualification_cd = _extract_string(data, 618, 3).strip() or None
         weight_class_cd = _extract_string(data, 621, 1).strip() or None
+        # JyokenCD 5要素（0-based 622, 625, 628, 631, 634 各3バイト）
+        condition_codes_list: List[Optional[str]] = []
+        for i in range(5):
+            s = _extract_string(data, 622 + 3 * i, 3).strip()
+            condition_codes_list.append(s or None)
+        condition_codes = (
+            condition_codes_list
+            if any(x is not None for x in condition_codes_list)
+            else None
+        )
         condition_name = _extract_string(data, 637, 60).strip() or None
         kyori_s = _extract_string(data, 697, 4).strip()
         distance = _parse_int(kyori_s) if kyori_s else None
@@ -344,7 +360,10 @@ def parse_race_record(data: bytes) -> Optional[dict[str, Any]]:
             else None
         )
         post_first_3f_time = _extract_string(data, 969, 3).strip() or None
+        post_first_4f_time = _extract_string(data, 972, 3).strip() or None
         post_last_3f_time = _extract_string(data, 975, 3).strip() or None
+        post_last_4f_time = _extract_string(data, 978, 3).strip() or None
+        post_steeplechase_mile_time = _extract_string(data, 965, 4).strip() or None
         # Honsyokin 714 + 8*i (7回)、単位百円
         post_prize_money_list: List[Optional[int]] = []
         for i in range(7):
@@ -356,10 +375,65 @@ def parse_race_record(data: bytes) -> Optional[dict[str, Any]]:
             if any(x is not None for x in post_prize_money_list)
             else None
         )
+        # HonsyokinBefore 770 + 8*i (5回)、単位百円
+        post_prize_money_before_list: List[Optional[int]] = []
+        for i in range(5):
+            s = _extract_string(data, 769 + 8 * i, 8).strip()
+            v = _parse_int(s)
+            post_prize_money_before_list.append(
+                v * 100 if v is not None and v > 0 else None
+            )
+        post_prize_money_before = (
+            post_prize_money_before_list
+            if any(x is not None for x in post_prize_money_before_list)
+            else None
+        )
+        # Fukasyokin 810 + 8*i (5回)、単位百円
+        post_prize_money_additional_list: List[Optional[int]] = []
+        for i in range(5):
+            s = _extract_string(data, 809 + 8 * i, 8).strip()
+            v = _parse_int(s)
+            post_prize_money_additional_list.append(
+                v * 100 if v is not None and v > 0 else None
+            )
+        post_prize_money_additional = (
+            post_prize_money_additional_list
+            if any(x is not None for x in post_prize_money_additional_list)
+            else None
+        )
+        # FukasyokinBefore 850 + 8*i (3回)、単位百円
+        post_prize_money_additional_before_list: List[Optional[int]] = []
+        for i in range(3):
+            s = _extract_string(data, 849 + 8 * i, 8).strip()
+            v = _parse_int(s)
+            post_prize_money_additional_before_list.append(
+                v * 100 if v is not None and v > 0 else None
+            )
+        post_prize_money_additional_before = (
+            post_prize_money_additional_before_list
+            if any(x is not None for x in post_prize_money_additional_before_list)
+            else None
+        )
         # graded_race_info: TokuNum(28,4) + Nkai(612,3) から生成。race_info に toku_num, nkai を追加済み
         graded_race_info = None
         if race_info.toku_num or race_info.nkai:
             graded_race_info = [race_info.toku_num.strip(), race_info.nkai.strip()]
+
+        # 1272バイト以上で CORNER_INFO(4x72) と RecordUpKubun(1) を読む
+        post_corner_info = None
+        post_record_update_type = None
+        if len(data) >= 1272:
+            corner_list: List[dict[str, Any]] = []
+            for i in range(4):
+                base = 981 + 72 * i
+                corner = _extract_string(data, base, 1).strip() or None
+                syukaisu = _extract_string(data, base + 1, 1).strip() or None
+                jyuni = _extract_string(data, base + 2, 70).strip() or None
+                corner_list.append(
+                    {"corner": corner, "syukaisu": syukaisu, "jyuni": jyuni}
+                )
+            post_corner_info = corner_list
+            post_record_update_type = _extract_string(data, 1269, 1).strip() or None
 
         return {
             "record_spec": header.record_spec,
@@ -381,16 +455,23 @@ def parse_race_record(data: bytes) -> Optional[dict[str, Any]]:
                 "youbi_cd": race_info.youbi_cd,
                 "hondai": race_info.hondai,
                 "fukudai": race_info.fukudai,
+                "kakko": race_info.kakko,
+                "hondai_eng": race_info.hondai_eng,
+                "fukudai_eng": race_info.fukudai_eng,
+                "kakko_eng": race_info.kakko_eng,
                 "ryakusyo10": race_info.ryakusyo10,
                 "ryakusyo6": race_info.ryakusyo6,
                 "ryakusyo3": race_info.ryakusyo3,
+                "kubun": race_info.kubun,
                 "toku_num": race_info.toku_num,
                 "nkai": race_info.nkai,
             },
             "grade_cd": grade_cd,
+            "grade_cd_before": grade_cd_before,
             "race_class_cd": race_class_cd,
             "qualification_cd": qualification_cd,
             "weight_class_cd": weight_class_cd,
+            "condition_codes": condition_codes,
             "condition_name": condition_name,
             "distance": distance,
             "distance_before": distance_before,
@@ -407,9 +488,17 @@ def parse_race_record(data: bytes) -> Optional[dict[str, Any]]:
             "track_condition_cd": track_condition_cd,
             "track_moisture": track_moisture,
             "post_lap_time": post_lap_time,
+            "post_steeplechase_mile_time": post_steeplechase_mile_time,
             "post_first_3f_time": post_first_3f_time,
+            "post_first_4f_time": post_first_4f_time,
             "post_last_3f_time": post_last_3f_time,
+            "post_last_4f_time": post_last_4f_time,
             "post_prize_money": post_prize_money,
+            "post_prize_money_before": post_prize_money_before,
+            "post_prize_money_additional": post_prize_money_additional,
+            "post_prize_money_additional_before": post_prize_money_additional_before,
+            "post_corner_info": post_corner_info,
+            "post_record_update_type": post_record_update_type,
             "graded_race_info": graded_race_info,
         }
     except Exception:
@@ -487,6 +576,20 @@ def _parse_int(s: Optional[str]) -> Optional[int]:
         return None
 
 
+def _chakukaisu3_from_bytes(data: bytes, offset: int) -> list[int]:
+    """CHAKUKAISU3_INFO 18バイト（6要素×3バイト）を [1着,2着,3着,4着,5着,着外] のリストで返す。"""
+    if offset + 18 > len(data):
+        return [0, 0, 0, 0, 0, 0]
+    return [_parse_int(_extract_string(data, offset + i * 3, 3)) or 0 for i in range(6)]
+
+
+def _chakukaisu6_from_bytes(data: bytes, offset: int) -> list[int]:
+    """CHAKUKAISU6_INFO 36バイト（6要素×6バイト）を [1着〜5着,着外] のリストで返す。"""
+    if offset + 36 > len(data):
+        return [0, 0, 0, 0, 0, 0]
+    return [_parse_int(_extract_string(data, offset + i * 6, 6)) or 0 for i in range(6)]
+
+
 def parse_um(data: bytes, *, use_old_format: bool = False) -> Optional[dict[str, Any]]:
     """
     競走馬マスタ（UM）をパースし、horses 用辞書を返す.
@@ -506,8 +609,8 @@ def parse_um(data: bytes, *, use_old_format: bool = False) -> Optional[dict[str,
     header = RECORD_ID.from_bytes(data, 0)
     if header.record_spec != "UM":
         return None
-    # 最小レコード長: 血統登録番号〜産地名程度まで
-    if len(data) < 990:
+    # 競走馬マスタ1609バイトフル対応: RaceCount 位置1605 まで必要
+    if len(data) < 1607:
         return None
     try:
         # JVData_Struct.cs JV_UM_UMA に準拠（1-based → 0-based オフセット）
@@ -517,12 +620,17 @@ def parse_um(data: bytes, *, use_old_format: bool = False) -> Optional[dict[str,
         del_kubun = _extract_string(
             data, 21, 1
         ).strip()  # 位置22 競走馬抹消区分 0:現役 1:抹消
+        reg_ymd = _extract_string(data, 22, 8)  # 位置23 RegDate
+        del_ymd = _extract_string(data, 30, 8)  # 位置31 DelDate
         birth_ymd = _extract_string(data, 38, 8)  # 位置39 BirthDate
         birth_date = _ymd_to_date(birth_ymd) if birth_ymd else None
+        registration_date = _ymd_to_date(reg_ymd) if reg_ymd else None
+        deletion_date = _ymd_to_date(del_ymd) if del_ymd else None
         horse_name = _extract_string(data, 46, 36)  # 位置47 Bamei
         horse_name_kana = _extract_string(data, 82, 36)  # 位置83 BameiKana
         horse_name_eng = _extract_string(data, 118, 60)  # 位置119 BameiEng
-        horse_sign_cd = _extract_string(data, 198, 2)  # 位置199 UmaKigoCD
+        jra_facility_flag = _extract_string(data, 178, 1).strip() or None  # 位置179
+        horse_symbol_cd = _extract_string(data, 198, 2)  # 位置199 UmaKigoCD
         horse_sex_cd = _extract_string(data, 200, 1)  # 位置201 SexCD
         breed_cd = _extract_string(data, 201, 1)  # 位置202 HinsyuCD
         coat_color_cd = _extract_string(data, 202, 2)  # 位置203 KeiroCD
@@ -550,12 +658,47 @@ def parse_um(data: bytes, *, use_old_format: bool = False) -> Optional[dict[str,
         dam_sire_dam_cd, dam_sire_dam_name = pedigree(11)
         dam_dam_sire_cd, dam_dam_sire_name = pedigree(12)
         dam_dam_dam_cd, dam_dam_dam_name = pedigree(13)
-        belonging_cd = _extract_string(data, 848, 1)  # 位置849
+        belonging_cd = _extract_string(data, 848, 1)  # 位置849 TozaiCD
+        trainer_cd = _extract_string(data, 849, 5).strip() or None  # 位置850
+        trainer_short_name = _extract_string(data, 854, 8).strip() or None  # 位置855
+        invitation_area = (
+            _extract_string(data, 862, 20).strip() or None
+        )  # 位置863 Syotai
         # 生産者コード: 旧フォーマット（DIFF）5バイト、新フォーマット（DIFN）8バイト。位置883。
         breeder_cd_len = 5 if use_old_format else 8
         breeder_cd_raw = _extract_string(data, 882, breeder_cd_len)
         breeder_cd = breeder_cd_raw.strip()[:5] if breeder_cd_raw else ""
+        breeder_name = _extract_string(data, 890, 72).strip() or None  # 位置891
         birthplace_name = _extract_string(data, 962, 20)  # 位置963
+        owner_cd = _extract_string(data, 982, 6).strip() or None  # 位置983
+        owner_name = _extract_string(data, 988, 64).strip() or None  # 位置989
+        # 賞金累計 単位百円 位置1053〜1098
+        total_flat_prize = _parse_int(_extract_string(data, 1052, 9))  # 1053
+        total_steeple_prize = _parse_int(_extract_string(data, 1061, 9))  # 1062
+        total_flat_added_prize = _parse_int(_extract_string(data, 1070, 9))  # 1071
+        total_steeple_added_prize = _parse_int(_extract_string(data, 1079, 9))  # 1080
+        total_flat_obtained_prize = _parse_int(_extract_string(data, 1088, 9))  # 1089
+        total_steeple_obtained_prize = _parse_int(
+            _extract_string(data, 1097, 9)
+        )  # 1098
+        # 着回数 CHAKUKAISU3_INFO 各18バイト（6×3）
+        chaku_sogo = _chakukaisu3_from_bytes(data, 1106)  # 位置1107
+        chaku_chuo = _chakukaisu3_from_bytes(data, 1124)  # 位置1125
+        chaku_kaisu_ba = [
+            _chakukaisu3_from_bytes(data, 1142 + i * 18) for i in range(7)
+        ]  # 位置1143 馬場別7
+        chaku_kaisu_jyotai = [
+            _chakukaisu3_from_bytes(data, 1268 + i * 18) for i in range(12)
+        ]  # 位置1269 馬場状態別12
+        chaku_kaisu_kyori = [
+            _chakukaisu3_from_bytes(data, 1484 + i * 18) for i in range(6)
+        ]  # 位置1485 距離別6
+        # 位置1593 逃げ・先行・差し・追込 各3バイト（中央レースのみの脚質判定回数）
+        kyakusitu_nige = _parse_int(_extract_string(data, 1592, 3))
+        kyakusitu_senko = _parse_int(_extract_string(data, 1595, 3))
+        kyakusitu_sashi = _parse_int(_extract_string(data, 1598, 3))
+        kyakusitu_oikomi = _parse_int(_extract_string(data, 1601, 3))
+        race_count = _parse_int(_extract_string(data, 1604, 3))  # 位置1605
         breeding_num = (
             _extract_string(data, 204, 10).strip() or None
         )  # 位置205 父の繁殖登録番号（Ketto3Info[0].HansyokuNum）
@@ -568,14 +711,38 @@ def parse_um(data: bytes, *, use_old_format: bool = False) -> Optional[dict[str,
             "horse_sex_cd": horse_sex_cd.strip() or None,
             "breed_cd": breed_cd.strip() or None,
             "coat_color_cd": coat_color_cd.strip() or None,
-            "horse_sign_cd": horse_sign_cd.strip() or None,
+            "horse_symbol_cd": horse_symbol_cd.strip() or None,
             "belonging_cd": belonging_cd.strip() or None,
             "breeder_cd": breeder_cd or None,
+            "breeder_name": breeder_name,
             "breeding_num": breeding_num or None,
             "birthplace_name": birthplace_name.strip() or None,
-            "deletion_type": del_kubun
-            if del_kubun
-            else None,  # 位置22 DelKubun 0:現役 1:抹消
+            "deletion_type": del_kubun if del_kubun else None,
+            "data_kubun": header.data_kubun.strip() or None,
+            "registration_date": registration_date,
+            "deletion_date": deletion_date,
+            "jra_facility_flag": jra_facility_flag,
+            "trainer_cd": trainer_cd,
+            "trainer_short_name": trainer_short_name,
+            "invitation_area": invitation_area,
+            "owner_cd": owner_cd,
+            "owner_name": owner_name,
+            "total_flat_prize": total_flat_prize,
+            "total_steeple_prize": total_steeple_prize,
+            "total_flat_added_prize": total_flat_added_prize,
+            "total_steeple_added_prize": total_steeple_added_prize,
+            "total_flat_obtained_prize": total_flat_obtained_prize,
+            "total_steeple_obtained_prize": total_steeple_obtained_prize,
+            "chaku_sogo": chaku_sogo,
+            "chaku_chuo": chaku_chuo,
+            "chaku_kaisu_ba": chaku_kaisu_ba,
+            "chaku_kaisu_jyotai": chaku_kaisu_jyotai,
+            "chaku_kaisu_kyori": chaku_kaisu_kyori,
+            "kyakusitu_nige": kyakusitu_nige,
+            "kyakusitu_senko": kyakusitu_senko,
+            "kyakusitu_sashi": kyakusitu_sashi,
+            "kyakusitu_oikomi": kyakusitu_oikomi,
+            "race_count": race_count,
             "sire_cd": sire_cd or None,
             "sire_name": sire_name.strip() or None,
             "dam_cd": dam_cd or None,
@@ -613,16 +780,21 @@ def parse_ks(data: bytes) -> Optional[dict[str, Any]]:
     """
     騎手マスタ（KS）をパースし、jockeys 用辞書を返す.
 
+    JV_KS_KISYU 4173バイトフル対応。初騎乗・初勝利・最近重賞勝利・本年・前年・累計成績を含む。
+
     Args:
         data: バイト配列（Shift-JIS）
 
     Returns:
         jockeys テーブル用キー名の辞書。失敗時は None。
     """
-    if len(data) < 265:
+    if len(data) < 12:
         return None
     header = RECORD_ID.from_bytes(data, 0)
     if header.record_spec != "KS":
+        return None
+    # 騎手マスタ4173バイトフル: crlf 位置4172 まで必要
+    if len(data) < 4172:
         return None
     try:
         jockey_cd = _extract_string(data, 11, 5)  # 位置12 KisyuCode
@@ -633,6 +805,86 @@ def parse_ks(data: bytes) -> Optional[dict[str, Any]]:
         issue_ymd = _extract_string(data, 17, 8)  # 位置18 IssueDate
         deletion_ymd = _extract_string(data, 25, 8)  # 位置26 DelDate
         birth_ymd = _extract_string(data, 33, 8)  # 位置34 BirthDate
+
+        # 初騎乗情報 HATUKIJYO_INFO 2件 各67バイト 位置265
+        def _hatu_ki_jyo(i: int) -> dict[str, Any]:
+            base = 264 + i * 67
+            if base + 67 > len(data):
+                return {}
+            return {
+                "race_id": _race_id_from_data(data, base),
+                "starter_count": _extract_string(data, base + 16, 2).strip() or None,
+                "horse_cd": _extract_string(data, base + 18, 10).strip() or None,
+                "horse_name": _extract_string(data, base + 28, 36).strip() or None,
+                "final_position": _extract_string(data, base + 64, 2).strip() or None,
+                "abnormal_cd": _extract_string(data, base + 66, 1).strip() or None,
+            }
+
+        # 初勝利情報 HATUSYORI_INFO 2件 各64バイト 位置399
+        def _hatu_syori(i: int) -> dict[str, Any]:
+            base = 398 + i * 64
+            if base + 64 > len(data):
+                return {}
+            return {
+                "race_id": _race_id_from_data(data, base),
+                "starter_count": _extract_string(data, base + 16, 2).strip() or None,
+                "horse_cd": _extract_string(data, base + 18, 10).strip() or None,
+                "horse_name": _extract_string(data, base + 28, 36).strip() or None,
+            }
+
+        # 最近重賞勝利 SAIKIN_JYUSYO_INFO 3件 各163バイト 位置527
+        def _saikin_jyusyo(i: int) -> dict[str, Any]:
+            base = 526 + i * 163
+            if base + 163 > len(data):
+                return {}
+            return {
+                "race_id": _race_id_from_data(data, base),
+                "race_name": _extract_string(data, base + 16, 60).strip() or None,
+                "race_name_short_10": _extract_string(data, base + 76, 20).strip()
+                or None,
+                "race_name_short_6": _extract_string(data, base + 96, 12).strip()
+                or None,
+                "race_name_short_3": _extract_string(data, base + 108, 6).strip()
+                or None,
+                "grade_cd": _extract_string(data, base + 114, 1).strip() or None,
+                "starter_count": _extract_string(data, base + 115, 2).strip() or None,
+                "horse_cd": _extract_string(data, base + 117, 10).strip() or None,
+                "horse_name": _extract_string(data, base + 127, 36).strip() or None,
+            }
+
+        # 本年・前年・累計成績 HON_ZEN_RUIKEISEI_INFO 3件 各1052バイト 位置1016
+        def _hon_zen_ruikei(i: int) -> dict[str, Any]:
+            base = 1015 + i * 1052
+            if base + 1052 > len(data):
+                return {}
+            return {
+                "set_year": _extract_string(data, base, 4).strip() or None,
+                "total_flat_prize": _parse_int(_extract_string(data, base + 4, 10)),
+                "total_steeple_prize": _parse_int(_extract_string(data, base + 14, 10)),
+                "total_flat_added_prize": _parse_int(
+                    _extract_string(data, base + 24, 10)
+                ),
+                "total_steeple_added_prize": _parse_int(
+                    _extract_string(data, base + 34, 10)
+                ),
+                "chaku_kaisu_heichi": _chakukaisu6_from_bytes(data, base + 44),
+                "chaku_kaisu_syogai": _chakukaisu6_from_bytes(data, base + 80),
+                "chaku_kaisu_jyo": [
+                    _chakukaisu6_from_bytes(data, base + 116 + j * 36)
+                    for j in range(20)
+                ],
+                "chaku_kaisu_kyori": [
+                    _chakukaisu6_from_bytes(data, base + 836 + k * 36) for k in range(6)
+                ],
+            }
+
+        hatu_ki_jyo = [_hatu_ki_jyo(i) for i in range(2)]
+        hatu_syori = [_hatu_syori(i) for i in range(2)]
+        saikin_jyusyo = [_saikin_jyusyo(i) for i in range(3)]
+        hon_ruikei = _hon_zen_ruikei(0)
+        zen_ruikei = _hon_zen_ruikei(1)
+        ruikei = _hon_zen_ruikei(2)
+
         return {
             "jockey_cd": jockey_cd.strip(),
             "jockey_name": _extract_string(data, 41, 34).strip() or jockey_cd,  # 位置42
@@ -658,9 +910,14 @@ def parse_ks(data: bytes) -> Optional[dict[str, Any]]:
             or None,  # 位置257 ChokyosiRyakusyo
             "issue_date": _ymd_to_date(issue_ymd) if issue_ymd else None,
             "deletion_date": _ymd_to_date(deletion_ymd) if deletion_ymd else None,
-            "deletion_type": del_kubun
-            if del_kubun
-            else None,  # 位置17 DelKubun 0:現役 1:抹消
+            "deletion_type": del_kubun if del_kubun else None,
+            "data_kubun": header.data_kubun.strip() or None,
+            "hatu_ki_jyo": hatu_ki_jyo,
+            "hatu_syori": hatu_syori,
+            "saikin_jyusyo": saikin_jyusyo,
+            "hon_ruikei": hon_ruikei,
+            "zen_ruikei": zen_ruikei,
+            "ruikei": ruikei,
         }
     except Exception:
         return None
@@ -670,16 +927,21 @@ def parse_ch(data: bytes) -> Optional[dict[str, Any]]:
     """
     調教師マスタ（CH）をパースし、trainers 用辞書を返す.
 
+    JV_CH_CHOKYOSI 3862バイトフル対応。最近重賞勝利・本年・前年・累計成績を含む。
+
     Args:
         data: バイト配列（Shift-JIS）
 
     Returns:
         trainers テーブル用キー名の辞書。失敗時は None。
     """
-    if len(data) < 216:
+    if len(data) < 12:
         return None
     header = RECORD_ID.from_bytes(data, 0)
     if header.record_spec != "CH":
+        return None
+    # 調教師マスタ3862バイトフル: crlf 位置3861 まで必要
+    if len(data) < 3862:
         return None
     try:
         trainer_cd = _extract_string(data, 11, 5)  # 位置12 ChokyosiCode
@@ -690,6 +952,64 @@ def parse_ch(data: bytes) -> Optional[dict[str, Any]]:
         issue_ymd = _extract_string(data, 17, 8)  # 位置18 IssueDate
         deletion_ymd = _extract_string(data, 25, 8)  # 位置26 DelDate
         birth_ymd = _extract_string(data, 33, 8)  # 位置34 BirthDate
+        # 位置194 SexCD, 位置195 TozaiCD, 位置196 Syotai(20)
+        gender_cd = _extract_string(data, 193, 1).strip() or None  # 位置194
+        belonging_cd = _extract_string(data, 194, 1).strip() or None  # 位置195 TozaiCD
+        invitation_area = (
+            _extract_string(data, 195, 20).strip() or None
+        )  # 位置196 Syotai
+
+        # 最近重賞勝利 SAIKIN_JYUSYO_INFO 3件 各163バイト 位置216
+        def _saikin_jyusyo_ch(i: int) -> dict[str, Any]:
+            base = 215 + i * 163
+            if base + 163 > len(data):
+                return {}
+            return {
+                "race_id": _race_id_from_data(data, base),
+                "race_name": _extract_string(data, base + 16, 60).strip() or None,
+                "race_name_short_10": _extract_string(data, base + 76, 20).strip()
+                or None,
+                "race_name_short_6": _extract_string(data, base + 96, 12).strip()
+                or None,
+                "race_name_short_3": _extract_string(data, base + 108, 6).strip()
+                or None,
+                "grade_cd": _extract_string(data, base + 114, 1).strip() or None,
+                "starter_count": _extract_string(data, base + 115, 2).strip() or None,
+                "horse_cd": _extract_string(data, base + 117, 10).strip() or None,
+                "horse_name": _extract_string(data, base + 127, 36).strip() or None,
+            }
+
+        # 本年・前年・累計成績 HON_ZEN_RUIKEISEI_INFO 3件 各1052バイト 位置705
+        def _hon_zen_ruikei_ch(i: int) -> dict[str, Any]:
+            base = 704 + i * 1052
+            if base + 1052 > len(data):
+                return {}
+            return {
+                "set_year": _extract_string(data, base, 4).strip() or None,
+                "total_flat_prize": _parse_int(_extract_string(data, base + 4, 10)),
+                "total_steeple_prize": _parse_int(_extract_string(data, base + 14, 10)),
+                "total_flat_added_prize": _parse_int(
+                    _extract_string(data, base + 24, 10)
+                ),
+                "total_steeple_added_prize": _parse_int(
+                    _extract_string(data, base + 34, 10)
+                ),
+                "chaku_kaisu_heichi": _chakukaisu6_from_bytes(data, base + 44),
+                "chaku_kaisu_syogai": _chakukaisu6_from_bytes(data, base + 80),
+                "chaku_kaisu_jyo": [
+                    _chakukaisu6_from_bytes(data, base + 116 + j * 36)
+                    for j in range(20)
+                ],
+                "chaku_kaisu_kyori": [
+                    _chakukaisu6_from_bytes(data, base + 836 + k * 36) for k in range(6)
+                ],
+            }
+
+        saikin_jyusyo = [_saikin_jyusyo_ch(i) for i in range(3)]
+        hon_ruikei = _hon_zen_ruikei_ch(0)
+        zen_ruikei = _hon_zen_ruikei_ch(1)
+        ruikei = _hon_zen_ruikei_ch(2)
+
         return {
             "trainer_cd": trainer_cd.strip(),
             "trainer_name": _extract_string(data, 41, 34).strip()
@@ -701,14 +1021,18 @@ def parse_ch(data: bytes) -> Optional[dict[str, Any]]:
             "trainer_name_eng": _extract_string(data, 113, 80).strip()
             or None,  # 位置114 ChokyosiNameEng
             "birth_date": _ymd_to_date(birth_ymd) if birth_ymd else None,
-            "region_cd": _extract_string(data, 194, 1).strip()
-            or None,  # 位置195 TozaiCD
-            "belonging_cd": None,  # CH 仕様になし
+            "gender_cd": gender_cd,
+            "region_cd": belonging_cd,  # 東西所属＝region_cd
+            "belonging_cd": belonging_cd,  # 位置195 TozaiCD
+            "invitation_area": invitation_area,
             "issue_date": _ymd_to_date(issue_ymd) if issue_ymd else None,
             "deletion_date": _ymd_to_date(deletion_ymd) if deletion_ymd else None,
-            "deletion_type": del_kubun
-            if del_kubun
-            else None,  # 位置17 DelKubun 0:現役 1:抹消
+            "deletion_type": del_kubun if del_kubun else None,
+            "data_kubun": header.data_kubun.strip() or None,
+            "saikin_jyusyo": saikin_jyusyo,
+            "hon_ruikei": hon_ruikei,
+            "zen_ruikei": zen_ruikei,
+            "ruikei": ruikei,
         }
     except Exception:
         return None
@@ -717,6 +1041,10 @@ def parse_ch(data: bytes) -> Optional[dict[str, Any]]:
 def parse_bn(data: bytes) -> Optional[dict[str, Any]]:
     """
     馬主マスタ（BN）をパースし、owners 用辞書を返す.
+
+    JV_BN_BANUSI 構造体に準拠（477バイト）。JVData_Struct.cs SetDataB:
+    BanusiCode(12,6), BanusiName_Co(18,64), BanusiName(82,64), BanusiNameKana(146,50),
+    BanusiNameEng(196,100), Fukusyoku(296,60), HonRuikei(356+60*i,60)×2, crlf(476,2).
 
     Args:
         data: バイト配列（Shift-JIS）
@@ -730,24 +1058,74 @@ def parse_bn(data: bytes) -> Optional[dict[str, Any]]:
     if header.record_spec != "BN":
         return None
     try:
-        owner_cd = _extract_string(data, 11, 6)  # 位置12
-        if not owner_cd.strip():
+        owner_cd = _extract_string(data, 11, 6).strip()  # 位置12
+        if not owner_cd:
             return None
-        # 馬主名(法人格無) 位置82 64バイト → 0-based 81
-        owner_name = _extract_string(data, 81, 64)
-        return {
-            "owner_cd": owner_cd.strip(),
-            "owner_name": owner_name.strip() or owner_cd,
+        # 位置18 BanusiName_Co 64, 位置82 BanusiName 64, 位置146 BanusiNameKana 50,
+        # 位置196 BanusiNameEng 100, 位置296 Fukusyoku 60
+        owner_name_co = _extract_string(data, 17, 64).strip() if len(data) >= 81 else ""
+        owner_name = _extract_string(data, 81, 64).strip() or owner_cd
+        owner_name_kana = (
+            _extract_string(data, 145, 50).strip() if len(data) >= 195 else ""
+        )
+        owner_name_eng = (
+            _extract_string(data, 195, 100).strip() if len(data) >= 295 else ""
+        )
+        fukusyoku = _extract_string(data, 295, 60).strip() if len(data) >= 355 else ""
+        # 本年・累計成績 HonRuikei 356, 416 各60バイト（1段ネストなし）
+        hon_ruikei_obj: dict[str, Any] | None = None
+        ruikei_obj: dict[str, Any] | None = None
+        if len(data) >= 476:
+            for i in range(2):
+                off = 355 + 60 * i
+                chunk = data[off : off + 60]
+                parsed = _parse_sei_ruikei_info(chunk)
+                if i == 0:
+                    hon_ruikei_obj = parsed if parsed else None
+                else:
+                    ruikei_obj = parsed if parsed else None
+        out: dict[str, Any] = {
+            "owner_cd": owner_cd,
+            "owner_name": owner_name,
+            "owner_name_co": owner_name_co or None,
+            "owner_name_kana": owner_name_kana or None,
+            "owner_name_eng": owner_name_eng or None,
+            "fukusyoku": fukusyoku or None,
         }
+        if hon_ruikei_obj is not None:
+            out["hon_ruikei"] = hon_ruikei_obj
+        if ruikei_obj is not None:
+            out["ruikei"] = ruikei_obj
+        return out
     except Exception:
         return None
+
+
+def _parse_sei_ruikei_info(chunk: bytes) -> dict[str, Any]:
+    """
+    SEI_RUIKEI_INFO（60バイト）をパースする.
+
+    JVData_Struct.cs: SetYear(1,4), HonSyokinTotal(5,10), FukaSyokin(15,10),
+    ChakuKaisu(25+6*i,6) x6。0-based: 0-4, 4-14, 14-24, 24-60.
+    """
+    if len(chunk) < 60:
+        return {}
+    return {
+        "set_year": _extract_string(chunk, 0, 4).strip() or None,
+        "hon_syokin_total": _extract_string(chunk, 4, 10).strip() or None,
+        "fuka_syokin": _extract_string(chunk, 14, 10).strip() or None,
+        "chaku_kaisu": [
+            _extract_string(chunk, 24 + 6 * i, 6).strip() or None for i in range(6)
+        ],
+    }
 
 
 def parse_br(data: bytes, *, use_old_format: bool = False) -> Optional[dict[str, Any]]:
     """
     生産者マスタ（BR）をパースし、breeders 用辞書を返す.
 
-    DIFF（旧フォーマット）では生産者コードが5バイト。DIFN（2023年8月以降）では8バイトに拡張。
+    JV_BR_BREEDER 構造体に準拠。DIFF（旧フォーマット）では生産者コードが5バイト。
+    DIFN（2023年8月以降）では8バイトに拡張。オフセットは JVData_Struct.cs に基づく（1-based→0-based）。
 
     Args:
         data: バイト配列（Shift-JIS）
@@ -762,18 +1140,50 @@ def parse_br(data: bytes, *, use_old_format: bool = False) -> Optional[dict[str,
     if header.record_spec != "BR":
         return None
     try:
-        # 生産者コード: 旧フォーマット（DIFF）5バイト、新フォーマット（DIFN）8バイト。位置12。DBはVARCHAR(5)なので先頭5文字
+        # 生産者コード: 位置12、旧5/新8バイト。DBはVARCHAR(5)なので先頭5文字
         breeder_cd_len = 5 if use_old_format else 8
         breeder_cd_raw = _extract_string(data, 11, breeder_cd_len)
         breeder_cd = breeder_cd_raw.strip()[:5] if breeder_cd_raw else ""
         if not breeder_cd:
             return None
-        # 生産者名(法人格無) 位置92 72バイト → 0-based 91
-        breeder_name = _extract_string(data, 91, 72)
-        return {
+        # 名称・住所（JV: 20/72, 92/72, 164/72, 236/168, 404/20）
+        breeder_name_co = (
+            _extract_string(data, 19, 72).strip() if len(data) >= 91 else ""
+        )
+        breeder_name = _extract_string(data, 91, 72).strip() or breeder_cd
+        breeder_name_kana = (
+            _extract_string(data, 163, 72).strip() if len(data) >= 235 else ""
+        )
+        breeder_name_eng = (
+            _extract_string(data, 235, 168).strip() if len(data) >= 403 else ""
+        )
+        address = _extract_string(data, 403, 20).strip() if len(data) >= 423 else ""
+        # 本年・累計成績（HonRuikei: 424, 484 各60バイト）1段ネストなしで hon_ruikei / ruikei に分離
+        hon_ruikei_obj: dict[str, Any] | None = None
+        ruikei_obj: dict[str, Any] | None = None
+        if len(data) >= 544:
+            for i in range(2):
+                off = 423 + 60 * i
+                chunk = data[off : off + 60]
+                parsed = _parse_sei_ruikei_info(chunk)
+                if i == 0:
+                    hon_ruikei_obj = parsed if parsed else None
+                else:
+                    ruikei_obj = parsed if parsed else None
+
+        out: dict[str, Any] = {
             "breeder_cd": breeder_cd,
-            "breeder_name": breeder_name.strip() or breeder_cd,
+            "breeder_name": breeder_name,
+            "breeder_name_co": breeder_name_co or None,
+            "breeder_name_kana": breeder_name_kana or None,
+            "breeder_name_eng": breeder_name_eng or None,
+            "address": address or None,
         }
+        if hon_ruikei_obj is not None:
+            out["hon_ruikei"] = hon_ruikei_obj
+        if ruikei_obj is not None:
+            out["ruikei"] = ruikei_obj
+        return out
     except Exception:
         return None
 
@@ -1534,6 +1944,7 @@ def parse_se(data: bytes) -> Optional[dict[str, Any]]:
         return None
     try:
         race_id = RACE_ID.from_bytes(data, 11)
+        data_kubun = header.data_kubun.strip() or None
         # race_id 辞書（race_date 算出用）
         year = race_id.year
         month_day = race_id.month_day
@@ -1542,7 +1953,7 @@ def parse_se(data: bytes) -> Optional[dict[str, Any]]:
         nichiji = race_id.nichiji
         race_num = race_id.race_num
 
-        # 0-based: JV_Data_Byte_Position - 1
+        # 0-based: JV_Data_Byte_Position - 1（馬毎レース情報555バイト仕様）
         bracket_number = _extract_string(data, 27, 1)  # 28
         horse_number_str = _extract_string(data, 28, 2)  # 29
         horse_cd = _extract_string(data, 30, 10).strip()  # 31
@@ -1560,6 +1971,9 @@ def parse_se(data: bytes) -> Optional[dict[str, Any]]:
         owner_cd = _extract_string(data, 98, 6).strip() or None  # 99
         owner_name = _extract_string(data, 104, 64).strip() or None  # 105
         clothing_info = _extract_string(data, 168, 60).strip() or None  # 169
+        impost_weight_str = _extract_string(
+            data, 288, 3
+        ).strip()  # 289 Futan 3 bytes（単位0.1kg）
         impost_weight_before = _extract_string(data, 291, 3).strip() or None  # 292
         blinker = _extract_string(data, 294, 1).strip() or None  # 295
         jockey_cd = _extract_string(data, 296, 5).strip() or None  # 297
@@ -1568,12 +1982,16 @@ def parse_se(data: bytes) -> Optional[dict[str, Any]]:
         jockey_name_before = _extract_string(data, 314, 8).strip() or None  # 315
         apprentice_cd = _extract_string(data, 322, 1).strip() or None  # 323
         apprentice_cd_before = _extract_string(data, 323, 1).strip() or None  # 324
-        impost_weight_str = _extract_string(data, 288, 4).strip()  # 289 Futan 4 bytes
+        body_weight_str = (
+            _extract_string(data, 324, 3).strip() or None
+        )  # 325 馬体重（kg）
+        weight_diff_sign = _extract_string(data, 327, 1).strip() or None  # 328
+        weight_diff_str = _extract_string(data, 328, 3).strip() or None  # 329
         exception_cd = _extract_string(data, 331, 1).strip() or "0"  # 332
-        post_finish_order_str = _extract_string(data, 332, 2)  # 333
+        post_finish_order_str = _extract_string(data, 332, 2)  # 333 入線順位
+        post_final_position_str = _extract_string(data, 334, 2)  # 335 確定着順
         post_dead_heat_type = _extract_string(data, 336, 1).strip() or None  # 337
         post_dead_heat_count_str = _extract_string(data, 337, 1)  # 338
-        post_final_position_str = _extract_string(data, 334, 2)  # 335
         post_time = _extract_string(data, 338, 4).strip() or None  # 339
         post_margin_cd = _extract_string(data, 342, 3).strip() or None  # 343
         post_margin_plus_cd = _extract_string(data, 345, 3).strip() or None  # 346
@@ -1582,9 +2000,7 @@ def parse_se(data: bytes) -> Optional[dict[str, Any]]:
         post_position_2c_str = _extract_string(data, 353, 2)  # 354
         post_position_3c_str = _extract_string(data, 355, 2)  # 356
         post_position_4c_str = _extract_string(data, 357, 2)  # 358
-        odds_str = _extract_string(
-            data, 359, 4
-        ).strip()  # 360 (Decimal 4 bytes in spec)
+        odds_str = _extract_string(data, 359, 4).strip()  # 360
         popularity_str = _extract_string(data, 363, 2)  # 364
         post_prize_money_str = _extract_string(data, 365, 8).strip()  # 366
         post_prize_money_additional_str = _extract_string(data, 373, 8).strip()  # 374
@@ -1604,6 +2020,45 @@ def parse_se(data: bytes) -> Optional[dict[str, Any]]:
                 return None
             return s.strip()
 
+        body_weight = _int(body_weight_str or "")
+        weight_diff = _int(weight_diff_str or "")
+
+        post_winner_info = None
+        post_time_diff_sec = None
+        post_record_update_type = None
+        dm_type = None
+        dm_time = None
+        dm_error_plus = None
+        dm_error_minus = None
+        dm_rank = None
+        running_style_type = None
+        if len(data) >= 554:
+            chakumuma_list: List[dict[str, Any]] = []
+            for i in range(3):
+                base = 393 + 46 * i
+                ketto = _extract_string(data, base, 10).strip() or None
+                bamei = _extract_string(data, base + 10, 36).strip() or None
+                chakumuma_list.append({"horse_cd": ketto, "horse_name": bamei})
+            post_winner_info = chakumuma_list
+            post_time_diff_sec_str = _extract_string(
+                data, 531, 4
+            ).strip()  # 532 TimeDiff
+            post_record_update_type = (
+                _extract_string(data, 535, 1).strip() or None
+            )  # 536
+            dm_type = _extract_string(data, 536, 1).strip() or None  # 537
+            dm_time = _extract_string(data, 537, 5).strip() or None  # 538
+            dm_error_plus = _extract_string(data, 542, 4).strip() or None  # 543
+            dm_error_minus = _extract_string(data, 546, 4).strip() or None  # 547
+            dm_rank = _int(_extract_string(data, 550, 2))  # 551
+            running_style_type = _extract_string(data, 552, 1).strip() or None  # 553
+            if post_time_diff_sec_str:
+                try:
+                    v = float(post_time_diff_sec_str)
+                    post_time_diff_sec = round(v / 10.0, 1)
+                except ValueError:
+                    pass
+
         return {
             "race_id": {
                 "year": year,
@@ -1613,6 +2068,7 @@ def parse_se(data: bytes) -> Optional[dict[str, Any]]:
                 "nichiji": nichiji,
                 "race_num": race_num,
             },
+            "data_kubun": data_kubun,
             "horse_cd": horse_cd,
             "bracket_number": _int(bracket_number),
             "horse_number": _int(horse_number_str),
@@ -1637,6 +2093,9 @@ def parse_se(data: bytes) -> Optional[dict[str, Any]]:
             "blinker": blinker,
             "impost_weight": _decimal_str(impost_weight_str),
             "impost_weight_before": _decimal_str(impost_weight_before or ""),
+            "body_weight": body_weight,
+            "weight_diff_sign": weight_diff_sign,
+            "weight_diff": weight_diff,
             "exception_cd": exception_cd,
             "post_finish_order": _int(post_finish_order_str),
             "post_final_position": _int(post_final_position_str),
@@ -1658,6 +2117,20 @@ def parse_se(data: bytes) -> Optional[dict[str, Any]]:
             ),
             "post_last_3f_time": _decimal_str(post_last_3f_str),
             "post_last_4f_time": _decimal_str(post_last_4f_str),
+            "post_winner_info": post_winner_info,
+            "post_winner_horse_cd": (
+                post_winner_info[0]["horse_cd"]
+                if post_winner_info and len(post_winner_info) > 0
+                else None
+            ),
+            "post_time_diff_sec": post_time_diff_sec,
+            "post_record_update_type": post_record_update_type,
+            "dm_type": dm_type,
+            "dm_time": dm_time,
+            "dm_error_plus": dm_error_plus,
+            "dm_error_minus": dm_error_minus,
+            "dm_rank": dm_rank,
+            "running_style_type": running_style_type,
         }
     except Exception:
         return None

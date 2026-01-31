@@ -6,25 +6,37 @@
 -- 1. マスタテーブル（FK 依存順: breeders, owners, jockeys, trainers, horses）
 -- =============================================================================
 
--- 1.1 breeders（生産者情報）JV_BR_BREEDER
+-- 1.1 breeders（生産者情報）JV_BR_BREEDER（フル仕様）1段ネストなし
 CREATE TABLE IF NOT EXISTS breeders (
     breeder_cd VARCHAR(5) PRIMARY KEY,
-    breeder_name VARCHAR(100) NOT NULL,
+    breeder_name_co VARCHAR(72),
+    breeder_name VARCHAR(72) NOT NULL,
+    breeder_name_kana VARCHAR(72),
+    breeder_name_eng VARCHAR(168),
+    address VARCHAR(20),
+    hon_ruikei JSONB,   -- 本年成績 SEI_RUIKEI_INFO 1件目（JV: 424, 60B）
+    ruikei JSONB,        -- 累計成績 SEI_RUIKEI_INFO 2件目（JV: 484, 60B）
     is_stub BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
--- 1.2 owners（馬主情報）JV_BN_BANUSI
+-- 1.2 owners（馬主情報）JV_BN_BANUSI 馬主マスタ477バイトフル対応
 CREATE TABLE IF NOT EXISTS owners (
     owner_cd VARCHAR(6) PRIMARY KEY,
     owner_name VARCHAR(64) NOT NULL,
+    owner_name_co VARCHAR(64),
+    owner_name_kana VARCHAR(50),
+    owner_name_eng VARCHAR(100),
+    fukusyoku VARCHAR(60),
+    hon_ruikei JSONB,
+    ruikei JSONB,
     is_stub BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
--- 1.3 jockeys（騎手情報）JV_KS_KISYU
+-- 1.3 jockeys（騎手情報）JV_KS_KISYU 騎手マスタ4173バイトフル対応
 CREATE TABLE IF NOT EXISTS jockeys (
     jockey_cd VARCHAR(5) PRIMARY KEY,
     jockey_name VARCHAR(34) NOT NULL,
@@ -43,12 +55,19 @@ CREATE TABLE IF NOT EXISTS jockeys (
     issue_date DATE,
     deletion_date DATE,
     deletion_type VARCHAR(1),
+    data_kubun VARCHAR(1),
+    hatu_ki_jyo JSONB,
+    hatu_syori JSONB,
+    saikin_jyusyo JSONB,
+    hon_ruikei JSONB,
+    zen_ruikei JSONB,
+    ruikei JSONB,
     is_stub BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
--- 1.4 trainers（調教師情報）JV_CH_CHOKYOSI
+-- 1.4 trainers（調教師情報）JV_CH_CHOKYOSI 調教師マスタ3862バイトフル対応
 CREATE TABLE IF NOT EXISTS trainers (
     trainer_cd VARCHAR(5) PRIMARY KEY,
     trainer_name VARCHAR(34) NOT NULL,
@@ -56,17 +75,24 @@ CREATE TABLE IF NOT EXISTS trainers (
     trainer_name_eng VARCHAR(80),
     trainer_short_name VARCHAR(8),
     birth_date DATE,
+    gender_cd VARCHAR(1),
     region_cd VARCHAR(1),
     belonging_cd VARCHAR(1),
+    invitation_area VARCHAR(20),
     issue_date DATE,
     deletion_date DATE,
     deletion_type VARCHAR(1),
+    data_kubun VARCHAR(1),
+    saikin_jyusyo JSONB,
+    hon_ruikei JSONB,
+    zen_ruikei JSONB,
+    ruikei JSONB,
     is_stub BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
--- 1.5 horses（馬情報）JV_HN_HANSYOKU / UM
+-- 1.5 horses（馬情報）JV_UM_UMA 競走馬マスタ1609バイトフル対応
 CREATE TABLE IF NOT EXISTS horses (
     horse_cd VARCHAR(10) PRIMARY KEY,
     horse_name VARCHAR(100) NOT NULL,
@@ -76,17 +102,40 @@ CREATE TABLE IF NOT EXISTS horses (
     horse_sex_cd VARCHAR(1),
     breed_cd VARCHAR(1),
     coat_color_cd VARCHAR(2),
+    horse_symbol_cd VARCHAR(2),
     belonging_cd VARCHAR(1),
     status VARCHAR(10),
-    sale_price BIGINT,
-    sale_name VARCHAR(200),
-    sale_cd VARCHAR(10),
-    sale_date DATE,
+    data_kubun VARCHAR(1),
+    registration_date DATE,
+    deletion_date DATE,
+    jra_facility_flag VARCHAR(1),
+    trainer_cd VARCHAR(5),
+    trainer_short_name VARCHAR(8),
+    invitation_area VARCHAR(20),
+    breeder_cd VARCHAR(5),
+    breeder_name VARCHAR(72),
+    birthplace_name VARCHAR(20),
+    owner_cd VARCHAR(6),
+    owner_name VARCHAR(64),
+    total_flat_prize BIGINT,
+    total_steeple_prize BIGINT,
+    total_flat_added_prize BIGINT,
+    total_steeple_added_prize BIGINT,
+    total_flat_obtained_prize BIGINT,
+    total_steeple_obtained_prize BIGINT,
+    chaku_sogo JSONB,
+    chaku_chuo JSONB,
+    chaku_kaisu_ba JSONB,
+    chaku_kaisu_jyotai JSONB,
+    chaku_kaisu_kyori JSONB,
+    kyakusitu_nige INTEGER,
+    kyakusitu_senko INTEGER,
+    kyakusitu_sashi INTEGER,
+    kyakusitu_oikomi INTEGER,
+    race_count INTEGER,
     breeding_num VARCHAR(10),
     broodmare_type VARCHAR(1),
     import_year VARCHAR(4),
-    birthplace_name VARCHAR(20),
-    breeder_cd VARCHAR(5),
     sire_cd VARCHAR(10),
     sire_name VARCHAR(100),
     dam_cd VARCHAR(10),
@@ -122,7 +171,7 @@ CREATE TABLE IF NOT EXISTS horses (
 );
 
 -- =============================================================================
--- 2. races（レース情報）JV_RA_RACE
+-- 2. races（レース情報）JV_RA_RACE（レース詳細フォーマット仕様フル対応）
 -- =============================================================================
 CREATE TABLE IF NOT EXISTS races (
     race_id VARCHAR(12) PRIMARY KEY,
@@ -133,15 +182,24 @@ CREATE TABLE IF NOT EXISTS races (
     kai VARCHAR(2) NOT NULL,
     nichi VARCHAR(2) NOT NULL,
     race_number INTEGER NOT NULL,
+    data_kubun VARCHAR(1),
     weekday_cd VARCHAR(1),
     qualification_cd VARCHAR(3),
     weight_class_cd VARCHAR(1),
+    condition_codes JSONB,
     graded_race_info JSONB,
     race_name VARCHAR(200),
     race_name_sub VARCHAR(200),
+    race_name_bracket VARCHAR(200),
+    race_name_eng VARCHAR(120),
+    race_name_sub_eng VARCHAR(120),
+    race_name_bracket_eng VARCHAR(120),
     race_name_short_10 VARCHAR(20),
     race_name_short_6 VARCHAR(12),
+    race_name_short_3 VARCHAR(6),
+    race_type VARCHAR(1),
     grade_cd VARCHAR(1),
+    grade_cd_before VARCHAR(1),
     race_class_cd VARCHAR(2),
     distance SMALLINT,
     track_cd VARCHAR(2),
@@ -171,21 +229,29 @@ CREATE TABLE IF NOT EXISTS races (
     track_moisture_before VARCHAR(1),
     post_finisher_count INTEGER,
     post_lap_time NUMERIC[],
+    post_steeplechase_mile_time VARCHAR(4),
     post_first_3f_time VARCHAR(3),
+    post_first_4f_time VARCHAR(3),
     post_last_3f_time VARCHAR(3),
+    post_last_4f_time VARCHAR(3),
     post_prize_money JSONB,
+    post_prize_money_before JSONB,
+    post_prize_money_additional JSONB,
+    post_prize_money_additional_before JSONB,
     post_corner_info JSONB,
+    post_record_update_type VARCHAR(1),
     post_record_type VARCHAR(1),
     post_record_time VARCHAR(4),
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT uk_races_unique UNIQUE (year, month_day, course_cd, kai, nichi, race_number),
     CONSTRAINT chk_race_number CHECK (race_number >= 1 AND race_number <= 12),
-    CONSTRAINT chk_grade_cd CHECK (grade_cd IS NULL OR grade_cd IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' '))
+    CONSTRAINT chk_grade_cd CHECK (grade_cd IS NULL OR grade_cd IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' ')),
+    CONSTRAINT chk_grade_cd_before CHECK (grade_cd_before IS NULL OR grade_cd_before IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' '))
 );
 
 -- =============================================================================
--- 3. race_entries（出走馬情報）JV_SE_RACE_UMA（年単位パーティション）
+-- 3. race_entries（出走馬情報）JV_SE_RACE_UMA（馬毎レース情報555バイトフル対応、年単位パーティション）
 -- =============================================================================
 CREATE TABLE IF NOT EXISTS race_entries (
     id BIGSERIAL,
@@ -193,6 +259,7 @@ CREATE TABLE IF NOT EXISTS race_entries (
     horse_cd VARCHAR(10) NOT NULL,
     race_date DATE NOT NULL,
     interval_days INTEGER,
+    data_kubun VARCHAR(1),
     course_cd VARCHAR(2),
     track_cd VARCHAR(2),
     distance INTEGER,
@@ -474,6 +541,8 @@ CREATE TABLE IF NOT EXISTS training_records (
 CREATE TABLE IF NOT EXISTS jockey_transfers (
     id SERIAL PRIMARY KEY,
     jockey_cd VARCHAR(5) NOT NULL,
+    belonging_cd VARCHAR(1),
+    is_free BOOLEAN DEFAULT FALSE,
     trainer_cd VARCHAR(5),
     trainer_name VARCHAR(34),
     start_date DATE NOT NULL,
@@ -496,54 +565,7 @@ CREATE TABLE IF NOT EXISTS code_masters (
     PRIMARY KEY (code_type, code_value)
 );
 
--- 4.3 horses_detail（馬詳細情報）
-CREATE TABLE IF NOT EXISTS horses_detail (
-    horse_cd VARCHAR(10) PRIMARY KEY,
-    total_prize_heichi BIGINT,
-    total_prize_shogai BIGINT,
-    total_starts INTEGER,
-    total_wins INTEGER,
-    total_seconds INTEGER,
-    total_thirds INTEGER,
-    turf_starts INTEGER,
-    turf_wins INTEGER,
-    dirt_starts INTEGER,
-    dirt_wins INTEGER,
-    sprint_starts INTEGER,
-    sprint_wins INTEGER,
-    mile_starts INTEGER,
-    mile_wins INTEGER,
-    middle_starts INTEGER,
-    middle_wins INTEGER,
-    long_starts INTEGER,
-    long_wins INTEGER,
-    running_style_cd VARCHAR(1),
-    running_style_ratio DECIMAL(5, 2),
-    aptitude_tokyo DECIMAL(4, 3),
-    aptitude_nakayama DECIMAL(4, 3),
-    aptitude_hanshin DECIMAL(4, 3),
-    aptitude_kyoto DECIMAL(4, 3),
-    aptitude_chukyo DECIMAL(4, 3),
-    aptitude_kokura DECIMAL(4, 3),
-    aptitude_sapporo DECIMAL(4, 3),
-    aptitude_hakodate DECIMAL(4, 3),
-    aptitude_niigata DECIMAL(4, 3),
-    aptitude_fukushima DECIMAL(4, 3),
-    aptitude_sprint DECIMAL(4, 3),
-    aptitude_mile DECIMAL(4, 3),
-    aptitude_middle DECIMAL(4, 3),
-    aptitude_long DECIMAL(4, 3),
-    aptitude_turf DECIMAL(4, 3),
-    aptitude_dirt DECIMAL(4, 3),
-    aptitude_good DECIMAL(4, 3),
-    aptitude_heavy DECIMAL(4, 3),
-    aptitude_updated_at DATE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT fk_horses_detail_horse_cd FOREIGN KEY (horse_cd) REFERENCES horses(horse_cd) ON DELETE CASCADE
-);
-
--- 4.4 pedigree_closure（血統閉包テーブル）
+-- 4.3 pedigree_closure（血統閉包テーブル）
 CREATE TABLE IF NOT EXISTS pedigree_closure (
     ancestor_cd VARCHAR(10) NOT NULL,
     descendant_cd VARCHAR(10) NOT NULL,
@@ -568,26 +590,7 @@ CREATE TABLE IF NOT EXISTS race_entries_extra (
     CONSTRAINT fk_race_entries_extra_race_id FOREIGN KEY (race_id) REFERENCES races(race_id)
 );
 
--- 4.6 special_entries（特別登録馬）
-CREATE TABLE IF NOT EXISTS special_entries (
-    race_id VARCHAR(12) NOT NULL,
-    horse_cd VARCHAR(10) NOT NULL,
-    horse_name VARCHAR(36),
-    horse_sign_cd VARCHAR(2),
-    sex_cd VARCHAR(1),
-    trainer_cd VARCHAR(5),
-    trainer_name_abbr VARCHAR(8),
-    trainer_belonging_cd VARCHAR(1),
-    burden_weight DECIMAL(3, 1),
-    exchange_class_cd VARCHAR(1),
-    entry_number INTEGER,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (race_id, horse_cd),
-    CONSTRAINT fk_special_entries_race_id FOREIGN KEY (race_id) REFERENCES races(race_id)
-);
-
--- 4.7 race_events（レース変更イベントログ）
+-- 4.6 race_events（レース変更イベントログ）
 CREATE TABLE IF NOT EXISTS race_events (
     id SERIAL,
     race_id VARCHAR(12) NOT NULL,
@@ -741,31 +744,36 @@ BEGIN
     TRUNCATE TABLE pedigree_closure;
     INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
     WITH RECURSIVE ancestor_tree AS (
-        SELECT h.horse_cd AS descendant_cd, h.sire_cd AS ancestor_cd, 1 AS generation,
-               h.horse_name AS descendant_name, s.horse_name AS ancestor_name
-        FROM horses h
-        LEFT JOIN horses s ON h.sire_cd = s.horse_cd
-        WHERE h.sire_cd IS NOT NULL
+        -- 非再帰項: 1代目（直接の父・母）のみ。CTE を参照しない。
+        (
+            SELECT h.horse_cd AS descendant_cd, h.sire_cd AS ancestor_cd, 1 AS generation,
+                   h.horse_name AS descendant_name, s.horse_name AS ancestor_name
+            FROM horses h
+            LEFT JOIN horses s ON h.sire_cd = s.horse_cd
+            WHERE h.sire_cd IS NOT NULL
+            UNION ALL
+            SELECT h.horse_cd AS descendant_cd, h.dam_cd AS ancestor_cd, 1 AS generation,
+                   h.horse_name AS descendant_name, d.horse_name AS ancestor_name
+            FROM horses h
+            LEFT JOIN horses d ON h.dam_cd = d.horse_cd
+            WHERE h.dam_cd IS NOT NULL
+        )
         UNION ALL
-        SELECT h.horse_cd AS descendant_cd, h.dam_cd AS ancestor_cd, 1 AS generation,
-               h.horse_name AS descendant_name, d.horse_name AS ancestor_name
-        FROM horses h
-        LEFT JOIN horses d ON h.dam_cd = d.horse_cd
-        WHERE h.dam_cd IS NOT NULL
-        UNION ALL
-        SELECT t.descendant_cd, h.sire_cd AS ancestor_cd, t.generation + 1,
-               t.descendant_name, s.horse_name AS ancestor_name
+        -- 再帰項: 2代目以降。ancestor_tree は1回だけ参照する（PostgreSQL の制約）。
+        SELECT t.descendant_cd, parent.ancestor_cd, t.generation + 1, t.descendant_name, parent.ancestor_name
         FROM ancestor_tree t
-        JOIN horses h ON t.ancestor_cd = h.horse_cd
-        LEFT JOIN horses s ON h.sire_cd = s.horse_cd
-        WHERE h.sire_cd IS NOT NULL AND t.generation < 5
-        UNION ALL
-        SELECT t.descendant_cd, h.dam_cd AS ancestor_cd, t.generation + 1,
-               t.descendant_name, d.horse_name AS ancestor_name
-        FROM ancestor_tree t
-        JOIN horses h ON t.ancestor_cd = h.horse_cd
-        LEFT JOIN horses d ON h.dam_cd = d.horse_cd
-        WHERE h.dam_cd IS NOT NULL AND t.generation < 5
+        CROSS JOIN LATERAL (
+            SELECT h.sire_cd AS ancestor_cd, s.horse_name AS ancestor_name
+            FROM horses h
+            LEFT JOIN horses s ON h.sire_cd = s.horse_cd
+            WHERE h.horse_cd = t.ancestor_cd AND h.sire_cd IS NOT NULL
+            UNION ALL
+            SELECT h.dam_cd, d.horse_name
+            FROM horses h
+            LEFT JOIN horses d ON h.dam_cd = d.horse_cd
+            WHERE h.horse_cd = t.ancestor_cd AND h.dam_cd IS NOT NULL
+        ) parent
+        WHERE t.generation < 5
     )
     SELECT DISTINCT ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name
     FROM ancestor_tree;

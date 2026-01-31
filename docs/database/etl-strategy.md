@@ -173,7 +173,6 @@ FROM staging_table;
 | **payouts** | HR | レース後 | `payout_amount`, `popularity` はレース確定後でないと入らない。レース前・発売中に HR を取っても null。 |
 | **ticket_counts** | H1 | 確定後 | `ticket_count` は票数確定後の H1 で入る。H6 は投入しない。確定前は 0 で投入されるか、レコード自体が無い。 |
 | **training_records** | HC, WC | 毎日 | 調教日・タイム等は HC/WC 受信時に投入。該当日の HC/WC をまだ取得していないと、その日の調教は無い。 |
-| **special_entries** | TK | 週初〜 | 特別登録馬は TK 受信時に投入。週初より前に取得すると対象レースの TK が無い。 |
 | **win5_results** | （対象外） | - | WIN5 は分析範囲外のため取得しない。 |
 
 #### 運用上のポイント（全テーブル共通）
@@ -229,34 +228,7 @@ GROUP BY re.race_id, re.race_date, r.date;
 
 ## 3. レコード種別別ETL設計詳細
 
-### 3.1 特別登録馬（JV_TK_TOKUUMA / TK）
-
-**レコードID**: `TK`  
-**構造体**: `JV_TK_TOKUUMA`  
-**提供タイミング**: 週初〜（出馬予定段階）
-
-**ETL設計**:
-
-1. **対象テーブル**: `special_entries`
-2. **処理フロー**:
-   - `special_entries`テーブルに対して`UPSERT`（INSERT ON CONFLICT）を実行
-   - キー: `race_id`, `horse_cd`
-   - `races`テーブルに存在しない`race_id`の場合は、スタブレコードを作成
-
-3. **マッピング**:
-   - `RaceID` → `race_id`
-   - `KettoNum` → `horse_cd`
-   - `Bamei` → `horse_name`
-   - `UmaKigoCD` → `horse_sign_cd`
-   - `SexCD` → `sex_cd`
-   - `ChokyosiCode` → `trainer_cd`
-   - `ChokyosiRyakusyo` → `trainer_name_abbr`
-   - `TozaiCD` → `trainer_belonging_cd`
-   - `Futan` → `burden_weight`
-   - `Koryu` → `exchange_class_cd`
-   - `Num` → `entry_number`
-
-### 3.2 レース詳細（JV_RA_RACE / RA）
+### 3.1 レース詳細（JV_RA_RACE / RA）
 
 **レコードID**: `RA`  
 **構造体**: `JV_RA_RACE`  
@@ -292,7 +264,7 @@ GROUP BY re.race_id, re.race_date, r.date;
    - `HaronTimeS3` → `post_first_3f_time`（事後情報）
    - `HaronTimeL3` → `post_last_3f_time`（事後情報）
 
-### 3.3 馬毎レース情報（JV_SE_RACE_UMA / SE）
+### 3.2 馬毎レース情報（JV_SE_RACE_UMA / SE）
 
 **レコードID**: `SE`  
 **構造体**: `JV_SE_RACE_UMA`  
@@ -346,7 +318,7 @@ GROUP BY re.race_id, re.race_date, r.date;
      - 取得できない場合は、ゴーストレコード（`is_stub = TRUE`）を作成
    - `course_cd`, `track_cd`, `distance`, `track_condition_cd`: `races`テーブルから取得
 
-### 3.4 WIN5結果情報（JV_WF_INFO / WF）【対象外】
+### 3.3 WIN5結果情報（JV_WF_INFO / WF）【対象外】
 
 **レコードID**: `WF`  
 **構造体**: `JV_WF_INFO`  
@@ -354,7 +326,7 @@ GROUP BY re.race_id, re.race_date, r.date;
 
 **方針**: 本プロジェクトでは WIN5 を分析対象としないため、`win5_results` テーブルの定義・ETL取得は行わない。
 
-### 3.5 オッズ情報（JV_O1_ODDS_TANFUKUWAKU 等 / O1-O6）
+### 3.4 オッズ情報（JV_O1_ODDS_TANFUKUWAKU 等 / O1-O6）
 
 **レコードID**: `O1`（単複）、`O2`（馬連）、`O3`（ワイド）、`O4`（馬単）、`O5`（3連複）、`O6`（3連単）  
 **提供タイミング**: 発売中（速報系）  
@@ -378,7 +350,7 @@ GROUP BY re.race_id, re.race_date, r.date;
    - `Odds` → `odds_value`
    - `Ninki` → `popularity`
 
-### 3.6 払戻金情報（JV_HR_PAY / HR）
+### 3.5 払戻金情報（JV_HR_PAY / HR）
 
 **レコードID**: `HR`  
 **構造体**: `JV_HR_PAY`  
@@ -398,7 +370,7 @@ GROUP BY re.race_id, re.race_date, r.date;
    - `Pay` → `payout_amount`
    - `Ninki` → `popularity`
 
-### 3.7 票数情報（JV_H1_HYOSU_ZENKAKE 等 / H1, H6）
+### 3.6 票数情報（JV_H1_HYOSU_ZENKAKE 等 / H1, H6）
 
 **レコードID**: `H1`（単勝・複勝）、`H6`（3連単・**ローダーで投入しない**）  
 **提供タイミング**: 確定後
@@ -419,7 +391,7 @@ GROUP BY re.race_id, re.race_date, r.date;
    - `Umaban` / `Kumiban` → `horse_numbers`（JSONB配列）
    - `Hyosu` → `ticket_count`
 
-### 3.8 調教記録（JV_HC_HANRO / HC, JV_WC_WOOD / WC）
+### 3.7 調教記録（JV_HC_HANRO / HC, JV_WC_WOOD / WC）
 
 **レコードID**: `HC`（坂路）、`WC`（ウッドチップ等）  
 **提供タイミング**: 毎日
@@ -574,8 +546,8 @@ JV-Dataのロード完了後、以下の派生データ更新処理を遅延バ�
 
 ### 7.1 pedigree_closure (血統閉包テーブル) の再構築
 
-- **頻度**: 日次夜間バッチ、または大量の競走馬登録後 (JV_UM_UMA 更新後)
-- **方法**: `refresh_pedigree_closure()` ストアドプロシージャの呼び出し
+- **頻度**: `load-data --phase masters` 実行時に**自動実行**。日次夜間バッチで閉包だけ再構築する場合は `refresh-pedigree` コマンドを手動実行する。
+- **方法**: `refresh_pedigree_closure()` ストアドプロシージャの呼び出し（data_loader が phase=masters 完了時に呼ぶ。手動では `uv run python -m jvstable.cli refresh-pedigree`）
 - **理由**:
   - Closure Tableの更新は再帰的処理を伴い、コストが高い
   - 新馬登録などのトランザクションごとに更新すると、データロードのボトルネックとなるため
