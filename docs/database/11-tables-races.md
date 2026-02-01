@@ -40,10 +40,10 @@ CREATE TABLE races (
     year VARCHAR(4) GENERATED ALWAYS AS (TO_CHAR(date, 'YYYY')) STORED,
     month_day VARCHAR(4) GENERATED ALWAYS AS (TO_CHAR(date, 'MMDD')) STORED,
     course_cd VARCHAR(2) NOT NULL,     -- 競馬場コード
-    kai VARCHAR(2) NOT NULL,           -- 回次
-    nichi VARCHAR(2) NOT NULL,         -- 日次
-    race_number INTEGER NOT NULL,      -- レース番号
-    data_kubun VARCHAR(1),              -- データ区分（1:出走馬名表 2:出馬表 3-7:速報〜成績 9:中止 0:削除）
+    round_number VARCHAR(2) NOT NULL,  -- 回次
+    day_number VARCHAR(2) NOT NULL,    -- 日次
+    race_number INTEGER NOT NULL,     -- レース番号
+    record_type VARCHAR(1),              -- データ区分（1:出走馬名表 2:出馬表 3-7:速報〜成績 9:中止 0:削除）
     weekday_cd VARCHAR(1),             -- 曜日コード
     qualification_cd VARCHAR(3),       -- 競走記号コード（RACE_JYOKEN.KigoCD）
     weight_class_cd VARCHAR(1),        -- 重量種別コード（RACE_JYOKEN.JyuryoCD）
@@ -118,7 +118,7 @@ CREATE TABLE races (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     
-    CONSTRAINT uk_races_unique UNIQUE (year, month_day, course_cd, kai, nichi, race_number),
+    CONSTRAINT uk_races_unique UNIQUE (year, month_day, course_cd, round_number, day_number, race_number),
     CONSTRAINT chk_race_number CHECK (race_number >= 1 AND race_number <= 12),
     CONSTRAINT chk_grade_cd CHECK (grade_cd IS NULL OR grade_cd IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' ')),
     CONSTRAINT chk_grade_cd_before CHECK (grade_cd_before IS NULL OR grade_cd_before IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' '))
@@ -145,7 +145,7 @@ CREATE TABLE race_entries (
     horse_cd VARCHAR(10) NOT NULL,
     race_date DATE NOT NULL,            -- パーティションキー（races.dateから冗長化）
     interval_days INTEGER,              -- 前走からの日数（ETL計算）
-    data_kubun VARCHAR(1),              -- データ区分（1:出走馬名表 2:出馬表 3-7:速報〜成績 9:中止 0:削除）
+    record_type VARCHAR(1),              -- データ区分（1:出走馬名表 2:出馬表 3-7:速報〜成績 9:中止 0:削除）
     
     -- 検索用非正規化カラム
     course_cd VARCHAR(2),
@@ -168,7 +168,7 @@ CREATE TABLE race_entries (
     horse_age INTEGER,                  -- 馬齢
     breed_cd VARCHAR(1),                -- 品種コード
     coat_color_cd VARCHAR(2),           -- 毛色コード
-    horse_sign_cd VARCHAR(2),           -- 馬記号コード
+    horse_symbol_cd VARCHAR(2),         -- 馬記号コード
     belonging_cd VARCHAR(1),            -- 所属コード
     
     -- 騎手・調教師情報

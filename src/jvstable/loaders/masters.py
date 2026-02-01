@@ -1,7 +1,7 @@
 """マスタ UPSERT（DIFN 用）およびスタブ挿入."""
 
 import json
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
@@ -552,7 +552,7 @@ def upsert_trainer(
         "issue_date": data.get("issue_date"),
         "deletion_date": data.get("deletion_date"),
         "deletion_type": data.get("deletion_type"),
-        "data_kubun": data.get("data_kubun"),
+        "record_type": data.get("record_type"),
         "recent_results": _json("recent_results"),
         "current_season_record": _json("current_season_record"),
         "prior_season_record": _json("prior_season_record"),
@@ -564,12 +564,12 @@ def upsert_trainer(
                     trainer_cd, trainer_name, trainer_name_phonetic, trainer_name_eng,
                     trainer_short_name, birth_date, gender_cd, region_cd, belonging_cd,
                     invitation_area, issue_date, deletion_date, deletion_type,
-                    data_kubun, recent_results, current_season_record, prior_season_record, career_record, is_stub
+                    record_type, recent_results, current_season_record, prior_season_record, career_record, is_stub
                 ) VALUES (
                     :trainer_cd, :trainer_name, :trainer_name_phonetic, :trainer_name_eng,
                     :trainer_short_name, :birth_date, :gender_cd, :region_cd, :belonging_cd,
                     :invitation_area, :issue_date, :deletion_date, :deletion_type,
-                    :data_kubun,
+                    :record_type,
                     CAST(:recent_results AS jsonb), CAST(:current_season_record AS jsonb),
                     CAST(:prior_season_record AS jsonb), CAST(:career_record AS jsonb), :is_stub
                 )
@@ -586,7 +586,7 @@ def upsert_trainer(
                     issue_date = EXCLUDED.issue_date,
                     deletion_date = EXCLUDED.deletion_date,
                     deletion_type = EXCLUDED.deletion_type,
-                    data_kubun = EXCLUDED.data_kubun,
+                    record_type = EXCLUDED.record_type,
                     recent_results = EXCLUDED.recent_results,
                     current_season_record = EXCLUDED.current_season_record,
                     prior_season_record = EXCLUDED.prior_season_record,
@@ -628,7 +628,7 @@ def _trainer_row_params(
         f"issue_date_{i}": data.get("issue_date"),
         f"deletion_date_{i}": data.get("deletion_date"),
         f"deletion_type_{i}": data.get("deletion_type"),
-        f"data_kubun_{i}": data.get("data_kubun"),
+        f"record_type_{i}": data.get("record_type"),
         f"recent_results_{i}": _j("recent_results"),
         f"current_season_record_{i}": _j("current_season_record"),
         f"prior_season_record_{i}": _j("prior_season_record"),
@@ -665,7 +665,7 @@ def upsert_trainers_batch(
     placeholders = [
         f"(:trainer_cd_{i}, :trainer_name_{i}, :trainer_name_phonetic_{i}, :trainer_name_eng_{i},"
         f" :trainer_short_name_{i}, :birth_date_{i}, :gender_cd_{i}, :region_cd_{i}, :belonging_cd_{i},"
-        f" :invitation_area_{i}, :issue_date_{i}, :deletion_date_{i}, :deletion_type_{i}, :data_kubun_{i},"
+        f" :invitation_area_{i}, :issue_date_{i}, :deletion_date_{i}, :deletion_type_{i}, :record_type_{i},"
         f" CAST(:recent_results_{i} AS jsonb), CAST(:current_season_record_{i} AS jsonb),"
         f" CAST(:prior_season_record_{i} AS jsonb), CAST(:career_record_{i} AS jsonb), :is_stub_{i})"
         for i in range(n)
@@ -673,7 +673,7 @@ def upsert_trainers_batch(
     stmt = text(
         "INSERT INTO trainers (trainer_cd, trainer_name, trainer_name_phonetic, trainer_name_eng,"
         " trainer_short_name, birth_date, gender_cd, region_cd, belonging_cd, invitation_area,"
-        " issue_date, deletion_date, deletion_type, data_kubun, recent_results, current_season_record, prior_season_record, career_record, is_stub)"
+        " issue_date, deletion_date, deletion_type, record_type, recent_results, current_season_record, prior_season_record, career_record, is_stub)"
         " VALUES "
         + ", ".join(placeholders)
         + """
@@ -690,7 +690,7 @@ def upsert_trainers_batch(
             issue_date = EXCLUDED.issue_date,
             deletion_date = EXCLUDED.deletion_date,
             deletion_type = EXCLUDED.deletion_type,
-            data_kubun = EXCLUDED.data_kubun,
+            record_type = EXCLUDED.record_type,
             recent_results = EXCLUDED.recent_results,
             current_season_record = EXCLUDED.current_season_record,
             prior_season_record = EXCLUDED.prior_season_record,
@@ -740,7 +740,7 @@ def upsert_horse(
         "horse_symbol_cd": data.get("horse_symbol_cd"),
         "belonging_cd": data.get("belonging_cd"),
         "status": status,
-        "data_kubun": data.get("data_kubun"),
+        "record_type": data.get("record_type"),
         "registration_date": data.get("registration_date"),
         "deletion_date": data.get("deletion_date"),
         "jra_facility_flag": data.get("jra_facility_flag"),
@@ -758,8 +758,8 @@ def upsert_horse(
         "total_steeple_added_prize": data.get("total_steeple_added_prize"),
         "total_flat_obtained_prize": data.get("total_flat_obtained_prize"),
         "total_steeple_obtained_prize": data.get("total_steeple_obtained_prize"),
-        "finish_summary": _json("finish_summary"),
-        "finish_center": _json("finish_center"),
+        "finish_total": _json("finish_total"),
+        "finish_jra": _json("finish_jra"),
         "finish_count_by_track": _json("finish_count_by_track"),
         "finish_count_by_condition": _json("finish_count_by_condition"),
         "finish_count_by_distance": _json("finish_count_by_distance"),
@@ -803,12 +803,12 @@ def upsert_horse(
                 INSERT INTO horses (
                     horse_cd, horse_name, horse_name_phonetic, horse_name_eng,
                     birth_date, horse_sex_cd, breed_cd, coat_color_cd, horse_symbol_cd,
-                    belonging_cd, status, data_kubun, registration_date, deletion_date,
+                    belonging_cd, status, record_type, registration_date, deletion_date,
                     jra_facility_flag, trainer_cd, trainer_short_name, invitation_area,
                     breeder_cd, breeder_name, birthplace_name, owner_cd, owner_name,
                     total_flat_prize, total_steeple_prize, total_flat_added_prize,
                     total_steeple_added_prize, total_flat_obtained_prize, total_steeple_obtained_prize,
-                    finish_summary, finish_center, finish_count_by_track, finish_count_by_condition, finish_count_by_distance,
+                    finish_total, finish_jra, finish_count_by_track, finish_count_by_condition, finish_count_by_distance,
                     running_style_front_count, running_style_stalker_count, running_style_closer_count, running_style_finisher_count,
                     race_count,
                     breeding_num,
@@ -823,12 +823,12 @@ def upsert_horse(
                 ) VALUES (
                     :horse_cd, :horse_name, :horse_name_phonetic, :horse_name_eng,
                     :birth_date, :horse_sex_cd, :breed_cd, :coat_color_cd, :horse_symbol_cd,
-                    :belonging_cd, :status, :data_kubun, :registration_date, :deletion_date,
+                    :belonging_cd, :status, :record_type, :registration_date, :deletion_date,
                     :jra_facility_flag, :trainer_cd, :trainer_short_name, :invitation_area,
                     :breeder_cd, :breeder_name, :birthplace_name, :owner_cd, :owner_name,
                     :total_flat_prize, :total_steeple_prize, :total_flat_added_prize,
                     :total_steeple_added_prize, :total_flat_obtained_prize, :total_steeple_obtained_prize,
-                    CAST(:finish_summary AS jsonb), CAST(:finish_center AS jsonb), CAST(:finish_count_by_track AS jsonb),
+                    CAST(:finish_total AS jsonb), CAST(:finish_jra AS jsonb), CAST(:finish_count_by_track AS jsonb),
                     CAST(:finish_count_by_condition AS jsonb), CAST(:finish_count_by_distance AS jsonb),
                     :running_style_front_count, :running_style_stalker_count, :running_style_closer_count, :running_style_finisher_count,
                     :race_count,
@@ -853,7 +853,7 @@ def upsert_horse(
                     horse_symbol_cd = EXCLUDED.horse_symbol_cd,
                     belonging_cd = EXCLUDED.belonging_cd,
                     status = EXCLUDED.status,
-                    data_kubun = EXCLUDED.data_kubun,
+                    record_type = EXCLUDED.record_type,
                     registration_date = EXCLUDED.registration_date,
                     deletion_date = EXCLUDED.deletion_date,
                     jra_facility_flag = EXCLUDED.jra_facility_flag,
@@ -871,8 +871,8 @@ def upsert_horse(
                     total_steeple_added_prize = EXCLUDED.total_steeple_added_prize,
                     total_flat_obtained_prize = EXCLUDED.total_flat_obtained_prize,
                     total_steeple_obtained_prize = EXCLUDED.total_steeple_obtained_prize,
-                    finish_summary = EXCLUDED.finish_summary,
-                    finish_center = EXCLUDED.finish_center,
+                    finish_total = EXCLUDED.finish_total,
+                    finish_jra = EXCLUDED.finish_jra,
                     finish_count_by_track = EXCLUDED.finish_count_by_track,
                     finish_count_by_condition = EXCLUDED.finish_count_by_condition,
                     finish_count_by_distance = EXCLUDED.finish_count_by_distance,
@@ -939,7 +939,7 @@ def _horse_row_params(
         f"horse_symbol_cd_{i}": data.get("horse_symbol_cd"),
         f"belonging_cd_{i}": data.get("belonging_cd"),
         f"status_{i}": status,
-        f"data_kubun_{i}": data.get("data_kubun"),
+        f"record_type_{i}": data.get("record_type"),
         f"registration_date_{i}": data.get("registration_date"),
         f"deletion_date_{i}": data.get("deletion_date"),
         f"jra_facility_flag_{i}": data.get("jra_facility_flag"),
@@ -957,8 +957,8 @@ def _horse_row_params(
         f"total_steeple_added_prize_{i}": data.get("total_steeple_added_prize"),
         f"total_flat_obtained_prize_{i}": data.get("total_flat_obtained_prize"),
         f"total_steeple_obtained_prize_{i}": data.get("total_steeple_obtained_prize"),
-        f"finish_summary_{i}": _j("finish_summary"),
-        f"finish_center_{i}": _j("finish_center"),
+        f"finish_total_{i}": _j("finish_total"),
+        f"finish_jra_{i}": _j("finish_jra"),
         f"finish_count_by_track_{i}": _j("finish_count_by_track"),
         f"finish_count_by_condition_{i}": _j("finish_count_by_condition"),
         f"finish_count_by_distance_{i}": _j("finish_count_by_distance"),
@@ -1028,12 +1028,12 @@ def upsert_horses_batch(
     val_row = (
         "(:horse_cd_{i}, :horse_name_{i}, :horse_name_phonetic_{i}, :horse_name_eng_{i},"
         " :birth_date_{i}, :horse_sex_cd_{i}, :breed_cd_{i}, :coat_color_cd_{i}, :horse_symbol_cd_{i},"
-        " :belonging_cd_{i}, :status_{i}, :data_kubun_{i}, :registration_date_{i}, :deletion_date_{i},"
+        " :belonging_cd_{i}, :status_{i}, :record_type_{i}, :registration_date_{i}, :deletion_date_{i},"
         " :jra_facility_flag_{i}, :trainer_cd_{i}, :trainer_short_name_{i}, :invitation_area_{i},"
         " :breeder_cd_{i}, :breeder_name_{i}, :birthplace_name_{i}, :owner_cd_{i}, :owner_name_{i},"
         " :total_flat_prize_{i}, :total_steeple_prize_{i}, :total_flat_added_prize_{i},"
         " :total_steeple_added_prize_{i}, :total_flat_obtained_prize_{i}, :total_steeple_obtained_prize_{i},"
-        " CAST(:finish_summary_{i} AS jsonb), CAST(:finish_center_{i} AS jsonb), CAST(:finish_count_by_track_{i} AS jsonb),"
+        " CAST(:finish_total_{i} AS jsonb), CAST(:finish_jra_{i} AS jsonb), CAST(:finish_count_by_track_{i} AS jsonb),"
         " CAST(:finish_count_by_condition_{i} AS jsonb), CAST(:finish_count_by_distance_{i} AS jsonb),"
         " :running_style_front_count_{i}, :running_style_stalker_count_{i}, :running_style_closer_count_{i}, :running_style_finisher_count_{i},"
         " :race_count_{i}, :breeding_num_{i},"
@@ -1049,11 +1049,11 @@ def upsert_horses_batch(
     placeholders = [val_row.format(i=i) for i in range(n)]
     cols = (
         "horse_cd, horse_name, horse_name_phonetic, horse_name_eng, birth_date, horse_sex_cd, breed_cd,"
-        " coat_color_cd, horse_symbol_cd, belonging_cd, status, data_kubun, registration_date, deletion_date,"
+        " coat_color_cd, horse_symbol_cd, belonging_cd, status, record_type, registration_date, deletion_date,"
         " jra_facility_flag, trainer_cd, trainer_short_name, invitation_area, breeder_cd, breeder_name,"
         " birthplace_name, owner_cd, owner_name, total_flat_prize, total_steeple_prize, total_flat_added_prize,"
         " total_steeple_added_prize, total_flat_obtained_prize, total_steeple_obtained_prize,"
-        " finish_summary, finish_center, finish_count_by_track, finish_count_by_condition, finish_count_by_distance,"
+        " finish_total, finish_jra, finish_count_by_track, finish_count_by_condition, finish_count_by_distance,"
         " running_style_front_count, running_style_stalker_count, running_style_closer_count, running_style_finisher_count, race_count, breeding_num,"
         " sire_cd, sire_name, dam_cd, dam_name, sire_sire_cd, sire_sire_name, sire_dam_cd, sire_dam_name,"
         " dam_sire_cd, dam_sire_name, dam_dam_cd, dam_dam_name,"
@@ -1077,7 +1077,7 @@ def upsert_horses_batch(
             horse_symbol_cd = EXCLUDED.horse_symbol_cd,
             belonging_cd = EXCLUDED.belonging_cd,
             status = EXCLUDED.status,
-            data_kubun = EXCLUDED.data_kubun,
+            record_type = EXCLUDED.record_type,
             registration_date = EXCLUDED.registration_date,
             deletion_date = EXCLUDED.deletion_date,
             jra_facility_flag = EXCLUDED.jra_facility_flag,
@@ -1095,8 +1095,8 @@ def upsert_horses_batch(
             total_steeple_added_prize = EXCLUDED.total_steeple_added_prize,
             total_flat_obtained_prize = EXCLUDED.total_flat_obtained_prize,
             total_steeple_obtained_prize = EXCLUDED.total_steeple_obtained_prize,
-            finish_summary = EXCLUDED.finish_summary,
-            finish_center = EXCLUDED.finish_center,
+            finish_total = EXCLUDED.finish_total,
+            finish_jra = EXCLUDED.finish_jra,
             finish_count_by_track = EXCLUDED.finish_count_by_track,
             finish_count_by_condition = EXCLUDED.finish_count_by_condition,
             finish_count_by_distance = EXCLUDED.finish_count_by_distance,
@@ -1127,12 +1127,20 @@ def upsert_horses_batch(
     conn.execute(stmt, flat)
 
 
-def ensure_stub_masters_batch(conn: Conn, se_list: List[Dict[str, Any]]) -> None:
+def ensure_stub_masters_batch(
+    conn: Conn,
+    se_list: List[Dict[str, Any]],
+    *,
+    ensured_master_cache: Optional[Dict[str, Set[str]]] = None,
+) -> None:
     """
     se_list 内の race_entry が参照する horse / jockey / trainer / owner について、
     存在しなければ is_stub=TRUE で一括挿入する。conn は既存トランザクション内の接続。
 
     1 レース分の se_list を渡す想定。同一コードは先頭の se の名称を使用する。
+
+    ensured_master_cache を渡すと、既に存在確認済みのコードをスキップして SELECT を削減する。
+    キーは "horses", "jockeys", "trainers", "owners"。値はコードの集合（呼び出し側で更新する）。
     """
     # コード -> 名称（先頭の se を採用）
     horse_cd_to_name: Dict[str, str] = {}
@@ -1161,15 +1169,27 @@ def ensure_stub_masters_batch(conn: Conn, se_list: List[Dict[str, Any]]) -> None
                 se.get("owner_name") or ""
             ).strip() or owner_cd
 
+    cache = ensured_master_cache or {}
+    horses_cache = cache.get("horses")
+    jockeys_cache = cache.get("jockeys")
+    trainers_cache = cache.get("trainers")
+    owners_cache = cache.get("owners")
+
     def _ensure_stubs_horses() -> None:
         if not horse_cd_to_name:
             return
         cds = list(horse_cd_to_name.keys())
+        if horses_cache is not None:
+            cds = [c for c in cds if c not in horses_cache]
+            if not cds:
+                return
         rows = conn.execute(
             text("SELECT horse_cd FROM horses WHERE horse_cd = ANY(:cds)"),
             {"cds": cds},
         ).fetchall()
         existing = {row[0] for row in rows}
+        if horses_cache is not None:
+            horses_cache.update(existing)
         missing_cds = [c for c in cds if c not in existing]
         if not missing_cds:
             return
@@ -1183,16 +1203,24 @@ def ensure_stub_masters_batch(conn: Conn, se_list: List[Dict[str, Any]]) -> None
             """),
             {"cds": missing_cds, "names": missing_names},
         )
+        if horses_cache is not None:
+            horses_cache.update(missing_cds)
 
     def _ensure_stubs_jockeys() -> None:
         if not jockey_cd_to_name:
             return
         cds = list(jockey_cd_to_name.keys())
+        if jockeys_cache is not None:
+            cds = [c for c in cds if c not in jockeys_cache]
+            if not cds:
+                return
         rows = conn.execute(
             text("SELECT jockey_cd FROM jockeys WHERE jockey_cd = ANY(:cds)"),
             {"cds": cds},
         ).fetchall()
         existing = {row[0] for row in rows}
+        if jockeys_cache is not None:
+            jockeys_cache.update(existing)
         missing_cds = [c for c in cds if c not in existing]
         if not missing_cds:
             return
@@ -1206,16 +1234,24 @@ def ensure_stub_masters_batch(conn: Conn, se_list: List[Dict[str, Any]]) -> None
             """),
             {"cds": missing_cds, "names": missing_names},
         )
+        if jockeys_cache is not None:
+            jockeys_cache.update(missing_cds)
 
     def _ensure_stubs_trainers() -> None:
         if not trainer_cd_to_name:
             return
         cds = list(trainer_cd_to_name.keys())
+        if trainers_cache is not None:
+            cds = [c for c in cds if c not in trainers_cache]
+            if not cds:
+                return
         rows = conn.execute(
             text("SELECT trainer_cd FROM trainers WHERE trainer_cd = ANY(:cds)"),
             {"cds": cds},
         ).fetchall()
         existing = {row[0] for row in rows}
+        if trainers_cache is not None:
+            trainers_cache.update(existing)
         missing_cds = [c for c in cds if c not in existing]
         if not missing_cds:
             return
@@ -1229,16 +1265,24 @@ def ensure_stub_masters_batch(conn: Conn, se_list: List[Dict[str, Any]]) -> None
             """),
             {"cds": missing_cds, "names": missing_names},
         )
+        if trainers_cache is not None:
+            trainers_cache.update(missing_cds)
 
     def _ensure_stubs_owners() -> None:
         if not owner_cd_to_name:
             return
         cds = list(owner_cd_to_name.keys())
+        if owners_cache is not None:
+            cds = [c for c in cds if c not in owners_cache]
+            if not cds:
+                return
         rows = conn.execute(
             text("SELECT owner_cd FROM owners WHERE owner_cd = ANY(:cds)"),
             {"cds": cds},
         ).fetchall()
         existing = {row[0] for row in rows}
+        if owners_cache is not None:
+            owners_cache.update(existing)
         missing_cds = [c for c in cds if c not in existing]
         if not missing_cds:
             return
@@ -1252,6 +1296,8 @@ def ensure_stub_masters_batch(conn: Conn, se_list: List[Dict[str, Any]]) -> None
             """),
             {"cds": missing_cds, "names": missing_names},
         )
+        if owners_cache is not None:
+            owners_cache.update(missing_cds)
 
     _ensure_stubs_horses()
     _ensure_stubs_jockeys()

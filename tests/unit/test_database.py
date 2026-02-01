@@ -2,9 +2,40 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
-from jvstable.database import refresh_pedigree_closure
+from jvstable.database import (
+    get_db_connection_string,
+    get_test_database_name,
+    refresh_pedigree_closure,
+)
+
+
+def test_get_db_connection_string() -> None:
+    """get_db_connection_string: pg8000 用の接続文字列を返す."""
+    s = get_db_connection_string(
+        host="db.example.com",
+        port=5433,
+        database="mydb",
+        user="myuser",
+        password="mypass",
+    )
+    assert "postgresql+pg8000://" in s
+    assert "myuser:mypass@db.example.com:5433/mydb" in s
+
+
+def test_get_test_database_name_default() -> None:
+    """get_test_database_name: DB_NAME が jvstable_db のとき jvstable_db_test を返す."""
+    with patch.dict("os.environ", {"DB_NAME": "jvstable_db"}, clear=False):
+        name = get_test_database_name()
+    assert name == "jvstable_db_test"
+
+
+def test_get_test_database_name_from_env() -> None:
+    """get_test_database_name: DB_NAME が設定されていればその値に _test を付ける."""
+    with patch.dict("os.environ", {"DB_NAME": "custom_db"}, clear=False):
+        name = get_test_database_name()
+    assert name == "custom_db_test"
 
 
 def test_refresh_pedigree_closure_calls_procedure() -> None:

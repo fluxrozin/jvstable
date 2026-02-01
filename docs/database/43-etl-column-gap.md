@@ -20,7 +20,7 @@
 
 | カラム | 状態 | 備考 |
 |--------|------|------|
-| race_id, date, course_cd, kai, nichi, race_number | ✅ | _upsert_race で投入 |
+| race_id, date, course_cd, round_number, day_number, race_number | ✅ | _upsert_race で投入 |
 | weekday_cd, race_name, race_name_sub, race_name_short_10, race_name_short_6 | ✅ | race_info から投入 |
 | year, month_day | 📐 GENERATED | スキーマで GENERATED ALWAYS AS |
 | qualification_cd, weight_class_cd, graded_race_info, grade_cd, race_class_cd | ✅ | RA から parse_race_record で取得し _upsert_race で投入 |
@@ -47,7 +47,7 @@
 | post_final_position, post_time, post_prize_money | ✅ | 同上 |
 | interval_days | ✅ | _update_interval_days で一括計算（前回対応で追加済み） |
 | track_cd, distance, track_condition_cd | ✅ | _sync_race_entries_redundant で races から同期 |
-| horse_age, breed_cd, coat_color_cd, horse_sign_cd, belonging_cd | ✅ | SE から _upsert_race_entry で投入 |
+| horse_age, breed_cd, coat_color_cd, horse_symbol_cd, belonging_cd | ✅ | SE から _upsert_race_entry で投入 |
 | apprentice_cd, apprentice_cd_before, jockey_cd_before, jockey_name_before | ✅ | 同上 |
 | clothing_info, blinker, impost_weight_before | ✅ | 同上。weight_class_cd は SE に無く未投入 |
 | body_weight, weight_diff_sign, weight_diff | ⚠️ 未投入 | WH（馬体重）等の別レコードで提供。現状未取得 |

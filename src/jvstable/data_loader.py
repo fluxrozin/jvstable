@@ -2,9 +2,12 @@
 
 import json
 import logging
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
-from typing import Any, Dict, Iterator, List, Literal, Optional, Tuple
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterator, List, Literal, Optional, Set, Tuple
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
@@ -24,8 +27,160 @@ from jvstable.retry import with_retry
 # cli がターミナル=INFO・ファイル=DEBUG に振り分けるため、ルートは DEBUG にしておく必要がある）
 logger = logging.getLogger(__name__)
 
-# 開発モード: マスタ1ファイルあたりの処理件数（APIはレコード総数を返さないため「約5％」の目安。1ファイル2000件想定で100件）
-_DEV_MASTER_RECORDS_PER_FILE = 100
+# レジューム用進捗ファイル（logs/load_progress.json）
+_PROGRESS_DIR = Path(__file__).resolve().parent.parent.parent / "logs"
+
+
+def _get_progress_key(
+    start_date: date,
+    end_date: date,
+    phase: str,
+    use_setup: bool,
+) -> str:
+    """レジューム用の一意キーを返す."""
+    setup_suffix = "_setup" if use_setup else "_normal"
+    return f"{phase}{setup_suffix}_{start_date!s}_{end_date!s}"
+
+
+def _load_progress() -> Dict[str, Any]:
+    """進捗ファイルを読み込む. 存在しなければ空辞書."""
+    path = _PROGRESS_DIR / "load_progress.json"
+    if not path.exists():
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+            return data.get("runs", {})
+    except (json.JSONDecodeError, OSError) as e:
+        logger.debug("進捗ファイル読み込みスキップ: %s", e)
+        return {}
+
+
+def _save_progress_run(
+    key: str,
+    run_info: Dict[str, Any],
+) -> None:
+    """指定キーの進捗を1件だけ保存する（runs を key で上書きせずマージ）. 他キーは維持する."""
+    path = _PROGRESS_DIR / "load_progress.json"
+    _PROGRESS_DIR.mkdir(parents=True, exist_ok=True)
+    runs = _load_progress()
+    runs[key] = run_info
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"runs": runs}, f, ensure_ascii=False, indent=2)
+    except OSError as e:
+        logger.warning("進捗ファイルの保存に失敗: %s", e)
+
+
+def _clear_progress_run(key: str) -> None:
+    """指定キーの進捗を削除する."""
+    path = _PROGRESS_DIR / "load_progress.json"
+    if not path.exists():
+        return
+    try:
+        runs = _load_progress()
+        if key in runs:
+            del runs[key]
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"runs": runs}, f, ensure_ascii=False, indent=2)
+    except (json.JSONDecodeError, OSError) as e:
+        logger.debug("進捗クリアスキップ: %s", e)
+
+
+def audit_load(
+    engine: Engine,
+    progress_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    直近（または指定キー）の phase=races ロードの処理件数とDB件数を照合する.
+
+    進捗ファイルに record_count_by_spec が保存されている run について、
+    同じ start_date / end_date でDBの races / race_entries 件数を取得し、
+    期待件数（RA / SE）と比較する。
+
+    Args:
+        engine: DBエンジン
+        progress_key: 進捗のキー（未指定時は直近の phase=races で record_count_by_spec がある run）
+
+    Returns:
+        key, start_date, end_date, RA/SE の expected/actual/ok, all_ok, error（該当 run がない場合）
+    """
+    runs = _load_progress()
+    run_info: Optional[Dict[str, Any]] = None
+    chosen_key: Optional[str] = None
+
+    if progress_key and progress_key in runs:
+        run_info = runs[progress_key]
+        chosen_key = progress_key
+    else:
+        # 直近: phase=races かつ record_count_by_spec と completed_at がある run を completed_at 降順で1件
+        candidates = [
+            (k, v)
+            for k, v in runs.items()
+            if v.get("phase") == "races"
+            and isinstance(v.get("record_count_by_spec"), dict)
+            and v.get("completed_at")
+        ]
+        candidates.sort(key=lambda x: x[1].get("completed_at", ""), reverse=True)
+        if candidates:
+            chosen_key, run_info = candidates[0]
+
+    if not run_info or not chosen_key:
+        return {
+            "all_ok": False,
+            "error": "照合対象の run がありません（load-data phase=races を完了した進捗が logs/load_progress.json に必要です）",
+        }
+
+    start_s = run_info.get("start_date")
+    end_s = run_info.get("end_date")
+    counts = run_info.get("record_count_by_spec") or {}
+    expected_ra = counts.get("RA")
+    expected_se = counts.get("SE")
+
+    if start_s is None or end_s is None:
+        return {
+            "all_ok": False,
+            "key": chosen_key,
+            "error": "run に start_date / end_date がありません",
+        }
+
+    try:
+        start_date = datetime.strptime(str(start_s), "%Y-%m-%d").date()
+        end_date = datetime.strptime(str(end_s), "%Y-%m-%d").date()
+    except (ValueError, TypeError):
+        return {
+            "all_ok": False,
+            "key": chosen_key,
+            "start_date": start_s,
+            "end_date": end_s,
+            "error": "start_date / end_date の形式が不正です（YYYY-MM-DD）",
+        }
+
+    with engine.connect() as conn:
+        actual_ra = conn.execute(
+            text("SELECT COUNT(*) FROM races WHERE date >= :start AND date <= :end"),
+            {"start": start_date, "end": end_date},
+        ).scalar()
+        actual_se = conn.execute(
+            text(
+                "SELECT COUNT(*) FROM race_entries WHERE race_date >= :start AND race_date <= :end"
+            ),
+            {"start": start_date, "end": end_date},
+        ).scalar()
+
+    ok_ra = expected_ra is not None and actual_ra == expected_ra
+    ok_se = expected_se is not None and actual_se == expected_se
+    all_ok = ok_ra and ok_se
+
+    return {
+        "all_ok": all_ok,
+        "key": chosen_key,
+        "start_date": str(start_date),
+        "end_date": str(end_date),
+        "RA": {"expected": expected_ra, "actual": actual_ra, "ok": ok_ra},
+        "SE": {"expected": expected_se, "actual": actual_se, "ok": ok_se},
+    }
+
 
 # マスタフェーズ: この件数ごとにトランザクションをコミットする
 _MASTER_BATCH_COMMIT_SIZE = 1000
@@ -100,8 +255,9 @@ class DataLoader:
         """
         self.engine = db_engine or create_engine_from_env()
         self.api = jra_api or JRAVanAPI()
-        # race_id 存在チェックのキャッシュ（パフォーマンス最適化）
+        # race_id 存在チェックのキャッシュ（パフォーマンス最適化・並列時は Lock で保護）
         self._race_id_cache: set[str] = set()
+        self._race_id_cache_lock = threading.Lock()
 
     def load_race_data(
         self,
@@ -111,8 +267,6 @@ class DataLoader:
         *,
         phase: Literal["masters", "races", "odds"] = "races",
         use_setup_for_race: bool = False,
-        dev_max_master_files: Optional[int] = None,
-        dev_max_races: Optional[int] = None,
     ) -> None:
         """
         指定期間のレースデータを取得して保存.
@@ -127,16 +281,8 @@ class DataLoader:
             use_setup_for_race: True の場合、RACE を option=4（セットアップデータ）で取得する。
                                初回構築時に推奨。1986年以降の中央・地方・海外の全履歴を一括ストリームし、
                                保持期間制限を避けつつ races/race_entries とマスタの整合性を確保できる。
-            dev_max_master_files: 開発モード用。マスタ（DIFF/DIFN）で読む最大ファイル数。指定時はこの数で打ち切り。
-            dev_max_races: 開発モード用。RACE phase=races で処理する最大レース数。指定時はこの数で打ち切り。
         """
         started_at = time.monotonic()
-        dev_note = ""
-        if dev_max_master_files is not None or dev_max_races is not None:
-            dev_note = ", dev=マスタ最大%sファイル/レース最大%s件" % (
-                dev_max_master_files if dev_max_master_files is not None else "全",
-                dev_max_races if dev_max_races is not None else "全",
-            )
         # 取得対象の説明（ログ用）
         if phase == "masters":
             target_desc = "データ種別 DIFF→DIFN, レコード種別 UM/KS/CH/BN/BR → horses/jockeys/trainers/owners/breeders"
@@ -151,7 +297,7 @@ class DataLoader:
             phase,
             "4(セットアップ)" if use_setup_for_race else "1(通常)",
         )
-        logger.info("取得対象: %s%s", target_desc, dev_note)
+        logger.info("取得対象: %s", target_desc)
 
         try:
             # JV-Link の fromtime は「指定時刻より後」のデータのみ返す（指定日を含まない）解釈のため、
@@ -186,19 +332,12 @@ class DataLoader:
                     )
                     if downloadcount_diff > 0:
                         self._wait_for_download(downloadcount_diff)
-                    # dev 時: 1ファイルあたりの処理件数制限のみ（全ファイル読むが各ファイルは約5％相当のみ処理）
                     self._read_and_save_data(
                         readcount_diff,
                         courses,
                         phase="masters",
                         masters_format="old",
                         current_dataspec="DIFF",
-                        max_files=None,
-                        max_records_per_file=(
-                            _DEV_MASTER_RECORDS_PER_FILE
-                            if dev_max_master_files is not None
-                            else None
-                        ),
                     )
                     elapsed = time.monotonic() - started_at
                     logger.info(
@@ -240,12 +379,6 @@ class DataLoader:
                         phase="masters",
                         masters_format="new",
                         current_dataspec="DIFN",
-                        max_files=None,
-                        max_records_per_file=(
-                            _DEV_MASTER_RECORDS_PER_FILE
-                            if dev_max_master_files is not None
-                            else None
-                        ),
                     )
                     elapsed = time.monotonic() - started_at
                     logger.info(
@@ -299,14 +432,35 @@ class DataLoader:
                 self._wait_for_download(downloadcount)
 
             if phase == "races":
+                progress_key = _get_progress_key(
+                    start_date, end_date, phase="races", use_setup=use_setup_for_race
+                )
+                progress_runs = _load_progress()
+                resume_from_file_index: Optional[int] = None
+                if progress_key in progress_runs:
+                    last = progress_runs[progress_key].get("last_file_index")
+                    if isinstance(last, int) and last > 0:
+                        resume_from_file_index = last
+                        logger.info(
+                            "レジューム: ファイル %s から再開します（前回 %s ファイルまで処理済み）",
+                            last,
+                            last,
+                        )
                 self._read_and_save_data(
                     readcount,
                     courses,
                     phase="races",
                     current_dataspec="RACE",
-                    max_races=dev_max_races,
                     start_date=start_date,
                     end_date=end_date,
+                    resume_from_file_index=resume_from_file_index,
+                    progress_key=progress_key,
+                    progress_run_info={
+                        "start_date": str(start_date),
+                        "end_date": str(end_date),
+                        "phase": "races",
+                        "use_setup": use_setup_for_race,
+                    },
                 )
                 elapsed = time.monotonic() - started_at
                 logger.info(
@@ -320,7 +474,9 @@ class DataLoader:
                 logger.info(
                     "取得・処理開始: データ種別=COMM/SLOP/WOOD（レコード種別 CS→courses, HC/WC→training_records）"
                 )
-                self._load_auxiliary_streams(race_fromtime, option_race)
+                self._load_auxiliary_streams(
+                    race_fromtime, option_race, start_date=start_date
+                )
                 elapsed = time.monotonic() - started_at
                 logger.info(
                     "データ取得完了: 最終タイムスタンプ=%s（合計 %s）",
@@ -357,12 +513,6 @@ class DataLoader:
                             "ヒント: races には全期間で %s 件ありますが、指定日には0件です。",
                             total_races,
                         )
-                        logger.warning(
-                            "  --setup --dev で「1レースで打ち切り」にした場合、"
-                            "ストリーム先頭の1レース（過去の日付）だけが入り、指定日のレースは含まれません。"
-                            "指定日のオッズを試す場合は --setup を外して "
-                            "--phase races --dev のあと --phase odds --dev を実行してください。"
-                        )
                 self._read_and_save_data(
                     readcount, courses, phase="odds", current_dataspec="RACE"
                 )
@@ -390,13 +540,31 @@ class DataLoader:
             except Exception as e:
                 logger.warning(f"JVCloseエラー: {e}")
 
-    def _load_auxiliary_streams(self, fromtime: str, option: int) -> None:
+    def _load_auxiliary_streams(
+        self,
+        fromtime: str,
+        option: int,
+        *,
+        start_date: Optional[date] = None,
+    ) -> None:
         """
         COMM（CS＝コース）・SLOP（HC＝坂路調教）・WOOD（WC＝ウッドチップ調教）を開き、
         courses および training_records に格納する。
         JV-Data のデータ種別 COMM/SLOP/WOOD は RACE とは別ストリームのため、別途開く。
+        option=3/4（セットアップ）のときは fromtime に単一点を用いる。
+        start_date が指定されていればその日付 00:00:00、なければ 00000000000000。
+        範囲形式（YYYYMMDDhhmmss-YYYYMMDDhhmmss）は RACE 用であり、COMM 等では解釈されない場合がある。
         """
         buffer_size = 60000
+        # option 3 or 4: セットアップ＝コース情報全件／調教全件。単一点 fromtime を用いる。
+        if option in (3, 4):
+            fromtime_aux = (
+                start_date.strftime("%Y%m%d") + "000000"
+                if start_date is not None
+                else "00000000000000"
+            )
+        else:
+            fromtime_aux = fromtime
         streams = [
             ("COMM", "CS", "courses（コース）", self._upsert_course),
             ("SLOP", "HC", "坂路調教", self._upsert_training_record),
@@ -414,18 +582,26 @@ class DataLoader:
                     save_target,
                 )
                 return_code, readcount, downloadcount, _ = with_retry(
-                    lambda d=dataspec, f=fromtime, o=option: self.api.jv_open(
+                    lambda d=dataspec, f=fromtime_aux, o=option: self.api.jv_open(
                         dataspec=d, fromtime=f, option=o
                     ),
-                    should_retry=lambda r: r[0] != 0,
+                    should_retry=lambda r: r[0] != 0 and r[1] != 0,
                     delays=(1.0, 2.0, 4.0),
                 )
                 if return_code != 0 or readcount == 0:
-                    logger.debug(
-                        "データ種別=%s スキップ: データなし (readcount=%s)",
-                        dataspec,
-                        readcount,
-                    )
+                    if return_code != 0:
+                        logger.warning(
+                            "データ種別=%s スキップ: return_code=%s, readcount=%s（データなしのため）",
+                            dataspec,
+                            return_code,
+                            readcount,
+                        )
+                    else:
+                        logger.warning(
+                            "データ種別=%s スキップ: データなし (readcount=%s)",
+                            dataspec,
+                            readcount,
+                        )
                     try:
                         self.api.jv_close()
                     except Exception:
@@ -565,7 +741,7 @@ class DataLoader:
         download_started_at = time.monotonic()
         logger.debug("ダウンロード待機開始: %s ファイル", downloadcount)
         logger.info("ダウンロード中: 0/%s ファイル", downloadcount)
-        last_log_status = -1
+        last_log_status = 0  # 初期「0/N」は既にログ済みのため重複防止
         last_log_time = 0.0
         while True:
             status = self.api.jv_status()
@@ -622,7 +798,7 @@ class DataLoader:
             main_cause,
         )
         if (
-            phase == "masters"
+            phase in ("masters", "races")
             and parse_elapsed is not None
             and db_elapsed is not None
             and parse_plus_db_total > 0
@@ -649,11 +825,11 @@ class DataLoader:
             Iterator[Tuple[int, Optional[bytes], Optional[str]]]
         ] = None,
         total_record_count: Optional[int] = None,
-        max_files: Optional[int] = None,
-        max_races: Optional[int] = None,
-        max_records_per_file: Optional[int] = None,
         start_date: Optional[date] = None,
         end_date: Optional[date] = None,
+        resume_from_file_index: Optional[int] = None,
+        progress_key: Optional[str] = None,
+        progress_run_info: Optional[Dict[str, Any]] = None,
     ) -> None:
         """
         データを読み込んで保存.
@@ -668,12 +844,11 @@ class DataLoader:
             current_dataspec: 現在読み込んでいるデータ種別（DIFF/DIFN/RACE）。ログ出力用。
             record_iter: 指定時は JVGets の代わりにこのイテレータから読む
             total_record_count: 全体レコード数（指定時は進捗を「処理済み/全体」で表示）
-            max_files: 開発モード用。このファイル数まで読んだら打ち切り。
-            max_races: 開発モード用。phase=races のとき、このレース数まで処理したら打ち切り。
-            max_records_per_file: 開発モード用。phase=masters のとき、1ファイルあたりこの件数まで処理し、
-                                  以降は読み飛ばして次ファイルへ。APIはレコード総数を返さないため厳密な「5％」は不可。
-            start_date: 指定時は phase=races かつ max_races 設定時に、この日付以降のレースのみカウントして打ち切りに含める。
-            end_date: 指定時は phase=races かつ max_races 設定時に、この日付以前のレースのみカウントして打ち切りに含める。
+            start_date: 指定時は phase=races で、この日付以降のレースのみ保存する（日付フィルタ）。
+            end_date: 指定時は phase=races で、この日付以前のレースのみ保存する（日付フィルタ）。
+            resume_from_file_index: 指定時はこのファイル番号から処理を開始する（レジューム用）。1-based。
+            progress_key: 指定時はファイル切替ごとに進捗を保存するキー。
+            progress_run_info: 進捗保存時に一緒に書き込む run 情報（start_date, end_date 等）。
         """
         phase_started_at = time.monotonic()
         last_file_at = phase_started_at
@@ -689,21 +864,113 @@ class DataLoader:
         reading_count = 0
         record_count = 0
         record_count_in_file = 0
-        races_flushed = 0
+        skip_done = False  # レジューム時、先頭ファイルのスキップが完了したか
+        # phase=odds 時: 1ファイルあたりの投入行数（ボトルネック分析用）
+        odds_rows_in_file = 0
+        odds_win_history_rows_in_file = 0
+        payout_rows_in_file = 0
+        ticket_count_rows_in_file = 0
         # レコード種別ごとの保存件数（処理・保存サマリ用）
         record_count_by_spec: Dict[str, int] = {}
-        # パース vs DB の内訳（phase=masters 時のボトルネック診断用）
+        # パース vs DB の内訳（phase=masters/races 時のボトルネック診断用）
         parse_elapsed_total = 0.0
         db_elapsed_total = 0.0
         buffer_race_data: Optional[Dict[str, Any]] = None
         buffer_se_list: List[Dict[str, Any]] = []
+
+        # phase=races 時: スタブ存在確認キャッシュ＋複数レースを1トランザクションにまとめる用
+        ensured_master_cache_races: Optional[Dict[str, Set[str]]] = None
+        races_conn_aux: Optional[Any] = None
+        races_trans_aux: Optional[Any] = None
+        races_flush_count_aux = 0
+        _RACES_BATCH_COMMIT_SIZE = 20
+        if phase == "races":
+            ensured_master_cache_races = {
+                "horses": set(),
+                "jockeys": set(),
+                "trainers": set(),
+                "owners": set(),
+            }
 
         # odds フェーズ用バッチバッファ
         odds_buffer: List[Dict[str, Any]] = []
         odds_timeseries_buffer: List[Dict[str, Any]] = []
         payout_buffer: List[Dict[str, Any]] = []
         ticket_count_buffer: List[Dict[str, Any]] = []
-        BATCH_SIZE = 1000
+        BATCH_SIZE = 5000
+        # phase=odds 時: 1本または複数本（行数に応じて自動変動）の接続でバッチ投入し、N回ごとにコミット
+        odds_connections: List[Tuple[Any, Any]] = []  # [(conn, trans), ...]
+        odds_batches_since_commit = 0
+        _ODDS_COMMIT_EVERY_BATCHES = 25
+        _ODDS_PARALLEL_THRESHOLD = 2000  # この行数以上で並列分割
+        _ODDS_PARALLEL_MAX_WORKERS = 8
+
+        def _odds_conn(i: int) -> Any:
+            """phase=odds の i 番目の接続を返す。未作成なら遅延作成する。"""
+            nonlocal odds_connections, odds_batches_since_commit
+            if phase != "odds":
+                return None
+            while len(odds_connections) <= i:
+                _c = self.engine.connect()
+                _t = _c.begin()
+                odds_connections.append((_c, _t))
+                if len(odds_connections) == 1:
+                    odds_batches_since_commit = 0
+            return odds_connections[i][0]
+
+        def _odds_after_batch() -> None:
+            """phase=odds でバッチ投入後に呼び、N回ごとに全接続をコミットする。"""
+            nonlocal odds_batches_since_commit
+            if not odds_connections:
+                return
+            odds_batches_since_commit += 1
+            if odds_batches_since_commit >= _ODDS_COMMIT_EVERY_BATCHES:
+                for idx in range(len(odds_connections)):
+                    _c, _t = odds_connections[idx]
+                    _t.commit()
+                    odds_connections[idx] = (_c, _c.begin())
+                odds_batches_since_commit = 0
+
+        def _flush_odds_batch_parallel(
+            _buf: List[Dict[str, Any]],
+            upsert_batch_fn: Callable[..., None],
+        ) -> None:
+            """行数に応じて1本または複数本で並列フラッシュする。"""
+            _n = len(_buf)
+            if phase != "odds" or _n < _ODDS_PARALLEL_THRESHOLD:
+                n_workers = 1
+            else:
+                n_workers = min(
+                    max(2, _n // _ODDS_PARALLEL_THRESHOLD),
+                    _ODDS_PARALLEL_MAX_WORKERS,
+                )
+            if n_workers == 1:
+                upsert_batch_fn(
+                    self.engine,
+                    _buf,
+                    self._race_exists_cached,
+                    conn=_odds_conn(0),
+                )
+            else:
+                chunk_size = _n // n_workers
+                chunks = [
+                    _buf[i * chunk_size : (i + 1) * chunk_size]
+                    for i in range(n_workers - 1)
+                ]
+                chunks.append(_buf[(n_workers - 1) * chunk_size :])
+                with ThreadPoolExecutor(max_workers=n_workers) as _exec:
+                    futures = [
+                        _exec.submit(
+                            upsert_batch_fn,
+                            self.engine,
+                            ch,
+                            self._race_exists_cached,
+                            _odds_conn(i),
+                        )
+                        for i, ch in enumerate(chunks)
+                    ]
+                    for f in futures:
+                        f.result()
 
         # phase=races 時: HC/WC（調教）をバッチUPSERT（200件ごと）＋コミット（1000件ごと）
         training_records_buffer: List[Dict[str, Any]] = []
@@ -793,6 +1060,37 @@ class DataLoader:
             except (ValueError, TypeError):
                 return True
 
+        def _flush_race_entries(
+            race_data: Dict[str, Any], se_list: List[Dict[str, Any]]
+        ) -> None:
+            """phase=races 時はバッチトランザクション＋DB計測・スタブキャッシュを使う。"""
+            nonlocal \
+                races_conn_aux, \
+                races_trans_aux, \
+                races_flush_count_aux, \
+                db_elapsed_total
+            if phase != "races":
+                loaders_races.flush_race_and_entries(self.engine, race_data, se_list)
+                return
+            if races_conn_aux is None:
+                races_conn_aux = self.engine.connect()
+                races_trans_aux = races_conn_aux.begin()
+            t_db = time.monotonic()
+            loaders_races.flush_race_and_entries(
+                self.engine,
+                race_data,
+                se_list,
+                ensured_master_cache=ensured_master_cache_races,
+                conn=races_conn_aux,
+            )
+            db_elapsed_total += time.monotonic() - t_db
+            races_flush_count_aux += 1
+            if races_flush_count_aux % _RACES_BATCH_COMMIT_SIZE == 0:
+                assert races_trans_aux is not None
+                assert races_conn_aux is not None
+                races_trans_aux.commit()
+                races_trans_aux = races_conn_aux.begin()
+
         # phase=masters 時: 1コネクションでバッチコミット（1000件ごと）＋バッチUPSERT（200件ごと）
         master_conn: Optional[Any] = None
         master_trans: Optional[Any] = None
@@ -835,6 +1133,30 @@ class DataLoader:
                     rec = next(record_iter, (0, None, None))
                     t_after_get = time.monotonic()
                 else:
+                    # レジューム時: 再開ファイル番号の手前まで読み飛ばす
+                    if (
+                        resume_from_file_index is not None
+                        and resume_from_file_index > 1
+                        and not skip_done
+                        and reading_count == 0
+                    ):
+                        while reading_count < resume_from_file_index - 1:
+                            rec = self.api.jv_gets(buffer_size)
+                            ret_skip, _, _ = rec
+                            if ret_skip == -1:
+                                reading_count += 1
+                            elif ret_skip == 0:
+                                logger.warning(
+                                    "レジューム: EOF に達したためスキップを打ち切り（%s ファイルまで）",
+                                    reading_count,
+                                )
+                                break
+                        skip_done = True
+                        logger.info(
+                            "レジューム: ファイル %s までスキップ済み。ここから処理を開始します。",
+                            reading_count + 1,
+                        )
+                        continue
                     t_before_get = time.monotonic()
                     rec = self.api.jv_gets(buffer_size)
                     t_after_get = time.monotonic()
@@ -844,13 +1166,27 @@ class DataLoader:
                 if return_code > 0:
                     # 正常にレコードを読み込み
                     if data:
-                        # O5/O6/H6 は完全スキップ（デコードせず読み飛ばし・高速化）
-                        if (
-                            phase == "odds"
-                            and len(data) >= 2
-                            and data[:2] in (b"O5", b"O6", b"H6")
-                        ):
-                            continue
+                        # phase=odds では対象外レコードはパースせず読み飛ばし（O5/O6/H6, BR/BN/KS 等, WF/JG）
+                        if phase == "odds" and len(data) >= 2:
+                            head = data[:2]
+                            if head in (
+                                b"O5",
+                                b"O6",
+                                b"H6",
+                                b"BR",
+                                b"BN",
+                                b"KS",
+                                b"CH",
+                                b"UM",
+                                b"CS",
+                                b"HC",
+                                b"WC",
+                                b"RA",
+                                b"SE",
+                                b"WF",
+                                b"JG",
+                            ):
+                                continue
                         # レコード種別でパース・ルーティング（マスタ時は DIFF/DIFN に応じてフォーマットを指定）
                         t_parse_start = time.monotonic()
                         parsed = parse_record(
@@ -863,7 +1199,7 @@ class DataLoader:
                         if not parsed:
                             continue
                         record_spec = parsed.get("record_spec", "")
-                        if phase == "masters":
+                        if phase == "masters" or phase == "races":
                             parse_elapsed_total += t_parse_end - t_parse_start
                         # phase に応じて処理対象外のレコード種別をスキップ
                         if phase == "races" and record_spec in (
@@ -889,6 +1225,8 @@ class DataLoader:
                             "WC",
                             "RA",
                             "SE",
+                            "WF",
+                            "JG",
                         ):
                             continue
                         # phase "masters": DIFN の UM, KS, CH, BN, BR のみ処理（RA, SE, RC 等はスキップ）
@@ -898,13 +1236,6 @@ class DataLoader:
                             "CH",
                             "BN",
                             "BR",
-                        ):
-                            continue
-                        # 開発モード: 1ファイルあたりの処理件数制限（レコード総数はAPIで取れないため N 件で打ち切り）
-                        if (
-                            phase == "masters"
-                            and max_records_per_file is not None
-                            and record_count_in_file >= max_records_per_file
                         ):
                             continue
                         # マスタ: UM, KS, CH, BN, BR, CS → バッファに追加し 200 件でバッチ UPSERT
@@ -1168,71 +1499,118 @@ class DataLoader:
                             )
                         elif record_spec == "O1":
                             # O1: 単勝・複勝・枠連の確定値は odds に、単勝の履歴は odds_win_history に投入
-                            for row in parsed.get("rows") or []:
+                            o1_rows = parsed.get("rows") or []
+                            for row in o1_rows:
                                 if (
                                     row.get("odds_type") == "win"
                                     and row.get("race_date")
                                     and row.get("announcement_time")
                                 ):
                                     odds_timeseries_buffer.append(row)
+                                    odds_win_history_rows_in_file += 1
                                 odds_buffer.append(
                                     row
                                 )  # 単複枠の確定値（最後の値が UPSERT で残る）
+                                odds_rows_in_file += 1
                             if len(odds_timeseries_buffer) >= BATCH_SIZE:
-                                loaders_odds.upsert_odds_win_history_batch(
-                                    self.engine,
-                                    odds_timeseries_buffer,
-                                    self._race_exists_cached,
+                                _buf = odds_timeseries_buffer
+                                _n = len(_buf)
+                                _t0 = time.monotonic()
+                                _flush_odds_batch_parallel(
+                                    _buf,
+                                    loaders_odds.upsert_odds_win_history_batch,
                                 )
+                                _el = time.monotonic() - _t0
+                                if phase == "odds" and _el > 1.0:
+                                    logger.debug(
+                                        "odds_win_history batch %s rows in %s",
+                                        _n,
+                                        _format_elapsed(_el),
+                                    )
                                 odds_timeseries_buffer.clear()
+                                _odds_after_batch()
                             if len(odds_buffer) >= BATCH_SIZE:
-                                loaders_odds.upsert_odds_batch(
-                                    self.engine, odds_buffer, self._race_exists_cached
+                                _buf = odds_buffer
+                                _n = len(_buf)
+                                _t0 = time.monotonic()
+                                _flush_odds_batch_parallel(
+                                    _buf,
+                                    loaders_odds.upsert_odds_batch,
                                 )
+                                _el = time.monotonic() - _t0
+                                if phase == "odds" and _el > 1.0:
+                                    logger.debug(
+                                        "odds batch %s rows in %s",
+                                        _n,
+                                        _format_elapsed(_el),
+                                    )
                                 odds_buffer.clear()
+                                _odds_after_batch()
                             record_count += 1
                             record_count_by_spec["O1"] = (
                                 record_count_by_spec.get("O1", 0) + 1
                             )
                         elif record_spec in ("O2", "O3", "O4"):
-                            # O2〜O4: 馬連・ワイド・馬単の確定値（事後情報）を odds に保存
-                            for row in parsed.get("rows") or []:
+                            # O2〜O4: 馬連・ワイド・馬単の確定値（事後情報）を odds に保存（BATCH_SIZE 到達時のみフラッシュ）
+                            o2o4_rows = parsed.get("rows") or []
+                            odds_rows_in_file += len(o2o4_rows)
+                            for row in o2o4_rows:
                                 odds_buffer.append(row)
                             if len(odds_buffer) >= BATCH_SIZE:
-                                loaders_odds.upsert_odds_batch(
-                                    self.engine, odds_buffer, self._race_exists_cached
+                                _buf = odds_buffer
+                                _n = len(_buf)
+                                _t0 = time.monotonic()
+                                _flush_odds_batch_parallel(
+                                    _buf,
+                                    loaders_odds.upsert_odds_batch,
                                 )
+                                _el = time.monotonic() - _t0
+                                if phase == "odds" and _el > 1.0:
+                                    logger.debug(
+                                        "odds batch %s rows in %s",
+                                        _n,
+                                        _format_elapsed(_el),
+                                    )
                                 odds_buffer.clear()
+                                _odds_after_batch()
                             record_count += 1
                             record_count_by_spec[record_spec] = (
                                 record_count_by_spec.get(record_spec, 0) + 1
                             )
                         elif record_spec == "HR":
                             # HR: 払戻フル保持 → payouts（的中・回収率シミュレーション）
-                            for row in parsed.get("rows") or []:
+                            hr_rows = parsed.get("rows") or []
+                            payout_rows_in_file += len(hr_rows)
+                            for row in hr_rows:
                                 payout_buffer.append(row)
                             if len(payout_buffer) >= BATCH_SIZE:
                                 loaders_odds.upsert_payout_batch(
                                     self.engine,
                                     payout_buffer,
                                     self._race_exists_cached,
+                                    conn=_odds_conn(0),
                                 )
                                 payout_buffer.clear()
+                                _odds_after_batch()
                             record_count += 1
                             record_count_by_spec["HR"] = (
                                 record_count_by_spec.get("HR", 0) + 1
                             )
                         elif record_spec == "H1":
                             # H1: 票数 → ticket_counts（大口検知の主役）
-                            for row in parsed.get("rows") or []:
+                            h1_rows = parsed.get("rows") or []
+                            ticket_count_rows_in_file += len(h1_rows)
+                            for row in h1_rows:
                                 ticket_count_buffer.append(row)
                             if len(ticket_count_buffer) >= BATCH_SIZE:
                                 loaders_odds.upsert_ticket_count_batch(
                                     self.engine,
                                     ticket_count_buffer,
                                     self._race_exists_cached,
+                                    conn=_odds_conn(0),
                                 )
                                 ticket_count_buffer.clear()
+                                _odds_after_batch()
                             record_count += 1
                             record_count_by_spec["H1"] = (
                                 record_count_by_spec.get("H1", 0) + 1
@@ -1253,121 +1631,21 @@ class DataLoader:
                                     buffer_race_data = None
                                     buffer_se_list.clear()
                                     continue
-                            # 前のレースがあれば 1 トランザクションで race + race_entries をフラッシュ
+                            # 前のレースがあれば race + race_entries をフラッシュ（races は flush 時のみ書き込む）
                             # 指定期間外のレースは保存しない（end_date を効かせる）
                             if buffer_race_data is not None:
                                 if _race_in_date_range(
                                     buffer_race_data, start_date, end_date
                                 ):
-                                    loaders_races.flush_race_and_entries(
-                                        self.engine,
-                                        buffer_race_data,
-                                        buffer_se_list,
+                                    _flush_race_entries(
+                                        buffer_race_data, buffer_se_list
                                     )
                                     record_count += 1 + len(buffer_se_list)
-                                # --dev 時: 指定期間外のレースはカウントせず、期間内のレースが max_races に達するまで続ける
-                                ctx_prev = loaders_races.build_race_context(
-                                    buffer_race_data
-                                )
-                                if ctx_prev is not None and max_races is not None:
-                                    _, race_date_str, *_ = ctx_prev
-                                    try:
-                                        race_date_obj = datetime.strptime(
-                                            race_date_str, "%Y-%m-%d"
-                                        ).date()
-                                        if (
-                                            start_date
-                                            and end_date
-                                            and (
-                                                race_date_obj < start_date
-                                                or race_date_obj > end_date
-                                            )
-                                        ):
-                                            pass  # 期間外のため races_flushed は増やさない
-                                        else:
-                                            races_flushed += 1
-                                            if races_flushed >= max_races:
-                                                self._update_interval_days()
-                                                self._clear_race_id_cache()
-                                                jv_gets_total_phase += (
-                                                    jv_gets_elapsed_file
-                                                )
-                                                self._log_bottleneck_summary(
-                                                    phase,
-                                                    phase_started_at,
-                                                    jv_gets_total_phase,
-                                                )
-                                                phase_elapsed = (
-                                                    time.monotonic() - phase_started_at
-                                                )
-                                                logger.info(
-                                                    "データ読み込み完了（phase=races, 開発モード打ち切り）: "
-                                                    "%s レース処理（%s）",
-                                                    races_flushed,
-                                                    _format_elapsed(phase_elapsed),
-                                                )
-                                                _close_training_stream()
-                                                _close_courses_stream()
-                                                return
-                                    except (ValueError, TypeError):
-                                        races_flushed += 1
-                                        if races_flushed >= max_races:
-                                            self._update_interval_days()
-                                            self._clear_race_id_cache()
-                                            jv_gets_total_phase += jv_gets_elapsed_file
-                                            self._log_bottleneck_summary(
-                                                phase,
-                                                phase_started_at,
-                                                jv_gets_total_phase,
-                                            )
-                                            phase_elapsed = (
-                                                time.monotonic() - phase_started_at
-                                            )
-                                            logger.info(
-                                                "データ読み込み完了（phase=races, 開発モード打ち切り）: "
-                                                "%s レース処理（%s）",
-                                                races_flushed,
-                                                _format_elapsed(phase_elapsed),
-                                            )
-                                            _close_training_stream()
-                                            _close_courses_stream()
-                                            return
-                                else:
-                                    races_flushed += 1
-                                    if (
-                                        max_races is not None
-                                        and races_flushed >= max_races
-                                    ):
-                                        self._update_interval_days()
-                                        self._clear_race_id_cache()
-                                        jv_gets_total_phase += jv_gets_elapsed_file
-                                        self._log_bottleneck_summary(
-                                            phase,
-                                            phase_started_at,
-                                            jv_gets_total_phase,
-                                        )
-                                        phase_elapsed = (
-                                            time.monotonic() - phase_started_at
-                                        )
-                                        logger.info(
-                                            "データ読み込み完了（phase=races, 開発モード打ち切り）: "
-                                            "%s レース処理（%s）",
-                                            races_flushed,
-                                            _format_elapsed(phase_elapsed),
-                                        )
-                                        _close_training_stream()
-                                        _close_courses_stream()
-                                        return
                             buffer_race_data = parsed
                             buffer_se_list.clear()
                             record_count_by_spec["RA"] = (
                                 record_count_by_spec.get("RA", 0) + 1
                             )
-                            # RA 到着時点で races を即時 UPSERT する（SE が先に来て minimal で
-                            # 作成された場合も、後から RA で上書きされフル項目が入る）。
-                            # 指定期間外のレースは保存しない（end_date を効かせる）
-                            if _race_in_date_range(parsed, start_date, end_date):
-                                loaders_races.upsert_race_from_ra(self.engine, parsed)
                         elif record_spec == "SE":
                             se_race_id = loaders_common.race_id_string_from_dict(
                                 parsed.get("race_id")
@@ -1390,60 +1668,11 @@ class DataLoader:
                                         start_date,
                                         end_date,
                                     ):
-                                        loaders_races.flush_race_and_entries(
-                                            self.engine,
+                                        _flush_race_entries(
                                             buffer_race_data,
                                             buffer_se_list,
                                         )
                                         record_count += 1 + len(buffer_se_list)
-                                    ctx_prev = loaders_races.build_race_context(
-                                        buffer_race_data
-                                    )
-                                    count_this = True
-                                    if (
-                                        ctx_prev is not None
-                                        and max_races is not None
-                                        and start_date is not None
-                                        and end_date is not None
-                                    ):
-                                        _, race_date_str, *_ = ctx_prev
-                                        try:
-                                            race_date_obj = datetime.strptime(
-                                                race_date_str, "%Y-%m-%d"
-                                            ).date()
-                                            if (
-                                                race_date_obj < start_date
-                                                or race_date_obj > end_date
-                                            ):
-                                                count_this = False
-                                        except (ValueError, TypeError):
-                                            pass
-                                    if count_this:
-                                        races_flushed += 1
-                                        if (
-                                            max_races is not None
-                                            and races_flushed >= max_races
-                                        ):
-                                            self._update_interval_days()
-                                            self._clear_race_id_cache()
-                                            jv_gets_total_phase += jv_gets_elapsed_file
-                                            self._log_bottleneck_summary(
-                                                phase,
-                                                phase_started_at,
-                                                jv_gets_total_phase,
-                                            )
-                                            phase_elapsed = (
-                                                time.monotonic() - phase_started_at
-                                            )
-                                            logger.info(
-                                                "データ読み込み完了（phase=races, 開発モード打ち切り）: "
-                                                "%s レース処理（%s）",
-                                                races_flushed,
-                                                _format_elapsed(phase_elapsed),
-                                            )
-                                            _close_training_stream()
-                                            _close_courses_stream()
-                                            return
                                     buffer_race_data = (
                                         loaders_races.minimal_race_data_from_se(parsed)
                                     )
@@ -1455,9 +1684,36 @@ class DataLoader:
                                 buffer_se_list = [parsed]
 
                 elif return_code == -1:
-                    # ファイルの切替
+                    # ファイルの切替（phase=odds 時: 直前ファイルの投入行数をログ）
+                    if phase == "odds" and (
+                        odds_rows_in_file > 0
+                        or odds_win_history_rows_in_file > 0
+                        or payout_rows_in_file > 0
+                        or ticket_count_rows_in_file > 0
+                    ):
+                        logger.debug(
+                            "  1ファイル内 投入行数: odds=%s, odds_win_history=%s, payouts=%s, ticket_counts=%s",
+                            odds_rows_in_file,
+                            odds_win_history_rows_in_file,
+                            payout_rows_in_file,
+                            ticket_count_rows_in_file,
+                        )
                     record_count_in_file = 0
+                    odds_rows_in_file = 0
+                    odds_win_history_rows_in_file = 0
+                    payout_rows_in_file = 0
+                    ticket_count_rows_in_file = 0
                     reading_count += 1
+                    if progress_key and progress_run_info is not None:
+                        _save_progress_run(
+                            progress_key,
+                            {
+                                **progress_run_info,
+                                "last_file_index": reading_count,
+                                "last_filename": filename or "",
+                                "updated_at": datetime.now().isoformat(),
+                            },
+                        )
                     jv_gets_total_phase += jv_gets_elapsed_file
                     elapsed_file = time.monotonic() - last_file_at
                     parse_plus_db_elapsed = max(
@@ -1492,21 +1748,6 @@ class DataLoader:
                     )
                     last_file_at = time.monotonic()
                     jv_gets_elapsed_file = 0.0
-                    if max_files is not None and reading_count >= max_files:
-                        self._log_bottleneck_summary(
-                            phase, phase_started_at, jv_gets_total_phase
-                        )
-                        logger.info(
-                            "データ読み込み完了（phase=%s, 開発モード打ち切り）: "
-                            "%s ファイル, %s レコード（%s）",
-                            phase,
-                            reading_count,
-                            record_count,
-                            _format_elapsed(time.monotonic() - phase_started_at),
-                        )
-                        _close_training_stream()
-                        _close_courses_stream()
-                        return
                     elapsed_sec = time.monotonic() - phase_started_at
                     rate_per_sec = (
                         record_count / elapsed_sec if elapsed_sec > 0 else 0.0
@@ -1535,6 +1776,9 @@ class DataLoader:
 
                 elif return_code == 0:
                     # 全レコード読み込み終了（EOF）
+                    if progress_key:
+                        _clear_progress_run(progress_key)
+                        logger.info("レジューム用進捗をクリアしました（正常完了）")
                     jv_gets_total_phase += jv_gets_elapsed_file
                     elapsed_file = time.monotonic() - last_file_at
                     parse_plus_db_elapsed = max(
@@ -1565,16 +1809,32 @@ class DataLoader:
                     logger.debug("  累計 %s レコード", record_count)
                     if buffer_race_data is not None:
                         if _race_in_date_range(buffer_race_data, start_date, end_date):
-                            loaders_races.flush_race_and_entries(
-                                self.engine,
+                            _flush_race_entries(
                                 buffer_race_data,
                                 buffer_se_list,
                             )
                             record_count += 1 + len(buffer_se_list)
-                    # odds フェーズ: 残りバッファをフラッシュ
+                    # phase=races 時: バッチトランザクションをコミット・クローズ
+                    if phase == "races" and races_conn_aux is not None:
+                        try:
+                            if races_trans_aux is not None:
+                                races_trans_aux.commit()
+                        except Exception:
+                            if races_trans_aux is not None:
+                                races_trans_aux.rollback()
+                            raise
+                        finally:
+                            races_conn_aux.close()
+                            races_conn_aux = None
+                            races_trans_aux = None
+                    # odds フェーズ: 残りバッファをフラッシュし、接続をコミット・クローズ
+                    odds_conn_final = _odds_conn(0) if odds_connections else None
                     if odds_buffer:
                         loaders_odds.upsert_odds_batch(
-                            self.engine, odds_buffer, self._race_exists_cached
+                            self.engine,
+                            odds_buffer,
+                            self._race_exists_cached,
+                            conn=odds_conn_final,
                         )
                         odds_buffer.clear()
                     if odds_timeseries_buffer:
@@ -1582,6 +1842,7 @@ class DataLoader:
                             self.engine,
                             odds_timeseries_buffer,
                             self._race_exists_cached,
+                            conn=odds_conn_final,
                         )
                         odds_timeseries_buffer.clear()
                     if payout_buffer:
@@ -1589,6 +1850,7 @@ class DataLoader:
                             self.engine,
                             payout_buffer,
                             self._race_exists_cached,
+                            conn=odds_conn_final,
                         )
                         payout_buffer.clear()
                     if ticket_count_buffer:
@@ -1596,8 +1858,24 @@ class DataLoader:
                             self.engine,
                             ticket_count_buffer,
                             self._race_exists_cached,
+                            conn=odds_conn_final,
                         )
                         ticket_count_buffer.clear()
+                    if odds_connections:
+                        try:
+                            for _c, _t in odds_connections:
+                                _t.commit()
+                        except Exception:
+                            for _c, _t in odds_connections:
+                                try:
+                                    _t.rollback()
+                                except Exception:
+                                    pass
+                            raise
+                        finally:
+                            for _c, _t in odds_connections:
+                                _c.close()
+                            odds_connections.clear()
                     # phase=races 時: 調教・コースバッファをフラッシュしてからコミット・クローズ
                     _close_training_stream()
                     _close_courses_stream()
@@ -1611,9 +1889,11 @@ class DataLoader:
                         phase_started_at,
                         jv_gets_total_phase,
                         parse_elapsed=parse_elapsed_total
-                        if phase == "masters"
+                        if phase in ("masters", "races")
                         else None,
-                        db_elapsed=db_elapsed_total if phase == "masters" else None,
+                        db_elapsed=db_elapsed_total
+                        if phase in ("masters", "races")
+                        else None,
                     )
                     # 処理・保存サマリ: レコード種別ごとの件数と保存先
                     if record_count_by_spec:
@@ -1631,6 +1911,20 @@ class DataLoader:
                                 target,
                                 n,
                             )
+                    # 監査用: ロード完了時の件数を進捗に保存（Run vs DB 照合に利用）
+                    if (
+                        progress_key
+                        and progress_run_info is not None
+                        and record_count_by_spec
+                    ):
+                        _save_progress_run(
+                            progress_key,
+                            {
+                                **progress_run_info,
+                                "record_count_by_spec": record_count_by_spec,
+                                "completed_at": datetime.now().isoformat(),
+                            },
+                        )
                     phase_elapsed = time.monotonic() - phase_started_at
                     if total_record_count is not None:
                         logger.info(
@@ -1693,12 +1987,14 @@ class DataLoader:
         return row is not None
 
     def _race_exists_cached(self, conn: Any, race_id: str) -> bool:
-        """races に race_id が存在するか（キャッシュ付き）."""
-        if race_id in self._race_id_cache:
-            return True
+        """races に race_id が存在するか（キャッシュ付き・並列時は Lock で保護）。"""
+        with self._race_id_cache_lock:
+            if race_id in self._race_id_cache:
+                return True
         exists = self._race_exists(conn, race_id)
         if exists:
-            self._race_id_cache.add(race_id)
+            with self._race_id_cache_lock:
+                self._race_id_cache.add(race_id)
         return exists
 
     def _clear_race_id_cache(self) -> None:
@@ -1713,21 +2009,31 @@ class DataLoader:
         post_final_position IS NOT NULL または exception_cd IN ('4','5','6') のもの。
         出走取消・除外（exception_cd IN ('1','2','3')）は前走に含めない。
         """
+        logger.info("interval_days（前走からの日数）の一括計算を開始しています")
         with self.engine.begin() as conn:
+            # 相関サブクエリだと行数分の評価で重いため、
+            # ウィンドウ関数で「直前の有効前走日」を一括計算してから UPDATE する
             result = conn.execute(
                 text("""
-                    UPDATE race_entries re
-                    SET interval_days = (
-                        SELECT (re.race_date - MAX(re2.race_date))::INTEGER
-                        FROM race_entries re2
-                        WHERE re2.horse_cd = re.horse_cd
-                          AND re2.race_date < re.race_date
-                          AND (
-                              re2.post_final_position IS NOT NULL
-                              OR re2.exception_cd IN ('4', '5', '6')
-                          )
+                    WITH with_prev AS (
+                        SELECT horse_cd, race_date,
+                            MAX(race_date) FILTER (
+                                WHERE post_final_position IS NOT NULL
+                                   OR exception_cd IN ('4', '5', '6')
+                            ) OVER (
+                                PARTITION BY horse_cd
+                                ORDER BY race_date
+                                ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+                            ) AS prev_race_date
+                        FROM race_entries
                     )
-                    WHERE re.interval_days IS NULL
+                    UPDATE race_entries re
+                    SET interval_days = (re.race_date - p.prev_race_date)::INTEGER
+                    FROM with_prev p
+                    WHERE re.horse_cd = p.horse_cd
+                      AND re.race_date = p.race_date
+                      AND re.interval_days IS NULL
+                      AND p.prev_race_date IS NOT NULL
                 """)
             )
             if result.rowcount and result.rowcount > 0:

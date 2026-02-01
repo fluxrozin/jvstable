@@ -88,11 +88,13 @@ uv sync
 uv run python -m jvstable.cli init-db
 ```
 
-- **デフォルト**: 既存テーブルを DROP して再作成するため、**既存データはすべて削除される**。
+- **デフォルト**: public 内のテーブル・ビュー・マテリアライズドビューをすべて DROP してから init.sql を再実行するため、**既存データはすべて削除される**（完全初期化）。
+- 完全初期化であることを明示したい場合は `--reset` を付ける（動作はデフォルトと同じ）。
 - 既存データを残したい場合は `--preserve-data` を付ける。
 - スキーマ初期化と同時に `code_masters` のシードを投入する場合は `--seed-code-masters` を付ける。
 
 ```bash
+uv run python -m jvstable.cli init-db --reset --seed-code-masters   # 完全初期化＋シード（推奨）
 uv run python -m jvstable.cli init-db --preserve-data
 uv run python -m jvstable.cli init-db --seed-code-masters
 ```
@@ -110,7 +112,7 @@ uv run python -m jvstable.cli init-db --seed-code-masters
 
 - **パーティション**: race_entries, race_events, race_entry_snapshots, odds_win_history, ticket_counts_history, ticket_sales_history はレンジパーティションを持ち、init.sql 内の `DO $$ ...` で子パーティションを作成する。
 - **マテリアライズドビュー**（mv_horse_statistics 等）: 設計書にはあるが init.sql では作成しない。必要に応じて別途作成する。
-- **reset_data 時**: オプションなしで `init-db` を実行すると、**public スキーマ内の既存ベーステーブルをすべて DROP**（パーティション子は親 DROP で連鎖削除）してから init.sql が実行される。初回実行時も同様に全テーブルが init.sql で再作成される。
+- **完全初期化時**（オプションなし、または `--reset`）: public 内のマテリアライズドビュー・ビュー・テーブルを**すべて DROP**（パーティション子は親 DROP で連鎖削除）してから init.sql が実行される。カラム名・テーブル名変更後も古いオブジェクトは残らない。
 
 ### 4.3 データの取得（load-data）
 
@@ -147,6 +149,14 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 - マスタ・オッズも取り込む場合は、先に `--phase masters` を1回実行したあと、同一期間で `--phase races` と `--phase odds` を実行する。
 - **重要**: `--phase odds` は「その race_id が races に既に存在する場合のみ」オッズを保存する。**オッズだけを流す前に、同じ期間で `--phase races` を実行しておく必要がある。** 先に races を入れていないとオッズは1件も登録されない。
 
+#### phase=odds の所要時間と増分ロードの推奨
+
+- **過去一括**: `--phase odds` で 1 年分を流すと、環境にもよるが **おおむね 3〜4 時間** かかることがある。主な時間は「パース+DB」（INSERT … ON CONFLICT）であり、O3（ワイド等）・O2（馬連等）・O1（単複枠＋履歴）の順に 1 ファイルあたりの処理が重い。
+- **推奨運用**: 初回は過去期間で一括取得してもよいが、**日常運用では直近数日〜1 週間の増分のみ**を短い間隔で流すことを推奨する。増分のみにすると所要時間が短く、体感も軽くなる。
+- **ログでの分析**: DEBUG ログを有効にすると、ファイル切替時に「1ファイル内 投入行数: odds=…, odds_win_history=…, payouts=…, ticket_counts=…」が出力され、重いファイルの行数把握に使える。また 1 秒を超えるバッチ投入ごとに「odds batch N rows in X.Xs」が出力され、DB 投入のボトルネック確認に使える。
+- **2並列バッチ**: 5,000 行以上の odds / odds_win_history フラッシュ時、内部で 2 本の DB 接続に分割して並列投入する。PostgreSQL が 2 コア以上使える環境では、1 バッチあたりの所要時間がおおむね半減する想定である。
+- **今後の検討**: さらに短縮したい場合は、新規 DB 構築時に `odds` の UNIQUE を `(race_id, odds_type, (horse_numbers::text))` のように式インデックスに変更し、ON CONFLICT の比較コストを下げる案がある（スキーマ変更が必要なため、既存 DB のマイグレーションは行わない方針の場合は新規のみ）。
+
 #### その他の指定
 
 | 目的 | 例 |
@@ -159,7 +169,6 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 
 - 同一期間を再実行しても UPSERT のため二重にならない。
 - 3 年を超える期間を指定すると警告が出る。3 年分ずつ分割実行することを推奨する。
-- **--setup --dev と指定日の関係**: `--setup`（option=4）ではストリームが過去から流れるため、`--dev` で「1レースで打ち切り」にすると、**その1レースは指定日ではなくストリーム先頭の過去の日付**になる。指定日（例: 2026-01-25）のオッズを開発で試す場合は、**--setup を外して** `--phase races --dev` → `--phase odds --dev` を実行する（option=1 で指定期間のみ取得するため、1レースは指定日のレースになる）。
 
 ### 4.4 load-data の処理の流れ（phase 別）
 
@@ -196,7 +205,7 @@ load-data は過去のデータを蓄積させる用である。当日オッズ�
 
 | コマンド | 説明 | 主なオプション |
 |----------|------|----------------|
-| `init-db` | スキーマを初期化する | `--preserve-data`, `--seed-code-masters`, `--log-file` |
+| `init-db` | スキーマを初期化する | `--reset`（完全初期化を明示）, `--preserve-data`, `--seed-code-masters`, `--log-file` |
 | `seed-code-masters` | code_masters にシードを投入する（冪等） | `--log-file` |
 | `load-data` | 指定期間のデータを取得して保存する。phase=masters 時は完了後に pedigree_closure を自動再構築する | `--start-date`, `--end-date`（必須）, `--courses`, `--phase`, `--setup`, `--log-file` |
 | `refresh-pedigree` | pedigree_closure（血統閉包）だけを再構築する。load-data --phase masters 時は自動実行されるため、閉包だけ更新したいとき用 | `--log-file` |
@@ -306,6 +315,17 @@ RACE には UM/KS/CH/BN/BR は含まれない。マスタは `--phase masters` �
 **改善策（パースが主因の場合）**
 
 - パース処理の見直し（不要な変換の削減、バイト列のスライス最小化）、または C 拡張・PyPy の検討。
+
+### 7.5 データロード監査（全件登録の確認）
+
+ロードしたデータがすべてDBに登録されているかを確認するには **audit-load** コマンドを使う。
+
+- **前提**: `load-data --phase races` を完了した run の進捗が `logs/load_progress.json` に保存されていること。ロード完了時にレコード種別ごとの処理件数（`record_count_by_spec`）が進捗に記録される。
+- **実行**: `uv run python -m jvstable.cli audit-load` で、直近の phase=races の run について、同じ期間の DB の races / race_entries 件数と照合する。
+- **結果**: RA（races）と SE（race_entries）の期待件数と実件数が一致すれば「一致」、不一致の場合は終了コード 1 で終了する。
+- **指定 run**: `--progress-key races_normal_2025-01-01_2025-12-31` のようにキーを指定すると、その run を照合対象にできる。
+
+詳細な監査方法（整合性チェックSQL・期間別サマリ等）は [14-data-quality-monitoring.md](../../database/14-data-quality-monitoring.md) を参照する。
 
 ---
 

@@ -2,7 +2,7 @@
 
 import json
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
@@ -107,10 +107,10 @@ def upsert_race(
     race_id: str,
     date: str,
     course_cd: str,
-    kai: str,
-    nichi: str,
+    round_number: str,
+    day_number: str,
     race_number: int,
-    data_kubun: Optional[str] = None,
+    record_type: Optional[str] = None,
     weekday_cd: Optional[str] = None,
     race_name: Optional[str] = None,
     race_name_sub: Optional[str] = None,
@@ -187,8 +187,8 @@ def upsert_race(
     conn.execute(
         text("""
             INSERT INTO races (
-                race_id, date, course_cd, kai, nichi, race_number,
-                data_kubun, weekday_cd, race_name, race_name_sub, race_name_bracket,
+                race_id, date, course_cd, round_number, day_number, race_number,
+                record_type, weekday_cd, race_name, race_name_sub, race_name_bracket,
                 race_name_eng, race_name_sub_eng, race_name_bracket_eng,
                 race_name_short_10, race_name_short_6, race_name_short_3, race_type,
                 qualification_cd, weight_class_cd, condition_codes, graded_race_info,
@@ -202,8 +202,8 @@ def upsert_race(
                 post_prize_money, post_prize_money_before, post_prize_money_additional, post_prize_money_additional_before,
                 post_corner_info, post_record_update_type
             ) VALUES (
-                :race_id, :date, :course_cd, :kai, :nichi, :race_number,
-                :data_kubun, :weekday_cd, :race_name, :race_name_sub, :race_name_bracket,
+                :race_id, :date, :course_cd, :round_number, :day_number, :race_number,
+                :record_type, :weekday_cd, :race_name, :race_name_sub, :race_name_bracket,
                 :race_name_eng, :race_name_sub_eng, :race_name_bracket_eng,
                 :race_name_short_10, :race_name_short_6, :race_name_short_3, :race_type,
                 :qualification_cd, :weight_class_cd, CAST(:condition_codes AS jsonb), CAST(:graded_race_info AS jsonb),
@@ -219,7 +219,7 @@ def upsert_race(
                 CAST(:post_corner_info AS jsonb), :post_record_update_type
             )
             ON CONFLICT (race_id) DO UPDATE SET
-                data_kubun = COALESCE(EXCLUDED.data_kubun, races.data_kubun),
+                record_type = COALESCE(EXCLUDED.record_type, races.record_type),
                 weekday_cd = COALESCE(EXCLUDED.weekday_cd, races.weekday_cd),
                 race_name = COALESCE(EXCLUDED.race_name, races.race_name),
                 race_name_sub = COALESCE(EXCLUDED.race_name_sub, races.race_name_sub),
@@ -271,10 +271,10 @@ def upsert_race(
             "race_id": race_id,
             "date": date,
             "course_cd": course_cd,
-            "kai": kai,
-            "nichi": nichi,
+            "round_number": round_number,
+            "day_number": day_number,
             "race_number": race_number,
-            "data_kubun": data_kubun,
+            "record_type": record_type,
             "weekday_cd": weekday_cd,
             "race_name": race_name,
             "race_name_sub": race_name_sub,
@@ -490,13 +490,13 @@ def _build_race_entry_params(
     dm_error_plus = se.get("dm_error_plus")
     dm_error_minus = se.get("dm_error_minus")
     running_style_type = se.get("running_style_type")
-    data_kubun = se.get("data_kubun")
+    record_type = se.get("record_type")
     params = {
         "race_id": race_id,
         "horse_cd": horse_cd,
         "race_date": race_date,
         "course_cd": course_cd,
-        "data_kubun": data_kubun,
+        "record_type": record_type,
         "bracket_number": bracket_number,
         "horse_number": horse_number_for_db,
         "horse_name": se.get("horse_name"),
@@ -504,7 +504,7 @@ def _build_race_entry_params(
         "horse_age": se.get("horse_age"),
         "breed_cd": se.get("breed_cd"),
         "coat_color_cd": se.get("coat_color_cd"),
-        "horse_sign_cd": se.get("horse_sign_cd"),
+        "horse_symbol_cd": se.get("horse_symbol_cd"),
         "belonging_cd": se.get("belonging_cd"),
         "jockey_cd": jockey_cd,
         "jockey_name": jockey_name,
@@ -613,14 +613,14 @@ def upsert_race_entry(
         result = conn.execute(
             text("""
                 UPDATE race_entries SET
-                    data_kubun = :data_kubun,
+                    record_type = :record_type,
                     bracket_number = :bracket_number,
                     horse_name = :horse_name,
                     horse_sex_cd = :horse_sex_cd,
                     horse_age = :horse_age,
                     breed_cd = :breed_cd,
                     coat_color_cd = :coat_color_cd,
-                    horse_sign_cd = :horse_sign_cd,
+                    horse_symbol_cd = :horse_symbol_cd,
                     belonging_cd = :belonging_cd,
                     jockey_cd = :jockey_cd,
                     jockey_name = :jockey_name,
@@ -682,8 +682,8 @@ def upsert_race_entry(
         conn.execute(
             text("""
                 INSERT INTO race_entries (
-                    race_id, horse_cd, race_date, course_cd, data_kubun, bracket_number, horse_number,
-                    horse_name, horse_sex_cd, horse_age, breed_cd, coat_color_cd, horse_sign_cd, belonging_cd,
+                    race_id, horse_cd, race_date, course_cd, record_type, bracket_number, horse_number,
+                    horse_name, horse_sex_cd, horse_age, breed_cd, coat_color_cd, horse_symbol_cd, belonging_cd,
                     jockey_cd, jockey_name, jockey_short_name,
                     apprentice_cd, apprentice_cd_before, jockey_cd_before, jockey_name_before,
                     trainer_cd, trainer_name, trainer_short_name, owner_cd, owner_name,
@@ -697,8 +697,8 @@ def upsert_race_entry(
                     post_winner_info, post_winner_horse_cd, post_time_diff_sec, post_record_update_type,
                     dm_type, dm_time, dm_rank, dm_error_plus, dm_error_minus, running_style_type
                 ) VALUES (
-                    :race_id, :horse_cd, :race_date, :course_cd, :data_kubun, :bracket_number, NULL,
-                    :horse_name, :horse_sex_cd, :horse_age, :breed_cd, :coat_color_cd, :horse_sign_cd, :belonging_cd,
+                    :race_id, :horse_cd, :race_date, :course_cd, :record_type, :bracket_number, NULL,
+                    :horse_name, :horse_sex_cd, :horse_age, :breed_cd, :coat_color_cd, :horse_symbol_cd, :belonging_cd,
                     :jockey_cd, :jockey_name, :jockey_short_name,
                     :apprentice_cd, :apprentice_cd_before, :jockey_cd_before, :jockey_name_before,
                     :trainer_cd, :trainer_name, :trainer_short_name, :owner_cd, :owner_name,
@@ -719,7 +719,7 @@ def upsert_race_entry(
         result = conn.execute(
             text("""
                 UPDATE race_entries SET
-                    data_kubun = :data_kubun,
+                    record_type = :record_type,
                     bracket_number = :bracket_number,
                     horse_number = :horse_number,
                     horse_name = :horse_name,
@@ -727,7 +727,7 @@ def upsert_race_entry(
                     horse_age = :horse_age,
                     breed_cd = :breed_cd,
                     coat_color_cd = :coat_color_cd,
-                    horse_sign_cd = :horse_sign_cd,
+                    horse_symbol_cd = :horse_symbol_cd,
                     belonging_cd = :belonging_cd,
                     jockey_cd = :jockey_cd,
                     jockey_name = :jockey_name,
@@ -789,8 +789,8 @@ def upsert_race_entry(
         conn.execute(
             text("""
                 INSERT INTO race_entries (
-                    race_id, horse_cd, race_date, course_cd, data_kubun, bracket_number, horse_number,
-                    horse_name, horse_sex_cd, horse_age, breed_cd, coat_color_cd, horse_sign_cd, belonging_cd,
+                    race_id, horse_cd, race_date, course_cd, record_type, bracket_number, horse_number,
+                    horse_name, horse_sex_cd, horse_age, breed_cd, coat_color_cd, horse_symbol_cd, belonging_cd,
                     jockey_cd, jockey_name, jockey_short_name,
                     apprentice_cd, apprentice_cd_before, jockey_cd_before, jockey_name_before,
                     trainer_cd, trainer_name, trainer_short_name, owner_cd, owner_name,
@@ -804,8 +804,8 @@ def upsert_race_entry(
                     post_winner_info, post_winner_horse_cd, post_time_diff_sec, post_record_update_type,
                     dm_type, dm_time, dm_rank, dm_error_plus, dm_error_minus, running_style_type
                 ) VALUES (
-                    :race_id, :horse_cd, :race_date, :course_cd, :data_kubun, :bracket_number, :horse_number,
-                    :horse_name, :horse_sex_cd, :horse_age, :breed_cd, :coat_color_cd, :horse_sign_cd, :belonging_cd,
+                    :race_id, :horse_cd, :race_date, :course_cd, :record_type, :bracket_number, :horse_number,
+                    :horse_name, :horse_sex_cd, :horse_age, :breed_cd, :coat_color_cd, :horse_symbol_cd, :belonging_cd,
                     :jockey_cd, :jockey_name, :jockey_short_name,
                     :apprentice_cd, :apprentice_cd_before, :jockey_cd_before, :jockey_name_before,
                     :trainer_cd, :trainer_name, :trainer_short_name, :owner_cd, :owner_name,
@@ -820,13 +820,13 @@ def upsert_race_entry(
                     :dm_type, :dm_time, :dm_rank, :dm_error_plus, :dm_error_minus, :running_style_type
                 )
                 ON CONFLICT (race_id, horse_number, race_date) DO UPDATE SET
-                    data_kubun = EXCLUDED.data_kubun,
+                    record_type = EXCLUDED.record_type,
                     horse_name = EXCLUDED.horse_name,
                     horse_sex_cd = EXCLUDED.horse_sex_cd,
                     horse_age = EXCLUDED.horse_age,
                     breed_cd = EXCLUDED.breed_cd,
                     coat_color_cd = EXCLUDED.coat_color_cd,
-                    horse_sign_cd = EXCLUDED.horse_sign_cd,
+                    horse_symbol_cd = EXCLUDED.horse_symbol_cd,
                     belonging_cd = EXCLUDED.belonging_cd,
                     jockey_cd = EXCLUDED.jockey_cd,
                     jockey_name = EXCLUDED.jockey_name,
@@ -889,7 +889,7 @@ _RACE_ENTRY_BULK_COLUMNS = (
     "horse_cd",
     "race_date",
     "course_cd",
-    "data_kubun",
+    "record_type",
     "bracket_number",
     "horse_number",
     "horse_name",
@@ -897,7 +897,7 @@ _RACE_ENTRY_BULK_COLUMNS = (
     "horse_age",
     "breed_cd",
     "coat_color_cd",
-    "horse_sign_cd",
+    "horse_symbol_cd",
     "belonging_cd",
     "jockey_cd",
     "jockey_name",
@@ -1062,10 +1062,25 @@ def upsert_race_entries_batch(
                 ) t
                 WHERE e.race_id = t.race_id AND e.horse_cd = t.horse_cd AND e.race_date = t.race_date::date
                   AND e.horse_number IS NULL
+                  AND NOT EXISTS (
+                    SELECT 1 FROM race_entries o
+                    WHERE o.race_id = t.race_id
+                      AND o.race_date = t.race_date::date
+                      AND o.horse_number IS NOT NULL
+                      AND o.horse_number = NULLIF(TRIM(t.horse_number), '')::integer
+                      AND (o.id, o.race_date) IS DISTINCT FROM (e.id, e.race_date)
+                  )
                 """
             ),
             nt_arrays,
         )
+    # ON CONFLICT では同一バッチ内の (race_id, horse_number, race_date) 重複が許されないため、
+    # 最後の出現を残して重複を除く
+    by_key: Dict[Tuple[Any, Any, Any], Dict[str, Any]] = {}
+    for p in params_list:
+        key = (p.get("race_id"), p.get("horse_number"), p.get("race_date"))
+        by_key[key] = p
+    params_list = list(by_key.values())
     arrays = _params_to_arrays(params_list)
     cols = ", ".join(_RACE_ENTRY_BULK_COLUMNS)
     unnest_args = ", ".join(
@@ -1127,13 +1142,13 @@ def upsert_race_entries_batch(
                 AS t({unnest_cols})
             ) t
             ON CONFLICT (race_id, horse_number, race_date) DO UPDATE SET
-                data_kubun = EXCLUDED.data_kubun,
+                record_type = EXCLUDED.record_type,
                 horse_name = EXCLUDED.horse_name,
                 horse_sex_cd = EXCLUDED.horse_sex_cd,
                 horse_age = EXCLUDED.horse_age,
                 breed_cd = EXCLUDED.breed_cd,
                 coat_color_cd = EXCLUDED.coat_color_cd,
-                horse_sign_cd = EXCLUDED.horse_sign_cd,
+                horse_symbol_cd = EXCLUDED.horse_symbol_cd,
                 belonging_cd = EXCLUDED.belonging_cd,
                 jockey_cd = EXCLUDED.jockey_cd,
                 jockey_name = EXCLUDED.jockey_name,
@@ -1215,8 +1230,8 @@ def upsert_race_from_ra(engine: Engine, race_data: Dict[str, Any]) -> None:
         race_name_short_10,
         race_name_short_6,
     ) = ctx
-    kai = race_data.get("race_id", {}).get("kaiji", "").zfill(2)
-    nichi = race_data.get("race_id", {}).get("nichiji", "").zfill(2)
+    round_number = race_data.get("race_id", {}).get("kaiji", "").zfill(2)
+    day_number = race_data.get("race_id", {}).get("nichiji", "").zfill(2)
     ri = race_data.get("race_info", {})
     with engine.begin() as conn:
         upsert_race(
@@ -1224,10 +1239,10 @@ def upsert_race_from_ra(engine: Engine, race_data: Dict[str, Any]) -> None:
             race_id=race_id,
             date=race_date,
             course_cd=course_cd,
-            kai=kai,
-            nichi=nichi,
+            round_number=round_number,
+            day_number=day_number,
             race_number=race_number,
-            data_kubun=race_data.get("data_kubun") or None,
+            record_type=race_data.get("record_type") or None,
             weekday_cd=weekday_cd,
             race_name=race_name,
             race_name_sub=race_name_sub,
@@ -1284,8 +1299,16 @@ def flush_race_and_entries(
     engine: Engine,
     race_data: Dict[str, Any],
     se_list: List[Dict[str, Any]],
+    *,
+    ensured_master_cache: Optional[Dict[str, Set[str]]] = None,
+    conn: Optional[Conn] = None,
 ) -> None:
-    """1 race_id につき 1 トランザクションで races と当該 race_entries をまとめてコミットする。"""
+    """
+    1 race_id につき races と当該 race_entries を保存する。
+
+    conn が None のときは engine.begin() で新規トランザクションを張り、処理後にコミットする。
+    conn が渡されたときは既存トランザクション内で実行し、コミットは呼び出し側が行う（複数レースのバッチ用）。
+    """
     ctx = build_race_context(race_data)
     if ctx is None:
         logger.warning("レースコンテキストが組み立てられませんでした（RA スキップ）")
@@ -1301,88 +1324,93 @@ def flush_race_and_entries(
         race_name_short_10,
         race_name_short_6,
     ) = ctx
+    round_number = race_data.get("race_id", {}).get("kaiji", "").zfill(2)
+    day_number = race_data.get("race_id", {}).get("nichiji", "").zfill(2)
+    ri = race_data.get("race_info", {})
+
+    def _do_flush(c: Conn) -> None:
+        upsert_race(
+            c,
+            race_id=race_id,
+            date=race_date,
+            course_cd=course_cd,
+            round_number=round_number,
+            day_number=day_number,
+            race_number=race_number,
+            record_type=race_data.get("record_type") or None,
+            weekday_cd=weekday_cd,
+            race_name=race_name,
+            race_name_sub=race_name_sub,
+            race_name_bracket=_race_info_strip(ri.get("kakko")),
+            race_name_eng=_race_info_strip(ri.get("hondai_eng")),
+            race_name_sub_eng=_race_info_strip(ri.get("fukudai_eng")),
+            race_name_bracket_eng=_race_info_strip(ri.get("kakko_eng")),
+            race_name_short_10=race_name_short_10,
+            race_name_short_6=race_name_short_6,
+            race_name_short_3=_race_info_strip(ri.get("ryakusyo3")),
+            race_type=_race_info_strip(ri.get("kubun")),
+            qualification_cd=race_data.get("qualification_cd"),
+            weight_class_cd=race_data.get("weight_class_cd"),
+            condition_codes=race_data.get("condition_codes"),
+            graded_race_info=race_data.get("graded_race_info"),
+            grade_cd=loaders_common.normalize_grade_cd(race_data.get("grade_cd")),
+            grade_cd_before=loaders_common.normalize_grade_cd(
+                race_data.get("grade_cd_before")
+            ),
+            race_class_cd=race_data.get("race_class_cd"),
+            distance=race_data.get("distance"),
+            track_cd=race_data.get("track_cd"),
+            course_type_cd=race_data.get("course_type_cd"),
+            condition_name=race_data.get("condition_name"),
+            distance_before=race_data.get("distance_before"),
+            track_cd_before=race_data.get("track_cd_before"),
+            course_type_cd_before=race_data.get("course_type_cd_before"),
+            start_time=race_data.get("start_time"),
+            start_time_before=race_data.get("start_time_before"),
+            entry_count=race_data.get("entry_count"),
+            starter_count=race_data.get("starter_count"),
+            weather_cd=race_data.get("weather_cd"),
+            track_condition_cd=race_data.get("track_condition_cd"),
+            track_moisture=race_data.get("track_moisture"),
+            post_finisher_count=race_data.get("post_finisher_count"),
+            post_lap_time=race_data.get("post_lap_time"),
+            post_steeplechase_mile_time=race_data.get("post_steeplechase_mile_time"),
+            post_first_3f_time=race_data.get("post_first_3f_time"),
+            post_first_4f_time=race_data.get("post_first_4f_time"),
+            post_last_3f_time=race_data.get("post_last_3f_time"),
+            post_last_4f_time=race_data.get("post_last_4f_time"),
+            post_prize_money=race_data.get("post_prize_money"),
+            post_prize_money_before=race_data.get("post_prize_money_before"),
+            post_prize_money_additional=race_data.get("post_prize_money_additional"),
+            post_prize_money_additional_before=race_data.get(
+                "post_prize_money_additional_before"
+            ),
+            post_corner_info=race_data.get("post_corner_info"),
+            post_record_update_type=race_data.get("post_record_update_type"),
+        )
+        loaders_masters.ensure_stub_masters_batch(
+            c, se_list, ensured_master_cache=ensured_master_cache
+        )
+        jockey_name_map, trainer_name_map = _fetch_jockey_trainer_names_batch(
+            c, se_list
+        )
+        upsert_race_entries_batch(
+            c,
+            race_id,
+            race_date,
+            course_cd,
+            se_list,
+            jockey_name_map=jockey_name_map,
+            trainer_name_map=trainer_name_map,
+        )
+        sync_race_entries_redundant(c, race_id)
+
     try:
-        kai = race_data.get("race_id", {}).get("kaiji", "").zfill(2)
-        nichi = race_data.get("race_id", {}).get("nichiji", "").zfill(2)
-        ri = race_data.get("race_info", {})
-        with engine.begin() as conn:
-            upsert_race(
-                conn,
-                race_id=race_id,
-                date=race_date,
-                course_cd=course_cd,
-                kai=kai,
-                nichi=nichi,
-                race_number=race_number,
-                data_kubun=race_data.get("data_kubun") or None,
-                weekday_cd=weekday_cd,
-                race_name=race_name,
-                race_name_sub=race_name_sub,
-                race_name_bracket=_race_info_strip(ri.get("kakko")),
-                race_name_eng=_race_info_strip(ri.get("hondai_eng")),
-                race_name_sub_eng=_race_info_strip(ri.get("fukudai_eng")),
-                race_name_bracket_eng=_race_info_strip(ri.get("kakko_eng")),
-                race_name_short_10=race_name_short_10,
-                race_name_short_6=race_name_short_6,
-                race_name_short_3=_race_info_strip(ri.get("ryakusyo3")),
-                race_type=_race_info_strip(ri.get("kubun")),
-                qualification_cd=race_data.get("qualification_cd"),
-                weight_class_cd=race_data.get("weight_class_cd"),
-                condition_codes=race_data.get("condition_codes"),
-                graded_race_info=race_data.get("graded_race_info"),
-                grade_cd=loaders_common.normalize_grade_cd(race_data.get("grade_cd")),
-                grade_cd_before=loaders_common.normalize_grade_cd(
-                    race_data.get("grade_cd_before")
-                ),
-                race_class_cd=race_data.get("race_class_cd"),
-                distance=race_data.get("distance"),
-                track_cd=race_data.get("track_cd"),
-                course_type_cd=race_data.get("course_type_cd"),
-                condition_name=race_data.get("condition_name"),
-                distance_before=race_data.get("distance_before"),
-                track_cd_before=race_data.get("track_cd_before"),
-                course_type_cd_before=race_data.get("course_type_cd_before"),
-                start_time=race_data.get("start_time"),
-                start_time_before=race_data.get("start_time_before"),
-                entry_count=race_data.get("entry_count"),
-                starter_count=race_data.get("starter_count"),
-                weather_cd=race_data.get("weather_cd"),
-                track_condition_cd=race_data.get("track_condition_cd"),
-                track_moisture=race_data.get("track_moisture"),
-                post_finisher_count=race_data.get("post_finisher_count"),
-                post_lap_time=race_data.get("post_lap_time"),
-                post_steeplechase_mile_time=race_data.get(
-                    "post_steeplechase_mile_time"
-                ),
-                post_first_3f_time=race_data.get("post_first_3f_time"),
-                post_first_4f_time=race_data.get("post_first_4f_time"),
-                post_last_3f_time=race_data.get("post_last_3f_time"),
-                post_last_4f_time=race_data.get("post_last_4f_time"),
-                post_prize_money=race_data.get("post_prize_money"),
-                post_prize_money_before=race_data.get("post_prize_money_before"),
-                post_prize_money_additional=race_data.get(
-                    "post_prize_money_additional"
-                ),
-                post_prize_money_additional_before=race_data.get(
-                    "post_prize_money_additional_before"
-                ),
-                post_corner_info=race_data.get("post_corner_info"),
-                post_record_update_type=race_data.get("post_record_update_type"),
-            )
-            loaders_masters.ensure_stub_masters_batch(conn, se_list)
-            jockey_name_map, trainer_name_map = _fetch_jockey_trainer_names_batch(
-                conn, se_list
-            )
-            upsert_race_entries_batch(
-                conn,
-                race_id,
-                race_date,
-                course_cd,
-                se_list,
-                jockey_name_map=jockey_name_map,
-                trainer_name_map=trainer_name_map,
-            )
-            sync_race_entries_redundant(conn, race_id)
+        if conn is not None:
+            _do_flush(conn)
+        else:
+            with engine.begin() as c:
+                _do_flush(c)
         logger.debug("レース+出走馬を保存: %s (%s 頭)", race_id, len(se_list))
     except Exception as e:
         logger.error("レース+出走馬の保存に失敗: %s - %s", race_id, e)

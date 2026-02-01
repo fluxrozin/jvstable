@@ -70,15 +70,15 @@ CREATE OR REPLACE FUNCTION generate_race_id(
     p_year VARCHAR(4),
     p_month_day VARCHAR(4),
     p_course_cd VARCHAR(2),
-    p_kai VARCHAR(2),
-    p_nichi VARCHAR(2),
+    p_round_number VARCHAR(2),
+    p_day_number VARCHAR(2),
     p_race_number INTEGER
 ) RETURNS VARCHAR(12) AS $$
 BEGIN
     RETURN LPAD(p_year, 4, '0') || 
            LPAD(p_course_cd, 2, '0') || 
-           LPAD(p_kai, 2, '0') || 
-           LPAD(p_nichi, 2, '0') || 
+           LPAD(p_round_number, 2, '0') ||
+           LPAD(p_day_number, 2, '0') || 
            LPAD(p_race_number::VARCHAR, 2, '0');
 END;
 $$ LANGUAGE plpgsql IMMUTABLE;
@@ -123,8 +123,8 @@ SELECT generate_race_id('2026', '0601', '06', '01', '08', 1);
 | JV-Data（ローマ字） | データベース（英語） | 説明 |
 |-------------------|-------------------|------|
 | `JyoCd` | `course_cd` | 競馬場コード |
-| `Kaiji` | `kai` | 回次 |
-| `Nichiji` | `nichi` | 日次 |
+| `Kaiji` | `round_number` | 回次 |
+| `Nichiji` | `day_number` | 日次 |
 | `RaceNum` | `race_number` | レース番号 |
 | `YoubiCd` | `weekday_cd` | 曜日コード |
 | `KigoCd` | `qualification_cd` | 競走記号コード |
@@ -153,7 +153,7 @@ SELECT generate_race_id('2026', '0601', '06', '01', '08', 1);
 |-------------------|-------------------|------|
 | `Wakuban` | `bracket_number` | 枠番 |
 | `Umaban` | `horse_number` | 馬番 |
-| `UmaKigoCd` | `horse_sign_cd` | 馬記号コード |
+| `UmaKigoCd` | `horse_symbol_cd` | 馬記号コード |
 | `KisyuCode` | `jockey_cd` | 騎手コード |
 | `KisyuName` | `jockey_name` | 騎手名 |
 | `MinaraiCd` | `apprentice_cd` | 見習コード |

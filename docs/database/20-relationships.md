@@ -209,7 +209,7 @@ FOR EACH ROW EXECUTE FUNCTION ensure_horse_exists();
 
 ### 変化しないデータ
 
-- レース識別情報: `date`, `course_cd`, `kai`, `nichi`, `race_number`
+- レース識別情報: `date`, `course_cd`, `round_number`, `day_number`, `race_number`
 - レース名: `race_name`, `grade_cd`
 - 出走基本情報: `race_id`, `horse_cd`, `horse_number`, `bracket_number`
 
@@ -427,7 +427,7 @@ CHECK (status IS NULL OR status IN ('active', 'retired', 'deceased', 'deleted'))
 ```sql
 -- レースの一意性
 ALTER TABLE races ADD CONSTRAINT uk_races_unique 
-UNIQUE (year, month_day, course_cd, kai, nichi, race_number);
+UNIQUE (year, month_day, course_cd, round_number, day_number, race_number);
 
 -- 出走馬の一意性
 ALTER TABLE race_entries ADD CONSTRAINT uk_race_entries_unique 

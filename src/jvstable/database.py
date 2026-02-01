@@ -133,19 +133,60 @@ def get_pg8000_connection(
     )
 
 
-def _get_public_base_tables(conn: Connection) -> list[str]:
-    """DB に存在する public 内の全ベーステーブル名を返す（定義リストに依存せず pg_class から取得。パーティション子は除く）。"""
+def _get_public_relations_by_kind(conn: Connection, relkind: str) -> list[str]:
+    """public 内の指定 relkind のリレーション名一覧を返す。
+
+    relkind: 'r'=通常テーブル, 'v'=ビュー, 'm'=マテリアライズドビュー
+    通常テーブルの場合はパーティション子を除く（親のみ）。
+    """
+    kind_filter = (
+        "AND NOT EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = c.oid)"
+        if relkind == "r"
+        else ""
+    )
     result = conn.execute(
-        text("""
+        text(f"""
         SELECT c.relname
         FROM pg_class c
         JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = 'public' AND c.relkind = 'r'
-        AND NOT EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = c.oid)
+        WHERE n.nspname = 'public' AND c.relkind = :relkind
+        {kind_filter}
         ORDER BY c.relname
-        """)
+        """),
+        {"relkind": relkind},
     )
     return [row[0] for row in result]
+
+
+def _get_public_base_tables(conn: Connection) -> list[str]:
+    """DB に存在する public 内の全ベーステーブル名を返す（定義リストに依存せず pg_class から取得。パーティション子は除く）。"""
+    return _get_public_relations_by_kind(conn, "r")
+
+
+def _get_public_materialized_views(conn: Connection) -> list[str]:
+    """public 内のマテリアライズドビュー名一覧を返す。"""
+    return _get_public_relations_by_kind(conn, "m")
+
+
+def _get_public_views(conn: Connection) -> list[str]:
+    """public 内のビュー名一覧を返す。"""
+    return _get_public_relations_by_kind(conn, "v")
+
+
+def _drop_public_schema_objects(conn: Connection) -> None:
+    """public スキーマ内のテーブル・ビュー・マテリアライズドビューをすべて DROP する。
+
+    カラム名・テーブル名変更時に古いオブジェクトが残らないよう、init.sql に依存せず
+    DB に存在するオブジェクトをすべて削除する。順序: MV → VIEW → TABLE（依存関係を考慮）。
+    """
+    for name in _get_public_materialized_views(conn):
+        conn.execute(
+            text(f"DROP MATERIALIZED VIEW IF EXISTS {_quote_ident(name)} CASCADE")
+        )
+    for name in _get_public_views(conn):
+        conn.execute(text(f"DROP VIEW IF EXISTS {_quote_ident(name)} CASCADE"))
+    for name in _get_public_base_tables(conn):
+        conn.execute(text(f"DROP TABLE IF EXISTS {_quote_ident(name)} CASCADE"))
 
 
 def init_database_schema(
@@ -162,8 +203,7 @@ def init_database_schema(
     Args:
         engine: SQLAlchemy エンジン
         schema_path: DDL ファイルのパス。None の場合は既定の init.sql を使用
-        reset_data: True のとき DB に存在する public 内の全テーブルを DROP してから再作成（定義リストに依存せず、実際に存在するテーブルのみ削除）。
-            False のときは CREATE TABLE IF NOT EXISTS のみで既存データを残す。
+        reset_data: True のとき public 内のマテリアライズドビュー・ビュー・テーブルをすべて DROP してから init.sql を再実行する（定義リストに依存せず、DB に存在するオブジェクトを削除するため、カラム名・テーブル名変更後も古いオブジェクトは残らない）。False のときは DROP せず CREATE TABLE IF NOT EXISTS のみで既存データを残す。
     """
     path = Path(schema_path) if schema_path is not None else _DEFAULT_SCHEMA_PATH
     if not path.is_absolute():
@@ -175,10 +215,7 @@ def init_database_schema(
 
     with engine.begin() as conn:
         if reset_data:
-            for table in _get_public_base_tables(conn):
-                conn.execute(
-                    text(f"DROP TABLE IF EXISTS {_quote_ident(table)} CASCADE")
-                )
+            _drop_public_schema_objects(conn)
         conn.execute(text(schema_sql))
 
 

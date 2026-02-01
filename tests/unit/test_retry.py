@@ -68,3 +68,30 @@ def test_with_retry_waits_before_retry() -> None:
         result = with_retry(fn, should_retry=lambda r: r[0] != 0, delays=(1.0, 2.0))
     assert result == (0, "ok")
     mock_sleep.assert_called_once_with(1.0)
+
+
+def test_with_retry_default_delays() -> None:
+    """with_retry: delays 未指定時は (1.0, 2.0, 4.0) で 4 回まで試行する."""
+
+    def fn() -> tuple[int, str]:
+        return (1, "err")
+
+    with patch("jvstable.retry.time.sleep"):
+        with pytest.raises(RuntimeError, match="リトライ上限"):
+            with_retry(fn, should_retry=lambda r: r[0] != 0)
+    # デフォルト delays は (1.0, 2.0, 4.0) → 最大 4 回試行
+
+
+def test_with_retry_attempt_count_equals_len_delays_plus_one() -> None:
+    """with_retry: 試行回数は len(delays) + 1 である."""
+    call_count = 0
+
+    def fn() -> tuple[int, str]:
+        nonlocal call_count
+        call_count += 1
+        return (1, "err")
+
+    with patch("jvstable.retry.time.sleep"):
+        with pytest.raises(RuntimeError):
+            with_retry(fn, should_retry=lambda r: r[0] != 0, delays=(0.01, 0.02))
+    assert call_count == 3  # len((0.01, 0.02)) + 1

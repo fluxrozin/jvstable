@@ -16,6 +16,7 @@ services:
     command: >
       postgres
       -c client_encoding=UTF8
+      -c work_mem=16MB
       -c logging_collector=on
       -c log_directory=/var/log/postgresql
       -c log_filename=postgresql-%Y-%m-%d.log

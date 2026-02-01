@@ -40,12 +40,13 @@ def with_retry(
         if attempt < len(delays):
             wait = delays[attempt]
             logger.warning(
-                "一時エラー（リトライ %d/%d、%s 秒後に再試行）",
+                "一時エラー（リトライ %d/%d、%s 秒後に再試行）: result=%s",
                 attempt + 1,
                 len(delays) + 1,
                 wait,
+                last_result,
             )
             time.sleep(wait)
     raise RuntimeError(
-        f"リトライ上限（{len(delays) + 1} 回）に達しました。最後の結果でエラーとみなされます。"
+        f"リトライ上限（{len(delays) + 1} 回）に達しました。最後の結果でエラーとみなされます。result={last_result}"
     )

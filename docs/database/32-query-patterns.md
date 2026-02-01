@@ -33,7 +33,7 @@ SELECT
     re.horse_age,
     re.breed_cd,
     re.coat_color_cd,
-    re.horse_sign_cd,
+    re.horse_symbol_cd,
     re.belonging_cd,
     -- 騎手情報
     re.jockey_cd,

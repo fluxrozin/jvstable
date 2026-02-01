@@ -98,7 +98,7 @@ CREATE TABLE horses (
     horse_symbol_cd VARCHAR(2),        -- 馬記号コード（UmaKigoCD）
     belonging_cd VARCHAR(1),            -- 東西所属コード（1:関東, 2:関西, 3:地方, 4:外国）
     status VARCHAR(10),                 -- ステータス（'active':現役, 'retired':引退, 'deceased':死亡, 'deleted':抹消）
-    data_kubun VARCHAR(1),              -- データ区分（レコードヘッダ）
+    record_type VARCHAR(1),              -- データ区分（レコードヘッダ）
     registration_date DATE,             -- 競走馬登録年月日（RegDate）
     deletion_date DATE,                 -- 競走馬抹消年月日（DelDate）
     jra_facility_flag VARCHAR(1),       -- JRA施設在きゅうフラグ（ZaikyuFlag）
@@ -120,8 +120,8 @@ CREATE TABLE horses (
     total_steeple_obtained_prize BIGINT,-- 障害収得賞金累計（RuikeiSyutokuSyogai）
     
     -- 着回数（CHAKUKAISU3_INFO: 1着〜5着+着外の6要素、JSONB配列）
-    finish_summary JSONB,                   -- 総合着回数（中央+地方+海外）
-    finish_center JSONB,                   -- 中央合計着回数
+    finish_total JSONB,                    -- 総合着回数（中央+地方+海外）
+    finish_jra JSONB,                      -- 中央合計着回数
     finish_count_by_track JSONB,               -- 馬場別着回数（7要素: 芝直・芝右・芝左・ダ直・ダ右・ダ左・障害）
     finish_count_by_condition JSONB,           -- 馬場状態別着回数（12要素）
     finish_count_by_distance JSONB,            -- 距離別着回数（6要素: 芝16下・芝22下・芝22超・ダ16下・ダ22下・ダ22超）
@@ -433,7 +433,7 @@ CREATE TABLE trainers (
     deletion_type VARCHAR(1),             -- 抹消区分
     
     -- 拡張（CH 3862バイトフル）
-    data_kubun VARCHAR(1),                -- データ区分（ヘッダ）
+    record_type VARCHAR(1),                -- データ区分（ヘッダ）
     recent_results JSONB,                  -- 最近重賞勝利 SAIKIN_JYUSYO_INFO×3（位置216、各163B）
     current_season_record JSONB,                     -- 本年成績 HON_ZEN_RUIKEISEI_INFO（位置705、1052B）
     prior_season_record JSONB,                     -- 前年成績 HON_ZEN_RUIKEISEI_INFO（位置1757、1052B）

@@ -163,7 +163,7 @@
 以下の構造体の主要フィールドについて、`jv_data_mapping.csv`の新しく追加された列の値を補完しました：
 
 1. **JV_RA_RACE（レース詳細）構造体**:
-   - 主要フィールド（`date`, `course_cd`, `kai`, `nichi`, `race_number`, `weekday_cd`, `race_name`, `grade_cd`, `distance`, `track_cd`, `start_time`, `entry_count`, `starter_count`, `weather_cd`, `track_condition_cd`等）の詳細情報を補完
+   - 主要フィールド（`date`, `course_cd`, `round_number`, `day_number`, `race_number`, `weekday_cd`, `race_name`, `grade_cd`, `distance`, `track_cd`, `start_time`, `entry_count`, `starter_count`, `weather_cd`, `track_condition_cd`等）の詳細情報を補完
    - 事後情報フィールド（`post_finisher_count`, `post_lap_time`, `post_first_3f_time`, `post_last_3f_time`, `post_prize_money`, `post_corner_info`等）を追加
 
 2. **JV_SE_RACE_UMA（馬毎レース情報）構造体**:

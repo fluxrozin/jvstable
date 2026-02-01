@@ -37,8 +37,8 @@ JV-Dataの各レコード種別に対するETL処理の詳細を定義する。�
    - `Year` + `MonthDay` + `JyoCD` + `Kaiji` + `Nichiji` + `RaceNum` → `race_id`
    - `KaisaiNengappi` → `date`
    - `JyoCD` → `course_cd`
-   - `Kaiji` → `kai`
-   - `Nichiji` → `nichi`
+   - `Kaiji` → `round_number`
+   - `Nichiji` → `day_number`
    - `RaceNum` → `race_number`
    - `YoubiCD` → `weekday_cd`
    - `Hondai` → `race_name`

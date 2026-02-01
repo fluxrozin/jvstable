@@ -66,7 +66,7 @@ class RECORD_ID:
     """レコードヘッダ構造体."""
 
     record_spec: str = ""  # レコード種別（2バイト）
-    data_kubun: str = ""  # データ区分（1バイト）
+    record_type: str = ""  # データ区分（1バイト、DataKubun）
     make_date: Optional[YMD] = None  # データ作成年月日（8バイト）
 
     @classmethod
@@ -82,9 +82,11 @@ class RECORD_ID:
             RECORD_IDオブジェクト
         """
         record_spec = _extract_string(data, offset, 2)
-        data_kubun = _extract_string(data, offset + 2, 1)
+        record_type = _extract_string(data, offset + 2, 1)
         make_date = YMD.from_bytes(data, offset + 3)
-        return cls(record_spec=record_spec, data_kubun=data_kubun, make_date=make_date)
+        return cls(
+            record_spec=record_spec, record_type=record_type, make_date=make_date
+        )
 
 
 @dataclass
@@ -278,7 +280,7 @@ def parse_race_record(data: bytes) -> Optional[dict[str, Any]]:
         if len(data) < 985:
             return {
                 "record_spec": header.record_spec,
-                "data_kubun": header.data_kubun,
+                "record_type": header.record_type,
                 "make_date": (
                     f"{header.make_date.year}-{header.make_date.month}-{header.make_date.day}"
                     if header.make_date
@@ -437,7 +439,7 @@ def parse_race_record(data: bytes) -> Optional[dict[str, Any]]:
 
         return {
             "record_spec": header.record_spec,
-            "data_kubun": header.data_kubun,
+            "record_type": header.record_type,
             "make_date": (
                 f"{header.make_date.year}-{header.make_date.month}-{header.make_date.day}"
                 if header.make_date
@@ -718,7 +720,7 @@ def parse_um(data: bytes, *, use_old_format: bool = False) -> Optional[dict[str,
             "breeding_num": breeding_num or None,
             "birthplace_name": birthplace_name.strip() or None,
             "deletion_type": del_kubun if del_kubun else None,
-            "data_kubun": header.data_kubun.strip() or None,
+            "record_type": header.record_type.strip() or None,
             "registration_date": registration_date,
             "deletion_date": deletion_date,
             "jra_facility_flag": jra_facility_flag,
@@ -733,8 +735,8 @@ def parse_um(data: bytes, *, use_old_format: bool = False) -> Optional[dict[str,
             "total_steeple_added_prize": total_steeple_added_prize,
             "total_flat_obtained_prize": total_flat_obtained_prize,
             "total_steeple_obtained_prize": total_steeple_obtained_prize,
-            "finish_summary": chaku_sogo,
-            "finish_center": chaku_chuo,
+            "finish_total": chaku_sogo,
+            "finish_jra": chaku_chuo,
             "finish_count_by_track": chaku_kaisu_ba,
             "finish_count_by_condition": chaku_kaisu_jyotai,
             "finish_count_by_distance": chaku_kaisu_kyori,
@@ -911,7 +913,7 @@ def parse_ks(data: bytes) -> Optional[dict[str, Any]]:
             "issue_date": _ymd_to_date(issue_ymd) if issue_ymd else None,
             "deletion_date": _ymd_to_date(deletion_ymd) if deletion_ymd else None,
             "deletion_type": del_kubun if del_kubun else None,
-            "record_type": header.data_kubun.strip() or None,
+            "record_type": header.record_type.strip() or None,
             "license_history": hatu_ki_jyo,
             "race_debut_history": hatu_syori,
             "recent_results": saikin_jyusyo,
@@ -1028,7 +1030,7 @@ def parse_ch(data: bytes) -> Optional[dict[str, Any]]:
             "issue_date": _ymd_to_date(issue_ymd) if issue_ymd else None,
             "deletion_date": _ymd_to_date(deletion_ymd) if deletion_ymd else None,
             "deletion_type": del_kubun if del_kubun else None,
-            "data_kubun": header.data_kubun.strip() or None,
+            "record_type": header.record_type.strip() or None,
             "recent_results": saikin_jyusyo,
             "current_season_record": hon_ruikei,
             "prior_season_record": zen_ruikei,
@@ -1947,7 +1949,7 @@ def parse_se(data: bytes) -> Optional[dict[str, Any]]:
         return None
     try:
         race_id = RACE_ID.from_bytes(data, 11)
-        data_kubun = header.data_kubun.strip() or None
+        record_type = header.record_type.strip() or None
         # race_id 辞書（race_date 算出用）
         year = race_id.year
         month_day = race_id.month_day
@@ -1963,7 +1965,7 @@ def parse_se(data: bytes) -> Optional[dict[str, Any]]:
         if not horse_cd:
             return None
         horse_name = _extract_string(data, 40, 36).strip()  # 41
-        horse_sign_cd = _extract_string(data, 76, 2).strip() or None  # 77
+        horse_symbol_cd = _extract_string(data, 76, 2).strip() or None  # 77 KigoCD
         horse_sex_cd = _extract_string(data, 78, 1).strip() or None  # 79
         breed_cd = _extract_string(data, 79, 1).strip() or None  # 80
         coat_color_cd = _extract_string(data, 80, 2).strip() or None  # 81
@@ -2071,7 +2073,7 @@ def parse_se(data: bytes) -> Optional[dict[str, Any]]:
                 "nichiji": nichiji,
                 "race_num": race_num,
             },
-            "data_kubun": data_kubun,
+            "record_type": record_type,
             "horse_cd": horse_cd,
             "bracket_number": _int(bracket_number),
             "horse_number": _int(horse_number_str),
@@ -2080,7 +2082,7 @@ def parse_se(data: bytes) -> Optional[dict[str, Any]]:
             "horse_age": _int(horse_age_str),
             "breed_cd": breed_cd,
             "coat_color_cd": coat_color_cd,
-            "horse_sign_cd": horse_sign_cd,
+            "horse_symbol_cd": horse_symbol_cd,
             "belonging_cd": belonging_cd,
             "jockey_cd": jockey_cd,
             "jockey_short_name": jockey_short_name,
