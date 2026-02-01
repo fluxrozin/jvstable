@@ -35,8 +35,7 @@
 |----------|------|------|
 | `seeds/code_masters.sql` | コードマスター初期データ（code_type / code_value / code_name 等） | [code-reference.md](../docs/database/code-reference.md), [JVData_Specifications_code.csv](../docs/database/materials/JVData_Specifications_code.csv) |
 
-- `init.sql` ではシードは実行しない（`\ir` は psql 専用のため）。アプリから投入する場合は `uv run python -m jvstable.cli seed-code-masters` を使用する。
-- 単体で投入する場合: `uv run python -m jvstable.cli seed-code-masters` または `psql -f schemas/seeds/code_masters.sql`（ON CONFLICT で冪等）。
+- `init.sql` ではシードは実行しない（`\ir` は psql 専用のため）。init-db はデフォルトで code_masters シードを投入する。単体で投入・更新する場合: `uv run python -m jvstable.cli seed-code-masters` または `psql -f schemas/seeds/code_masters.sql`（ON CONFLICT で冪等）。
 
 ---
 

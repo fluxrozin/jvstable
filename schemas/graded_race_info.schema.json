@@ -43,7 +43,7 @@
         "description": "グレードコード（JV-Data コード表 2003: A:G1平地, B:G2平地, C:G3平地, D:グレードのない重賞, E:重賞以外の特別, F~H:障害G1~G3, L:リステッド, スペース:一般・未設定）",
         "enum": ["A", "B", "C", "D", "E", "F", "G", "H", "L", " "]
       },
-      "race_class_cd": {
+      "race_type_cd": {
         "type": "string",
         "description": "競走種別コード（2文字）",
         "maxLength": 2

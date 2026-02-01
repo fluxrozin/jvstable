@@ -76,7 +76,7 @@ SELECT
     r.track_condition_cd,
     r.start_time,
     r.grade_cd,
-    r.race_class_cd,
+    r.race_type_cd,
     r.weight_class_cd
 FROM race_entries re
 JOIN races r ON re.race_id = r.race_id

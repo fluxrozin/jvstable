@@ -19,7 +19,7 @@ races,race_name_short_3,JV_RA_RACE,HondaiRyakusyo3,Ryakusyo3,レース名略称3
 races,race_type,JV_RA_RACE,Kubun,Kubun,レース名区分（RACE_INFO構造体）,VARCHAR,1,NULL,,String,1,FALSE,611,1,0,1,Mapped
 races,grade_cd,JV_RA_RACE,GradeCD,GradeCD,グレードコード,VARCHAR,1,NULL,Code 2003,String,1,FALSE,615,1,sp,1,Mapped
 races,grade_cd_before,JV_RA_RACE,GradeCDBefore,GradeCDBefore,変更前グレードコード,VARCHAR,1,NULL,Code 2003,String,1,FALSE,616,1,sp,1,Mapped
-races,race_class_cd,JV_RA_RACE,JyokenCD,SyubetuCD,種別コード（RACE_JYOKEN構造体のSyubetuCD）,VARCHAR,2,NULL,Code 2004,String,2,FALSE,617,2,0,1,Mapped
+races,race_type_cd,JV_RA_RACE,JyokenCD,SyubetuCD,種別コード（RACE_JYOKEN構造体のSyubetuCD）,VARCHAR,2,NULL,Code 2004,String,2,FALSE,617,2,0,1,Mapped
 races,distance,JV_RA_RACE,Kyori,Kyori,距離（メートル）,INTEGER,,NULL,,Integer,4,FALSE,698,4,0,1,Mapped
 races,track_cd,JV_RA_RACE,TrackCD,TrackCD,トラックコード,VARCHAR,2,NULL,Code 2001,String,2,FALSE,706,2,0,1,Mapped
 races,course_type_cd,JV_RA_RACE,CourseKubunCD,CourseKubunCD,コース区分コード,VARCHAR,2,NULL,Code 2002,String,2,FALSE,710,2,sp,1,Mapped
@@ -29,12 +29,12 @@ races,starter_count,JV_RA_RACE,ShussoTosu,SyussoTosu,出走頭数,INTEGER,,NULL,
 races,weather_cd,JV_RA_RACE,TenkoCD,TenkoCD,天候コード（TENKO_BABA_INFO構造体）,VARCHAR,1,NULL,Code 2011,String,1,FALSE,888,1,0,1,Mapped
 races,track_condition_cd,JV_RA_RACE,BabaJoutaiCD,SibaBabaCD,馬場状態コード（TENKO_BABA_INFO構造体の芝馬場状態コード）,VARCHAR,1,NULL,Code 2010,String,1,FALSE,889,1,0,1,Mapped
 races,weight_class_cd,JV_RA_RACE,JyuryoCD,JyuryoCD,重量種別コード（RACE_JYOKEN構造体）,VARCHAR,1,NULL,Code 2009,String,1,FALSE,622,1,0,1,Mapped
-races,condition_codes,JV_RA_RACE,JyokenInfo.JyokenCD,JyokenCD,競走条件コード（RACE_JYOKEN 5要素、各3バイト、2歳/3歳/4歳/5歳以上/最若年）,JSONB,,NULL,,Array,3,FALSE,623,3,0,5,Mapped
+races,eligibility_codes,JV_RA_RACE,JyokenInfo.JyokenCD,JyokenCD,競走条件コード（RACE_JYOKEN 5要素、各3バイト、2歳/3歳/4歳/5歳以上/最若年）,JSONB,,NULL,,Array,3,FALSE,623,3,0,5,Mapped
 races,year,JV_RA_RACE,Year,Year,開催年（GENERATED ALWAYS AS、RACE_ID構造体）,VARCHAR,4,NOT NULL,,String,4,TRUE,12,4,0,1,Derived
 races,month_day,JV_RA_RACE,MonthDay,MonthDay,開催月日（GENERATED ALWAYS AS、RACE_ID構造体）,VARCHAR,4,NOT NULL,,String,4,TRUE,16,4,0,1,Derived
 races,qualification_cd,JV_RA_RACE,KigoCD,KigoCD,競走記号コード（RACE_JYOKEN構造体）,VARCHAR,3,NULL,Code 2006,String,3,FALSE,619,3,0,1,Mapped
 races,graded_race_info,JV_RA_RACE,TokuNum+Nkai,TokuNum+Nkai,重賞情報（JSONB配列：特別競走番号と重賞回次から生成）,JSONB,,NULL,,Array,,FALSE,29,4,0,1,Derived
-races,condition_name,JV_RA_RACE,JyokenName,JyokenName,競走条件名称（全角30文字）,VARCHAR,60,NULL,,String,60,FALSE,638,60,Ｓ,1,Mapped
+races,eligibility_name,JV_RA_RACE,JyokenName,JyokenName,競走条件名称（全角30文字）,VARCHAR,60,NULL,,String,60,FALSE,638,60,Ｓ,1,Mapped
 races,distance_before,JV_RA_RACE,KyoriBefore,KyoriBefore,変更前距離,INTEGER,,NULL,,Integer,4,FALSE,702,4,0,1,Mapped
 races,track_cd_before,JV_RA_RACE,TrackCDBefore,TrackCDBefore,変更前トラックコード,VARCHAR,2,NULL,,String,2,FALSE,708,2,0,1,Mapped
 races,course_type_cd_before,JV_RA_RACE,CourseKubunCDBefore,CourseKubunCDBefore,変更前コース区分コード,VARCHAR,2,NULL,,String,2,FALSE,712,2,sp,1,Mapped

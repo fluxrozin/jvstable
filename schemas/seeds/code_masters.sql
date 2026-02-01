@@ -1,6 +1,6 @@
 -- code_masters 初期データ
--- 正本: docs/database/code-reference.md, docs/database/materials/JVData_Specifications_code.csv
--- 設計: docs/database/tables-master.md §8
+-- 正本: docs/database/90-code-reference.md
+-- 設計: docs/database/10-tables-master.md §8
 -- 投入: init.sql 実行後に psql -f schemas/seeds/code_masters.sql で実行可能（ON CONFLICT で冪等）
 
 -- グレードコード（JV 2003）
@@ -358,21 +358,40 @@ ON CONFLICT (code_type, code_value) DO UPDATE SET
     display_order = EXCLUDED.display_order,
     updated_at = CURRENT_TIMESTAMP;
 
+-- 競走種別コード（JV 2005）
+INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
+('race_type_cd', '00', '未設定・未整備時', 'Not Set', 99),
+('race_type_cd', '11', 'サラブレッド系2歳', 'Two-Year-Olds', 11),
+('race_type_cd', '12', 'サラブレッド系3歳', 'Three-Year-Olds', 12),
+('race_type_cd', '13', 'サラブレッド系3歳以上', 'Three-Year-Olds & Up', 13),
+('race_type_cd', '14', 'サラブレッド系4歳以上', 'Four-Year-Olds & Up', 14),
+('race_type_cd', '18', 'サラブレッド系障害3歳以上', 'Steeple 3yo & Up', 18),
+('race_type_cd', '19', 'サラブレッド系障害4歳以上', 'Steeple 4yo & Up', 19),
+('race_type_cd', '21', 'アラブ系2歳', 'Two-Year-Olds Anglo-Arabs', 21),
+('race_type_cd', '22', 'アラブ系3歳', 'Three-Year-Olds Anglo-Arabs', 22),
+('race_type_cd', '23', 'アラブ系3歳以上', 'Three-Year-Olds & Up Anglo-Arabs', 23),
+('race_type_cd', '24', 'アラブ系4歳以上', 'Four-Year-Olds & Up Anglo-Arabs', 24)
+ON CONFLICT (code_type, code_value) DO UPDATE SET
+    code_name = EXCLUDED.code_name,
+    code_name_eng = EXCLUDED.code_name_eng,
+    display_order = EXCLUDED.display_order,
+    updated_at = CURRENT_TIMESTAMP;
+
 -- 競走条件コード（JV 2007）
 INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
-('race_class_cd', '000', '未設定', 'Not Set', 99),
-('race_class_cd', '001', '１００万円以下', '1,000,000 & LESS', 1),
-('race_class_cd', '002', '２００万円以下', '2,000,000 & LESS', 2),
-('race_class_cd', '003', '３００万円以下', '3,000,000 & LESS', 3),
-('race_class_cd', '005', '５００万円以下　１勝クラス', '5,000,000 & LESS 1 Win Class', 5),
-('race_class_cd', '010', '１０００万円以下　２勝クラス', '10,000,000 & LESS 2 Wins Class', 10),
-('race_class_cd', '016', '１６００万円以下　３勝クラス', '16,000,000 & LESS 3 Wins Class', 16),
-('race_class_cd', '099', '９９００万円以下', '99,000,000 & LESS', 99),
-('race_class_cd', '100', '１億円以下', '100,000,000 & LESS', 100),
-('race_class_cd', '701', '新馬', 'NEWCOMER', 701),
-('race_class_cd', '702', '未出走', 'UNRACED', 702),
-('race_class_cd', '703', '未勝利', 'MAIDEN', 703),
-('race_class_cd', '999', 'オープン', 'OPEN', 999)
+('eligibility_cd', '000', '未設定・未整備時', 'Not Set', 99),
+('eligibility_cd', '001', '１００万円以下', '1,000,000 & Less', 1),
+('eligibility_cd', '002', '２００万円以下', '2,000,000 & Less', 2),
+('eligibility_cd', '003', '３００万円以下', '3,000,000 & Less', 3),
+('eligibility_cd', '005', '５００万円以下　１勝クラス', '5,000,000 & Less 1 Win Class', 5),
+('eligibility_cd', '010', '１０００万円以下　２勝クラス', '10,000,000 & Less 2 Wins Class', 10),
+('eligibility_cd', '016', '１６００万円以下　３勝クラス', '16,000,000 & Less 3 Wins Class', 16),
+('eligibility_cd', '099', '９９００万円以下', '99,000,000 & Less', 99),
+('eligibility_cd', '100', '１億円以下', '100,000,000 & Less', 100),
+('eligibility_cd', '701', '新馬', 'Newcomer', 701),
+('eligibility_cd', '702', '未出走', 'Unraced', 702),
+('eligibility_cd', '703', '未勝利', 'Maiden', 703),
+('eligibility_cd', '999', 'オープン', 'Open', 999)
 ON CONFLICT (code_type, code_value) DO UPDATE SET
     code_name = EXCLUDED.code_name,
     code_name_eng = EXCLUDED.code_name_eng,
@@ -514,10 +533,10 @@ ON CONFLICT (code_type, code_value) DO UPDATE SET
 
 -- 騎乗資格コード（JV 2302）
 INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
-('license_cd', '0', '資格なし', 'No License', 99),
-('license_cd', '1', '平・障', 'Flat & Jump', 1),
+('license_cd', '0', '資格なし', 'None', 99),
+('license_cd', '1', '平・障', 'Flat & Steeple', 1),
 ('license_cd', '2', '平地', 'Flat', 2),
-('license_cd', '3', '障害', 'Jump', 3)
+('license_cd', '3', '障害', 'Steeple', 3)
 ON CONFLICT (code_type, code_value) DO UPDATE SET
     code_name = EXCLUDED.code_name,
     code_name_eng = EXCLUDED.code_name_eng,
@@ -531,12 +550,88 @@ INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, displ
 ('apprentice_cd', '2', '△', '△ (2Kg減)', 2),
 ('apprentice_cd', '3', '▲', '▲ (3Kg減)', 3),
 ('apprentice_cd', '4', '★', '★ (4Kg減・女性)', 4),
-('apprentice_cd', '9', '◇', '◇ (2Kg減・女性・101回以上または5年以上)', 9)
+('apprentice_cd', '9', '◇', '◇ (2Kg減・女性)', 9)
 ON CONFLICT (code_type, code_value) DO UPDATE SET
     code_name = EXCLUDED.code_name,
     code_name_eng = EXCLUDED.code_name_eng,
     display_order = EXCLUDED.display_order,
     updated_at = CURRENT_TIMESTAMP;
 
--- course_type_cd（4.20）, region_cd（4.21）: code-reference.md には「値の一覧は JV 仕様書を参照し、必要に応じて追記すること」とあり表が無い。
--- 必要に応じて JVData_Specifications_code.csv 等から追加すること。
+-- 性別区分コード（騎手・調教師）（4.21）
+INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
+('gender_cd', '0', '未設定', 'Not Set', 99),
+('gender_cd', '1', '男性', 'Male', 1),
+('gender_cd', '2', '女性', 'Female', 2)
+ON CONFLICT (code_type, code_value) DO UPDATE SET
+    code_name = EXCLUDED.code_name,
+    code_name_eng = EXCLUDED.code_name_eng,
+    display_order = EXCLUDED.display_order,
+    updated_at = CURRENT_TIMESTAMP;
+
+-- 東西所属コード・騎手・調教師（4.22 region_cd、belonging_cd と同義）
+INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
+('region_cd', '0', '下記以外', 'Other', 99),
+('region_cd', '1', '関東（美浦）', 'JRA East', 1),
+('region_cd', '2', '関西（栗東）', 'JRA West', 2),
+('region_cd', '3', '地方招待', 'NAR Invitation', 3),
+('region_cd', '4', '外国招待', 'Overseas Invitation', 4)
+ON CONFLICT (code_type, code_value) DO UPDATE SET
+    code_name = EXCLUDED.code_name,
+    code_name_eng = EXCLUDED.code_name_eng,
+    display_order = EXCLUDED.display_order,
+    updated_at = CURRENT_TIMESTAMP;
+
+-- 抹消区分コード（4.23）
+INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
+('deletion_type', '0', '現役', 'Active', 1),
+('deletion_type', '1', '抹消', 'Deleted', 2)
+ON CONFLICT (code_type, code_value) DO UPDATE SET
+    code_name = EXCLUDED.code_name,
+    code_name_eng = EXCLUDED.code_name_eng,
+    display_order = EXCLUDED.display_order,
+    updated_at = CURRENT_TIMESTAMP;
+
+-- 同着区分（4.24）
+INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
+('post_dead_heat_type', '0', '同着馬なし', 'No Dead Heat', 1),
+('post_dead_heat_type', '1', '同着馬あり', 'Dead Heat', 2)
+ON CONFLICT (code_type, code_value) DO UPDATE SET
+    code_name = EXCLUDED.code_name,
+    code_name_eng = EXCLUDED.code_name_eng,
+    display_order = EXCLUDED.display_order,
+    updated_at = CURRENT_TIMESTAMP;
+
+-- レコード更新区分（4.25）
+INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
+('post_record_update_type', '0', '初期値', 'Initial', 1),
+('post_record_update_type', '1', '基準タイム', 'Standard Time', 2),
+('post_record_update_type', '2', 'コースレコード', 'Course Record', 3)
+ON CONFLICT (code_type, code_value) DO UPDATE SET
+    code_name = EXCLUDED.code_name,
+    code_name_eng = EXCLUDED.code_name_eng,
+    display_order = EXCLUDED.display_order,
+    updated_at = CURRENT_TIMESTAMP;
+
+-- レコード区分（4.26）
+INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
+('post_record_type', '0', '初期値・未設定', 'Initial / Not Set', 99),
+('post_record_type', '1', '基準タイム', 'Standard Time', 1),
+('post_record_type', '2', 'コースレコード', 'Course Record', 2)
+ON CONFLICT (code_type, code_value) DO UPDATE SET
+    code_name = EXCLUDED.code_name,
+    code_name_eng = EXCLUDED.code_name_eng,
+    display_order = EXCLUDED.display_order,
+    updated_at = CURRENT_TIMESTAMP;
+
+-- コース区分コード（4.18）。JV に独立したコード表はなく構造体で定義。表示用に A–E を登録。
+INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
+('course_type_cd', 'A ', 'コースA', 'Course A', 1),
+('course_type_cd', 'B ', 'コースB', 'Course B', 2),
+('course_type_cd', 'C ', 'コースC', 'Course C', 3),
+('course_type_cd', 'D ', 'コースD', 'Course D', 4),
+('course_type_cd', 'E ', 'コースE', 'Course E', 5)
+ON CONFLICT (code_type, code_value) DO UPDATE SET
+    code_name = EXCLUDED.code_name,
+    code_name_eng = EXCLUDED.code_name_eng,
+    display_order = EXCLUDED.display_order,
+    updated_at = CURRENT_TIMESTAMP;

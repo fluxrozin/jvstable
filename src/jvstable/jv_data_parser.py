@@ -315,20 +315,20 @@ def parse_race_record(data: bytes) -> Optional[dict[str, Any]]:
         grade_cd = _extract_string(data, 614, 1).strip() or None
         grade_cd_before = _extract_string(data, 615, 1).strip() or None
         # RACE_JYOKEN: 617-637 (0-based 616, 21 bytes) SyubetuCD 2, KigoCD 3, JyuryoCD 1, JyokenCD 3*5
-        race_class_cd = _extract_string(data, 616, 2).strip() or None
+        race_type_cd = _extract_string(data, 616, 2).strip() or None
         qualification_cd = _extract_string(data, 618, 3).strip() or None
         weight_class_cd = _extract_string(data, 621, 1).strip() or None
         # JyokenCD 5要素（0-based 622, 625, 628, 631, 634 各3バイト）
-        condition_codes_list: List[Optional[str]] = []
+        eligibility_codes_list: List[Optional[str]] = []
         for i in range(5):
             s = _extract_string(data, 622 + 3 * i, 3).strip()
-            condition_codes_list.append(s or None)
-        condition_codes = (
-            condition_codes_list
-            if any(x is not None for x in condition_codes_list)
+            eligibility_codes_list.append(s or None)
+        eligibility_codes = (
+            eligibility_codes_list
+            if any(x is not None for x in eligibility_codes_list)
             else None
         )
-        condition_name = _extract_string(data, 637, 60).strip() or None
+        eligibility_name = _extract_string(data, 637, 60).strip() or None
         kyori_s = _extract_string(data, 697, 4).strip()
         distance = _parse_int(kyori_s) if kyori_s else None
         kyori_before_s = _extract_string(data, 701, 4).strip()
@@ -470,11 +470,11 @@ def parse_race_record(data: bytes) -> Optional[dict[str, Any]]:
             },
             "grade_cd": grade_cd,
             "grade_cd_before": grade_cd_before,
-            "race_class_cd": race_class_cd,
+            "race_type_cd": race_type_cd,
             "qualification_cd": qualification_cd,
             "weight_class_cd": weight_class_cd,
-            "condition_codes": condition_codes,
-            "condition_name": condition_name,
+            "eligibility_codes": eligibility_codes,
+            "eligibility_name": eligibility_name,
             "distance": distance,
             "distance_before": distance_before,
             "track_cd": track_cd,

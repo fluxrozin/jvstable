@@ -161,7 +161,7 @@ FK 制約を満たすため、以下の順で UPSERT する。
 
 - **現状**: `database.init_database_schema` は **schemas/init.sql** を読み込み、`reset_data=True` のときは `_DROP_TABLE_ORDER` に従い既存テーブルを DROP してから DDL を実行する。テーブルは設計書（docs/database/tables-*.md）に沿って races, race_entries, horses, jockeys, trainers, breeders, owners, odds, odds_win_history, payouts, ticket_counts, courses, training_records, code_masters 等を定義している。
 - **設計書**: `docs/database/tables-races.md`, `tables-master.md`, `tables-odds.md` 等で `race_id`(VARCHAR(12))、`race_entries`（冗長フィールド）、マスタの is_stub、オッズ時系列等が定義されている。
-- **シード**: `database.seed_code_masters` で **schemas/seeds/code_masters.sql** を実行する。init-db に `--seed-code-masters` を付与するか、別コマンド `seed-code-masters` で冪等投入する。
+- **シード**: `database.seed_code_masters` で **schemas/seeds/code_masters.sql** を実行する。init-db はデフォルトでシードを投入する。投入したくない場合は `--no-seed-code-masters` を付ける。別コマンド `seed-code-masters` で単体冪等投入も可能である。
 - **方針**: スキーマ変更は init.sql を編集し、必要に応じてマイグレーション手順を 04-devops-operations および 05-considerations で扱う。
 
 ### 5.2 race_id 形式

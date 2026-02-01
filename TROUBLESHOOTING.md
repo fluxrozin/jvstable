@@ -56,13 +56,12 @@
 
 **原因**: 既存DBで `race_entries` の親テーブルだけ `horse_number` を NULL 許容に変更しており、パーティション（`race_entries_2026` 等）には NOT NULL が残っている場合がある。
 
-**解決方法**: スキーマのマイグレーションを再適用する。データは保持する場合は `--preserve-data` を付けて init-db を実行する。
+**解決方法**: スキーマを再作成する。`init-db` を実行すると既存データは消えるため、続けて `load-data` で再投入する。
 
 ```bash
-uv run python -m jvstable.cli init-db --preserve-data
+uv run python -m jvstable.cli init-db
+uv run python -m jvstable.cli load-data --start-date YYYY-MM-DD --end-date YYYY-MM-DD
 ```
-
-実行後、再度 `load-data` を実行する。
 
 ## race_entries の chk_distance 違反（距離 3600m 超）
 
@@ -336,7 +335,7 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 
 ## 初回フルロードが遅い場合（インデックスタイミング）
 
-**状況**: 大量ロード（3 年分以上など）で `load-data` が非常に遅い。
+**状況**: 大量ロード（5 年分以上など）で `load-data` が非常に遅い。
 
 **原因**: テーブルに検索用インデックスが付いた状態で INSERT すると、1 件ごとにインデックス更新が走り、ロードが遅くなる。
 

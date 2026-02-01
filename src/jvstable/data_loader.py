@@ -64,7 +64,8 @@ def _save_progress_run(
     path = _PROGRESS_DIR / "load_progress.json"
     _PROGRESS_DIR.mkdir(parents=True, exist_ok=True)
     runs = _load_progress()
-    runs[key] = run_info
+    # 同一 key 内はマージする（masters の DIFF/DIFN で last_file_index_diff と last_file_index_difn を両方保持するため）
+    runs[key] = {**runs.get(key, {}), **run_info}
     try:
         with open(path, "w", encoding="utf-8") as f:
             json.dump({"runs": runs}, f, ensure_ascii=False, indent=2)
@@ -90,20 +91,25 @@ def _clear_progress_run(key: str) -> None:
 def audit_load(
     engine: Engine,
     progress_key: Optional[str] = None,
+    phase: str = "races",
 ) -> Dict[str, Any]:
     """
-    直近（または指定キー）の phase=races ロードの処理件数とDB件数を照合する.
+    直近（または指定キー）の指定 phase ロードの処理件数とDB件数を照合する.
 
-    進捗ファイルに record_count_by_spec が保存されている run について、
-    同じ start_date / end_date でDBの races / race_entries 件数を取得し、
-    期待件数（RA / SE）と比較する。
+    phase=races: 進捗の start_date/end_date で DB の races/race_entries 件数と RA/SE 期待件数を比較する。
+    phase=odds: 進捗の start_date/end_date で DB の odds/odds_win_history/payouts/ticket_counts 件数と O1/O2 等の期待件数を比較する（1レコード→複数行のため参考値）。
+    phase=masters: 進捗の record_count_by_spec（UM/KS/CH/BN/BR）と DB の horses/jockeys/trainers/owners/breeders 件数を比較する。DIFF+DIFN のため期待値は最終ストリーム（DIFN）のみの可能性があり、実件数 >= 期待値で OK とする。
 
     Args:
         engine: DBエンジン
-        progress_key: 進捗のキー（未指定時は直近の phase=races で record_count_by_spec がある run）
+        progress_key: 進捗のキー（未指定時は直近の指定 phase で record_count_by_spec がある run）
+        phase: "races"（既定）, "odds", "masters"
 
     Returns:
-        key, start_date, end_date, RA/SE の expected/actual/ok, all_ok, error（該当 run がない場合）
+        phase, key, start_date, end_date, all_ok, error（該当 run がない場合）,
+        races 時: RA/SE の expected/actual/ok,
+        odds 時: expected (O1,O2,...), actual (odds, odds_win_history, payouts, ticket_counts),
+        masters 時: expected (UM,KS,CH,BN,BR), actual (horses, jockeys, trainers, owners, breeders)
     """
     runs = _load_progress()
     run_info: Optional[Dict[str, Any]] = None
@@ -112,12 +118,18 @@ def audit_load(
     if progress_key and progress_key in runs:
         run_info = runs[progress_key]
         chosen_key = progress_key
+        if run_info.get("phase") != phase:
+            return {
+                "phase": phase,
+                "all_ok": False,
+                "key": chosen_key,
+                "error": f"指定 run (key={chosen_key}) の phase は {run_info.get('phase')} です。--phase {phase} と一致しません。",
+            }
     else:
-        # 直近: phase=races かつ record_count_by_spec と completed_at がある run を completed_at 降順で1件
         candidates = [
             (k, v)
             for k, v in runs.items()
-            if v.get("phase") == "races"
+            if v.get("phase") == phase
             and isinstance(v.get("record_count_by_spec"), dict)
             and v.get("completed_at")
         ]
@@ -127,18 +139,74 @@ def audit_load(
 
     if not run_info or not chosen_key:
         return {
+            "phase": phase,
             "all_ok": False,
-            "error": "照合対象の run がありません（load-data phase=races を完了した進捗が logs/load_progress.json に必要です）",
+            "error": f"照合対象の run がありません（load-data --phase {phase} を完了した進捗が logs/load_progress.json に必要です）",
+        }
+
+    counts = run_info.get("record_count_by_spec") or {}
+
+    if phase == "masters":
+        # masters: 期待値（UM/KS/CH/BN/BR）と DB 総件数（horses/jockeys/trainers/owners/breeders）を比較。期待値は DIFN のみの可能性あり → 実件数 >= 期待値で OK
+        expected_um = counts.get("UM")
+        expected_ks = counts.get("KS")
+        expected_ch = counts.get("CH")
+        expected_bn = counts.get("BN")
+        expected_br = counts.get("BR")
+        with engine.connect() as conn:
+            actual_horses = conn.execute(
+                text("SELECT COUNT(*) FROM horses"),
+            ).scalar()
+            actual_jockeys = conn.execute(
+                text("SELECT COUNT(*) FROM jockeys"),
+            ).scalar()
+            actual_trainers = conn.execute(
+                text("SELECT COUNT(*) FROM trainers"),
+            ).scalar()
+            actual_owners = conn.execute(
+                text("SELECT COUNT(*) FROM owners"),
+            ).scalar()
+            actual_breeders = conn.execute(
+                text("SELECT COUNT(*) FROM breeders"),
+            ).scalar()
+        ok_um = expected_um is None or actual_horses >= expected_um
+        ok_ks = expected_ks is None or actual_jockeys >= expected_ks
+        ok_ch = expected_ch is None or actual_trainers >= expected_ch
+        ok_bn = expected_bn is None or actual_owners >= expected_bn
+        ok_br = expected_br is None or actual_breeders >= expected_br
+        all_ok = ok_um and ok_ks and ok_ch and ok_bn and ok_br
+        return {
+            "phase": "masters",
+            "all_ok": all_ok,
+            "key": chosen_key,
+            "start_date": run_info.get("start_date"),
+            "end_date": run_info.get("end_date"),
+            "expected": {
+                "UM": expected_um,
+                "KS": expected_ks,
+                "CH": expected_ch,
+                "BN": expected_bn,
+                "BR": expected_br,
+            },
+            "actual": {
+                "horses": actual_horses,
+                "jockeys": actual_jockeys,
+                "trainers": actual_trainers,
+                "owners": actual_owners,
+                "breeders": actual_breeders,
+            },
+            "UM": {"expected": expected_um, "actual": actual_horses, "ok": ok_um},
+            "KS": {"expected": expected_ks, "actual": actual_jockeys, "ok": ok_ks},
+            "CH": {"expected": expected_ch, "actual": actual_trainers, "ok": ok_ch},
+            "BN": {"expected": expected_bn, "actual": actual_owners, "ok": ok_bn},
+            "BR": {"expected": expected_br, "actual": actual_breeders, "ok": ok_br},
         }
 
     start_s = run_info.get("start_date")
     end_s = run_info.get("end_date")
-    counts = run_info.get("record_count_by_spec") or {}
-    expected_ra = counts.get("RA")
-    expected_se = counts.get("SE")
-
     if start_s is None or end_s is None:
         return {
+            "phase": phase,
             "all_ok": False,
             "key": chosen_key,
             "error": "run に start_date / end_date がありません",
@@ -149,6 +217,7 @@ def audit_load(
         end_date = datetime.strptime(str(end_s), "%Y-%m-%d").date()
     except (ValueError, TypeError):
         return {
+            "phase": phase,
             "all_ok": False,
             "key": chosen_key,
             "start_date": start_s,
@@ -156,29 +225,85 @@ def audit_load(
             "error": "start_date / end_date の形式が不正です（YYYY-MM-DD）",
         }
 
+    if phase == "races":
+        expected_ra = counts.get("RA")
+        expected_se = counts.get("SE")
+        with engine.connect() as conn:
+            actual_ra = conn.execute(
+                text(
+                    "SELECT COUNT(*) FROM races WHERE date >= :start AND date <= :end"
+                ),
+                {"start": start_date, "end": end_date},
+            ).scalar()
+            actual_se = conn.execute(
+                text(
+                    "SELECT COUNT(*) FROM race_entries WHERE race_date >= :start AND race_date <= :end"
+                ),
+                {"start": start_date, "end": end_date},
+            ).scalar()
+        ok_ra = expected_ra is not None and actual_ra == expected_ra
+        ok_se = expected_se is not None and actual_se == expected_se
+        all_ok = ok_ra and ok_se
+        return {
+            "phase": "races",
+            "all_ok": all_ok,
+            "key": chosen_key,
+            "start_date": str(start_date),
+            "end_date": str(end_date),
+            "RA": {"expected": expected_ra, "actual": actual_ra, "ok": ok_ra},
+            "SE": {"expected": expected_se, "actual": actual_se, "ok": ok_se},
+        }
+
+    # phase == "odds"
+    expected_odds = {k: counts.get(k) for k in ("O1", "O2", "O3", "O4", "HR", "H1")}
     with engine.connect() as conn:
-        actual_ra = conn.execute(
-            text("SELECT COUNT(*) FROM races WHERE date >= :start AND date <= :end"),
+        # 指定期間の race_id に紐づく件数を取得
+        actual_odds = conn.execute(
+            text("""
+                SELECT COUNT(*) FROM odds o
+                INNER JOIN races r ON o.race_id = r.race_id
+                WHERE r.date >= :start AND r.date <= :end
+            """),
             {"start": start_date, "end": end_date},
         ).scalar()
-        actual_se = conn.execute(
-            text(
-                "SELECT COUNT(*) FROM race_entries WHERE race_date >= :start AND race_date <= :end"
-            ),
+        actual_odds_win_history = conn.execute(
+            text("""
+                SELECT COUNT(*) FROM odds_win_history o
+                INNER JOIN races r ON o.race_id = r.race_id
+                WHERE r.date >= :start AND r.date <= :end
+            """),
             {"start": start_date, "end": end_date},
         ).scalar()
-
-    ok_ra = expected_ra is not None and actual_ra == expected_ra
-    ok_se = expected_se is not None and actual_se == expected_se
-    all_ok = ok_ra and ok_se
-
+        actual_payouts = conn.execute(
+            text("""
+                SELECT COUNT(*) FROM payouts p
+                INNER JOIN races r ON p.race_id = r.race_id
+                WHERE r.date >= :start AND r.date <= :end
+            """),
+            {"start": start_date, "end": end_date},
+        ).scalar()
+        actual_ticket_counts = conn.execute(
+            text("""
+                SELECT COUNT(*) FROM ticket_counts t
+                INNER JOIN races r ON t.race_id = r.race_id
+                WHERE r.date >= :start AND r.date <= :end
+            """),
+            {"start": start_date, "end": end_date},
+        ).scalar()
+    # odds は 1 レコード→複数行のため厳密一致は求めず、参考として expected/actual を返す。all_ok は True（終了コード 0）
     return {
-        "all_ok": all_ok,
+        "phase": "odds",
+        "all_ok": True,
         "key": chosen_key,
         "start_date": str(start_date),
         "end_date": str(end_date),
-        "RA": {"expected": expected_ra, "actual": actual_ra, "ok": ok_ra},
-        "SE": {"expected": expected_se, "actual": actual_se, "ok": ok_se},
+        "expected": expected_odds,
+        "actual": {
+            "odds": actual_odds,
+            "odds_win_history": actual_odds_win_history,
+            "payouts": actual_payouts,
+            "ticket_counts": actual_ticket_counts,
+        },
     }
 
 
@@ -287,7 +412,7 @@ class DataLoader:
         if phase == "masters":
             target_desc = "データ種別 DIFF→DIFN, レコード種別 UM/KS/CH/BN/BR → horses/jockeys/trainers/owners/breeders"
         elif phase == "races":
-            target_desc = "データ種別 RACE（RA/SE/CS/HC/WC）→ races/race_entries/courses/training_records, 続けて COMM/SLOP/WOOD → courses/training_records"
+            target_desc = None  # 取得対象は2行で出力する
         else:
             target_desc = "データ種別 RACE, レコード種別 O1～O4/HR/H1 等 → odds/payouts/ticket_counts"
         logger.info(
@@ -297,7 +422,13 @@ class DataLoader:
             phase,
             "4(セットアップ)" if use_setup_for_race else "1(通常)",
         )
-        logger.info("取得対象: %s", target_desc)
+        if phase == "masters" or phase == "odds":
+            logger.info("取得対象: %s", target_desc)
+        elif phase == "races":
+            logger.info(
+                "取得対象: データ種別 RACE（RA/SE/CS/HC/WC）→ races/race_entries/courses/training_records"
+            )
+            logger.info("  続けて COMM/SLOP/WOOD → courses/training_records")
 
         try:
             # JV-Link の fromtime は「指定時刻より後」のデータのみ返す（指定日を含まない）解釈のため、
@@ -323,6 +454,22 @@ class DataLoader:
                     delays=(1.0, 2.0, 4.0),
                 )
                 if return_code_diff == 0 and readcount_diff > 0:
+                    progress_key_masters = _get_progress_key(
+                        start_date, end_date, phase="masters", use_setup=False
+                    )
+                    progress_runs = _load_progress()
+                    resume_diff: Optional[int] = None
+                    if progress_key_masters in progress_runs:
+                        last = progress_runs[progress_key_masters].get(
+                            "last_file_index_diff"
+                        )
+                        if isinstance(last, int) and last > 0:
+                            resume_diff = last
+                            logger.info(
+                                "レジューム: DIFF ファイル %s から再開します（前回 %s ファイルまで処理済み）",
+                                last,
+                                last,
+                            )
                     logger.info(
                         "取得・処理開始: データ種別=DIFF, option=4, ファイル数=%s",
                         readcount_diff,
@@ -338,6 +485,15 @@ class DataLoader:
                         phase="masters",
                         masters_format="old",
                         current_dataspec="DIFF",
+                        resume_from_file_index=resume_diff,
+                        progress_key=progress_key_masters,
+                        progress_run_info={
+                            "start_date": str(start_date),
+                            "end_date": str(end_date),
+                            "phase": "masters",
+                            "masters_stream": "DIFF",
+                        },
+                        progress_file_index_key="last_file_index_diff",
                     )
                     elapsed = time.monotonic() - started_at
                     logger.info(
@@ -364,6 +520,22 @@ class DataLoader:
                     delays=(1.0, 2.0, 4.0),
                 )
                 if return_code_difn == 0 and readcount_difn > 0:
+                    progress_key_masters = _get_progress_key(
+                        start_date, end_date, phase="masters", use_setup=False
+                    )
+                    progress_runs = _load_progress()
+                    resume_difn: Optional[int] = None
+                    if progress_key_masters in progress_runs:
+                        last = progress_runs[progress_key_masters].get(
+                            "last_file_index_difn"
+                        )
+                        if isinstance(last, int) and last > 0:
+                            resume_difn = last
+                            logger.info(
+                                "レジューム: DIFN ファイル %s から再開します（前回 %s ファイルまで処理済み）",
+                                last,
+                                last,
+                            )
                     logger.info(
                         "取得・処理開始: データ種別=DIFN, option=4, ファイル数=%s",
                         readcount_difn,
@@ -379,6 +551,15 @@ class DataLoader:
                         phase="masters",
                         masters_format="new",
                         current_dataspec="DIFN",
+                        resume_from_file_index=resume_difn,
+                        progress_key=progress_key_masters,
+                        progress_run_info={
+                            "start_date": str(start_date),
+                            "end_date": str(end_date),
+                            "phase": "masters",
+                            "masters_stream": "DIFN",
+                        },
+                        progress_file_index_key="last_file_index_difn",
                     )
                     elapsed = time.monotonic() - started_at
                     logger.info(
@@ -854,6 +1035,7 @@ class DataLoader:
         resume_from_file_index: Optional[int] = None,
         progress_key: Optional[str] = None,
         progress_run_info: Optional[Dict[str, Any]] = None,
+        progress_file_index_key: Optional[str] = None,
     ) -> None:
         """
         データを読み込んで保存.
@@ -873,6 +1055,7 @@ class DataLoader:
             resume_from_file_index: 指定時はこのファイル番号から処理を開始する（レジューム用）。1-based。
             progress_key: 指定時はファイル切替ごとに進捗を保存するキー。
             progress_run_info: 進捗保存時に一緒に書き込む run 情報（start_date, end_date 等）。
+            progress_file_index_key: 指定時は進捗のファイル番号をこのキーで保存する（masters の last_file_index_diff / last_file_index_difn 用）。省略時は "last_file_index"。
         """
         phase_started_at = time.monotonic()
         last_file_at = phase_started_at
@@ -889,6 +1072,12 @@ class DataLoader:
         record_count = 0
         record_count_in_file = 0
         skip_done = False  # レジューム時、先頭ファイルのスキップが完了したか
+        current_read_filename: Optional[str] = (
+            None  # jv_gets 直前ログ用（落ちたファイルの特定）
+        )
+        last_logged_read_filename: Optional[str] = (
+            None  # 読取開始ログをファイル切替時のみ出す用
+        )
         # phase=odds 時: 1ファイルあたりの投入行数（ボトルネック分析用）
         odds_rows_in_file = 0
         odds_win_history_rows_in_file = 0
@@ -1181,11 +1370,19 @@ class DataLoader:
                             reading_count + 1,
                         )
                         continue
+                    # ネイティブクラッシュ時に「どのファイルを読もうとしたか」をログに残す（ファイル切替時のみ）
+                    _log_filename = current_read_filename or "（初回）"
+                    if _log_filename != last_logged_read_filename:
+                        logger.info("JV-Link読取開始: %s", _log_filename)
+                        last_logged_read_filename = _log_filename
+                        for _h in logger.handlers:
+                            _h.flush()
                     t_before_get = time.monotonic()
                     rec = self.api.jv_gets(buffer_size)
                     t_after_get = time.monotonic()
                     jv_gets_elapsed_file += t_after_get - t_before_get
                 return_code, data, filename = rec
+                current_read_filename = filename  # 次回ループの「読取開始」ログ用
 
                 if return_code > 0:
                     # 正常にレコードを読み込み
@@ -1729,11 +1926,12 @@ class DataLoader:
                     ticket_count_rows_in_file = 0
                     reading_count += 1
                     if progress_key and progress_run_info is not None:
+                        file_index_key = progress_file_index_key or "last_file_index"
                         _save_progress_run(
                             progress_key,
                             {
                                 **progress_run_info,
-                                "last_file_index": reading_count,
+                                file_index_key: reading_count,
                                 "last_filename": filename or "",
                                 "updated_at": datetime.now().isoformat(),
                             },
@@ -1801,8 +1999,12 @@ class DataLoader:
                 elif return_code == 0:
                     # 全レコード読み込み終了（EOF）
                     if progress_key:
-                        _clear_progress_run(progress_key)
-                        logger.info("レジューム用進捗をクリアしました（正常完了）")
+                        # masters は DIFN まで完了してからクリア（DIFF のみ完了のときは進捗を残す）
+                        if phase == "masters" and current_dataspec != "DIFN":
+                            pass
+                        else:
+                            _clear_progress_run(progress_key)
+                            logger.info("レジューム用進捗をクリアしました（正常完了）")
                     jv_gets_total_phase += jv_gets_elapsed_file
                     elapsed_file = time.monotonic() - last_file_at
                     parse_plus_db_elapsed = max(

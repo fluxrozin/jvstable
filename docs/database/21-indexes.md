@@ -325,7 +325,7 @@ CREATE INDEX idx_training_records_lap_times ON training_records USING GIN (lap_t
     "toku_num": "0001",
     "hondai": "レース名本題",
     "grade_cd": "A",
-    "race_class_cd": "01",
+    "race_type_cd": "01",
     "distance": "1800",
     "track_cd": "01"
   }

@@ -40,8 +40,8 @@ _root_logger.addHandler(_console_handler)
 
 logger = logging.getLogger(__name__)
 
-# 3年（うるう年含め約1096日以上で警告）
-_DAYS_3_YEARS = 1096
+# 5年（うるう年含め約1826日以上で警告）
+_DAYS_5_YEARS = 1826
 
 # ログファイルの既定値（--log-file 未指定時に使用）
 _DEFAULT_LOG_FILE = _project_root / "logs" / "jvstable.log"
@@ -79,33 +79,21 @@ def _add_log_file_handler(log_file: str | Path | None) -> None:
     logger.info("ログをファイルに出力します: %s（DEBUG 以上を記録）", path)
 
 
-def _init_db_preserve_data(args: argparse.Namespace) -> bool:
-    """init-db の preserve_data を決定する。--reset 指定時は常に False（完全初期化）。"""
-    if getattr(args, "reset", False):
-        return False
-    return bool(getattr(args, "preserve_data", False))
-
-
 def init_db(
     log_file: str | None = None,
-    preserve_data: bool = False,
-    seed_code_masters_flag: bool = False,
+    seed_code_masters_flag: bool = True,
 ) -> None:
     """データベーススキーマを初期化.
 
-    デフォルトでは既存テーブルを DROP してから再作成する（データは消える）。
-    --preserve-data を付けると既存データを残し、存在しないテーブルのみ作成する。
-    --seed-code-masters を付けるとスキーマ初期化後に code_masters のシードを投入する。
+    常に既存テーブル・ビュー・マテリアライズドビューを DROP してから init.sql を再実行する（完全初期化。既存データは消える）。
+    デフォルトでスキーマ初期化後に code_masters のシードを投入する。--no-seed-code-masters を付けると投入しない。
     """
     _add_log_file_handler(log_file)
-    if preserve_data:
-        logger.info("データベーススキーマを初期化しています（既存データは残します）...")
-    else:
-        logger.info(
-            "データベーススキーマを初期化しています（既存テーブル・データを削除して再作成）..."
-        )
+    logger.info(
+        "データベーススキーマを初期化しています（既存テーブル・データを削除して再作成）..."
+    )
     engine = create_engine_from_env()
-    init_database_schema(engine, reset_data=not preserve_data)
+    init_database_schema(engine, reset_data=True)
     logger.info("データベーススキーマの初期化が完了しました")
     if seed_code_masters_flag:
         logger.info("code_masters シードを投入しています...")
@@ -148,22 +136,26 @@ def load_data(
     if courses:
         course_list = [c.strip() for c in courses.split(",")]
 
-    if (end - start).days > _DAYS_3_YEARS:
+    if (end - start).days > _DAYS_5_YEARS:
         logger.warning(
-            "指定期間が3年を超えています（%s ～ %s）。"
-            "初回フルロードは3年分ずつ分割実行することを推奨します。",
+            "指定期間が5年を超えています（%s ～ %s）。"
+            "初回フルロードは5年ずつ分割実行することを推奨します。",
             start_date,
             end_date,
         )
 
     loader = DataLoader()
-    loader.load_race_data(
-        start,
-        end,
-        course_list,
-        phase=phase,
-        use_setup_for_race=setup,
-    )
+    try:
+        loader.load_race_data(
+            start,
+            end,
+            course_list,
+            phase=phase,
+            use_setup_for_race=setup,
+        )
+    except Exception:
+        logger.exception("load_race_data で未処理の例外が発生したため終了する")
+        raise
 
 
 def seed_code_masters_cmd(log_file: str | None = None) -> None:
@@ -200,37 +192,90 @@ def check_stubs_cmd(log_file: str | None = None) -> None:
 def audit_load_cmd(
     log_file: str | None = None,
     progress_key: str | None = None,
+    phase: str = "races",
 ) -> None:
     """
-    直近（または指定キー）の phase=races ロードの処理件数とDB件数を照合する.
+    直近（または指定キー）の指定 phase ロードの処理件数とDB件数を照合する.
 
     進捗ファイル（logs/load_progress.json）に record_count_by_spec が保存されている
-    run について、同じ期間のDB件数と比較し、一致しない場合は終了コード 1 で終了する。
+    run について、同じ期間のDB件数と比較する。phase=races で不一致の場合は終了コード 1。
     """
     _add_log_file_handler(log_file)
     engine = create_engine_from_env()
-    result = audit_load(engine, progress_key=progress_key)
+    result = audit_load(engine, progress_key=progress_key, phase=phase)
 
     if result.get("error"):
         print(result["error"])
         raise SystemExit(1)
 
+    result_phase = result.get("phase", phase)
     key = result.get("key", "")
-    start_date = result.get("start_date", "")
-    end_date = result.get("end_date", "")
-    ra = result.get("RA", {})
-    se = result.get("SE", {})
+    start_date = result.get("start_date") or "—"
+    end_date = result.get("end_date") or "—"
     all_ok = result.get("all_ok", False)
 
-    print(f"監査対象: key={key}, {start_date} ～ {end_date}")
-    print(
-        f"  RA(races):     期待={ra.get('expected')} / 実件数={ra.get('actual')}  "
-        f"{'OK' if ra.get('ok') else '不一致'}"
-    )
-    print(
-        f"  SE(race_entries): 期待={se.get('expected')} / 実件数={se.get('actual')}  "
-        f"{'OK' if se.get('ok') else '不一致'}"
-    )
+    print(f"監査対象: phase={result_phase}, key={key}, {start_date} ～ {end_date}")
+    if result_phase == "masters":
+        um = result.get("UM", {})
+        ks = result.get("KS", {})
+        ch = result.get("CH", {})
+        bn = result.get("BN", {})
+        br = result.get("BR", {})
+        print(
+            f"  UM(horses):    期待={um.get('expected')} / 実件数={um.get('actual')}  "
+            f"{'OK' if um.get('ok') else '不一致'}"
+        )
+        print(
+            f"  KS(jockeys):   期待={ks.get('expected')} / 実件数={ks.get('actual')}  "
+            f"{'OK' if ks.get('ok') else '不一致'}"
+        )
+        print(
+            f"  CH(trainers):  期待={ch.get('expected')} / 実件数={ch.get('actual')}  "
+            f"{'OK' if ch.get('ok') else '不一致'}"
+        )
+        print(
+            f"  BN(owners):    期待={bn.get('expected')} / 実件数={bn.get('actual')}  "
+            f"{'OK' if bn.get('ok') else '不一致'}"
+        )
+        print(
+            f"  BR(breeders):  期待={br.get('expected')} / 実件数={br.get('actual')}  "
+            f"{'OK' if br.get('ok') else '不一致'}"
+        )
+    elif result_phase == "races":
+        ra = result.get("RA", {})
+        se = result.get("SE", {})
+        print(
+            f"  RA(races):     期待={ra.get('expected')} / 実件数={ra.get('actual')}  "
+            f"{'OK' if ra.get('ok') else '不一致'}"
+        )
+        print(
+            f"  SE(race_entries): 期待={se.get('expected')} / 実件数={se.get('actual')}  "
+            f"{'OK' if se.get('ok') else '不一致'}"
+        )
+    else:
+        # phase == "odds": 参考表示（1レコード→複数行のため厳密一致は求めない）
+        expected = result.get("expected") or {}
+        actual = result.get("actual") or {}
+        print(
+            "  期待（処理レコード数）: O1=%s, O2=%s, O3=%s, O4=%s, HR=%s, H1=%s"
+            % (
+                expected.get("O1"),
+                expected.get("O2"),
+                expected.get("O3"),
+                expected.get("O4"),
+                expected.get("HR"),
+                expected.get("H1"),
+            )
+        )
+        print(
+            "  実件数（DB）: odds=%s, odds_win_history=%s, payouts=%s, ticket_counts=%s"
+            % (
+                actual.get("odds"),
+                actual.get("odds_win_history"),
+                actual.get("payouts"),
+                actual.get("ticket_counts"),
+            )
+        )
     print("結果:", "一致" if all_ok else "不一致あり")
     if not all_ok:
         raise SystemExit(1)
@@ -248,25 +293,16 @@ def main() -> None:
         help="ログ出力先ファイルパス",
     )
     init_parser.add_argument(
-        "--reset",
-        action="store_true",
-        help="完全初期化（public 内のテーブル・ビュー・MV をすべて DROP してから再作成）。指定しない場合のデフォルト動作と同じだが、意図を明示するために指定できる",
-    )
-    init_parser.add_argument(
-        "--preserve-data",
-        action="store_true",
-        help="既存データを残す（テーブルが無い場合のみ作成）。--reset と同時指定時は --reset が優先される",
-    )
-    init_parser.add_argument(
-        "--seed-code-masters",
-        action="store_true",
-        help="スキーマ初期化後に code_masters のシードを投入する（冪等）",
+        "--no-seed-code-masters",
+        action="store_false",
+        dest="seed_code_masters",
+        default=True,
+        help="スキーマ初期化後に code_masters のシードを投入しない（デフォルトは投入する）",
     )
     init_parser.set_defaults(
         func=lambda args: init_db(
             log_file=getattr(args, "log_file", None),
-            preserve_data=_init_db_preserve_data(args),
-            seed_code_masters_flag=getattr(args, "seed_code_masters", False),
+            seed_code_masters_flag=getattr(args, "seed_code_masters", True),
         )
     )
 
@@ -315,7 +351,7 @@ def main() -> None:
     # seed-code-mastersコマンド
     seed_cm_parser = subparsers.add_parser(
         "seed-code-masters",
-        help="code_masters にシードデータを投入する（冪等。init-db のあとや更新時に実行可能）",
+        help="code_masters にシードを投入する（冪等）。code_masters.sql を更新したあと、既存DBにだけ反映したいときに実行する",
     )
     seed_cm_parser.add_argument(
         "--log-file",
@@ -358,7 +394,7 @@ def main() -> None:
     # audit-loadコマンド
     audit_parser = subparsers.add_parser(
         "audit-load",
-        help="直近の phase=races ロードの処理件数とDB件数を照合する（全件登録の監査）",
+        help="直近の指定 phase ロードの処理件数とDB件数を照合する（races/odds/masters）",
     )
     audit_parser.add_argument(
         "--log-file",
@@ -366,12 +402,19 @@ def main() -> None:
     )
     audit_parser.add_argument(
         "--progress-key",
-        help="進捗キーを指定（未指定時は直近の races 完了 run を照合）",
+        help="進捗キーを指定（未指定時は直近の指定 phase 完了 run を照合）",
+    )
+    audit_parser.add_argument(
+        "--phase",
+        choices=["races", "odds", "masters"],
+        default="races",
+        help="照合対象の phase（既定: races）",
     )
     audit_parser.set_defaults(
         func=lambda args: audit_load_cmd(
             log_file=getattr(args, "log_file", None),
             progress_key=getattr(args, "progress_key", None),
+            phase=getattr(args, "phase", "races"),
         ),
     )
 

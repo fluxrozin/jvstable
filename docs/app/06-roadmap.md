@@ -8,7 +8,7 @@
 
 | フェーズ | 状態 | 備考 |
 |----------|------|------|
-| **Phase 1** | **完了** | init-db（schemas/init.sql, schemas/seeds/code_masters.sql）、load-data（RA/SE/UM/KS/CH/BN/BR）、マスタ・races・race_entries の UPSERT、ゴースト・冗長フィールド同期、リトライ（retry.with_retry）、3年超警告・--log-file・LOG_LEVEL、check-stubs CLI、seed-code-masters、README/TROUBLESHOOTING/operations-guide 整備済み。結合テストは conftest（db_engine, create_test_database）と test_data_loader_integration（JRAVanAPI モック・RA+SE fixture）で検証。 |
+| **Phase 1** | **完了** | init-db（schemas/init.sql, schemas/seeds/code_masters.sql）、load-data（RA/SE/UM/KS/CH/BN/BR）、マスタ・races・race_entries の UPSERT、ゴースト・冗長フィールド同期、リトライ（retry.with_retry）、5年超警告・--log-file・LOG_LEVEL、check-stubs CLI、seed-code-masters、README/TROUBLESHOOTING/operations-guide 整備済み。結合テストは conftest（db_engine, create_test_database）と test_data_loader_integration（JRAVanAPI モック・RA+SE fixture）で検証。 |
 | **Phase 2** | **完了** | CS（コース）・O1〜O4（オッズ。O5/O6 は投入しない）・HR（払戻）・H1/H6（票数）・HC/WC（調教）のパースと courses / odds / odds_win_history / payouts / ticket_counts / training_records への保存。check-stubs 実装済み。CS/HC/WC は data_loader 内の_upsert_course /_upsert_training_record で処理。永続化は loaders（masters, races, odds, _common）に分割済み（02-architecture §2.1 参照）。load-data は --phase（masters/races/odds、既定は races）・--setup で制御。 |
 | **仕上げ・品質** | **未完了** | ETL カラムギャップ解消、ミニマムデータセット（C23）のドキュメント化、初回フルロード所要日数・案内のドキュメント化（C04a）。C23 は結合テスト内で _build_ra_fixture /_build_se_fixture で fixture を用意済み（[03-quality-testing.md](03-quality-testing.md)、[05-considerations.md](05-considerations.md) §8 参照）。 |
 | **Phase 3** | **未着手** | 増分更新（C10）・監視・パフォーマンス計測（C13）・マイグレーションは将来検討。 |
@@ -60,8 +60,8 @@
 
 | 項目 | 内容 |
 |------|------|
-| 初回フルロード（C01） | 3 年分を上限とする。それ以上は分割実行を推奨。 |
-| 所要日数・インデックス（C04a） | 3 年分の実測または見積もりを README / TROUBLESHOOTING に記載。長期は 3 年×N 回の分割実行で案内。インデックスはロード前 DDL で定義・ロード後に作成する現状のまま。 |
+| 初回フルロード（C01） | 5 年ずつを推奨。それ以上は分割実行を推奨。 |
+| 所要日数・インデックス（C04a） | 5 年分の実測または見積もりを README / TROUBLESHOOTING に記載。長期は 5 年×N 回の分割実行で案内。インデックスはロード前 DDL で定義・ロード後に作成する現状のまま。 |
 | ミニマムデータセット（C23） | 開発・CI 用に「特定 1 日分のミニマムデータセット」を定義する。RA/SE/UM/KS/CH/BN/BR の最小限 fixture をまとめ、結合テスト・ローカル確認で再利用。 |
 
 ---
@@ -88,7 +88,7 @@
 | M1-1 | スキーマ基盤 | 設計書の DDL を単一 SQL で管理し、init-db で実行できるようにする。 | 3 人日 |
 | M1-2 | パーサ拡張 | RA/SE に加え、UM, KS, CH, BN, BR のパースを追加する。 | 5 人日 |
 | M1-3 | ETL パイプライン | マスタ→races→race_entries の UPSERT、ゴースト・冗長フィールド同期を実装する。 | 8 人日 |
-| M1-4 | CLI・リトライ | リトライ・3年超警告・ログファイル出力を実装する。 | 1.25 人日 |
+| M1-4 | CLI・リトライ | リトライ・5年超警告・ログファイル出力を実装する。 | 1.25 人日 |
 | M1-5 | テスト・ドキュメント | 単体・結合テストと受け入れチェックリスト、README/TROUBLESHOOTING を整える。 | 4.75 人日 |
 
 **Phase 1 合計: 約 22 人日**
@@ -159,8 +159,8 @@
 | T1-12 | JVOpen / JVGets のリトライ（3 回・指数バックオフ） | | **0.5** | - |
 | | | 一時エラー時に 1s / 2s / 4s の待機後に再試行するユーティリティを実装する。 | 0.25 | |
 | | | jra_api または data_loader の呼び出し箇所にリトライを組み込む。 | 0.25 | |
-| T1-13 | 3 年超の警告・案内（任意） | | **0.25** | - |
-| | | --start-date / --end-date の差が 3 年を超える場合に警告ログまたはメッセージを出す。 | 0.25 | |
+| T1-13 | 5 年超の警告・案内（任意） | | **0.25** | - |
+| | | --start-date / --end-date の差が 5 年を超える場合に警告ログまたはメッセージを出す。 | 0.25 | |
 | T1-14 | ログのファイル出力オプション | | **0.5** | - |
 | | | --log-file オプションを追加し、指定パスにログを書き出す。 | 0.5 | |
 
@@ -180,7 +180,7 @@
 | | | README にセットアップ（.env, init-db）、load-data の実行例（期間・競馬場指定）を追記する。 | 0.75 | |
 | | | TROUBLESHOOTING に JV-Link エラー・32bit Python・DB 接続エラー等の項目を整理する。 | 0.5 | |
 | | | ログファイル出力（--log-file）の説明を追記する。 | 0.25 | |
-| | | 初回フルロード 3 年分・分割実行の案内を追記する。 | 0.25 | |
+| | | 初回フルロード 5 年ずつ・分割実行の案内を追記する。 | 0.25 | |
 
 ### 4.7 Phase 1 完了条件
 
@@ -283,7 +283,7 @@
 | M2.5-2 | ETL カラムギャップ（race_entries） | SE 由来・事後情報の全量投入。body_weight 等は WH 取得、dm_* 等は DM/TM 取得を追加する場合は別タスク。is_cancelled は exception_cd から導出。 | 1.5〜2 人日 |
 | M2.5-3 | ETL カラムギャップ（その他） | training_records の track_condition, evaluation_rank, training_comment, race_id。horses の status, sale_* は必要なら HS 等のパース追加。 | 0.5〜1 人日 |
 | M2.5-4 | ミニマムデータセット（C23） | 開発・CI 用に「特定 1 日分のミニマムデータセット」を定義。**現状**: 結合テスト内で _build_ra_fixture /_build_se_fixture で RA/SE の最小バイト列を用意済み（test_data_loader_integration）。03-quality-testing・05-considerations §8 に記載。必要に応じて UM/KS/CH/BN/BR の fixture を追加し、レコード数・日付をドキュメント化する。 | 0.5〜1 人日 |
-| M2.5-5 | 初回フルロード案内（C04a） | 3 年分の実測または見積もり（所要日数）を README / TROUBLESHOOTING に記載。長期は 3 年×N 回の分割実行で案内。 | 0.25 人日 |
+| M2.5-5 | 初回フルロード案内（C04a） | 5 年分の実測または見積もり（所要日数）を README / TROUBLESHOOTING に記載。長期は 5 年×N 回の分割実行で案内。 | 0.25 人日 |
 
 **仕上げ合計（目安）: 約 4〜7 人日**
 
@@ -291,7 +291,7 @@
 
 - etl-column-gap.md で「⚠️ 未投入」とされているカラムのうち、設計書・JV-Data 仕様で取得可能なものについて、パーサまたはローダーで投入する方針が決まり、必要分が実装されている。
 - ミニマムデータセットが定義され、結合テスト・ローカル確認で利用されている。
-- 初回フルロード 3 年分の所要日数または見積もりが README / TROUBLESHOOTING に記載されている。
+- 初回フルロード 5 年分の所要日数または見積もりが README / TROUBLESHOOTING に記載されている。
 - 派生・外部補完と定義されているカラム（📐 派生・📄 設計のみ）は対象外とする。
 
 ---

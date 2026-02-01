@@ -104,8 +104,8 @@ JV-Link の AppID 等は必要に応じて環境変数または .env で指定�
 2. **uv** で環境を用意し、`uv sync` で依存を入れる。JV-Link 利用時は 32bit Python で venv を作成する。
 3. **.env** を .env.example を元に作成し、`DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` / `DB_PASSWORD` を設定する。
 4. PostgreSQL を起動する（`docker-compose up -d` またはローカルインストール）。[docs/postgresql-server.md](../postgresql-server.md) 参照。
-5. `uv run python -m jvstable.cli init-db` を実行し、スキーマ（schemas/init.sql）を作成する。既存データを残す場合は `--preserve-data`、code_masters シードを同時に投入する場合は `--seed-code-masters` を付ける。
-6. （オプション）`uv run python -m jvstable.cli seed-code-masters` で code_masters を投入する（冪等）。
+5. `uv run python -m jvstable.cli init-db` を実行し、スキーマ（schemas/init.sql）を作成する。常に完全初期化（既存データは消える）。既定で code_masters のシードを投入する。シードを投入したくない場合は `--no-seed-code-masters` を付ける。
+6. （オプション）code_masters.sql を更新したあと、既存DBにだけ反映する場合は `uv run python -m jvstable.cli seed-code-masters` を実行する（冪等）。詳細は [operations-guide.md](operations-guide.md) の「6.5 code_masters のシードだけ更新する」を参照。
 7. （オプション）JV-Link がインストールされた Windows で `load-data` をテスト実行する。
 
 詳細は [operations-guide.md](operations-guide.md) の「初回セットアップ」「コマンド一覧」を参照。
@@ -114,8 +114,8 @@ JV-Link の AppID 等は必要に応じて環境変数または .env で指定�
 
 | コマンド | 説明 | 主なオプション |
 |----------|------|----------------|
-| **init-db** | スキーマを初期化する | `--preserve-data`, `--seed-code-masters`, `--log-file` |
-| **seed-code-masters** | code_masters にシードを投入する（冪等） | `--log-file` |
+| **init-db** | スキーマを初期化する（常に完全初期化） | `--no-seed-code-masters`（シードを投入しない）, `--log-file` |
+| **seed-code-masters** | code_masters.sql を更新したあと、既存DBにだけ反映する（冪等） | `--log-file` |
 | **load-data** | 指定期間のデータを取得して保存する | `--start-date`, `--end-date`（必須）, `--courses`, `--phase`, `--setup`, `--log-file` |
 | **check-stubs** | 残留ゴースト（3 日以上 is_stub=TRUE）を検知する | `--log-file` |
 
@@ -135,7 +135,7 @@ JV-Link の AppID 等は必要に応じて環境変数または .env で指定�
 | **ポート 5432 重複** | `.env` で `DB_PORT=15132` 等に変更。または既存コンテナを停止・削除。[TROUBLESHOOTING.md](../../TROUBLESHOOTING.md) 参照。 |
 | **ディスク不足** | DB のバックアップ・ログ削減。容量計画（capacity-operations）に従い拡張。 |
 | **データ不整合** | 該当期間で `load-data` を再実行（UPSERT で上書き）。必要なら設計書のデータ品質モニタリング（check-stubs、残留ゴースト等）を実行する。 |
-| **スキーマ・制約違反** | `init-db --preserve-data` でスキーマのみ再適用、または [TROUBLESHOOTING.md](../../TROUBLESHOOTING.md) の該当項目を参照。 |
+| **スキーマ・制約違反** | `init-db` で完全初期化のうえ `load-data` で再投入。または [TROUBLESHOOTING.md](../../TROUBLESHOOTING.md) の該当項目を参照。 |
 
 ---
 

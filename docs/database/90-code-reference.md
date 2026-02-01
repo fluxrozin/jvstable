@@ -56,8 +56,8 @@
 - [4.4 track_cd](#44-track_cdトラックコード) | [4.5 track_condition_cd](#45-track_condition_cd馬場状態コード) | [4.6 weather_cd](#46-weather_cd天候コード)
 - [4.7 exception_cd](#47-exception_cd異常区分コード) | [4.8 breed_cd](#48-breed_cd品種コード) | [4.9 horse_sex_cd](#49-horse_sex_cd性別コード)
 - [4.10 belonging_cd](#410-belonging_cd東西所属コード) | [4.11 apprentice_cd](#411-apprentice_cd騎手見習コード) | [4.12 weight_class_cd](#412-weight_class_cd重量種別コード)
-- [4.13 coat_color_cd](#413-coat_color_cd毛色コード) | [4.14 horse_symbol_cd](#414-horse_symbol_cd馬記号コード) | [4.15 race_class_cd](#415-race_class_cd競走種別コード)
-- [4.16 qualification_cd](#416-qualification_cd競走記号コード) | [4.17 condition_cd](#417-condition_cd競走条件コード) | [4.18 course_type_cd](#418-course_type_cdコース区分コード) | [4.19 post_margin_cd](#419-post_margin_cd着差コード)
+- [4.13 coat_color_cd](#413-coat_color_cd毛色コード) | [4.14 horse_symbol_cd](#414-horse_symbol_cd馬記号コード) | [4.15 race_type_cd](#415-race_type_cd競走種別コード)
+- [4.16 qualification_cd](#416-qualification_cd競走記号コード) | [4.17 eligibility_cd](#417-eligibility_cd競走条件コード) | [4.18 course_type_cd](#418-course_type_cdコース区分コード) | [4.19 post_margin_cd](#419-post_margin_cd着差コード)
 - [4.20 license_cd](#420-license_cd騎乗資格コード) | [4.21 gender_cd](#421-gender_cd性別区分コード) | [4.22 region_cd](#422-region_cd東西所属コード騎手調教師) | [4.23 deletion_type](#423-deletion_type抹消区分コード) | [4.24 post_dead_heat_type](#424-post_dead_heat_type同着区分) | [4.25 post_record_update_type](#425-post_record_update_typeレコード更新区分) | [4.26 post_record_type](#426-post_record_typeレコード区分)
 
 ---
@@ -492,11 +492,11 @@
 
 ---
 
-### 4.15 race_class_cd（競走種別コード）
+### 4.15 race_type_cd（競走種別コード）
 
 レースの種別（馬齢・障害等）を表すコード。JV-Data コード表 2005。
 
-**使用箇所**: `races.race_class_cd`
+**使用箇所**: `races.race_type_cd`
 
 | 値 | 内容（日本語） | 内容（英語） |
 |----|----------------|--------------|
@@ -597,11 +597,11 @@
 
 ---
 
-### 4.17 condition_cd（競走条件コード）
+### 4.17 eligibility_cd（競走条件コード）
 
 レースの競走条件（収得賞金・勝数クラス・新馬・未出走・未勝利・オープン等）を表すコード。3バイト。JV-Data コード表 2007。レースでは 2歳/3歳/4歳/5歳以上/最若年の 5 要素で保持する。
 
-**使用箇所**: `races.condition_codes`（JSONB、5要素。RACE_JYOKEN.JyokenCD に対応）
+**使用箇所**: `races.eligibility_codes`（JSONB、5要素。RACE_JYOKEN.JyokenCD に対応）
 
 | 値 | 内容（日本語） | 内容（英語） |
 |----|----------------|--------------|

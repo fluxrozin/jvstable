@@ -23,8 +23,8 @@
 | race_id, date, course_cd, round_number, day_number, race_number | ✅ | _upsert_race で投入 |
 | weekday_cd, race_name, race_name_sub, race_name_short_10, race_name_short_6 | ✅ | race_info から投入 |
 | year, month_day | 📐 GENERATED | スキーマで GENERATED ALWAYS AS |
-| qualification_cd, weight_class_cd, graded_race_info, grade_cd, race_class_cd | ✅ | RA から parse_race_record で取得し _upsert_race で投入 |
-| distance, track_cd, course_type_cd, condition_name | ✅ | 同上 |
+| qualification_cd, weight_class_cd, graded_race_info, grade_cd, race_type_cd | ✅ | RA から parse_race_record で取得し _upsert_race で投入 |
+| distance, track_cd, course_type_cd, eligibility_name | ✅ | 同上 |
 | distance_before, track_cd_before, course_type_cd_before, start_time, start_time_before | ✅ | 同上 |
 | entry_count, starter_count, weather_cd, track_condition_cd, track_moisture | ✅ | 同上 |
 | weather_cd_before, track_condition_cd_before, track_moisture_before | ⚠️ 未投入 | RA または WE で取得可能。現状未対応 |

@@ -47,7 +47,7 @@ CREATE TABLE races (
     weekday_cd VARCHAR(1),             -- 曜日コード
     qualification_cd VARCHAR(3),       -- 競走記号コード（RACE_JYOKEN.KigoCD）
     weight_class_cd VARCHAR(1),        -- 重量種別コード（RACE_JYOKEN.JyuryoCD）
-    condition_codes JSONB,             -- 競走条件コード（RACE_JYOKEN.JyokenCD 5要素、各3バイト）
+    eligibility_codes JSONB,             -- 競走条件コード（RACE_JYOKEN.JyokenCD 5要素、各3バイト）
     graded_race_info JSONB,            -- 重賞情報（TokuNum+Nkai から生成）
     
     -- レース名（RACE_INFO）
@@ -63,11 +63,11 @@ CREATE TABLE races (
     race_type VARCHAR(1),              -- 競走名区分（Kubun: 0:初期値 1:本題 2:副題 3:カッコ内）
     grade_cd VARCHAR(1),               -- グレードコード（コード表 2003）
     grade_cd_before VARCHAR(1),        -- 変更前グレードコード
-    race_class_cd VARCHAR(2),         -- 種別コード（RACE_JYOKEN.SyubetuCD）
+    race_type_cd VARCHAR(2),         -- 種別コード（RACE_JYOKEN.SyubetuCD）
     distance SMALLINT,                 -- 距離（メートル）
     track_cd VARCHAR(2),               -- トラックコード
     course_type_cd VARCHAR(2),         -- コース区分コード
-    condition_name VARCHAR(60),        -- 競走条件名称（地方競馬時等）
+    eligibility_name VARCHAR(60),        -- 競走条件名称（地方競馬時等）
     
     -- 変更前（コース・発走時刻）
     distance_before INTEGER,           -- 変更前距離
