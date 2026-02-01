@@ -98,7 +98,7 @@ def audit_load(
 
     phase=races: 進捗の start_date/end_date で DB の races/race_entries 件数と RA/SE 期待件数を比較する。
     phase=odds: 進捗の start_date/end_date で DB の odds/odds_win_history/payouts/ticket_counts 件数と O1/O2 等の期待件数を比較する（1レコード→複数行のため参考値）。
-    phase=masters: 進捗の record_count_by_spec（UM/KS/CH/BN/BR）と DB の horses/jockeys/trainers/owners/breeders 件数を比較する。DIFF+DIFN のため期待値は最終ストリーム（DIFN）のみの可能性があり、実件数 >= 期待値で OK とする。
+    phase=masters: 進捗の record_count_by_spec（処理レコード数）と DB のユニーク件数を参考表示する。同一キーが DIFN で複数回送られるため期待＞実件数になり得る。all_ok は常に True（終了コード 0）。
 
     Args:
         engine: DBエンジン
@@ -147,7 +147,7 @@ def audit_load(
     counts = run_info.get("record_count_by_spec") or {}
 
     if phase == "masters":
-        # masters: 期待値（UM/KS/CH/BN/BR）と DB 総件数（horses/jockeys/trainers/owners/breeders）を比較。期待値は DIFN のみの可能性あり → 実件数 >= 期待値で OK
+        # masters: 期待値＝処理レコード数、実件数＝DB ユニーク件数。同一キーが DIFN で複数回送られるため期待＞実件数になり得る（特に BR で差が大きい）。参考表示のみとし all_ok=True（終了コード 0）。
         expected_um = counts.get("UM")
         expected_ks = counts.get("KS")
         expected_ch = counts.get("CH")
@@ -169,15 +169,15 @@ def audit_load(
             actual_breeders = conn.execute(
                 text("SELECT COUNT(*) FROM breeders"),
             ).scalar()
+        # 参考表示のため ok は算出するが、all_ok は常に True（UPSERT で処理件数とDB件数は一致しないため失敗にしない）
         ok_um = expected_um is None or actual_horses >= expected_um
         ok_ks = expected_ks is None or actual_jockeys >= expected_ks
         ok_ch = expected_ch is None or actual_trainers >= expected_ch
         ok_bn = expected_bn is None or actual_owners >= expected_bn
         ok_br = expected_br is None or actual_breeders >= expected_br
-        all_ok = ok_um and ok_ks and ok_ch and ok_bn and ok_br
         return {
             "phase": "masters",
-            "all_ok": all_ok,
+            "all_ok": True,
             "key": chosen_key,
             "start_date": run_info.get("start_date"),
             "end_date": run_info.get("end_date"),

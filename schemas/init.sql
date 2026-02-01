@@ -245,7 +245,7 @@ CREATE TABLE IF NOT EXISTS races (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT uk_races_unique UNIQUE (year, month_day, course_cd, round_number, day_number, race_number),
-    CONSTRAINT chk_race_number CHECK (race_number >= 1 AND race_number <= 12),
+    CONSTRAINT chk_race_number CHECK (race_number >= 1 AND race_number <= 14),
     CONSTRAINT chk_grade_cd CHECK (grade_cd IS NULL OR grade_cd IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' ')),
     CONSTRAINT chk_grade_cd_before CHECK (grade_cd_before IS NULL OR grade_cd_before IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' '))
 );
@@ -650,7 +650,8 @@ CREATE TABLE IF NOT EXISTS ticket_counts_history (
     horse_numbers JSONB NOT NULL,
     ticket_count BIGINT NOT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (id, announcement_time)
+    PRIMARY KEY (id, announcement_time),
+    UNIQUE (race_id, ticket_type, horse_numbers, announcement_time)
 ) PARTITION BY RANGE (announcement_time);
 DO $$
 BEGIN

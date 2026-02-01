@@ -119,7 +119,7 @@ CREATE TABLE races (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     
     CONSTRAINT uk_races_unique UNIQUE (year, month_day, course_cd, round_number, day_number, race_number),
-    CONSTRAINT chk_race_number CHECK (race_number >= 1 AND race_number <= 12),
+    CONSTRAINT chk_race_number CHECK (race_number >= 1 AND race_number <= 14),
     CONSTRAINT chk_grade_cd CHECK (grade_cd IS NULL OR grade_cd IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' ')),
     CONSTRAINT chk_grade_cd_before CHECK (grade_cd_before IS NULL OR grade_cd_before IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' '))
 );
@@ -140,18 +140,18 @@ JV_SE_RACE_UMA構造体（馬毎レース情報フォーマット仕様555バイ
 
 ```sql
 CREATE TABLE race_entries (
-    id BIGSERIAL,
-    race_id VARCHAR(12) NOT NULL,
-    horse_cd VARCHAR(10) NOT NULL,
-    race_date DATE NOT NULL,            -- パーティションキー（races.dateから冗長化）
-    interval_days INTEGER,              -- 前走からの日数（ETL計算）
+    id BIGSERIAL,                         -- 主キー（サロゲート）。パーティションのため race_date と複合
+    race_id VARCHAR(12) NOT NULL,         -- レース識別子（YYYYKKJJRRNN形式）。races.race_id を参照
+    horse_cd VARCHAR(10) NOT NULL,       -- 血統登録番号。horses.horse_cd を参照
+    race_date DATE NOT NULL,             -- パーティションキー（races.date から冗長化）
+    interval_days INTEGER,               -- 前走からの日数（ETL計算）
     record_type VARCHAR(1),              -- データ区分（1:出走馬名表 2:出馬表 3-7:速報〜成績 9:中止 0:削除）
     
-    -- 検索用非正規化カラム
-    course_cd VARCHAR(2),
-    track_cd VARCHAR(2),
-    distance INTEGER,
-    track_condition_cd VARCHAR(1),
+    -- 検索用非正規化カラム（races から同期）
+    course_cd VARCHAR(2),                -- 競馬場コード（コード表2000）
+    track_cd VARCHAR(2),                  -- トラックコード（コード表2009）
+    distance INTEGER,                    -- 距離（メートル）
+    track_condition_cd VARCHAR(1),       -- 馬場状態コード（コード表2010）
     
     -- 注意: race_name_*フィールドは冗長化していない
     -- 理由: 出馬表取得時には通常racesテーブルとのJOINが必要であり、
@@ -161,89 +161,89 @@ CREATE TABLE race_entries (
     -- ============================================
     -- 事前情報
     -- ============================================
-    bracket_number INTEGER,             -- 枠番
+    bracket_number INTEGER,             -- 枠番（1～8）
     horse_number INTEGER NOT NULL,      -- 馬番
-    horse_name VARCHAR(36),             -- 馬名（スナップショット）
-    horse_sex_cd VARCHAR(1),            -- 性別コード
-    horse_age INTEGER,                  -- 馬齢
-    breed_cd VARCHAR(1),                -- 品種コード
-    coat_color_cd VARCHAR(2),           -- 毛色コード
-    horse_symbol_cd VARCHAR(2),         -- 馬記号コード
-    belonging_cd VARCHAR(1),            -- 所属コード
+    horse_name VARCHAR(36),              -- 馬名（レース時点のスナップショット、全角18文字）
+    horse_sex_cd VARCHAR(1),            -- 性別コード（コード表2202）
+    horse_age INTEGER,                   -- 馬齢（出走当時の満年齢。2001年以降は満年齢表記）
+    breed_cd VARCHAR(1),                 -- 品種コード（コード表2201、horses から冗長化）
+    coat_color_cd VARCHAR(2),            -- 毛色コード（コード表2203）
+    horse_symbol_cd VARCHAR(2),           -- 馬記号コード（コード表2204）
+    belonging_cd VARCHAR(1),             -- 東西所属コード（コード表2301）
     
     -- 騎手・調教師情報
-    jockey_cd VARCHAR(5),
-    jockey_name VARCHAR(34),
-    jockey_short_name VARCHAR(8),
-    apprentice_cd VARCHAR(1),           -- 見習コード
-    apprentice_cd_before VARCHAR(1),    -- 変更前騎手見習コード
-    jockey_cd_before VARCHAR(5),        -- 変更前騎手コード
-    jockey_name_before VARCHAR(34),
-    trainer_cd VARCHAR(5),
-    trainer_name VARCHAR(34),
-    trainer_short_name VARCHAR(8),
-    owner_cd VARCHAR(6),
-    owner_name VARCHAR(64),
+    jockey_cd VARCHAR(5),                 -- 騎手コード。jockeys.jockey_cd を参照
+    jockey_name VARCHAR(34),             -- 騎手名（スナップショット、jockeys から冗長化）
+    jockey_short_name VARCHAR(8),        -- 騎手名略称（全角4文字）
+    apprentice_cd VARCHAR(1),            -- 見習コード（▲・☆等、コード表2303）
+    apprentice_cd_before VARCHAR(1),     -- 変更前騎手見習コード
+    jockey_cd_before VARCHAR(5),        -- 変更前騎手コード（騎手変更時のみ）
+    jockey_name_before VARCHAR(34),      -- 変更前騎手名略称
+    trainer_cd VARCHAR(5),               -- 調教師コード。trainers.trainer_cd を参照
+    trainer_name VARCHAR(34),            -- 調教師名（スナップショット、trainers から冗長化）
+    trainer_short_name VARCHAR(8),      -- 調教師名略称（全角4文字）
+    owner_cd VARCHAR(6),                 -- 馬主コード。owners.owner_cd を参照
+    owner_name VARCHAR(64),              -- 馬主名（法人格無、全角32文字相当）
     
     -- 装具・負担重量
-    clothing_info VARCHAR(60),          -- 服色標示
-    blinker VARCHAR(1),
-    impost_weight DECIMAL(4, 1),         -- 負担重量（斤量、単位0.5kg、例: 57.5kg）
-    impost_weight_before DECIMAL(4, 1),  -- 変更前負担重量
-    weight_class_cd VARCHAR(1),
-    body_weight INTEGER,                  -- 馬体重（単位: kg、例: 480kg）
-    weight_diff_sign VARCHAR(1),          -- 馬体重増減符号（'+' or '-'）
-    weight_diff INTEGER,                  -- 馬体重増減差（単位: kg）
+    clothing_info VARCHAR(60),            -- 服色標示（勝負服の色・模様、レーシングプログラム記載）
+    blinker VARCHAR(1),                  -- ブリンカー使用区分（0:未使用 1:使用）
+    impost_weight DECIMAL(4, 1),        -- 負担重量（斤量、単位0.5kg。JVは0.1kg単位で受信）
+    impost_weight_before DECIMAL(4, 1),  -- 変更前負担重量（変更時のみ）
+    weight_class_cd VARCHAR(1),          -- 重量種別コード（コード表2008）
+    body_weight INTEGER,                 -- 馬体重（単位: kg。999:計量不能、000:出走取消）
+    weight_diff_sign VARCHAR(1),         -- 馬体重増減符号（+:増加 -:減少 スペース:その他）
+    weight_diff INTEGER,                 -- 馬体重増減差（単位: kg。999:計量不能 000:前差なし）
     
     -- 出走取消・競走除外
-    is_cancelled BOOLEAN DEFAULT FALSE,
-    exception_cd VARCHAR(1) DEFAULT '0',
+    is_cancelled BOOLEAN DEFAULT FALSE,  -- 出走取消フラグ（exception_cd から導出可能）
+    exception_cd VARCHAR(1) DEFAULT '0',  -- 異常区分コード（取消・除外・中止・失格、コード表2101）
     
-    -- マイニング情報
-    dm_type VARCHAR(1),
-    dm_time VARCHAR(5),
-    tm_score VARCHAR(5),
-    dm_rank INTEGER,
-    dm_error_plus VARCHAR(4),          -- マイニング予想誤差(信頼度)＋（99秒99で設定）
-    dm_error_minus VARCHAR(4),          -- マイニング予想誤差(信頼度)－（99秒99で設定）
-    running_style_type VARCHAR(1),
+    -- マイニング情報（DM/TM等、別レコード由来）
+    dm_type VARCHAR(1),                  -- マイニング区分（1:前日 2:当日 3:直前）
+    dm_time VARCHAR(5),                   -- マイニング予想走破タイム（9分99秒99形式）
+    tm_score VARCHAR(5),                  -- ターゲットスコア（TMレコード等）
+    dm_rank INTEGER,                      -- マイニング予想順位（01～18位）
+    dm_error_plus VARCHAR(4),             -- マイニング予想誤差(信頼度)＋（99秒99で設定）
+    dm_error_minus VARCHAR(4),            -- マイニング予想誤差(信頼度)－（99秒99で設定）
+    running_style_type VARCHAR(1),        -- 今回レース脚質判定（1:逃 2:先 3:差 4:追 0:初期値）
     
     -- オッズ・人気
-    odds DECIMAL(10, 2),
-    popularity INTEGER,
+    odds DECIMAL(10, 2),                  -- 単勝オッズ（999.9倍。出走取消時は初期値）
+    popularity INTEGER,                   -- 単勝人気順（出走取消時は初期値）
     
     -- ============================================
     -- 事後情報（post_プレフィックス）
     -- ============================================
-    post_finish_order INTEGER,
-    post_final_position INTEGER,
-    post_is_dead_heat BOOLEAN DEFAULT FALSE,
-    post_dead_heat_type VARCHAR(1),    -- 同着区分（0:同着馬なし、1:同着馬あり）
-    post_dead_heat_count INTEGER,      -- 同着頭数（0:初期値、1:自身以外に同着1頭、2:自身以外に同着2頭）
-    post_time VARCHAR(4),
-    post_time_sec DECIMAL(5, 1),
-    post_margin_cd VARCHAR(3),
-    post_margin_plus_cd VARCHAR(3),   -- ＋着差コード（前馬が失格・降着発生時）
+    post_finish_order INTEGER,           -- 入線順位（失格・降着確定前の順位）
+    post_final_position INTEGER,         -- 確定着順（失格・降着時は入線順位と異なる）
+    post_is_dead_heat BOOLEAN DEFAULT FALSE, -- 同着の有無（post_dead_heat_type から導出可能）
+    post_dead_heat_type VARCHAR(1),       -- 同着区分（0:同着馬なし、1:同着馬あり）
+    post_dead_heat_count INTEGER,         -- 同着頭数（0:初期値、1:自身以外に同着1頭、2:自身以外に同着2頭）
+    post_time VARCHAR(4),                 -- 走破タイム（9分99秒9形式、分秒4桁）
+    post_time_sec DECIMAL(5, 1),         -- 走破タイム秒単位（事後計算または別ソース）
+    post_margin_cd VARCHAR(3),           -- 着差コード（前馬との着差、コード表2102）
+    post_margin_plus_cd VARCHAR(3),      -- ＋着差コード（前馬が失格・降着発生時）
     post_margin_plus_plus_cd VARCHAR(3), -- ＋＋着差コード（前馬2頭が失格・降着発生時）
-    post_margin_length DECIMAL(4, 2),
-    post_position_1c INTEGER,
-    post_position_2c INTEGER,
-    post_position_3c INTEGER,
-    post_position_4c INTEGER,
-    post_prize_money DECIMAL(12, 0),     -- 獲得賞金（単位: 円、億単位対応）
-    post_prize_money_additional DECIMAL(12, 0), -- 獲得付加賞金（単位: 円）
-    post_last_3f_time DECIMAL(4, 1),
-    post_last_4f_time DECIMAL(4, 1),   -- 後4ハロンタイム（秒単位）
-    post_winner_horse_cd VARCHAR(10),
-    post_winner_info JSONB,            -- 1着馬(相手馬)情報（繰返し3回、同着を考慮）
-    post_time_diff_sec DECIMAL(4, 1),
-    post_record_update_type VARCHAR(1), -- レコード更新区分（0:初期値、1:基準タイム、2:コースレコード）
-    post_speed_figure DECIMAL(5, 1),
-    post_pace_position_4c_ratio DECIMAL(4, 3),
+    post_margin_length DECIMAL(4, 2),    -- 着差を馬身単位で表した数値（派生・コード表2102から変換）
+    post_position_1c INTEGER,            -- 1コーナー通過時の順位
+    post_position_2c INTEGER,            -- 2コーナー通過時の順位
+    post_position_3c INTEGER,            -- 3コーナー通過時の順位
+    post_position_4c INTEGER,             -- 4コーナー通過時の順位
+    post_prize_money DECIMAL(12, 0),     -- 獲得本賞金（単位: 円、億単位対応。JVは百円単位で受信）
+    post_prize_money_additional DECIMAL(12, 0), -- 獲得付加賞金（単位: 円。JVは百円単位で受信）
+    post_last_3f_time DECIMAL(4, 1),     -- 後3ハロンタイム（秒単位。JVは99.9秒形式で受信）
+    post_last_4f_time DECIMAL(4, 1),     -- 後4ハロンタイム（秒単位。JVは99.9秒形式で受信）
+    post_winner_horse_cd VARCHAR(10),     -- 1着馬の血統登録番号（post_winner_info の先頭から冗長化）
+    post_winner_info JSONB,              -- 1着馬(相手馬)情報（繰返し3回、同着を考慮。血統登録番号・馬名等）
+    post_time_diff_sec DECIMAL(4, 1),    -- 1着馬とのタイム差（秒。符号付き。自身1着時は2着馬との差）
+    post_record_update_type VARCHAR(1),  -- レコード更新区分（0:初期値、1:基準タイム、2:コースレコード）
+    post_speed_figure DECIMAL(5, 1),     -- スピード指数（派生・バッチ計算、ml-features 等）
+    post_pace_position_4c_ratio DECIMAL(4, 3), -- 4コーナー順位の相対位置比（派生・ML用）
     
     -- メタデータ
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,  -- レコード作成日時
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,   -- レコード更新日時
     
     PRIMARY KEY (id, race_date),
     CONSTRAINT uk_race_entries_unique UNIQUE (race_id, horse_number, race_date),
@@ -440,18 +440,18 @@ SELECT partman.create_parent(
 
 ```sql
 CREATE TABLE race_entries_extra (
-    id SERIAL PRIMARY KEY,
-    race_id VARCHAR(12) NOT NULL,
-    horse_number INTEGER NOT NULL,
+    id SERIAL PRIMARY KEY,                -- 主キー（サロゲート）
+    race_id VARCHAR(12) NOT NULL,         -- レース識別子（YYYYKKJJRRNN形式）。races.race_id を参照。race_entries と race_id + horse_number で結合
+    horse_number INTEGER NOT NULL,       -- 馬番。race_entries と結合するキー
     
-    -- 厩舎コメント
-    stable_comment TEXT,
-    stable_comment_source VARCHAR(20),
-    stable_comment_date DATE,
+    -- 厩舎コメント（使用頻度が低い長文のため race_entries から分離）
+    stable_comment TEXT,                 -- 厩舎コメント（調教コメント等の自由文。長文テキスト）
+    stable_comment_source VARCHAR(20),   -- 厩舎コメントの出典（例: 調教映像、記者コメント、外部API等）
+    stable_comment_date DATE,            -- 厩舎コメントの日付（取得日または発表日）
     
     -- メタデータ
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,  -- レコード作成日時
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,  -- レコード更新日時
     
     CONSTRAINT uk_race_entries_extra_unique UNIQUE (race_id, horse_number),
     FOREIGN KEY (race_id) REFERENCES races(race_id)

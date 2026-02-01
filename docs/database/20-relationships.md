@@ -365,9 +365,9 @@ $$;
 #### racesテーブル
 
 ```sql
--- レース番号（1-12R）
+-- レース番号（1-14R）
 ALTER TABLE races ADD CONSTRAINT chk_race_number 
-CHECK (race_number >= 1 AND race_number <= 12);
+CHECK (race_number >= 1 AND race_number <= 14);
 
 -- グレードコード（JV-Data コード表 2003）
 ALTER TABLE races ADD CONSTRAINT chk_grade_cd 

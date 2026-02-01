@@ -167,21 +167,21 @@ CREATE TABLE horses (
     -- ============================================
     -- 3代血統情報（非正規化）
     -- ============================================
-    sire_sire_sire_cd VARCHAR(10),
+    sire_sire_sire_cd VARCHAR(10),       -- 父父父
     sire_sire_sire_name VARCHAR(100),
-    sire_sire_dam_cd VARCHAR(10),
+    sire_sire_dam_cd VARCHAR(10),         -- 父父母
     sire_sire_dam_name VARCHAR(100),
-    sire_dam_sire_cd VARCHAR(10),
+    sire_dam_sire_cd VARCHAR(10),         -- 父母父
     sire_dam_sire_name VARCHAR(100),
-    sire_dam_dam_cd VARCHAR(10),
+    sire_dam_dam_cd VARCHAR(10),          -- 父母母
     sire_dam_dam_name VARCHAR(100),
-    dam_sire_sire_cd VARCHAR(10),
+    dam_sire_sire_cd VARCHAR(10),         -- 母父父
     dam_sire_sire_name VARCHAR(100),
-    dam_sire_dam_cd VARCHAR(10),
+    dam_sire_dam_cd VARCHAR(10),          -- 母父母
     dam_sire_dam_name VARCHAR(100),
-    dam_dam_sire_cd VARCHAR(10),
+    dam_dam_sire_cd VARCHAR(10),          -- 母母父
     dam_dam_sire_name VARCHAR(100),
-    dam_dam_dam_cd VARCHAR(10),
+    dam_dam_dam_cd VARCHAR(10),           -- 母母母
     dam_dam_dam_name VARCHAR(100),
     
     -- メタデータ

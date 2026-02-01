@@ -52,19 +52,56 @@ def build_race_context(
     nichiji = race_id_data.get("nichiji", "").zfill(2)
     race_num = race_id_data.get("race_num", "").zfill(2)
     if not all([year, month_day, jyo_cd, kaiji, nichiji, race_num]):
+        missing = [
+            k
+            for k, v in [
+                ("year", year),
+                ("month_day", month_day),
+                ("jyo_cd", jyo_cd),
+                ("kaiji", kaiji),
+                ("nichiji", nichiji),
+                ("race_num", race_num),
+            ]
+            if not v
+        ]
+        logger.debug(
+            "RA スキップ: race_id 必須要素が空 year=%r month_day=%r jyo_cd=%r kaiji=%r nichiji=%r race_num=%r → 不足キー=%s",
+            year,
+            month_day,
+            jyo_cd,
+            kaiji,
+            nichiji,
+            race_num,
+            missing,
+        )
         return None
     race_id = f"{year}{jyo_cd}{kaiji}{nichiji}{race_num}"
     if len(race_id) != 12:
+        logger.debug(
+            "RA スキップ: race_id 長さが12でない len=%d race_id=%r",
+            len(race_id),
+            race_id,
+        )
         return None
     date_str = f"{year}{month_day}"
     if len(date_str) != 8:
+        logger.debug(
+            "RA スキップ: 日付文字列が8桁でない len=%d date_str=%r",
+            len(date_str),
+            date_str,
+        )
         return None
     race_date = f"{date_str[:4]}-{date_str[4:6]}-{date_str[6:8]}"
     try:
         race_number = int(race_num) if race_num.isdigit() else 0
     except (ValueError, TypeError):
         race_number = 0
-    if race_number < 1 or race_number > 12:
+    if race_number < 1 or race_number > 14:
+        logger.debug(
+            "RA スキップ: レース番号が1～14の範囲外 race_number=%s race_num=%r",
+            race_number,
+            race_num,
+        )
         return None
     race_info_data = race_data.get("race_info", {})
     weekday_cd = race_info_data.get("youbi_cd") or None

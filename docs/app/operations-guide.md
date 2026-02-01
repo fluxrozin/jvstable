@@ -115,36 +115,58 @@ uv run python -m jvstable.cli init-db --no-seed-code-masters          # シー�
 
 **Windows（32bit Python）** で JV-Link を使って実行する。指定期間のレース・出走馬・マスタ・オッズ等を取得し、DB に保存する。
 
+#### 実行順序の推奨（手順の原則）
+
+**マスタを一番最初に実行する**ことを推奨する。
+
+| 順序 | フェーズ | 内容 |
+|------|----------|------|
+| **1** | **masters** | 馬・騎手・調教師・馬主・生産者（DIFF→DIFN）を取得。完了後に pedigree_closure を自動再構築する。 |
+| **2** | races → odds | レース・出走馬を取得したあと、同一期間でオッズ・払戻・票数を取得する。`--phase` 省略で一連実行、または `--phase races` / `--phase odds` で個別に実行する。 |
+
+**理由**: マスタを先に流すと、race_entries の冗長化フィールド（騎手名・調教師名等）が正しく入る。スタブが減り、pedigree_closure もマスタ投入直後に揃う。後から masters を流すことも可能（ゴーストレコードで不足分を補う）が、既に投入済みの race_entries の冗長化フィールドは更新されない。
+
 #### 初回構築（推奨）
 
-レース・出走馬・オッズを**全期間**、マスタを**1986年以降**揃える場合は、**マスタを1回**取得したあと、**レース・出走馬**と**オッズ**をそれぞれ取得する。
+レース・出走馬・オッズを**全期間**、マスタを**1986年以降**揃える場合は、**上記の順序に従い**、まず**マスタを1回**取得したあと、**レース・出走馬**と**オッズ**を取得する。`--phase` を省略するとレース・出走馬→オッズを一連で実行する。
+
+```bash
+# 1. マスタを1回だけ取得（DIFF → DIFN）
+uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 1986-01-01 --phase masters
+
+# 2. レース・出走馬→オッズを一連で取得（--setup で option=4、保持期間制限を避ける）
+uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 2025-12-31 --setup
+```
+
+または、フェーズを分けて実行する場合:
 
 ```bash
 # 1. マスタを1回だけ取得（DIFF → DIFN）
 uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 1986-01-01 --phase masters
 
 # 2. レース・出走馬を全期間で取得（--setup で option=4、保持期間制限を避ける）
-uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 2025-12-31 --setup
+uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 2025-12-31 --phase races --setup
 
 # 3. オッズ・払戻・票数を同じ期間で取得
 uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 2025-12-31 --phase odds --setup
 ```
 
-- **マスタ**: `--phase masters` で DIFF（旧フォーマット）→ DIFN（新フォーマット）の順に取得し、同一キーで UPSERT する。初回に1回実行すればよい。
-- **RACE**: `--setup` を付けると option=4（セットアップ）で 1986年以降の中央・地方・海外の全履歴を一括取得する。`--phase` 省略時はレース・出走馬のみ。
+- **フェーズ省略時**: 同一期間で **races → odds** を順に実行する。マスタは含めず、初回は別途 `--phase masters` を1回実行する。
+- **マスタ**: DIFF（旧フォーマット）→ DIFN（新フォーマット）の順に取得し、同一キーで UPSERT する。初回に1回実行すればよい。
+- **RACE**: `--setup` を付けると option=4（セットアップ）で 1986年以降の中央・地方・海外の全履歴を一括取得する。
 - 5年を超える期間は分割実行を推奨する（6.3 参照）。その場合もマスタは1回でよい。
 
 #### 通常更新（日次・週次）
 
-`--setup` は付けず、取得したい期間を指定する。
+`--setup` は付けず、取得したい期間を指定する。**実行順序の推奨**に従い、新規騎手・調教師等が増えたタイミングでは必要に応じて先に `--phase masters` を実行してから、レース・オッズを取得する。
 
 ```bash
 uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-12-31
 ```
 
-- **RACE**: option=1（通常データ）で指定期間のレース・オッズ等を取得する。`--phase` を省略すると **races**（レース・出走馬のみ）が実行される。
-- マスタ・オッズも取り込む場合は、先に `--phase masters` を1回実行したあと、同一期間で `--phase races` と `--phase odds` を実行する。
-- **重要**: `--phase odds` は「その race_id が races に既に存在する場合のみ」オッズを保存する。**オッズだけを流す前に、同じ期間で `--phase races` を実行しておく必要がある。** 先に races を入れていないとオッズは1件も登録されない。
+- **フェーズ省略時**: 指定期間で **races → odds** を順に実行する。レース・出走馬とオッズを一括で取り込める。
+- レース・出走馬のみ、オッズのみなどに絞る場合は `--phase races` または `--phase odds` を指定する。
+- **重要**: `--phase odds` 単体で実行する場合は「その race_id が races に既に存在する場合のみ」オッズを保存する。先に同じ期間で `--phase races` を実行しておく必要がある。
 
 #### phase=odds の所要時間と増分ロードの推奨
 
@@ -158,6 +180,7 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 
 | 目的 | 例 |
 |------|-----|
+| レース・出走馬→オッズを一連で実行（既定） | `--phase` 省略 |
 | 競馬場を限定 | `--courses 01,05,10` |
 | レース・出走馬のみ | `--phase races` |
 | オッズ・払戻・票数のみ | `--phase odds` |
@@ -169,11 +192,12 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 
 ### 4.4 load-data の処理の流れ（phase 別）
 
+- **フェーズ省略時（既定）**: 同一期間で **races → odds** を順に実行する。マスタは含めない。
 - **phase=masters**: データ種別は **DIFF**（旧フォーマット）→ **DIFN**（新フォーマット）の順で開く。処理するレコード種別は **UM（馬）・KS（騎手）・CH（調教師）・BN（馬主）・BR（生産者）の 5 種のみ**。HN（繁殖馬マスタ）・SK（産駒マスタ）・**COMM（CS＝コース）・SLOP（HC＝坂路調教）・WOOD（WC＝ウッドチップ調教）**はこの phase では取得・処理しない（これらは RACE ストリーム由来で、phase=races / phase=odds 実行時に **courses** および **training_records** に格納する）。DIFF（option=4）で 1986 年以降の全履歴を取得 → UPSERT。続けて DIFN（option=4）で 2023 年 8 月以降を取得 → UPSERT。**完了後に pedigree_closure（血統閉包）を自動で再構築する**。
-- **phase=races**（既定）: RACE（option=1 または 4）を開き、RA/SE を races・race_entries に登録。RACE ストリーム内に CS/HC/WC があれば随時 courses / training_records に格納する。続けて **COMM**（CS＝コース）・**SLOP**（HC＝坂路調教）・**WOOD**（WC＝ウッドチップ調教）を**別ストリームとして開き**、CS を **courses** に、HC/WC を **training_records** に格納する。UM/KS/CH/BN/BR はこの phase では登録しない。
+- **phase=races**: RACE（option=1 または 4）を開き、RA/SE を races・race_entries に登録。RACE ストリーム内に CS/HC/WC があれば随時 courses / training_records に格納する。続けて **COMM**（CS＝コース）・**SLOP**（HC＝坂路調教）・**WOOD**（WC＝ウッドチップ調教）を**別ストリームとして開き**、CS を **courses** に、HC/WC を **training_records** に格納する。UM/KS/CH/BN/BR はこの phase では登録しない。
 - **phase=odds**: RACE を開き、O1〜O4/HR/H1 等を登録。レース・出走馬は取得しない。CS/HC/WC は phase=odds ではスキップするため、**courses / training_records への格納は phase=races 実行時のみ**行う。
 
-**複数期間に分けて取り込む場合**（例: 5年分を1年ずつ5回）は、**マスタは1回だけ** `--phase masters` で実行し、各期間では `--phase races` と `--phase odds` をそれぞれ実行する。マスタを毎回流す必要はない。
+**複数期間に分けて取り込む場合**（例: 5年分を1年ずつ5回）は、**実行順序の推奨**に従い、**最初にマスタを1回だけ** `--phase masters` で実行する。続けて各期間では `--phase` 省略（races→odds 一連）または `--phase races` と `--phase odds` をそれぞれ実行する。マスタを毎回流す必要はない。
 
 ### 4.5 pedigree_closure（血統閉包）の再構築
 
@@ -204,7 +228,7 @@ load-data は過去のデータを蓄積させる用である。当日オッズ�
 |----------|------|----------------|
 | `init-db` | スキーマを初期化する（常に完全初期化） | `--no-seed-code-masters`（シードを投入しない）, `--log-file` |
 | `seed-code-masters` | code_masters にシードを投入する（冪等）。**schemas/seeds/code_masters.sql を更新したあと、既存DBにだけ反映したいとき**に実行する（init-db は使わない。全データが消えるため） | `--log-file` |
-| `load-data` | 指定期間のデータを取得して保存する。phase=masters 時は完了後に pedigree_closure を自動再構築する | `--start-date`, `--end-date`（必須）, `--courses`, `--phase`, `--setup`, `--log-file` |
+| `load-data` | 指定期間のデータを取得して保存する。フェーズ省略時はレース・出走馬→オッズを一連で実行。phase=masters 時は完了後に pedigree_closure を自動再構築する | `--start-date`, `--end-date`（必須）, `--courses`, `--phase`, `--setup`, `--log-file` |
 | `refresh-pedigree` | pedigree_closure（血統閉包）だけを再構築する。load-data --phase masters 時は自動実行されるため、閉包だけ更新したいとき用 | `--log-file` |
 | `check-stubs` | 残留ゴースト（3 日以上 is_stub=TRUE）を検知する | `--log-file` |
 | `audit-load` | 指定 phase のロード処理件数とDB件数を照合する（races/odds/masters） | `--phase`（races/odds/masters。既定: races）, `--progress-key`, `--log-file` |
@@ -225,9 +249,9 @@ load-data は過去のデータを蓄積させる用である。当日オッズ�
 2. `.env` に `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` / `DB_PASSWORD` を設定する。
 3. `uv sync` で依存をインストールする。
 4. `uv run python -m jvstable.cli init-db` でスキーマを初期化する。
-5. （データが必要な場合）Windows で 32bit Python を用意し、4.3「初回構築」の手順（マスタ1回 → レース・出走馬 → オッズ）でデータを取得する。**長期（5 年超）を入れる場合は 6.3 初回フルロードを参照**し、期間を分割して実行する。
+5. （データが必要な場合）Windows で 32bit Python を用意し、4.3「実行順序の推奨」に従い**マスタを最初に1回**取得したあと、4.3「初回構築」の手順でレース・出走馬→オッズを取得する。**長期（5 年超）を入れる場合は 6.3 初回フルロードを参照**し、期間を分割して実行する。
 
-通常更新では `--setup` を付けずに期間を指定し、`--phase` 省略でレース・出走馬を取得する。オッズも必要な場合は同一期間で `--phase odds` を実行する。
+通常更新では `--setup` を付けずに期間を指定する。`--phase` 省略でレース・出走馬→オッズを一連で実行する。レース・出走馬のみにする場合は `--phase races` を指定する。
 
 ### 6.2 定期実行（例: 毎日 1 回）
 
@@ -239,8 +263,8 @@ load-data は過去のデータを蓄積させる用である。当日オッズ�
 初回セットアップ（6.1）の「データを取得する」のうち、**過去データを長期・大量（5 年超など）で入れる場合**の手順である。4.3 の初回構築をそのまま実行すると 5 年超で警告が出るため、ここでは分割実行のやり方だけをまとめる。
 
 - 5 年を超える期間は警告が出る。**5 年ずつ**（または1年ずつ）に分けて実行することを推奨する。
-- **マスタは1回だけ** `--phase masters` で実行する。各期間では `--phase races`（既定）と `--phase odds` をそれぞれ実行する。
-- 例（5年を1年ずつ）: まず `--phase masters` を1回。続けて 2020年 → 2021年 → … → 2024年 の順に、各年で `load-data … --phase races` と `load-data … --phase odds` を実行する。
+- **4.3「実行順序の推奨」に従い、最初にマスタを1回だけ** `--phase masters` で実行する。続けて各期間では `--phase` 省略（races→odds 一連）または `--phase races` と `--phase odds` をそれぞれ実行する。
+- 例（5年を1年ずつ）: まず `--phase masters` を1回。続けて 2020年 → … → 2024年 の順に、各年で `load-data …`（フェーズ省略）または `load-data … --phase races` と `load-data … --phase odds` を実行する。
 - UPSERT のため、同じ期間を再実行しても二重にならない。
 
 ### 6.4 障害時・データの再投入
@@ -304,7 +328,7 @@ uv run python -m jvstable.cli seed-code-masters
 | courses | CS | **COMM**（各種解説情報） | phase=races 時に **COMM** を開き **courses** に格納。RACE 内の CS も随時格納 |
 | training_records | HC / WC | **SLOP**（坂路調教） / **WOOD**（ウッドチップ調教） | phase=races 時に **SLOP**・**WOOD** を開き **training_records** に格納。RACE 内の HC/WC も随時格納 |
 
-RACE には UM/KS/CH/BN/BR は含まれない。マスタは `--phase masters` のときにのみ DIFF/DIFN で取得する。`--phase races`（既定）では RACE を開いて RA/SE を登録したあと、**COMM・SLOP・WOOD を別ストリームとして開き**、CS を **courses** へ、HC/WC を **training_records** へ格納する。phase=odds では CS/HC/WC はスキップする。
+RACE には UM/KS/CH/BN/BR は含まれない。マスタは `--phase masters` のときにのみ DIFF/DIFN で取得する。フェーズ省略時は races → odds を順に実行する。`--phase races` では RACE を開いて RA/SE を登録したあと、**COMM・SLOP・WOOD を別ストリームとして開き**、CS を **courses** へ、HC/WC を **training_records** へ格納する。phase=odds では CS/HC/WC はスキップする。
 
 ### 7.4 load-data のボトルネック診断と改善策
 
@@ -333,14 +357,17 @@ RACE には UM/KS/CH/BN/BR は含まれない。マスタは `--phase masters` �
 
 ### 7.5 データロード監査（run 単位）
 
-指定 **phase** でロードしたデータが DB に期待どおり登録されているかを **run 単位**で確認するには **audit-load** コマンドを使う。
+指定 **phase**（races / odds / masters）でロードしたデータが DB に期待どおり登録されているかを **run 単位**で確認するには **audit-load** コマンドを使う。照合する phase は **`--phase`** で指定する（省略時は races）。
 
-- **対象 phase**: `--phase races`（既定）、`--phase odds`、`--phase masters` を照合できる。
+- **対象 phase**: `--phase races`（既定）、`--phase odds`、`--phase masters` のいずれかを指定して照合する。**省略時は races のみ**。odds / masters を照合するときは必ず `--phase odds` または `--phase masters` を付ける。
 - **前提**: 照合したい phase で `load-data` を完了した run の進捗が `logs/load_progress.json` に保存されていること。ロード完了時にレコード種別ごとの処理件数（`record_count_by_spec`）が進捗に記録される。
-- **実行**: `uv run python -m jvstable.cli audit-load` で直近の **phase=races** の run を照合する。`--phase odds` で直近の phase=odds、`--phase masters` で直近の phase=masters を照合する。
+- **実行例**:
+  - `uv run python -m jvstable.cli audit-load` … 直近の **phase=races** を照合（既定）
+  - `uv run python -m jvstable.cli audit-load --phase odds` … 直近の **phase=odds** を照合
+  - `uv run python -m jvstable.cli audit-load --phase masters` … 直近の **phase=masters** を照合
 - **結果（races）**: RA（races）と SE（race_entries）の期待件数と実件数が一致すれば「一致」、不一致の場合は終了コード 1 で終了する。
 - **結果（odds）**: 期待（処理レコード数 O1/O2/O3/O4/HR/H1）と実件数（DB の odds / odds_win_history / payouts / ticket_counts）を参考表示する。1 レコード→複数行のため厳密一致は求めず、終了コードは常に 0。
-- **結果（masters）**: UM（horses）・KS（jockeys）・CH（trainers）・BN（owners）・BR（breeders）の期待件数と DB 総件数を比較する。期待値は最終ストリーム（DIFN）のみの可能性があるため、**実件数 >= 期待値** で OK とする。不一致の場合は終了コード 1。
+- **結果（masters）**: UM（horses）・KS（jockeys）・CH（trainers）・BN（owners）・BR（breeders）の**処理レコード数**（期待）と **DB 件数**（実件数）を参考表示する。UPSERT のため同一行を複数回更新し、処理件数と DB 件数は一致しないことがある。**参考表示のみで終了コードは常に 0**（失敗扱いにしない）。
 - **指定 run**: `--progress-key races_normal_2025-01-01_2025-12-31` や `--progress-key masters_normal_2025-01-01_2025-01-01` のようにキーを指定すると、その run を照合対象にできる。
 - **分割ロード時**: 6.3 のように期間を分割して複数 run でロードした場合は、**「全期間を一括で全件確認」はできない**。各 run ごとに `audit-load` を実行するか、`--progress-key` で run を指定して照合する必要がある。全期間の整合性は [14-data-quality-monitoring.md](../../database/14-data-quality-monitoring.md) の期間別サマリ等で別途確認する。
 

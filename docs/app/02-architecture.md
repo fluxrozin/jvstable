@@ -44,21 +44,21 @@
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **load-data** は `--phase` で **masters** / **races**（既定）/ **odds** を指定する。マスタは `masters` のときのみ DIFF→DIFN で取得。レース・出走馬は `races`、オッズ・払戻・票数は `odds` でそれぞれ RACE を開いて取得する。
+- **load-data** は `--phase` を省略すると **races → odds** を一連で実行する（masters は含めない）。`--phase` で **masters** / **races** / **odds** を指定するとその phase のみ実行する。マスタは `masters` のときのみ DIFF→DIFN で取得。レース・出走馬は `races`、オッズ・払戻・票数は `odds` でそれぞれ RACE を開いて取得する。
 - 初回構築時は **load-data --setup** により RACE を option=4（セットアップ）で取得し、保持期間制限を避けつつ races / race_entries とマスタの整合性を確保する（要件 F02 準拠）。
 
 ### 1.2 データ取得の役割分担
 
 | 役割 | 手段 | 目的 |
 |------|------|------|
-| **過去データの蓄積** | **load-data**（本CLI） | 指定期間のレース・出走馬・マスタ・オッズ・払戻・票数を取得し、DB に蓄積する。`--phase` で masters / races（既定）/ odds を指定可能。日次・週次・手動のバッチ実行を想定。 |
+| **過去データの蓄積** | **load-data**（本CLI） | 指定期間のレース・出走馬・マスタ・オッズ・払戻・票数を取得し、DB に蓄積する。`--phase` 省略時は races → odds を一連で実行（masters は含めない）。`--phase` で masters / races / odds を指定可能。日次・週次・手動のバッチ実行を想定。 |
 | **当日・発売中の継続取得** | **別プログラム（スケジュール用）** | タスクスケジューラで「当日または直近」を短い間隔で取得し、オッズ時系列（odds_win_history）等を複数時点で蓄積する。同一テーブルに UPSERT。実装は別途（Phase 2 想定）。 |
 
 load-data は**過去のデータを蓄積させる用**とし、発売中のストリームを継続取得する**スケジュール用の別プログラム**と役割を分ける。詳細は [operations-guide.md](operations-guide.md#45-データ取得の役割分担) を参照する。
 
 ### 1.3 データフロー（load-data 典型）
 
-1. **CLI**: `load-data --start-date YYYY-MM-DD --end-date YYYY-MM-DD [--courses 01,02,...] [--phase masters|races|odds] [--setup]` を解析。既定は phase=races。
+1. **CLI**: `load-data --start-date YYYY-MM-DD --end-date YYYY-MM-DD [--courses 01,02,...] [--phase masters|races|odds] [--setup]` を解析。`--phase` 省略時は races → odds を順に実行。
 2. **Orchestration**: phase に応じて JV-Link を開く。**masters** 時は DIFF（option=4）→ DIFN（option=4）の順でマスタ全件／長期分を取得。**races** / **odds** 時は RACE を option=4（--setup 時）または option=1（通常）で指定期間取得。
 3. **Parser**: バイト列をレコードヘッダ（RECORD_ID）で判別し、RA/SE/UM/KS/CH/BN/BR/O1〜O4/HR/H1 等をパースして辞書化（`jv_data_parser.parse_record`）。
 4. **Loaders**: phase に応じてレコード種別をルーティングする。

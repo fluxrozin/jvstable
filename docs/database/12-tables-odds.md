@@ -2,7 +2,7 @@
 
 本ドキュメントでは、オッズ、払戻金、票数関連テーブルの詳細な設計を定義する。速報系データのUPSERT処理とパーティショニングによる大規模時系列データ対応を実現する。
 
-**履歴データ**: 履歴の正本は **ticket_counts_history（票数履歴）** と **ticket_sales_history（券種別売上履歴）** とする。この2つから各時点のオッズは算出可能なため、単勝オッズ履歴（odds_win_history）は任意である。
+**履歴データ**: 履歴の正本は **ticket_counts_history（票数履歴）** と **ticket_sales_history（券種別売上履歴）** とする。この2つから各時点のオッズは算出可能である。単勝オッズ履歴（odds_win_history）は O1 の単勝発表データから直接取得する。
 
 ---
 
@@ -15,8 +15,7 @@
     - [提供タイミングとカラム投入（null になる理由）](#提供タイミングとカラム投入null-になる理由)
   - [1. odds（オッズ情報）](#1-oddsオッズ情報)
     - [馬番・枠番フィールドの設計](#馬番枠番フィールドの設計)
-  - [2. odds_win_history（単勝オッズ履歴）【任意・派生可能】](#2-odds_win_history単勝オッズ履歴任意派生可能)
-    - [取得・蓄積のタイミング](#取得蓄積のタイミング)
+  - [2. odds_win_history（単勝オッズ履歴）](#2-odds_win_history単勝オッズ履歴)
   - [3. payouts（払戻金情報）](#3-payouts払戻金情報)
   - [4. ticket\_counts（票数情報）](#4-ticket_counts票数情報)
   - [5. ticket\_counts\_history（票数履歴）](#5-ticket_counts_history票数履歴)
@@ -105,20 +104,9 @@ CREATE INDEX idx_odds_horse_number_1 ON odds(horse_number_1);
 
 ---
 
-## 2. odds_win_history（単勝オッズ履歴）【任意・派生可能】
+## 2. odds_win_history（単勝オッズ履歴）
 
-単勝オッズを時系列で保持するテーブルである。
-
-**時系列データの方針**: 時系列の**正本**は **5. ticket_counts_history（票数履歴）** と **6. ticket_sales_history（券種別売上履歴）** とする。この2つがあれば、各発表時点の票数と売上（プール）からオッズを算出できる（オッズ ∝ プール／票数）。したがって **odds_win_history は必須ではなく、必要に応じて 5 と 6 から算出すれば十分**である。利便性のために本テーブルを用意する場合は、O1 の単勝発表データをそのまま投入してもよいが、取得を省略する運用でよい。
-
-### 取得・蓄積のタイミング
-
-| 項目 | 説明 |
-|------|------|
-| **load-data（過去蓄積用）** | `load-data` を **`--phase odds`** で実行したとき、O1 を読むたびに単勝行（`announcement_time` あり）を `odds_win_history` に蓄積する。**過去のデータを蓄積させる用**であり、期間指定のバッチ実行を想定する。 |
-| **スケジュール用プログラム（継続取得用）** | 当日・発売中の時系列を多く残す場合は、**load-data とは別のスケジュール用プログラム**をタスクスケジューラで動かし、「当日または直近」を数分間隔で取得する。同一テーブルに UPSERT する。実装は別途。 |
-| **JV-Data の O1** | O1 は「発売中」に **数秒〜数十秒間隔**で配信される（HappyoTime = 発表日時 MMDDHHMM）。同一レースの O1 が複数回届けば、その都度 1 時点分が蓄積される。 |
-| **過去一括のみの場合** | 過去期間を `load-data` で一括取得するだけだと、JV-Data がレースごとに **最終 O1 のみ** 返す仕様では 1 レースあたり 1 時点になりがち。複数時点を残すには上記スケジュール用プログラムで発売中に継続取得する。 |
+単勝オッズを時系列で保持する。O1 の単勝発表データから直接取得し、`load-data --phase odds` 実行時に O1 の単勝行（`announcement_time` あり）を蓄積する。
 
 ```sql
 CREATE TABLE odds_win_history (
@@ -195,7 +183,7 @@ JV_H1_HYOSU構造体に対応する。各馬の最新の票数を管理する。
 CREATE TABLE ticket_counts (
     id SERIAL PRIMARY KEY,
     race_id VARCHAR(12) NOT NULL REFERENCES races(race_id),
-    ticket_type VARCHAR(10) NOT NULL,    -- 'win', 'place'
+    ticket_type VARCHAR(10) NOT NULL,    -- 単勝(win), 複勝(place)
     horse_numbers JSONB NOT NULL,
     ticket_count BIGINT NOT NULL,
     
@@ -226,7 +214,8 @@ CREATE TABLE ticket_counts_history (
     
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     
-    PRIMARY KEY (id, announcement_time)
+    PRIMARY KEY (id, announcement_time),
+    UNIQUE (race_id, ticket_type, horse_numbers, announcement_time)
 ) PARTITION BY RANGE (announcement_time);
 
 -- パーティション定義
@@ -251,16 +240,16 @@ CREATE TABLE ticket_sales_history (
     race_id VARCHAR(12) NOT NULL,
     announcement_time TIMESTAMP NOT NULL,
     
-    -- 各券種の合計票数
-    win_total BIGINT DEFAULT 0,
-    place_total BIGINT DEFAULT 0,
-    quinella_bracket_total BIGINT DEFAULT 0,
-    quinella_total BIGINT DEFAULT 0,
-    wide_total BIGINT DEFAULT 0,
-    exacta_total BIGINT DEFAULT 0,
-    trio_total BIGINT DEFAULT 0,
-    trifecta_total BIGINT DEFAULT 0,
-    total_turnover BIGINT DEFAULT 0,
+    -- 各券種の合計票数（発表時点のプール）
+    win_total BIGINT DEFAULT 0,              -- 単勝(win)合計票数
+    place_total BIGINT DEFAULT 0,            -- 複勝(place)合計票数
+    quinella_bracket_total BIGINT DEFAULT 0, -- 枠連(quinella_bracket)合計票数
+    quinella_total BIGINT DEFAULT 0,        -- 馬連(quinella)合計票数
+    wide_total BIGINT DEFAULT 0,             -- ワイド(wide)合計票数
+    exacta_total BIGINT DEFAULT 0,           -- 馬単(exacta)合計票数
+    trio_total BIGINT DEFAULT 0,             -- 3連複(trio)合計票数
+    trifecta_total BIGINT DEFAULT 0,         -- 3連単(trifecta)合計票数
+    total_turnover BIGINT DEFAULT 0,         -- 総売上（全券種合計）
     
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     

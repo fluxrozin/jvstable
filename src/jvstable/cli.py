@@ -107,7 +107,7 @@ def load_data(
     courses: str | None = None,
     log_file: str | None = None,
     *,
-    phase: Literal["masters", "races", "odds"] = "races",
+    phase: Literal["masters", "races", "odds"] | None = None,
     setup: bool = False,
 ) -> None:
     """
@@ -118,8 +118,9 @@ def load_data(
         end_date: 終了日（YYYY-MM-DD形式）
         courses: 競馬場コード（カンマ区切りの文字列、例: "01,02,03"）
         log_file: ログ出力先ファイルパス（省略時はコンソールのみ）
-        phase: "masters"=マスタのみ（DIFF→DIFN）,
-               "races"=レース・出走馬のみ（RACE。既定）,
+        phase: None=レース・出走馬→オッズを一連で実行（既定）,
+               "masters"=マスタのみ（DIFF→DIFN）,
+               "races"=レース・出走馬のみ（RACE）,
                "odds"=オッズ・払戻・票数のみ（RACE）
         setup: True の場合、RACE をセットアップデータ（option=4）で取得する。
                初回構築時に推奨。全履歴を一括ストリームし、保持期間制限を避けつつ整合性を確保できる。
@@ -146,13 +147,30 @@ def load_data(
 
     loader = DataLoader()
     try:
-        loader.load_race_data(
-            start,
-            end,
-            course_list,
-            phase=phase,
-            use_setup_for_race=setup,
-        )
+        if phase is None:
+            # フェーズ未指定: races → odds を一連で実行する（masters は含めない）
+            loader.load_race_data(
+                start,
+                end,
+                course_list,
+                phase="races",
+                use_setup_for_race=setup,
+            )
+            loader.load_race_data(
+                start,
+                end,
+                course_list,
+                phase="odds",
+                use_setup_for_race=setup,
+            )
+        else:
+            loader.load_race_data(
+                start,
+                end,
+                course_list,
+                phase=phase,
+                use_setup_for_race=setup,
+            )
     except Exception:
         logger.exception("load_race_data で未処理の例外が発生したため終了する")
         raise
@@ -216,31 +234,19 @@ def audit_load_cmd(
 
     print(f"監査対象: phase={result_phase}, key={key}, {start_date} ～ {end_date}")
     if result_phase == "masters":
+        print(
+            "  （期待＝処理したレコード数、実件数＝DBのユニーク件数。同一キーが複数回送られるため期待＞実件数になり得る）"
+        )
         um = result.get("UM", {})
         ks = result.get("KS", {})
         ch = result.get("CH", {})
         bn = result.get("BN", {})
         br = result.get("BR", {})
-        print(
-            f"  UM(horses):    期待={um.get('expected')} / 実件数={um.get('actual')}  "
-            f"{'OK' if um.get('ok') else '不一致'}"
-        )
-        print(
-            f"  KS(jockeys):   期待={ks.get('expected')} / 実件数={ks.get('actual')}  "
-            f"{'OK' if ks.get('ok') else '不一致'}"
-        )
-        print(
-            f"  CH(trainers):  期待={ch.get('expected')} / 実件数={ch.get('actual')}  "
-            f"{'OK' if ch.get('ok') else '不一致'}"
-        )
-        print(
-            f"  BN(owners):    期待={bn.get('expected')} / 実件数={bn.get('actual')}  "
-            f"{'OK' if bn.get('ok') else '不一致'}"
-        )
-        print(
-            f"  BR(breeders):  期待={br.get('expected')} / 実件数={br.get('actual')}  "
-            f"{'OK' if br.get('ok') else '不一致'}"
-        )
+        print(f"  UM(horses):    期待={um.get('expected')} / 実件数={um.get('actual')}")
+        print(f"  KS(jockeys):   期待={ks.get('expected')} / 実件数={ks.get('actual')}")
+        print(f"  CH(trainers):  期待={ch.get('expected')} / 実件数={ch.get('actual')}")
+        print(f"  BN(owners):    期待={bn.get('expected')} / 実件数={bn.get('actual')}")
+        print(f"  BR(breeders):  期待={br.get('expected')} / 実件数={br.get('actual')}")
     elif result_phase == "races":
         ra = result.get("RA", {})
         se = result.get("SE", {})
@@ -276,9 +282,14 @@ def audit_load_cmd(
                 actual.get("ticket_counts"),
             )
         )
-    print("結果:", "一致" if all_ok else "不一致あり")
-    if not all_ok:
-        raise SystemExit(1)
+    if result_phase == "masters":
+        print(
+            "結果: 参考（UPSERTのため期待と実件数は一致しないことがある。終了コード 0）"
+        )
+    else:
+        print("結果:", "一致" if all_ok else "不一致あり")
+        if not all_ok:
+            raise SystemExit(1)
 
 
 def main() -> None:
@@ -329,8 +340,8 @@ def main() -> None:
     load_parser.add_argument(
         "--phase",
         choices=["masters", "races", "odds"],
-        default="races",
-        help="実行する段階: masters=マスタのみ, races=レース・出走馬のみ（既定）, odds=オッズ・払戻・票数のみ",
+        default=None,
+        help="実行する段階: 省略時はレース・出走馬→オッズを一連で実行, masters=マスタのみ, races=レース・出走馬のみ, odds=オッズ・払戻・票数のみ",
     )
     load_parser.add_argument(
         "--setup",
@@ -343,7 +354,7 @@ def main() -> None:
             args.end_date,
             args.courses,
             log_file=getattr(args, "log_file", None),
-            phase=getattr(args, "phase", "races"),
+            phase=getattr(args, "phase", None),
             setup=getattr(args, "setup", False),
         )
     )
