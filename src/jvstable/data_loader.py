@@ -513,8 +513,32 @@ class DataLoader:
                             "ヒント: races には全期間で %s 件ありますが、指定日には0件です。",
                             total_races,
                         )
+                progress_key = _get_progress_key(
+                    start_date, end_date, phase="odds", use_setup=False
+                )
+                progress_runs = _load_progress()
+                resume_from_file_index: Optional[int] = None
+                if progress_key in progress_runs:
+                    last = progress_runs[progress_key].get("last_file_index")
+                    if isinstance(last, int) and last > 0:
+                        resume_from_file_index = last
+                        logger.info(
+                            "レジューム: ファイル %s から再開します（前回 %s ファイルまで処理済み）",
+                            last,
+                            last,
+                        )
                 self._read_and_save_data(
-                    readcount, courses, phase="odds", current_dataspec="RACE"
+                    readcount,
+                    courses,
+                    phase="odds",
+                    current_dataspec="RACE",
+                    resume_from_file_index=resume_from_file_index,
+                    progress_key=progress_key,
+                    progress_run_info={
+                        "start_date": str(start_date),
+                        "end_date": str(end_date),
+                        "phase": "odds",
+                    },
                 )
                 elapsed = time.monotonic() - started_at
                 logger.info(
@@ -742,7 +766,7 @@ class DataLoader:
         logger.debug("ダウンロード待機開始: %s ファイル", downloadcount)
         logger.info("ダウンロード中: 0/%s ファイル", downloadcount)
         last_log_status = 0  # 初期「0/N」は既にログ済みのため重複防止
-        last_log_time = 0.0
+        last_log_time = download_started_at  # 0.0 だと (now - 0) >= 1.0 が常に真になり重複ログになる
         while True:
             status = self.api.jv_status()
             if status < 0:
