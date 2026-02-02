@@ -1,4 +1,4 @@
-Table Name,Column Name,JV-Data Structure,JV-Data Member,JV_Data_Struct_Field,Description/Notes,Data Type,Max Length,Nullable,JV-Data Code,JV-Data Type,JV-Data Byte Length,Required,Default Value,JV_Data_Byte_Position,JV_Data_Initial_Value,JV_Data_Repeat_Count,Mapping_Status
+﻿Table Name,Column Name,JV-Data Structure,JV-Data Member,JV_Data_Struct_Field,Description/Notes,Data Type,Max Length,Nullable,JV-Data Code,JV-Data Type,JV-Data Byte Length,Required,Default Value,JV_Data_Byte_Position,JV_Data_Initial_Value,JV_Data_Repeat_Count,Mapping_Status
 races,race_id,JV_RA_RACE,id,id,Derived from Year + MonthDay + JyoCD + Kaiji + Nichiji + RaceNum (YYYYKKJJRRNN),VARCHAR,12,NOT NULL,,String,12,TRUE,,,Derived
 races,date,JV_RA_RACE,KaisaiNengappi,KaisaiNengappi,レース開催日（RECORD_ID構造体のMakeDateから生成）,DATE,,NOT NULL,,Date,8,TRUE,0,4,0,1,Mapped
 races,course_cd,JV_RA_RACE,JyoCD,JyoCD,競馬場コード,VARCHAR,2,NOT NULL,Code 2000,String,2,TRUE,0,20,0,1,Mapped

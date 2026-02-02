@@ -55,10 +55,9 @@ SELECT
     -- オッズ・人気
     re.odds,
     re.popularity,
-    -- マイニング情報
+    -- マイニング情報（tm_score は tm_mining_predictions を JOIN して取得）
     re.dm_type,
     re.dm_time,
-    re.tm_score,
     re.dm_rank,
     re.running_style_type,
     -- 装具

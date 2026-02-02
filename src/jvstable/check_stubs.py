@@ -1,4 +1,4 @@
-"""残留ゴースト（is_stub=TRUE が 3 日以上経過）検知モジュール."""
+"""残留ゴースト（is_stub=TRUE が 7 日以上経過）検知モジュール."""
 
 from __future__ import annotations
 
@@ -8,13 +8,13 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-# 3 日以上経過しても is_stub=TRUE のままのレコードを「残留ゴースト」とする
-_STUB_DAYS_THRESHOLD = 3
+# 7 日以上経過しても is_stub=TRUE のままのレコードを「残留ゴースト」とする
+_STUB_DAYS_THRESHOLD = 7
 
 
 def run_check_stubs(engine: Engine) -> dict[str, list[dict[str, Any]]]:
     """
-    各マスタテーブルで 3 日以上 is_stub=TRUE のレコードを検知する.
+    各マスタテーブルで 7 日以上 is_stub=TRUE のレコードを検知する.
 
     Args:
         engine: SQLAlchemy エンジン

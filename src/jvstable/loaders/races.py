@@ -2,17 +2,31 @@
 
 import json
 import logging
-from typing import Any, Dict, List, Optional, Set, Tuple
+from datetime import time as datetime_time
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
 from jvstable.loaders import _common as loaders_common
-from jvstable.loaders import masters as loaders_masters
 
 logger = logging.getLogger(__name__)
 
 Conn = Any
+
+
+def _hhmm_to_time(s: Optional[str]) -> Optional[datetime_time]:
+    """HHMM形式（4桁）の文字列を datetime.time に変換する。無効な場合は None を返す。"""
+    if not s or len(s) < 4:
+        return None
+    try:
+        h = int(s[:2])
+        m = int(s[2:4])
+        if 0 <= h <= 23 and 0 <= m <= 59:
+            return datetime_time(h, m, 0)
+    except ValueError:
+        pass
+    return None
 
 
 def minimal_race_data_from_se(se: Dict[str, Any]) -> Dict[str, Any]:
@@ -138,6 +152,77 @@ def sync_race_entries_redundant(conn: Conn, race_id: str) -> None:
     )
 
 
+def _lookup_course_record_for_race(
+    conn: Conn,
+    course_cd: str,
+    track_cd: Optional[str],
+    distance: Optional[int],
+) -> Tuple[Optional[str], Optional[str]]:
+    """
+    course_records からそのコースの現在のコースレコード（参照用）を取得する。
+
+    post_record_type / post_record_time は「そのコースの現在のレコード」として
+    全レースで投入する。record_type = '2'（コースレコード）の行を参照する。
+    1) (course_cd, track_cd, distance, record_type='2') の行を取得する。
+    2) 見つからなければ course_cd のゼロパディング違いで再検索する。
+    3) まだ見つからなければ (course_cd, distance, record_type='2') のみで検索する
+       （track_cd が RA と RC で食い違う場合のフォールバック）。
+    """
+    if not course_cd or distance is None:
+        return (None, None)
+    # course_cd / track_cd: JV は2桁コード。RA が "1"/"1 " 等で渡る場合に備え zfill(2) で正規化
+    course_cd_norm = (str(course_cd).strip() if course_cd is not None else "").zfill(2)
+    track_cd_norm = (str(track_cd).strip() if track_cd is not None else "").zfill(2)
+    if not course_cd_norm:
+        return (None, None)
+    params = {
+        "course_cd": course_cd_norm,
+        "track_cd": track_cd_norm,
+        "distance": distance,
+        "record_type": "2",  # コースレコードを参照
+    }
+    # 1) (course_cd, track_cd, distance, record_type='2') の現在行
+    row = conn.execute(
+        text("""
+            SELECT record_type, record_time
+            FROM course_records
+            WHERE course_cd = :course_cd AND track_cd = :track_cd
+              AND distance = :distance AND record_type = :record_type
+        """),
+        params,
+    ).fetchone()
+    if row is not None:
+        return (row[0], row[1])
+    # 2) course_cd が DB で "1" のようにゼロなしで保存されている場合（RC 投入時の strip のみ）
+    course_cd_alt = course_cd_norm.lstrip("0") or "0"
+    if course_cd_alt != course_cd_norm:
+        params_alt = {**params, "course_cd": course_cd_alt}
+        row = conn.execute(
+            text("""
+                SELECT record_type, record_time
+                FROM course_records
+                WHERE course_cd = :course_cd AND track_cd = :track_cd
+                  AND distance = :distance AND record_type = :record_type
+            """),
+            params_alt,
+        ).fetchone()
+        if row is not None:
+            return (row[0], row[1])
+    # 3) track_cd を無視して (course_cd, distance, record_type='2') のみで検索
+    row = conn.execute(
+        text("""
+            SELECT record_type, record_time
+            FROM course_records
+            WHERE course_cd = :course_cd AND distance = :distance AND record_type = :record_type
+            LIMIT 1
+        """),
+        params,
+    ).fetchone()
+    if row is None:
+        return (None, None)
+    return (row[0], row[1])
+
+
 def upsert_race(
     conn: Conn,
     *,
@@ -193,6 +278,8 @@ def upsert_race(
     post_prize_money_additional_before: Optional[Any] = None,
     post_corner_info: Optional[Any] = None,
     post_record_update_type: Optional[str] = None,
+    post_record_type: Optional[str] = None,
+    post_record_time: Optional[str] = None,
 ) -> None:
     """races テーブルに UPSERT（設計書スキーマに準拠）。JV-Data RA から取得可能な全カラムを投入する。"""
     graded_json = json.dumps(graded_race_info) if graded_race_info is not None else None
@@ -221,6 +308,7 @@ def upsert_race(
         valid = [x for x in post_lap_time if x is not None]
         if valid:
             post_lap_time_arr = "{" + ",".join(str(x) for x in valid) + "}"
+    start_time_value = _hhmm_to_time(start_time)
     conn.execute(
         text("""
             INSERT INTO races (
@@ -232,12 +320,12 @@ def upsert_race(
                 grade_cd, grade_cd_before, race_type_cd,
                 distance, track_cd, course_type_cd, eligibility_name,
                 distance_before, track_cd_before, course_type_cd_before,
-                start_time, start_time_before,
+                start_time, start_time_value, start_time_before,
                 entry_count, starter_count, weather_cd, track_condition_cd, track_moisture,
                 post_finisher_count, post_lap_time, post_steeplechase_mile_time,
                 post_first_3f_time, post_first_4f_time, post_last_3f_time, post_last_4f_time,
                 post_prize_money, post_prize_money_before, post_prize_money_additional, post_prize_money_additional_before,
-                post_corner_info, post_record_update_type
+                post_corner_info, post_record_update_type, post_record_type, post_record_time
             ) VALUES (
                 :race_id, :date, :course_cd, :round_number, :day_number, :race_number,
                 :record_type, :weekday_cd, :race_name, :race_name_sub, :race_name_bracket,
@@ -247,13 +335,13 @@ def upsert_race(
                 :grade_cd, :grade_cd_before, :race_type_cd,
                 :distance, :track_cd, :course_type_cd, :eligibility_name,
                 :distance_before, :track_cd_before, :course_type_cd_before,
-                :start_time, :start_time_before,
+                :start_time, :start_time_value, :start_time_before,
                 :entry_count, :starter_count, :weather_cd, :track_condition_cd, :track_moisture,
                 :post_finisher_count, CAST(:post_lap_time AS numeric[]), :post_steeplechase_mile_time,
                 :post_first_3f_time, :post_first_4f_time, :post_last_3f_time, :post_last_4f_time,
                 CAST(:post_prize_money AS jsonb), CAST(:post_prize_money_before AS jsonb),
                 CAST(:post_prize_money_additional AS jsonb), CAST(:post_prize_money_additional_before AS jsonb),
-                CAST(:post_corner_info AS jsonb), :post_record_update_type
+                CAST(:post_corner_info AS jsonb), :post_record_update_type, :post_record_type, :post_record_time
             )
             ON CONFLICT (race_id) DO UPDATE SET
                 record_type = COALESCE(EXCLUDED.record_type, races.record_type),
@@ -283,6 +371,7 @@ def upsert_race(
                 track_cd_before = COALESCE(EXCLUDED.track_cd_before, races.track_cd_before),
                 course_type_cd_before = COALESCE(EXCLUDED.course_type_cd_before, races.course_type_cd_before),
                 start_time = COALESCE(EXCLUDED.start_time, races.start_time),
+                start_time_value = COALESCE(EXCLUDED.start_time_value, races.start_time_value),
                 start_time_before = COALESCE(EXCLUDED.start_time_before, races.start_time_before),
                 entry_count = COALESCE(EXCLUDED.entry_count, races.entry_count),
                 starter_count = COALESCE(EXCLUDED.starter_count, races.starter_count),
@@ -302,6 +391,8 @@ def upsert_race(
                 post_prize_money_additional_before = COALESCE(EXCLUDED.post_prize_money_additional_before, races.post_prize_money_additional_before),
                 post_corner_info = COALESCE(EXCLUDED.post_corner_info, races.post_corner_info),
                 post_record_update_type = COALESCE(EXCLUDED.post_record_update_type, races.post_record_update_type),
+                post_record_type = COALESCE(EXCLUDED.post_record_type, races.post_record_type),
+                post_record_time = COALESCE(EXCLUDED.post_record_time, races.post_record_time),
                 updated_at = CURRENT_TIMESTAMP
         """),
         {
@@ -338,6 +429,7 @@ def upsert_race(
             "track_cd_before": track_cd_before,
             "course_type_cd_before": course_type_cd_before,
             "start_time": start_time,
+            "start_time_value": start_time_value,
             "start_time_before": start_time_before,
             "entry_count": entry_count,
             "starter_count": starter_count,
@@ -357,6 +449,8 @@ def upsert_race(
             "post_prize_money_additional_before": prize_add_before_json,
             "post_corner_info": corner_json,
             "post_record_update_type": post_record_update_type,
+            "post_record_type": post_record_type,
+            "post_record_time": post_record_time,
         },
     )
 
@@ -393,6 +487,57 @@ def _fetch_jockey_trainer_names_batch(
         ).fetchall()
         trainer_map = {row[0]: row[1] for row in rows}
     return jockey_map, trainer_map
+
+
+def _post_time_to_sec(post_time: Optional[str]) -> Optional[float]:
+    """走破タイム post_time（9分99秒9形式・4桁）を秒単位に変換する。不正時は None。"""
+    if not post_time or len(post_time) != 4 or not post_time.isdigit():
+        return None
+    try:
+        minutes = int(post_time[0])
+        seconds = int(post_time[1:3])
+        tenths = int(post_time[3])
+        return round(minutes * 60 + seconds + tenths * 0.1, 1)
+    except (ValueError, IndexError):
+        return None
+
+
+# 着差コード（JV 2102・3桁）→ 馬身（DECIMAL）。code_masters.sql と 50-ml-features に基づく。未設定（___）はマッピングに含めず None。
+_POST_MARGIN_CD_TO_LENGTH: Dict[str, float] = {
+    "_14": 0.25,
+    "_12": 0.50,
+    "_34": 0.75,
+    "1__": 1.00,
+    "112": 1.50,
+    "114": 1.25,
+    "134": 1.75,
+    "2__": 2.00,
+    "212": 2.50,
+    "214": 2.25,
+    "3__": 3.00,
+    "312": 3.50,
+    "4__": 4.00,
+    "5__": 5.00,
+    "6__": 6.00,
+    "7__": 7.00,
+    "734": 7.75,
+    "8__": 8.00,
+    "9__": 9.00,
+    "Z__": 10.00,
+    "A__": 0.10,  # アタマ
+    "D__": 0.00,  # 同着
+    "H__": 0.05,  # ハナ
+    "K__": 0.25,  # クビ
+    "T__": 20.00,  # 大差
+}
+
+
+def _post_margin_cd_to_length(post_margin_cd: Optional[str]) -> Optional[float]:
+    """着差コード post_margin_cd（JV 2102・3桁）を馬身（DECIMAL）に変換する。不正時は None。"""
+    if not post_margin_cd:
+        return None
+    key = post_margin_cd.strip().replace(" ", "_").ljust(3, "_")[:3]
+    return _POST_MARGIN_CD_TO_LENGTH.get(key)
 
 
 def _build_race_entry_params(
@@ -565,15 +710,18 @@ def _build_race_entry_params(
         "odds": odds,
         "popularity": se.get("popularity"),
         "exception_cd": se.get("exception_cd") or "0",
+        "is_cancelled": (se.get("exception_cd") or "0") in ("1", "2", "3"),
         "post_finish_order": se.get("post_finish_order"),
         "post_final_position": post_final_position,
         "post_is_dead_heat": post_is_dead_heat,
         "post_dead_heat_type": se.get("post_dead_heat_type"),
         "post_dead_heat_count": se.get("post_dead_heat_count"),
         "post_time": se.get("post_time"),
+        "post_time_sec": _post_time_to_sec(se.get("post_time")),
         "post_margin_cd": se.get("post_margin_cd"),
         "post_margin_plus_cd": se.get("post_margin_plus_cd"),
         "post_margin_plus_plus_cd": se.get("post_margin_plus_plus_cd"),
+        "post_margin_length": _post_margin_cd_to_length(se.get("post_margin_cd")),
         "post_position_1c": se.get("post_position_1c"),
         "post_position_2c": se.get("post_position_2c"),
         "post_position_3c": se.get("post_position_3c"),
@@ -681,15 +829,18 @@ def upsert_race_entry(
                     odds = :odds,
                     popularity = :popularity,
                     exception_cd = :exception_cd,
+                    is_cancelled = :is_cancelled,
                     post_finish_order = :post_finish_order,
                     post_final_position = :post_final_position,
                     post_is_dead_heat = :post_is_dead_heat,
                     post_dead_heat_type = :post_dead_heat_type,
                     post_dead_heat_count = :post_dead_heat_count,
                     post_time = :post_time,
+                    post_time_sec = :post_time_sec,
                     post_margin_cd = :post_margin_cd,
                     post_margin_plus_cd = :post_margin_plus_cd,
                     post_margin_plus_plus_cd = :post_margin_plus_plus_cd,
+                    post_margin_length = :post_margin_length,
                     post_position_1c = :post_position_1c,
                     post_position_2c = :post_position_2c,
                     post_position_3c = :post_position_3c,
@@ -726,9 +877,9 @@ def upsert_race_entry(
                     trainer_cd, trainer_name, trainer_short_name, owner_cd, owner_name,
                     clothing_info, blinker, impost_weight, impost_weight_before,
                     body_weight, weight_diff_sign, weight_diff,
-                    odds, popularity, exception_cd,
+                    odds, popularity, exception_cd, is_cancelled,
                     post_finish_order, post_final_position, post_is_dead_heat, post_dead_heat_type, post_dead_heat_count,
-                    post_time, post_margin_cd, post_margin_plus_cd, post_margin_plus_plus_cd,
+                    post_time, post_time_sec, post_margin_cd, post_margin_plus_cd, post_margin_plus_plus_cd, post_margin_length,
                     post_position_1c, post_position_2c, post_position_3c, post_position_4c,
                     post_prize_money, post_prize_money_additional, post_last_3f_time, post_last_4f_time,
                     post_winner_info, post_winner_horse_cd, post_time_diff_sec, post_record_update_type,
@@ -741,9 +892,9 @@ def upsert_race_entry(
                     :trainer_cd, :trainer_name, :trainer_short_name, :owner_cd, :owner_name,
                     :clothing_info, :blinker, :impost_weight, :impost_weight_before,
                     :body_weight, :weight_diff_sign, :weight_diff,
-                    :odds, :popularity, :exception_cd,
+                    :odds, :popularity, :exception_cd, :is_cancelled,
                     :post_finish_order, :post_final_position, :post_is_dead_heat, :post_dead_heat_type, :post_dead_heat_count,
-                    :post_time, :post_margin_cd, :post_margin_plus_cd, :post_margin_plus_plus_cd,
+                    :post_time, :post_time_sec, :post_margin_cd, :post_margin_plus_cd, :post_margin_plus_plus_cd, :post_margin_length,
                     :post_position_1c, :post_position_2c, :post_position_3c, :post_position_4c,
                     :post_prize_money, :post_prize_money_additional, :post_last_3f_time, :post_last_4f_time,
                     CAST(:post_winner_info AS jsonb), :post_winner_horse_cd, :post_time_diff_sec, :post_record_update_type,
@@ -788,15 +939,18 @@ def upsert_race_entry(
                     odds = :odds,
                     popularity = :popularity,
                     exception_cd = :exception_cd,
+                    is_cancelled = :is_cancelled,
                     post_finish_order = :post_finish_order,
                     post_final_position = :post_final_position,
                     post_is_dead_heat = :post_is_dead_heat,
                     post_dead_heat_type = :post_dead_heat_type,
                     post_dead_heat_count = :post_dead_heat_count,
                     post_time = :post_time,
+                    post_time_sec = :post_time_sec,
                     post_margin_cd = :post_margin_cd,
                     post_margin_plus_cd = :post_margin_plus_cd,
                     post_margin_plus_plus_cd = :post_margin_plus_plus_cd,
+                    post_margin_length = :post_margin_length,
                     post_position_1c = :post_position_1c,
                     post_position_2c = :post_position_2c,
                     post_position_3c = :post_position_3c,
@@ -833,9 +987,9 @@ def upsert_race_entry(
                     trainer_cd, trainer_name, trainer_short_name, owner_cd, owner_name,
                     clothing_info, blinker, impost_weight, impost_weight_before,
                     body_weight, weight_diff_sign, weight_diff,
-                    odds, popularity, exception_cd,
+                    odds, popularity, exception_cd, is_cancelled,
                     post_finish_order, post_final_position, post_is_dead_heat, post_dead_heat_type, post_dead_heat_count,
-                    post_time, post_margin_cd, post_margin_plus_cd, post_margin_plus_plus_cd,
+                    post_time, post_time_sec, post_margin_cd, post_margin_plus_cd, post_margin_plus_plus_cd, post_margin_length,
                     post_position_1c, post_position_2c, post_position_3c, post_position_4c,
                     post_prize_money, post_prize_money_additional, post_last_3f_time, post_last_4f_time,
                     post_winner_info, post_winner_horse_cd, post_time_diff_sec, post_record_update_type,
@@ -848,9 +1002,9 @@ def upsert_race_entry(
                     :trainer_cd, :trainer_name, :trainer_short_name, :owner_cd, :owner_name,
                     :clothing_info, :blinker, :impost_weight, :impost_weight_before,
                     :body_weight, :weight_diff_sign, :weight_diff,
-                    :odds, :popularity, :exception_cd,
+                    :odds, :popularity, :exception_cd, :is_cancelled,
                     :post_finish_order, :post_final_position, :post_is_dead_heat, :post_dead_heat_type, :post_dead_heat_count,
-                    :post_time, :post_margin_cd, :post_margin_plus_cd, :post_margin_plus_plus_cd,
+                    :post_time, :post_time_sec, :post_margin_cd, :post_margin_plus_cd, :post_margin_plus_plus_cd, :post_margin_length,
                     :post_position_1c, :post_position_2c, :post_position_3c, :post_position_4c,
                     :post_prize_money, :post_prize_money_additional, :post_last_3f_time, :post_last_4f_time,
                     CAST(:post_winner_info AS jsonb), :post_winner_horse_cd, :post_time_diff_sec, :post_record_update_type,
@@ -887,15 +1041,18 @@ def upsert_race_entry(
                     odds = EXCLUDED.odds,
                     popularity = EXCLUDED.popularity,
                     exception_cd = EXCLUDED.exception_cd,
+                    is_cancelled = EXCLUDED.is_cancelled,
                     post_finish_order = EXCLUDED.post_finish_order,
                     post_final_position = EXCLUDED.post_final_position,
                     post_is_dead_heat = EXCLUDED.post_is_dead_heat,
                     post_dead_heat_type = EXCLUDED.post_dead_heat_type,
                     post_dead_heat_count = EXCLUDED.post_dead_heat_count,
                     post_time = EXCLUDED.post_time,
+                    post_time_sec = EXCLUDED.post_time_sec,
                     post_margin_cd = EXCLUDED.post_margin_cd,
                     post_margin_plus_cd = EXCLUDED.post_margin_plus_cd,
                     post_margin_plus_plus_cd = EXCLUDED.post_margin_plus_plus_cd,
+                    post_margin_length = EXCLUDED.post_margin_length,
                     post_position_1c = EXCLUDED.post_position_1c,
                     post_position_2c = EXCLUDED.post_position_2c,
                     post_position_3c = EXCLUDED.post_position_3c,
@@ -958,15 +1115,18 @@ _RACE_ENTRY_BULK_COLUMNS = (
     "odds",
     "popularity",
     "exception_cd",
+    "is_cancelled",
     "post_finish_order",
     "post_final_position",
     "post_is_dead_heat",
     "post_dead_heat_type",
     "post_dead_heat_count",
     "post_time",
+    "post_time_sec",
     "post_margin_cd",
     "post_margin_plus_cd",
     "post_margin_plus_plus_cd",
+    "post_margin_length",
     "post_position_1c",
     "post_position_2c",
     "post_position_3c",
@@ -1073,10 +1233,12 @@ def upsert_race_entries_batch(
                 "odds",
                 "post_last_3f_time",
                 "post_last_4f_time",
+                "post_time_sec",
+                "post_margin_length",
                 "post_time_diff_sec",
             ):
                 set_parts.append(f"{col} = NULLIF(TRIM(t.{col}), '')::numeric")
-            elif col == "post_is_dead_heat":
+            elif col == "post_is_dead_heat" or col == "is_cancelled":
                 set_parts.append(
                     f"{col} = (NULLIF(TRIM(t.{col}), '') = 't' OR NULLIF(TRIM(t.{col}), '') = 'true')"
                 )
@@ -1151,12 +1313,14 @@ def upsert_race_entries_batch(
             "odds",
             "post_last_3f_time",
             "post_last_4f_time",
+            "post_time_sec",
+            "post_margin_length",
             "post_time_diff_sec",
         ):
             select_cols.append(f"NULLIF(TRIM(t.{col}), '')::numeric")
-        elif col == "post_is_dead_heat":
+        elif col == "post_is_dead_heat" or col == "is_cancelled":
             select_cols.append(
-                "(NULLIF(TRIM(t.post_is_dead_heat), '') = 't' OR NULLIF(TRIM(t.post_is_dead_heat), '') = 'true')"
+                f"(NULLIF(TRIM(t.{col}), '') = 't' OR NULLIF(TRIM(t.{col}), '') = 'true')"
             )
         elif col == "post_winner_info":
             select_cols.append(
@@ -1209,15 +1373,18 @@ def upsert_race_entries_batch(
                 odds = EXCLUDED.odds,
                 popularity = EXCLUDED.popularity,
                 exception_cd = EXCLUDED.exception_cd,
+                is_cancelled = EXCLUDED.is_cancelled,
                 post_finish_order = EXCLUDED.post_finish_order,
                 post_final_position = EXCLUDED.post_final_position,
                 post_is_dead_heat = EXCLUDED.post_is_dead_heat,
                 post_dead_heat_type = EXCLUDED.post_dead_heat_type,
                 post_dead_heat_count = EXCLUDED.post_dead_heat_count,
                 post_time = EXCLUDED.post_time,
+                post_time_sec = EXCLUDED.post_time_sec,
                 post_margin_cd = EXCLUDED.post_margin_cd,
                 post_margin_plus_cd = EXCLUDED.post_margin_plus_cd,
                 post_margin_plus_plus_cd = EXCLUDED.post_margin_plus_plus_cd,
+                post_margin_length = EXCLUDED.post_margin_length,
                 post_position_1c = EXCLUDED.post_position_1c,
                 post_position_2c = EXCLUDED.post_position_2c,
                 post_position_3c = EXCLUDED.post_position_3c,
@@ -1271,6 +1438,13 @@ def upsert_race_from_ra(engine: Engine, race_data: Dict[str, Any]) -> None:
     day_number = race_data.get("race_id", {}).get("nichiji", "").zfill(2)
     ri = race_data.get("race_info", {})
     with engine.begin() as conn:
+        post_record_update_type = race_data.get("post_record_update_type")
+        post_record_type, post_record_time = _lookup_course_record_for_race(
+            conn,
+            course_cd,
+            race_data.get("track_cd"),
+            race_data.get("distance"),
+        )
         upsert_race(
             conn,
             race_id=race_id,
@@ -1328,7 +1502,9 @@ def upsert_race_from_ra(engine: Engine, race_data: Dict[str, Any]) -> None:
                 "post_prize_money_additional_before"
             ),
             post_corner_info=race_data.get("post_corner_info"),
-            post_record_update_type=race_data.get("post_record_update_type"),
+            post_record_update_type=post_record_update_type,
+            post_record_type=post_record_type,
+            post_record_time=post_record_time,
         )
 
 
@@ -1337,7 +1513,6 @@ def flush_race_and_entries(
     race_data: Dict[str, Any],
     se_list: List[Dict[str, Any]],
     *,
-    ensured_master_cache: Optional[Dict[str, Set[str]]] = None,
     conn: Optional[Conn] = None,
 ) -> None:
     """
@@ -1366,6 +1541,13 @@ def flush_race_and_entries(
     ri = race_data.get("race_info", {})
 
     def _do_flush(c: Conn) -> None:
+        post_record_update_type = race_data.get("post_record_update_type")
+        post_record_type, post_record_time = _lookup_course_record_for_race(
+            c,
+            course_cd,
+            race_data.get("track_cd"),
+            race_data.get("distance"),
+        )
         upsert_race(
             c,
             race_id=race_id,
@@ -1423,10 +1605,9 @@ def flush_race_and_entries(
                 "post_prize_money_additional_before"
             ),
             post_corner_info=race_data.get("post_corner_info"),
-            post_record_update_type=race_data.get("post_record_update_type"),
-        )
-        loaders_masters.ensure_stub_masters_batch(
-            c, se_list, ensured_master_cache=ensured_master_cache
+            post_record_update_type=post_record_update_type,
+            post_record_type=post_record_type,
+            post_record_time=post_record_time,
         )
         jockey_name_map, trainer_name_map = _fetch_jockey_trainer_names_batch(
             c, se_list

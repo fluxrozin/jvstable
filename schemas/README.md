@@ -20,12 +20,31 @@
 
 1. `init-db` … テーブルのみ作成（インデックスは作成しない）
 2. `load-data` … 指定期間のデータ投入
-3. `psql -f schemas/indexes.sql` … ロード完了後にインデックスを一括作成
+3. `uv run python -m jvstable.cli apply-indexes` または `psql -f schemas/indexes.sql` … ロード完了後にインデックスを一括作成
 
 ロード中にインデックスがあると INSERT のたびに更新が走るため遅くなる。ロード後にまとめて CREATE INDEX するだけで数倍速くなる（05-considerations.md C04a）。
 
-- 通常の増分ロードや既存DB利用時は、初回または必要時に `indexes.sql` を実行しておけばよい。
+- 通常の増分ロードや既存DB利用時は、初回または必要時に `apply-indexes` または `indexes.sql` を実行しておけばよい。
+- psql が使えない環境では `apply-indexes` を使用する。
 - `init.sql` にはインデックス定義を含めない。`indexes.sql` が正本である。
+
+---
+
+## ビュー（views.sql）
+
+分析用ビューは `views.sql` に分離している。**テーブル作成後**に実行する。
+
+1. `init-db` … テーブル作成
+2. `load-data` … データ投入（任意）
+3. `uv run python -m jvstable.cli apply-views` または `psql -f schemas/views.sql` … ビュー作成
+
+- ビューはテーブル構造に依存するため、`init-db` 実行後に作成する。
+- psql が使えない環境では `apply-views` を使用する。
+- データロードのパフォーマンスには影響しないため、データ投入前後どちらでも実行可能。
+- 設計書:
+  - [30-views-analysis.md](../docs/database/30-views-analysis.md): 分析用VIEW（前走データ・統計）
+  - [31-views-graph.md](../docs/database/31-views-graph.md): グラフ構造用VIEW（GNN準備）
+- `init.sql` にはビュー定義を含めない。`views.sql` が正本である。
 
 ---
 
@@ -39,9 +58,9 @@
 
 ---
 
-## JSON Schema定義
+## JSON Schema定義（jsonb/）
 
-本ディレクトリには、データベース内のJSONBフィールドの構造を定義するJSON Schemaファイルを格納する。
+`jsonb/` サブディレクトリに、データベース内のJSONBフィールドの構造を定義するJSON Schemaファイルを格納する。
 
 ## 目的
 
@@ -53,13 +72,13 @@
 
 | ファイル名 | 対象フィールド | テーブル | 説明 |
 |-----------|--------------|---------|------|
-| `graded_race_info.schema.json` | `graded_race_info` | `races` | 重賞情報配列（最大3件） |
-| `post_prize_money.schema.json` | `post_prize_money` | `races` | 本賞金配列（着順別） |
-| `post_added_money.schema.json` | `post_added_money` | `races` | 付加賞金配列（着順別） |
-| `post_corner_info.schema.json` | `post_corner_info` | `races` | コーナー通過順位配列 |
-| `post_record_horse_info.schema.json` | `post_record_horse_info` | `races` | レコード保持馬情報配列（最大3頭） |
-| `post_winner_info.schema.json` | `post_winner_info` | `race_entries` | 1着馬（相手馬）情報 |
-| `horse_numbers.schema.json` | `horse_numbers` | `odds`, `odds_win_history`, `payouts`, `ticket_counts` | 馬番配列（1-3要素） |
+| `jsonb/graded_race_info.schema.json` | `graded_race_info` | `races` | 重賞情報配列（最大3件） |
+| `jsonb/post_prize_money.schema.json` | `post_prize_money` | `races` | 本賞金配列（着順別） |
+| `jsonb/post_added_money.schema.json` | `post_added_money` | `races` | 付加賞金配列（着順別） |
+| `jsonb/post_corner_info.schema.json` | `post_corner_info` | `races` | コーナー通過順位配列 |
+| `jsonb/post_record_horse_info.schema.json` | `post_record_horse_info` | `races` | レコード保持馬情報配列（最大3頭） |
+| `jsonb/post_winner_info.schema.json` | `post_winner_info` | `race_entries` | 1着馬（相手馬）情報 |
+| `jsonb/horse_numbers.schema.json` | `horse_numbers` | `odds`, `odds_win_history`, `payouts`, `ticket_counts` | 馬番配列（1-3要素） |
 
 ## 使用方法
 
@@ -70,7 +89,7 @@ import json
 import jsonschema
 
 # JSON Schemaを読み込む
-with open('schemas/graded_race_info.schema.json', 'r', encoding='utf-8') as f:
+with open('schemas/jsonb/graded_race_info.schema.json', 'r', encoding='utf-8') as f:
     schema = json.load(f)
 
 # データを検証

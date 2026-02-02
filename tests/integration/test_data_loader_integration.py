@@ -61,15 +61,23 @@ def _build_se_fixture(horse_number: int, horse_cd: str = "1234567890") -> bytes:
 
 
 def _make_mock_api(ra_bytes: bytes, se_list: list[bytes]) -> MagicMock:
-    """jv_open / jv_gets / jv_close をモックした API を返す。phase=races 用（RACE のみ開く）。"""
+    """jv_open / jv_gets / jv_close をモックした API を返す。phase=races 用（RACE のみデータあり、MING は 0 件）。"""
     get_results: list[tuple[int, bytes | None, str]] = []
     for b in [ra_bytes] + se_list:
         get_results.append((len(b), b, ""))
     get_results.append((0, None, ""))  # RACE の EOF
     get_iter = iter(get_results)
 
+    def _jv_open(
+        dataspec: str, fromtime: str, option: int
+    ) -> tuple[int, int, int, str]:
+        if dataspec == "RACE":
+            return (0, 1 + len(se_list), 0, "20250101000000")
+        # MING は本テストではデータなし（jv_gets を消費しない）
+        return (0, 0, 0, "")
+
     mock = MagicMock()
-    mock.jv_open.return_value = (0, 1 + len(se_list), 0, "20250101000000")
+    mock.jv_open.side_effect = _jv_open
     mock.jv_gets.side_effect = lambda size: next(get_iter)
     mock.jv_status.return_value = 0
     mock.jv_close.return_value = None

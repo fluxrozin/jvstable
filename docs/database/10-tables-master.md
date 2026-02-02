@@ -9,18 +9,19 @@
 - [マスタテーブル定義](#マスタテーブル定義)
   - [目次](#目次)
   - [1. courses（コース情報）](#1-coursesコース情報)
-  - [2. horses（馬情報）](#2-horses馬情報)
+  - [2. course\_records（コースレコードマスタ）](#2-course_recordsコースレコードマスタ)
+  - [3. horses（馬情報）](#3-horses馬情報)
     - [名称管理の方針](#名称管理の方針)
     - [テーブル定義](#テーブル定義)
     - [血統データの取得例](#血統データの取得例)
     - [血統データ更新トリガー](#血統データ更新トリガー)
     - [血統データ整合性チェック・修正プロシージャ](#血統データ整合性チェック修正プロシージャ)
-  - [3. jockeys（騎手情報）](#3-jockeys騎手情報)
-  - [4. jockey\_transfers（騎手所属履歴）](#4-jockey_transfers騎手所属履歴)
-  - [5. trainers（調教師情報）](#5-trainers調教師情報)
-  - [6. breeders（生産者情報）](#6-breeders生産者情報)
-  - [7. owners（馬主情報）](#7-owners馬主情報)
-  - [8. code\_masters（コードマスター）](#8-code_mastersコードマスター)
+  - [4. jockeys（騎手情報）](#4-jockeys騎手情報)
+  - [5. jockey\_transfers（騎手所属履歴）](#5-jockey_transfers騎手所属履歴)
+  - [6. trainers（調教師情報）](#6-trainers調教師情報)
+  - [7. breeders（生産者情報）](#7-breeders生産者情報)
+  - [8. owners（馬主情報）](#8-owners馬主情報)
+  - [9. code\_masters（コードマスター）](#9-code_mastersコードマスター)
     - [外部キー制約の方針](#外部キー制約の方針)
     - [初期データ投入手順](#初期データ投入手順)
     - [code\_type・使用箇所・JVコード表との対応](#code_type使用箇所jvコード表との対応)
@@ -57,14 +58,58 @@ CREATE TABLE courses (
     
     PRIMARY KEY (course_cd, track_cd, distance)
 );
-
--- インデックス
-CREATE INDEX idx_courses_attributes ON courses(straight_distance);
 ```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。
 
 ---
 
-## 2. horses（馬情報）
+## 2. course_records（コースレコードマスタ）
+
+競馬場・トラック・距離ごとの**現在の基準タイム・コースレコード**を保持するマスタである。`races.post_record_time` / `post_record_type` は「そのコースの現在のコースレコード（参照用）」として race フェーズで本テーブルを参照して投入する。本テーブルは「そのコースで現在有効なレコード」を集約した参照用である。
+
+**データソース**:
+
+- JV-Data の **RC**（レコードマスタ / JV_RC_RECORD）: 対象レースに関する最新のレコード情報、または前回提供分から変更・追加のあったレコード情報
+- 補完: レース確定時に `races.post_record_update_type` が 1（基準タイム）または 2（コースレコード）のとき、当該レースの `course_cd`, `track_cd`, `distance`, `post_record_type`, `post_record_time` で UPSERT する
+
+**用途**:
+
+- 出馬表・レース画面で「このコースのレコードは 1:08.5」と表示する
+- レース結果と「レコード何秒差」を算出する（JOIN またはサブクエリで参照）
+- 分析用特徴量（レコードとの秒差）の計算
+
+→ 参照: [90-code-reference.md#426-post_record_type](90-code-reference.md#426-post_record_type)、[11-tables-races.md](11-tables-races.md) の `post_record_*` カラム
+
+```sql
+CREATE TABLE course_records (
+    course_cd VARCHAR(2) NOT NULL,       -- 競馬場コード（コード表2000）
+    track_cd VARCHAR(2) NOT NULL,        -- トラックコード（コード表2009）
+    distance INTEGER NOT NULL,          -- 距離（メートル）
+    record_type VARCHAR(1) NOT NULL,    -- レコード区分（1:基準タイム 2:コースレコード）
+    
+    record_time VARCHAR(4),             -- レコードタイム（例: 1085 = 1:08.5、JV_RC_RECORD.RecTime）
+    record_time_sec NUMERIC(5, 2),      -- 秒数（例: 1085 → 68.5秒）。ETL で record_time から Python が算出して投入
+    
+    -- トレーサビリティ（任意）
+    set_race_id VARCHAR(12),             -- このレコードを更新したレース（races.race_id）
+    set_date DATE,                      -- 更新日（レース開催日）
+    
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    
+    PRIMARY KEY (course_cd, track_cd, distance, record_type),
+    CONSTRAINT chk_record_type CHECK (record_type IN ('1', '2'))
+);
+```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。コース参照用に `(course_cd, track_cd, distance)` の検索が主であるため、主キーで十分な場合が多い。
+
+**ETL**: RC レコード受信時、またはレース事後情報で `post_record_update_type` が '1' または '2' のときに `(course_cd, track_cd, distance, record_type)` をキーに UPSERT する。races の `post_record_type` / `post_record_time` は race フェーズで本テーブルを `(course_cd, track_cd, distance, record_type='2')` で参照して投入する（全レースでそのコースの現在のコースレコードを参照用に投入）。
+
+---
+
+## 3. horses（馬情報）
 
 JV_UM_UMA（競走馬マスタ）1609バイトフル対応。馬の基本情報を管理し、**血統データの高速取得**を実現する。3代血統まで完全に非正規化し、JOINなしで血統情報を取得できる設計とする。
 
@@ -191,25 +236,9 @@ CREATE TABLE horses (
     
     CONSTRAINT chk_horses_status CHECK (status IS NULL OR status IN ('active', 'retired', 'deceased', 'deleted'))
 );
-
--- 基本インデックス
-CREATE INDEX idx_horses_name ON horses(horse_name);
-CREATE INDEX idx_horses_birth_date ON horses(birth_date);
-
--- 血統検索用インデックス
-CREATE INDEX idx_horses_sire_cd ON horses(sire_cd);
-CREATE INDEX idx_horses_dam_cd ON horses(dam_cd);
-CREATE INDEX idx_horses_dam_sire_cd ON horses(dam_sire_cd);  -- BMS検索用
-
--- 生産者検索用インデックス
-CREATE INDEX idx_horses_breeder_cd ON horses(breeder_cd);
-
--- JV-Data取り込み用
-CREATE INDEX idx_horses_breeding_num ON horses(breeding_num);
-
--- ゴースト検知用インデックス
-CREATE INDEX idx_horses_stub ON horses(is_stub) WHERE is_stub = TRUE;
 ```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。特に血統検索用インデックス（`idx_horses_sire_cd`、`idx_horses_dam_cd`、`idx_horses_dam_sire_cd`）は重要。
 
 ### 血統データの取得例
 
@@ -308,7 +337,7 @@ $$;
 
 ---
 
-## 3. jockeys（騎手情報）
+## 4. jockeys（騎手情報）
 
 JV_KS_KISYU（騎手マスタ）4173バイトフル対応。騎手の基本情報に加え、初騎乗・初勝利・最近重賞勝利・本年・前年・累計成績をJSONBで保持する。
 
@@ -352,17 +381,13 @@ CREATE TABLE jockeys (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
-
--- 基本インデックス
-CREATE INDEX idx_jockeys_name ON jockeys(jockey_name);
-CREATE INDEX idx_jockeys_trainer_cd ON jockeys(trainer_cd);
-CREATE INDEX idx_jockeys_birth_date ON jockeys(birth_date);
-CREATE INDEX idx_jockeys_stub ON jockeys(is_stub) WHERE is_stub = TRUE;
 ```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。
 
 ---
 
-## 4. jockey_transfers（騎手所属履歴）
+## 5. jockey_transfers（騎手所属履歴）
 
 騎手の所属変更（フリー転向、所属厩舎変更）の履歴を管理する。
 
@@ -390,17 +415,13 @@ CREATE TABLE jockey_transfers (
     
     FOREIGN KEY (jockey_cd) REFERENCES jockeys(jockey_cd)
 );
-
--- インデックス
-CREATE INDEX idx_jockey_transfers_jockey_cd ON jockey_transfers(jockey_cd, start_date);
-CREATE INDEX idx_jockey_transfers_trainer_cd ON jockey_transfers(trainer_cd);
-CREATE INDEX idx_jockey_transfers_belonging_cd ON jockey_transfers(belonging_cd);
-CREATE INDEX idx_jockey_transfers_is_free ON jockey_transfers(is_free) WHERE is_free = TRUE;
 ```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。
 
 ---
 
-## 5. trainers（調教師情報）
+## 6. trainers（調教師情報）
 
 JV_CH_CHOKYOSI（調教師マスタ）構造体に対応する。調教師の基本情報・免許情報・最近重賞勝利・本年・前年・累計成績を管理する。構造体のフィールド・オフセット・長さは `JVData_Struct.cs`（3862バイト）に準拠する。
 
@@ -444,16 +465,13 @@ CREATE TABLE trainers (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
-
--- 基本インデックス
-CREATE INDEX idx_trainers_name ON trainers(trainer_name);
-CREATE INDEX idx_trainers_region_cd ON trainers(region_cd);
-CREATE INDEX idx_trainers_stub ON trainers(is_stub) WHERE is_stub = TRUE;
 ```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。
 
 ---
 
-## 6. breeders（生産者情報）
+## 7. breeders（生産者情報）
 
 JV_BR_BREEDER構造体に対応する。生産者の基本情報および本年・累計成績情報を管理する。構造体のフィールド・オフセット・長さは `JVData_Struct.cs`（BreederCode 12/8、BreederName_Co 20/72、BreederName 92/72、BreederNameKana 164/72、BreederNameEng 236/168、Address 404/20、HonRuikei 424+60×i/60）に準拠する。
 
@@ -481,19 +499,13 @@ CREATE TABLE breeders (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
-
--- 基本インデックス
-CREATE INDEX idx_breeders_name ON breeders(breeder_name);
-CREATE INDEX idx_breeders_name_phonetic ON breeders(breeder_name_phonetic);
-CREATE INDEX idx_breeders_stub ON breeders(is_stub) WHERE is_stub = TRUE;
-
--- 成績検索用（必要に応じて GIN を追加）
--- CREATE INDEX idx_breeders_current_season_record ON breeders USING GIN (current_season_record);
 ```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。
 
 ---
 
-## 7. owners（馬主情報）
+## 8. owners（馬主情報）
 
 JV_BN_BANUSI（馬主マスタ）構造体に対応する。馬主の基本情報および本年・累計成績を管理する。構造体のフィールド・オフセット・長さは `JVData_Struct.cs` SetDataB（477バイト）に準拠する。
 
@@ -517,15 +529,13 @@ CREATE TABLE owners (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
-
--- 基本インデックス
-CREATE INDEX idx_owners_name ON owners(owner_name);
-CREATE INDEX idx_owners_stub ON owners(is_stub) WHERE is_stub = TRUE;
 ```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。
 
 ---
 
-## 8. code_masters（コードマスター）
+## 9. code_masters（コードマスター）
 
 JV-Dataで使用される各種コード値の意味を管理するマスターテーブルである。
 
@@ -551,11 +561,9 @@ CREATE TABLE code_masters (
     
     PRIMARY KEY (code_type, code_value)
 );
-
--- 検索用インデックス
-CREATE INDEX idx_code_masters_type ON code_masters(code_type);
-CREATE INDEX idx_code_masters_order ON code_masters(code_type, display_order);
 ```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。
 
 ### 初期データ投入手順
 

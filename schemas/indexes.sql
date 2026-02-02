@@ -33,6 +33,7 @@ CREATE INDEX IF NOT EXISTS idx_races_date ON races(date);
 CREATE INDEX IF NOT EXISTS idx_races_date_course ON races(date, course_cd);
 CREATE INDEX IF NOT EXISTS idx_races_grade ON races(grade_cd);
 CREATE INDEX IF NOT EXISTS idx_races_grade_date ON races(grade_cd, date DESC);
+CREATE INDEX IF NOT EXISTS idx_races_grade_course_date ON races(grade_cd, course_cd, date DESC);
 CREATE INDEX IF NOT EXISTS idx_races_graded_race_info ON races USING GIN (graded_race_info);
 
 -- 3. race_entries
@@ -44,12 +45,22 @@ CREATE INDEX IF NOT EXISTS idx_race_entries_horse_date ON race_entries(horse_cd,
 CREATE INDEX IF NOT EXISTS idx_race_entries_jockey_date ON race_entries(jockey_cd, race_date DESC);
 CREATE INDEX IF NOT EXISTS idx_race_entries_trainer_date ON race_entries(trainer_cd, race_date DESC);
 CREATE INDEX IF NOT EXISTS idx_race_entries_history_course ON race_entries(horse_cd, course_cd, track_cd, distance, race_date DESC);
+CREATE INDEX IF NOT EXISTS idx_race_entries_history_condition ON race_entries(horse_cd, track_condition_cd, race_date DESC);
 CREATE INDEX IF NOT EXISTS idx_race_entries_owner_date ON race_entries(owner_cd, race_date DESC);
+CREATE INDEX IF NOT EXISTS idx_race_entries_race_horse_number ON race_entries(race_id, horse_number);
+CREATE INDEX IF NOT EXISTS idx_race_entries_race_popularity ON race_entries(race_id, popularity);
+CREATE INDEX IF NOT EXISTS idx_race_entries_race_position ON race_entries(race_id, post_final_position);
+CREATE INDEX IF NOT EXISTS idx_race_entries_date_horse ON race_entries(race_date, horse_cd);
 CREATE INDEX IF NOT EXISTS idx_race_entries_winner_info ON race_entries USING GIN (post_winner_info);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_race_entries_tentative ON race_entries (race_id, horse_cd, race_date) WHERE horse_number IS NULL;
+-- 暫定登録（horse_number IS NULL）の一意制約。horse_cd='0000000000'（スタブ）は重複許容のため除外
+CREATE UNIQUE INDEX IF NOT EXISTS idx_race_entries_tentative ON race_entries (race_id, horse_cd, race_date)
+    WHERE horse_number IS NULL AND horse_cd <> '0000000000';
 
 -- 3.1 courses
 CREATE INDEX IF NOT EXISTS idx_courses_attributes ON courses(straight_distance);
+
+-- 3.1a course_records（主キーでコース・種別検索は充足。トレーサビリティ用に set_race_id を索引）
+CREATE INDEX IF NOT EXISTS idx_course_records_set_race_id ON course_records(set_race_id) WHERE set_race_id IS NOT NULL;
 
 -- 3.2 odds
 CREATE INDEX IF NOT EXISTS idx_odds_race_id ON odds(race_id);
@@ -61,20 +72,25 @@ CREATE INDEX IF NOT EXISTS idx_odds_horse_number_1 ON odds(horse_number_1);
 CREATE INDEX IF NOT EXISTS idx_odds_win_race_id ON odds_win_history(race_id);
 CREATE INDEX IF NOT EXISTS idx_odds_win_race_date ON odds_win_history(race_date);
 CREATE INDEX IF NOT EXISTS idx_odds_win_race_timestamp ON odds_win_history(race_id, announcement_timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_odds_win_race_horse_timestamp ON odds_win_history(race_id, horse_numbers, announcement_timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_odds_win_horse_numbers ON odds_win_history USING GIN (horse_numbers);
 
 -- 3.4 payouts
 CREATE INDEX IF NOT EXISTS idx_payouts_race_id ON payouts(race_id);
 CREATE INDEX IF NOT EXISTS idx_payouts_type ON payouts(payout_type);
 CREATE INDEX IF NOT EXISTS idx_payouts_race_type ON payouts(race_id, payout_type);
+CREATE INDEX IF NOT EXISTS idx_payouts_horse_numbers ON payouts USING GIN (horse_numbers);
 
 -- 3.5 ticket_counts
 CREATE INDEX IF NOT EXISTS idx_ticket_counts_race_type ON ticket_counts(race_id, ticket_type);
+CREATE INDEX IF NOT EXISTS idx_ticket_counts_horse_numbers ON ticket_counts USING GIN (horse_numbers);
 
 -- 3.6 training_records
 CREATE INDEX IF NOT EXISTS idx_training_records_horse_cd ON training_records(horse_cd);
 CREATE INDEX IF NOT EXISTS idx_training_records_race_id ON training_records(race_id);
 CREATE INDEX IF NOT EXISTS idx_training_records_horse_date ON training_records(horse_cd, training_date DESC);
 CREATE INDEX IF NOT EXISTS idx_training_records_horse_timestamp ON training_records(horse_cd, training_timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_training_records_lap_times ON training_records USING GIN (lap_times);
 
 -- 4. 追加マスタ・補助
 CREATE INDEX IF NOT EXISTS idx_jockey_transfers_jockey_cd ON jockey_transfers(jockey_cd, start_date);
@@ -105,3 +121,9 @@ CREATE INDEX IF NOT EXISTS idx_error_logs_process ON error_logs(process_name);
 
 CREATE INDEX IF NOT EXISTS idx_audit_logs_table_record ON audit_logs(table_name, record_id);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_changed_at ON audit_logs(changed_at DESC);
+
+-- 4.x データマイニング予想（13-tables-auxiliary.md）
+CREATE INDEX IF NOT EXISTS idx_dm_mining_predictions_race ON dm_mining_predictions(race_id);
+CREATE INDEX IF NOT EXISTS idx_dm_mining_predictions_made ON dm_mining_predictions(made_date DESC, made_hm);
+CREATE INDEX IF NOT EXISTS idx_tm_mining_predictions_race ON tm_mining_predictions(race_id);
+CREATE INDEX IF NOT EXISTS idx_tm_mining_predictions_made ON tm_mining_predictions(made_date DESC, made_hm);

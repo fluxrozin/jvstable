@@ -15,7 +15,7 @@
     - [提供タイミングとカラム投入（null になる理由）](#提供タイミングとカラム投入null-になる理由)
   - [1. odds（オッズ情報）](#1-oddsオッズ情報)
     - [馬番・枠番フィールドの設計](#馬番枠番フィールドの設計)
-  - [2. odds_win_history（単勝オッズ履歴）](#2-odds_win_history単勝オッズ履歴)
+  - [2. odds\_win\_history（単勝オッズ履歴）](#2-odds_win_history単勝オッズ履歴)
   - [3. payouts（払戻金情報）](#3-payouts払戻金情報)
   - [4. ticket\_counts（票数情報）](#4-ticket_counts票数情報)
   - [5. ticket\_counts\_history（票数履歴）](#5-ticket_counts_history票数履歴)
@@ -75,14 +75,9 @@ CREATE TABLE odds (
     
     UNIQUE(race_id, odds_type, horse_numbers)
 );
-
--- 基本インデックス
-CREATE INDEX idx_odds_race_id ON odds(race_id);
-CREATE INDEX idx_odds_type ON odds(odds_type);
-CREATE INDEX idx_odds_race_type ON odds(race_id, odds_type);
-CREATE INDEX idx_odds_horse_numbers ON odds USING GIN (horse_numbers);
-CREATE INDEX idx_odds_horse_number_1 ON odds(horse_number_1);
 ```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。なお、`idx_odds_horse_numbers`（GINインデックス）は更新頻度が高いため、`indexes.sql`には含まれていない。必要に応じて追加すること（[21-indexes.md](21-indexes.md) を参照）。
 
 ### 馬番・枠番フィールドの設計
 
@@ -126,18 +121,10 @@ CREATE TABLE odds_win_history (
     UNIQUE(race_id, horse_numbers, announcement_timestamp, race_date)
 ) PARTITION BY RANGE (race_date);
 
--- パーティション定義（本テーブルを運用する場合のみ作成）
-CREATE TABLE odds_win_history_2023 PARTITION OF odds_win_history FOR VALUES FROM ('2023-01-01') TO ('2024-01-01');
-CREATE TABLE odds_win_history_2024 PARTITION OF odds_win_history FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
-CREATE TABLE odds_win_history_2025 PARTITION OF odds_win_history FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
-CREATE TABLE odds_win_history_2026 PARTITION OF odds_win_history FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
-CREATE TABLE odds_win_history_default PARTITION OF odds_win_history DEFAULT;
-
-CREATE INDEX idx_odds_win_race_id ON odds_win_history(race_id);
-CREATE INDEX idx_odds_win_race_date ON odds_win_history(race_date);
-CREATE INDEX idx_odds_win_race_timestamp ON odds_win_history(race_id, announcement_timestamp DESC);
-CREATE INDEX idx_odds_win_horse_numbers ON odds_win_history USING GIN (horse_numbers);
+-- パーティション定義は [15-partitions.md](15-partitions.md) を参照。DDL は schemas/init.sql を正本とする。
 ```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。
 
 ---
 
@@ -159,12 +146,9 @@ CREATE TABLE payouts (
     
     UNIQUE(race_id, payout_type, horse_numbers)
 );
-
-CREATE INDEX idx_payouts_race_id ON payouts(race_id);
-CREATE INDEX idx_payouts_type ON payouts(payout_type);
-CREATE INDEX idx_payouts_race_type ON payouts(race_id, payout_type);
-CREATE INDEX idx_payouts_horse_numbers ON payouts USING GIN (horse_numbers);
 ```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。
 
 **horse_numbers（JSONB 配列）の順序**  
 馬番のリスト（例: `[1, 7]`, `[3, 5, 12]`）を JSON 配列として格納する。順序の意味は払戻種別により異なる。
@@ -192,10 +176,9 @@ CREATE TABLE ticket_counts (
     
     UNIQUE(race_id, ticket_type, horse_numbers)
 );
-
-CREATE INDEX idx_ticket_counts_race_type ON ticket_counts(race_id, ticket_type);
-CREATE INDEX idx_ticket_counts_horse_numbers ON ticket_counts USING GIN (horse_numbers);
 ```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。
 
 ---
 
@@ -218,15 +201,10 @@ CREATE TABLE ticket_counts_history (
     UNIQUE (race_id, ticket_type, horse_numbers, announcement_time)
 ) PARTITION BY RANGE (announcement_time);
 
--- パーティション定義
-CREATE TABLE ticket_counts_history_2024 PARTITION OF ticket_counts_history FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
-CREATE TABLE ticket_counts_history_2025 PARTITION OF ticket_counts_history FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
-CREATE TABLE ticket_counts_history_2026 PARTITION OF ticket_counts_history FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
-CREATE TABLE ticket_counts_history_default PARTITION OF ticket_counts_history DEFAULT;
-
-CREATE INDEX idx_ticket_counts_history_search ON ticket_counts_history(race_id, ticket_type, announcement_time);
-CREATE INDEX idx_ticket_counts_history_horse ON ticket_counts_history USING GIN (horse_numbers);
+-- パーティション定義は [15-partitions.md](15-partitions.md) を参照。DDL は schemas/init.sql を正本とする。
 ```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。
 
 ---
 
@@ -256,11 +234,7 @@ CREATE TABLE ticket_sales_history (
     PRIMARY KEY (id, announcement_time)
 ) PARTITION BY RANGE (announcement_time);
 
--- パーティション定義
-CREATE TABLE ticket_sales_history_2024 PARTITION OF ticket_sales_history FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
-CREATE TABLE ticket_sales_history_2025 PARTITION OF ticket_sales_history FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
-CREATE TABLE ticket_sales_history_2026 PARTITION OF ticket_sales_history FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
-CREATE TABLE ticket_sales_history_default PARTITION OF ticket_sales_history DEFAULT;
-
-CREATE INDEX idx_ticket_sales_history_search ON ticket_sales_history(race_id, announcement_time);
+-- パーティション定義は [15-partitions.md](15-partitions.md) を参照。DDL は schemas/init.sql を正本とする。
 ```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。

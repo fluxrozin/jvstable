@@ -11,6 +11,8 @@
 3. [統計マテリアライズドビュー](#3-統計マテリアライズドビュー)
 4. [error_logs（エラーログ）](#4-error_logsエラーログ)
 5. [audit_logs（データ監査ログ）](#5-audit_logsデータ監査ログ)
+6. [dm_mining_predictions（タイム型データマイニング予想）](#6-dm_mining_predictionsタイム型データマイニング予想)
+7. [tm_mining_predictions（対戦型データマイニング予想）](#7-tm_mining_predictions対戦型データマイニング予想)
 
 ---
 
@@ -38,11 +40,9 @@ CREATE TABLE pedigree_closure (
     
     PRIMARY KEY (ancestor_cd, descendant_cd, generation)
 );
-
--- インデックス
-CREATE INDEX idx_pedigree_closure_ancestor ON pedigree_closure(ancestor_cd, generation);
-CREATE INDEX idx_pedigree_closure_descendant ON pedigree_closure(descendant_cd, generation);
 ```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。
 
 ### データ構築プロシージャ
 
@@ -161,9 +161,10 @@ CREATE TABLE training_records (
     training_date DATE NOT NULL,
     training_time VARCHAR(4),
     training_timestamp TIMESTAMP,
-    training_center_type VARCHAR(1),    -- 1:栗東, 2:美浦
+    training_center_type VARCHAR(1),    -- トレセン区分（0:美浦, 1:栗東）
     
     -- コース情報
+    training_course_cd VARCHAR(1),      -- 調教コース（0～4、JV-Data Course）
     course_type VARCHAR(1) NOT NULL,    -- 坂路, ウッド, ダート等
     track_direction VARCHAR(1),
     track_condition VARCHAR(1),  -- 調教馬場状態（JV ChokyoBaba）
@@ -185,15 +186,37 @@ CREATE TABLE training_records (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     
-    UNIQUE(horse_cd, training_date, training_time, course_type)
+    UNIQUE(horse_cd, training_date, training_time, course_type, training_course_cd)
 );
-
--- インデックス
-CREATE INDEX idx_training_records_horse_cd ON training_records(horse_cd);
-CREATE INDEX idx_training_records_race_id ON training_records(race_id);
-CREATE INDEX idx_training_records_horse_date ON training_records(horse_cd, training_date DESC);
-CREATE INDEX idx_training_records_horse_timestamp ON training_records(horse_cd, training_timestamp DESC);
 ```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。
+
+### ラップタイム（`lap_times` JSONB）の内容
+
+`lap_times` は調教コース種別に応じて異なるラップタイムを保持する。
+
+**HC（坂路調教）の場合**:
+
+- 4つのラップタイムを配列として保持（200m区間ごと）
+- 順序: `[800M～600M, 600M～400M, 400M～200M, 200M～0M]`
+- 単位: 99.9秒形式（例: "12.3" = 12.3秒）
+- 測定不良時: "000" は配列から除外される（NULL扱い）
+
+**WC（ウッドチップ調教）の場合**:
+
+- 10個のラップタイムを配列として保持（200m区間ごと）
+- 順序: `[2000M～1800M, 1800M～1600M, 1600M～1400M, 1400M～1200M, 1200M～1000M, 1000M～800M, 800M～600M, 600M～400M, 400M～200M, 200M～0M]`
+- 単位: 99.9秒形式（例: "12.3" = 12.3秒）
+- 測定不良時: "000" は配列から除外される（NULL扱い）
+- 99.9秒以上: "999" が設定される場合あり
+
+**実装上の注意**:
+
+- JV-Dataから取得したラップタイムのうち、NULLまたは空文字列は配列から除外される
+- `lap_times` は JSONB 配列として格納（例: `["12.3", "11.8", "11.5", "11.2"]`）
+- `furlong_4_time`: 4ハロン（800m）の合計タイム（999.9秒形式、HC/WC共通）
+- `lap_1_time`: 最後の1ハロン（200M～0M）のラップタイム（99.9秒形式、HC/WC共通）
 
 ---
 
@@ -409,6 +432,11 @@ END;
 $$;
 ```
 
+**実行方法**:
+
+- **CLI（推奨・psql が使えない環境向け）**: `uv run python -m jvstable.cli refresh-statistics`
+- **psql**: `psql -c "CALL refresh_all_statistics();"`
+
 ---
 
 ## 4. error_logs（エラーログ）
@@ -438,11 +466,9 @@ CREATE TABLE error_logs (
     resolved_at TIMESTAMP,
     resolution_note TEXT
 );
-
-CREATE INDEX idx_error_logs_occurred_at ON error_logs(occurred_at DESC);
-CREATE INDEX idx_error_logs_unresolved ON error_logs(occurred_at) WHERE resolved_at IS NULL;
-CREATE INDEX idx_error_logs_process ON error_logs(process_name);
 ```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。
 
 ---
 
@@ -464,7 +490,98 @@ CREATE TABLE audit_logs (
     changed_by VARCHAR(50),
     changed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
-
-CREATE INDEX idx_audit_logs_table_record ON audit_logs(table_name, record_id);
-CREATE INDEX idx_audit_logs_changed_at ON audit_logs(changed_at DESC);
 ```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。
+
+---
+
+## 6. dm_mining_predictions（タイム型データマイニング予想）
+
+JV-Data の **DM**（タイム型データマイニング予想、レコード種別 DM / JV_DM_INFO）に対応する。予想走破タイムと誤差（信頼度）を出走馬単位で保持する。
+
+### 用途
+
+- レース単位のタイム型マイニング予想の参照（前日/当日/直前の別保持）
+- `race_entries` との JOIN による出走馬別予想タイムの取得
+- 予想順位は本テーブルの `dm_time` から導出可能（または `race_entries.dm_rank` の冗長値を利用）
+
+### JV-Data 対応
+
+| 仕様 | レコード種別 | 構造体 | 主な項目 |
+|------|-------------|--------|----------|
+| ２８．タイム型データマイニング予想 | DM (303B) | JV_DM_INFO | レコードヘッダー、RACE_ID、データ作成時分、&lt;マイニング予想&gt; 18件（馬番・予想走破タイム・予想誤差＋／－） |
+
+```sql
+CREATE TABLE dm_mining_predictions (
+    race_id VARCHAR(12) NOT NULL REFERENCES races(race_id),
+    horse_number SMALLINT NOT NULL,          -- 馬番（01～18）
+    record_type VARCHAR(1) NOT NULL,         -- データ区分（1:前日 2:当日 3:直前 7:成績 0:削除）
+    
+    -- タイム型マイニング予想（JV DM_INFO 由来）
+    dm_time VARCHAR(5),                      -- 予想走破タイム（9分99秒99形式）
+    dm_error_plus VARCHAR(4),               -- 予想誤差(信頼度)＋（99秒99で設定）
+    dm_error_minus VARCHAR(4),              -- 予想誤差(信頼度)－（99秒99で設定）
+    
+    -- データ作成情報
+    made_date DATE,                         -- データ作成年月日（yyyymmdd）
+    made_hm VARCHAR(4),                     -- データ作成時分（HHMM）
+    
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    
+    PRIMARY KEY (race_id, horse_number, record_type)
+);
+```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。
+
+### データ更新方針
+
+- **ETL**: DM レコード受信時に `(race_id, horse_number, record_type)` で UPSERT（INSERT ON CONFLICT UPDATE）。更新時は `updated_at` を自動更新する。
+- **race_entries との同期**: 必要に応じて `race_entries.dm_time` / `dm_error_plus` / `dm_error_minus` を本テーブルから冗長コピーする（同一レース・馬番・データ区分の最新を参照）
+
+---
+
+## 7. tm_mining_predictions（対戦型データマイニング予想）
+
+JV-Data の **TM**（対戦型データマイニング予想、レコード種別 TM / JV_TM_INFO）に対応する。予測スコアを出走馬単位で保持する。
+
+### 用途
+
+- レース単位の対戦型マイニング予想の参照（前日/当日/直前の別保持）
+- `race_entries` との JOIN による出走馬別予測スコアの取得
+- スコア比較による対戦優劣の分析
+
+### JV-Data 対応
+
+| 仕様 | レコード種別 | 構造体 | 主な項目 |
+|------|-------------|--------|----------|
+| ２９．対戦型データマイニング予想 | TM (141B) | JV_TM_INFO | レコードヘッダー、RACE_ID、データ作成時分、&lt;マイニング予想&gt; 18件（馬番・予測スコア） |
+
+```sql
+CREATE TABLE tm_mining_predictions (
+    race_id VARCHAR(12) NOT NULL REFERENCES races(race_id),
+    horse_number SMALLINT NOT NULL,          -- 馬番（01～18）
+    record_type VARCHAR(1) NOT NULL,         -- データ区分（1:前日 2:当日 3:直前 7:成績 0:削除）
+    
+    -- 対戦型マイニング予想（JV TM_INFO 由来）
+    tm_score VARCHAR(5),                     -- 予測スコア（000.0～100.0、右から1バイト目を小数点第1位）
+    
+    -- データ作成情報
+    made_date DATE,                         -- データ作成年月日（yyyymmdd）
+    made_hm VARCHAR(4),                     -- データ作成時分（HHMM）
+    
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    
+    PRIMARY KEY (race_id, horse_number, record_type)
+);
+```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。
+
+### データ更新方針
+
+- **ETL**: TM レコード受信時に `(race_id, horse_number, record_type)` で UPSERT（INSERT ON CONFLICT UPDATE）。更新時は `updated_at` を自動更新する。
+- **出馬表での利用**: TMスコアが必要な場合は本テーブルを `race_id`, `horse_number` で JOIN して取得する（同一レース・馬番・データ区分の最新を参照）

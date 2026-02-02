@@ -635,3 +635,13 @@ ON CONFLICT (code_type, code_value) DO UPDATE SET
     code_name_eng = EXCLUDED.code_name_eng,
     display_order = EXCLUDED.display_order,
     updated_at = CURRENT_TIMESTAMP;
+
+-- トレセン区分コード（4.27）。JV に独立したコード表はなく構造体（HC/WC）で定義。
+INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
+('training_center_type', '0', '美浦', 'Miho', 1),
+('training_center_type', '1', '栗東', 'Ritto', 2)
+ON CONFLICT (code_type, code_value) DO UPDATE SET
+    code_name = EXCLUDED.code_name,
+    code_name_eng = EXCLUDED.code_name_eng,
+    display_order = EXCLUDED.display_order,
+    updated_at = CURRENT_TIMESTAMP;

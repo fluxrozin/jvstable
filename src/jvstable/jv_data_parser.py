@@ -5,8 +5,11 @@ C# の MidB2B/MidB2S は開始位置が 1-based（bSt - 1 で 0-based に変換�
 配列・フィールドの開始オフセットは「C# の position - 1」を 0-based として使用する。
 """
 
+import logging
 from dataclasses import dataclass
 from typing import Any, List, Literal, Optional
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -1235,6 +1238,7 @@ def parse_hc(data: bytes) -> Optional[dict[str, Any]]:
             "training_time": training_time,
             "training_center_type": training_center_type,
             "course_type": "HANRO",
+            "training_course_cd": None,
             "track_direction": None,
             "lap_times": lap_times_json if lap_times_json else None,
             "furlong_4_time": furlong_4_time,
@@ -1274,10 +1278,10 @@ def parse_wc(data: bytes) -> Optional[dict[str, Any]]:
         training_time = _extract_string(data, 20, 4).strip() or None
         training_center_type = _extract_string(data, 11, 1).strip() or None
         course_raw = _extract_string(data, 34, 1).strip()
-        if course_raw in ("0", "1", "2", "3", "4"):
-            course_type = chr(ord("A") + int(course_raw))
-        else:
-            course_type = course_raw or "A"
+        training_course_cd = (
+            course_raw if course_raw in ("0", "1", "2", "3", "4") else None
+        )
+        course_type = "WOOD"
         track_direction = _extract_string(data, 35, 1).strip() or None
         lap_times_list: list[Optional[str]] = []
         for start in (41, 48, 55, 62, 69, 76, 83, 90, 97, 100):
@@ -1291,6 +1295,7 @@ def parse_wc(data: bytes) -> Optional[dict[str, Any]]:
             "training_time": training_time,
             "training_center_type": training_center_type,
             "course_type": course_type,
+            "training_course_cd": training_course_cd,
             "track_direction": track_direction,
             "lap_times": lap_times_json if lap_times_json else None,
             "furlong_4_time": furlong_4_time,
@@ -1835,6 +1840,280 @@ def parse_cs(data: bytes) -> Optional[dict[str, Any]]:
         return None
 
 
+def parse_dm(data: bytes) -> Optional[dict[str, Any]]:
+    """
+    タイム型データマイニング予想（DM / JV_DM_INFO）をパースする.
+
+    JVData_Struct.cs JV_DM_INFO: head(11), RACE_ID(16), MakeHM(4), DMInfo[18](15*18), crlf(2)=303B.
+    DM_INFO: Umaban(2), DMTime(5), DMGosaP(4), DMGosaM(4)=15B. オフセットは 1-based のため 0-based では position-1.
+    """
+    if len(data) < 303:
+        if len(data) >= 11:
+            header = RECORD_ID.from_bytes(data, 0)
+            if header.record_spec == "DM":
+                race_id = _race_id_from_data(data, 11)
+                logger.warning(
+                    "DMレコードのデータが途中で切れています: race_id=%s, 期待=303バイト, 実際=%sバイト",
+                    race_id or "不明",
+                    len(data),
+                )
+        return None
+    header = RECORD_ID.from_bytes(data, 0)
+    if header.record_spec != "DM":
+        return None
+    race_id = _race_id_from_data(data, 11)
+    if not race_id:
+        return None
+    record_type = (header.record_type or "").strip() or "1"
+    make_ymd = header.make_date
+    made_date = (
+        _ymd_to_date(
+            (make_ymd.year or "") + (make_ymd.month or "") + (make_ymd.day or "")
+        )
+        if make_ymd
+        else None
+    )
+    made_hm = _extract_string(data, 27, 4) if len(data) >= 31 else ""
+    entries: List[dict[str, Any]] = []
+    for i in range(18):
+        # JV-Data構造体定義: DMInfo[i].SetDataB(MidB2B(ref bBuff, 32 + (15 * i), 15));
+        # MidB2Bは1-basedなので、0-basedでは 31 + (15 * i)
+        off = 31 + i * 15
+        if off + 15 > len(data):
+            logger.warning(
+                "DMレコードのデータが途中で切れています: race_id=%s, 期待=18頭分, 実際=%s頭分まで読めました",
+                race_id,
+                i,
+            )
+            break
+        # 馬番は2バイトの文字列として格納されている（JV-Data仕様）
+        # DMInfo[i]は15バイトで、その中でUmabanは1バイト目から2バイト（1-basedなので0-basedでは0から2バイト）
+        # オフセット: 32 + i * 15 がDMInfo[i]の開始位置
+        umaban_bytes = data[off : off + 2]
+        umaban_s = _extract_string(data, off, 2).strip()
+
+        # まず文字列として解釈を試みる（JV-Data仕様では文字列）
+        horse_number = None
+        if umaban_s and umaban_s.isdigit():
+            horse_number = int(umaban_s)
+            # 馬番が1-18の範囲外の場合、無効とする
+            if horse_number < 1 or horse_number > 18:
+                # 範囲外の場合は、バイト列を数値として解釈を試みる（リトルエンディアン）
+                if len(umaban_bytes) == 2:
+                    horse_number_val = int.from_bytes(umaban_bytes, byteorder="little")
+                    if 1 <= horse_number_val <= 18:
+                        horse_number = horse_number_val
+                    else:
+                        # ビッグエンディアンでも試す
+                        horse_number_val_be = int.from_bytes(
+                            umaban_bytes, byteorder="big"
+                        )
+                        if 1 <= horse_number_val_be <= 18:
+                            horse_number = horse_number_val_be
+
+                # それでも範囲外の場合は、無効とする
+                if horse_number is None or horse_number < 1 or horse_number > 18:
+                    continue
+        else:
+            # 文字列として解釈できない場合、バイト列を数値として解釈を試みる（リトルエンディアン）
+            if len(umaban_bytes) == 2:
+                horse_number_val = int.from_bytes(umaban_bytes, byteorder="little")
+                if 1 <= horse_number_val <= 18:
+                    horse_number = horse_number_val
+                else:
+                    # ビッグエンディアンでも試す
+                    horse_number_val_be = int.from_bytes(umaban_bytes, byteorder="big")
+                    if 1 <= horse_number_val_be <= 18:
+                        horse_number = horse_number_val_be
+
+            # それでも解釈できない場合は、無効とする
+            if horse_number is None:
+                continue
+        dm_time = _extract_string(data, off + 2, 5)
+        dm_error_plus = _extract_string(data, off + 7, 4)
+        dm_error_minus = _extract_string(data, off + 11, 4)
+        if not dm_time and not dm_error_plus and not dm_error_minus:
+            continue
+        entries.append(
+            {
+                "race_id": race_id,
+                "horse_number": horse_number,
+                "record_type": record_type,
+                "dm_time": dm_time or None,
+                "dm_error_plus": dm_error_plus or None,
+                "dm_error_minus": dm_error_minus or None,
+                "made_date": made_date,
+                "made_hm": made_hm or None,
+            }
+        )
+    return {
+        "record_spec": "DM",
+        "race_id": race_id,
+        "record_type": record_type,
+        "made_date": made_date,
+        "made_hm": made_hm,
+        "entries": entries,
+    }
+
+
+def parse_tm(data: bytes) -> Optional[dict[str, Any]]:
+    """
+    対戦型データマイニング予想（TM / JV_TM_INFO）をパースする.
+
+    JVData_Struct.cs JV_TM_INFO: head(11), RACE_ID(16), MakeHM(4), TMInfo[18](6*18), crlf(2)=141B.
+    TM_INFO: Umaban(2), TMScore(4)=6B.
+    """
+    if len(data) < 141:
+        if len(data) >= 11:
+            header = RECORD_ID.from_bytes(data, 0)
+            if header.record_spec == "TM":
+                race_id = _race_id_from_data(data, 11)
+                logger.warning(
+                    "TMレコードのデータが途中で切れています: race_id=%s, 期待=141バイト, 実際=%sバイト",
+                    race_id or "不明",
+                    len(data),
+                )
+        return None
+    header = RECORD_ID.from_bytes(data, 0)
+    if header.record_spec != "TM":
+        return None
+    race_id = _race_id_from_data(data, 11)
+    if not race_id:
+        return None
+    record_type = (header.record_type or "").strip() or "1"
+    make_ymd = header.make_date
+    made_date = (
+        _ymd_to_date(
+            (make_ymd.year or "") + (make_ymd.month or "") + (make_ymd.day or "")
+        )
+        if make_ymd
+        else None
+    )
+    made_hm = _extract_string(data, 27, 4) if len(data) >= 31 else ""
+    entries: List[dict[str, Any]] = []
+    for i in range(18):
+        # JV-Data構造体定義: TMInfo[i].SetDataB(MidB2B(ref bBuff, 32 + (6 * i), 6));
+        # MidB2Bは1-basedなので、0-basedでは 31 + (6 * i)
+        off = 31 + i * 6
+        if off + 6 > len(data):
+            logger.warning(
+                "TMレコードのデータが途中で切れています: race_id=%s, 期待=18頭分, 実際=%s頭分まで読めました",
+                race_id,
+                i,
+            )
+            break
+        # 馬番は2バイトの文字列として格納されている（JV-Data仕様）
+        # TMInfo[i]は6バイトで、その中でUmabanは1バイト目から2バイト（1-basedなので0-basedでは0から2バイト）
+        # オフセット: 32 + i * 6 がTMInfo[i]の開始位置
+        umaban_bytes = data[off : off + 2]
+        umaban_s = _extract_string(data, off, 2).strip()
+
+        # まず文字列として解釈を試みる（JV-Data仕様では文字列）
+        horse_number = None
+        if umaban_s and umaban_s.isdigit():
+            horse_number = int(umaban_s)
+            # 馬番が1-18の範囲外の場合、無効とする
+            if horse_number < 1 or horse_number > 18:
+                # 範囲外の場合は、バイト列を数値として解釈を試みる（リトルエンディアン）
+                if len(umaban_bytes) == 2:
+                    horse_number_val = int.from_bytes(umaban_bytes, byteorder="little")
+                    if 1 <= horse_number_val <= 18:
+                        horse_number = horse_number_val
+                    else:
+                        # ビッグエンディアンでも試す
+                        horse_number_val_be = int.from_bytes(
+                            umaban_bytes, byteorder="big"
+                        )
+                        if 1 <= horse_number_val_be <= 18:
+                            horse_number = horse_number_val_be
+
+                # それでも範囲外の場合は、無効とする
+                if horse_number is None or horse_number < 1 or horse_number > 18:
+                    continue
+        else:
+            # 文字列として解釈できない場合、バイト列を数値として解釈を試みる（リトルエンディアン）
+            if len(umaban_bytes) == 2:
+                horse_number_val = int.from_bytes(umaban_bytes, byteorder="little")
+                if 1 <= horse_number_val <= 18:
+                    horse_number = horse_number_val
+                else:
+                    # ビッグエンディアンでも試す
+                    horse_number_val_be = int.from_bytes(umaban_bytes, byteorder="big")
+                    if 1 <= horse_number_val_be <= 18:
+                        horse_number = horse_number_val_be
+
+            # それでも解釈できない場合は、無効とする
+            if horse_number is None:
+                continue
+        tm_score = _extract_string(data, off + 2, 4)
+        if not tm_score:
+            continue
+        entries.append(
+            {
+                "race_id": race_id,
+                "horse_number": horse_number,
+                "record_type": record_type,
+                "tm_score": tm_score,
+                "made_date": made_date,
+                "made_hm": made_hm or None,
+            }
+        )
+    return {
+        "record_spec": "TM",
+        "race_id": race_id,
+        "record_type": record_type,
+        "made_date": made_date,
+        "made_hm": made_hm,
+        "entries": entries,
+    }
+
+
+def parse_rc(data: bytes) -> Optional[dict[str, Any]]:
+    """
+    レコードマスタ（RC / JV_RC_RECORD）をパースし、course_records 用辞書を返す。
+
+    JVData_Struct.cs JV_RC_RECORD（501バイト）に準拠。1-based オフセットを 0-based に変換。
+    データ区分が '0'（削除）または RecKubun が '3'/'4'（参考・備考）の場合は None を返す。
+
+    Returns:
+        course_records 用キー名の辞書。record_spec "RC" を含む。スキップ時は None。
+    """
+    if len(data) < 107:
+        return None
+    if _extract_string(data, 0, 2) != "RC":
+        return None
+    data_kubun = _extract_string(data, 2, 1).strip()
+    if data_kubun == "0":
+        return None
+    # RACE_ID at offset 12, 16 bytes → course_cd at 20,2; set_race_id, set_date
+    course_cd = _extract_string(data, 20, 2).strip()
+    if not course_cd:
+        return None
+    set_race_id = _race_id_from_data(data, 12)
+    set_date_str = _race_date_from_data(data, 12)
+    set_date = set_date_str  # YYYY-MM-DD のまま（DB は DATE で受け取る）
+    kyori_s = _extract_string(data, 95, 4).strip()
+    distance = _parse_int(kyori_s) if kyori_s else None
+    if distance is None:
+        return None
+    track_cd = _extract_string(data, 99, 2).strip() or None
+    rec_kubun = _extract_string(data, 101, 1).strip()
+    if rec_kubun not in ("1", "2"):
+        return None
+    record_type = rec_kubun
+    rec_time = _extract_string(data, 102, 4).strip() or None
+    return {
+        "record_spec": "RC",
+        "course_cd": course_cd,
+        "track_cd": track_cd or "",
+        "distance": distance,
+        "record_type": record_type,
+        "record_time": rec_time,
+        "set_race_id": set_race_id,
+        "set_date": set_date,
+    }
+
+
 def parse_record(
     data: bytes,
     *,
@@ -1843,7 +2122,7 @@ def parse_record(
     """
     レコード種別（record_spec）に応じて適切なパーサを呼び、辞書を返す.
 
-    RA/SE/UM/KS/CH/BN/BR/CS を判別し、対応するパーサを実行する。
+    RA/SE/UM/KS/CH/BN/BR/CS/RC を判別し、対応するパーサを実行する。
     未対応の record_spec の場合は None を返す。
     masters_format が "old" のとき、UM/BR は DIFF 用の旧フォーマットでパースする。
 
@@ -1886,6 +2165,9 @@ def parse_record(
         if out is not None:
             out["record_spec"] = "BR"
         return out
+    if record_spec == "RC":
+        out = parse_rc(data)
+        return out
     if record_spec == "SE":
         out = parse_se(data)
         if out is not None:
@@ -1924,6 +2206,10 @@ def parse_record(
         return parse_h1(data)
     if record_spec == "H6":
         return parse_h6(data)
+    if record_spec == "DM":
+        return parse_dm(data)
+    if record_spec == "TM":
+        return parse_tm(data)
     return None
 
 

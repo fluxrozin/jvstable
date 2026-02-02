@@ -209,15 +209,7 @@ CREATE TABLE IF NOT EXISTS races (
     track_cd_before VARCHAR(2),
     course_type_cd_before VARCHAR(2),
     start_time VARCHAR(4),
-    start_time_value TIME GENERATED ALWAYS AS (
-        CASE WHEN start_time IS NOT NULL AND LENGTH(start_time) >= 4 THEN
-            MAKE_TIME(
-                (SUBSTRING(start_time FROM 1 FOR 2))::INTEGER,
-                (SUBSTRING(start_time FROM 3 FOR 2))::INTEGER,
-                0
-            )
-        ELSE NULL END
-    ) STORED,
+    start_time_value TIME,
     start_time_before VARCHAR(4),
     entry_count INTEGER,
     starter_count INTEGER,
@@ -289,7 +281,6 @@ CREATE TABLE IF NOT EXISTS race_entries (
     blinker VARCHAR(1),
     impost_weight DECIMAL(4, 1),
     impost_weight_before DECIMAL(4, 1),
-    weight_class_cd VARCHAR(1),
     body_weight INTEGER,
     weight_diff_sign VARCHAR(1),
     weight_diff INTEGER,
@@ -297,7 +288,6 @@ CREATE TABLE IF NOT EXISTS race_entries (
     exception_cd VARCHAR(1) DEFAULT '0',
     dm_type VARCHAR(1),
     dm_time VARCHAR(5),
-    tm_score VARCHAR(5),
     dm_rank INTEGER,
     dm_error_plus VARCHAR(4),
     dm_error_minus VARCHAR(4),
@@ -349,9 +339,14 @@ CREATE TABLE IF NOT EXISTS race_entries (
     CONSTRAINT chk_distance CHECK (distance IS NULL OR (distance >= 400 AND distance <= 6000))  -- 芝〜障害（例: 中山障害4250m）を許容
 ) PARTITION BY RANGE (race_date);
 
--- パーティション（年単位、idempotent）
+-- パーティション（年単位、2022～2027、idempotent）
+-- 既存の DEFAULT パーティションに年範囲の行があると年パーティション追加で制約違反になるため、先に DEFAULT を DROP してから年パーティションを作成し、最後に DEFAULT を再作成する。
 DO $$
 BEGIN
+    DROP TABLE IF EXISTS race_entries_default;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entries_2022') THEN
+        CREATE TABLE race_entries_2022 PARTITION OF race_entries FOR VALUES FROM ('2022-01-01') TO ('2023-01-01');
+    END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entries_2023') THEN
         CREATE TABLE race_entries_2023 PARTITION OF race_entries FOR VALUES FROM ('2023-01-01') TO ('2024-01-01');
     END IF;
@@ -363,6 +358,9 @@ BEGIN
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entries_2026') THEN
         CREATE TABLE race_entries_2026 PARTITION OF race_entries FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entries_2027') THEN
+        CREATE TABLE race_entries_2027 PARTITION OF race_entries FOR VALUES FROM ('2027-01-01') TO ('2028-01-01');
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entries_default') THEN
         CREATE TABLE race_entries_default PARTITION OF race_entries DEFAULT;
@@ -419,7 +417,23 @@ CREATE TABLE IF NOT EXISTS courses (
     PRIMARY KEY (course_cd, track_cd, distance)
 );
 
--- 3.2 odds（オッズ情報）単勝・複勝・枠連・馬連・ワイド・馬単の確定値（事後情報）を格納。JV_OD_ODDS / O1〜O4 のみ投入（O5/O6 はローダーで投入しない）
+-- 3.2 course_records（コースレコードマスタ）JV_RC_RECORD / races.post_record_* から集約
+CREATE TABLE IF NOT EXISTS course_records (
+    course_cd VARCHAR(2) NOT NULL,
+    track_cd VARCHAR(2) NOT NULL,
+    distance INTEGER NOT NULL,
+    record_type VARCHAR(1) NOT NULL,
+    record_time VARCHAR(4),
+    record_time_sec NUMERIC(5, 2),
+    set_race_id VARCHAR(12),
+    set_date DATE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (course_cd, track_cd, distance, record_type),
+    CONSTRAINT chk_course_records_record_type CHECK (record_type IN ('1', '2'))
+);
+
+-- 3.3 odds（オッズ情報）単勝・複勝・枠連・馬連・ワイド・馬単の確定値（事後情報）を格納。JV_OD_ODDS / O1〜O4 のみ投入（O5/O6 はローダーで投入しない）
 CREATE TABLE IF NOT EXISTS odds (
     id SERIAL PRIMARY KEY,
     race_id VARCHAR(12) NOT NULL REFERENCES races(race_id),
@@ -454,6 +468,10 @@ CREATE TABLE IF NOT EXISTS odds_win_history (
 ) PARTITION BY RANGE (race_date);
 DO $$
 BEGIN
+    DROP TABLE IF EXISTS odds_win_history_default;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_win_history_2022') THEN
+        CREATE TABLE odds_win_history_2022 PARTITION OF odds_win_history FOR VALUES FROM ('2022-01-01') TO ('2023-01-01');
+    END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_win_history_2023') THEN
         CREATE TABLE odds_win_history_2023 PARTITION OF odds_win_history FOR VALUES FROM ('2023-01-01') TO ('2024-01-01');
     END IF;
@@ -465,6 +483,9 @@ BEGIN
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_win_history_2026') THEN
         CREATE TABLE odds_win_history_2026 PARTITION OF odds_win_history FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_win_history_2027') THEN
+        CREATE TABLE odds_win_history_2027 PARTITION OF odds_win_history FOR VALUES FROM ('2027-01-01') TO ('2028-01-01');
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_win_history_default') THEN
         CREATE TABLE odds_win_history_default PARTITION OF odds_win_history DEFAULT;
@@ -513,6 +534,7 @@ CREATE TABLE IF NOT EXISTS training_records (
     training_time VARCHAR(4),
     training_timestamp TIMESTAMP,
     training_center_type VARCHAR(1),
+    training_course_cd VARCHAR(1),   -- 調教コース（0～4、JV-Data Course そのまま）
     course_type VARCHAR(10) NOT NULL,
     track_direction VARCHAR(1),
     track_condition VARCHAR(1),
@@ -525,7 +547,7 @@ CREATE TABLE IF NOT EXISTS training_records (
     source_type VARCHAR(10),
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE(horse_cd, training_date, training_time, course_type)
+    UNIQUE(horse_cd, training_date, training_time, course_type, training_course_cd)
 );
 
 -- =============================================================================
@@ -599,6 +621,13 @@ CREATE TABLE IF NOT EXISTS race_events (
 ) PARTITION BY RANGE (happened_at);
 DO $$
 BEGIN
+    DROP TABLE IF EXISTS race_events_default;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_events_2022') THEN
+        CREATE TABLE race_events_2022 PARTITION OF race_events FOR VALUES FROM ('2022-01-01') TO ('2023-01-01');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_events_2023') THEN
+        CREATE TABLE race_events_2023 PARTITION OF race_events FOR VALUES FROM ('2023-01-01') TO ('2024-01-01');
+    END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_events_2024') THEN
         CREATE TABLE race_events_2024 PARTITION OF race_events FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
     END IF;
@@ -607,6 +636,9 @@ BEGIN
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_events_2026') THEN
         CREATE TABLE race_events_2026 PARTITION OF race_events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_events_2027') THEN
+        CREATE TABLE race_events_2027 PARTITION OF race_events FOR VALUES FROM ('2027-01-01') TO ('2028-01-01');
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_events_default') THEN
         CREATE TABLE race_events_default PARTITION OF race_events DEFAULT;
@@ -627,6 +659,13 @@ CREATE TABLE IF NOT EXISTS race_entry_snapshots (
 ) PARTITION BY RANGE (snapshot_time);
 DO $$
 BEGIN
+    DROP TABLE IF EXISTS race_entry_snapshots_default;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entry_snapshots_2022') THEN
+        CREATE TABLE race_entry_snapshots_2022 PARTITION OF race_entry_snapshots FOR VALUES FROM ('2022-01-01') TO ('2023-01-01');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entry_snapshots_2023') THEN
+        CREATE TABLE race_entry_snapshots_2023 PARTITION OF race_entry_snapshots FOR VALUES FROM ('2023-01-01') TO ('2024-01-01');
+    END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entry_snapshots_2024') THEN
         CREATE TABLE race_entry_snapshots_2024 PARTITION OF race_entry_snapshots FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
     END IF;
@@ -635,6 +674,9 @@ BEGIN
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entry_snapshots_2026') THEN
         CREATE TABLE race_entry_snapshots_2026 PARTITION OF race_entry_snapshots FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entry_snapshots_2027') THEN
+        CREATE TABLE race_entry_snapshots_2027 PARTITION OF race_entry_snapshots FOR VALUES FROM ('2027-01-01') TO ('2028-01-01');
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entry_snapshots_default') THEN
         CREATE TABLE race_entry_snapshots_default PARTITION OF race_entry_snapshots DEFAULT;
@@ -655,6 +697,13 @@ CREATE TABLE IF NOT EXISTS ticket_counts_history (
 ) PARTITION BY RANGE (announcement_time);
 DO $$
 BEGIN
+    DROP TABLE IF EXISTS ticket_counts_history_default;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_counts_history_2022') THEN
+        CREATE TABLE ticket_counts_history_2022 PARTITION OF ticket_counts_history FOR VALUES FROM ('2022-01-01') TO ('2023-01-01');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_counts_history_2023') THEN
+        CREATE TABLE ticket_counts_history_2023 PARTITION OF ticket_counts_history FOR VALUES FROM ('2023-01-01') TO ('2024-01-01');
+    END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_counts_history_2024') THEN
         CREATE TABLE ticket_counts_history_2024 PARTITION OF ticket_counts_history FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
     END IF;
@@ -663,6 +712,9 @@ BEGIN
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_counts_history_2026') THEN
         CREATE TABLE ticket_counts_history_2026 PARTITION OF ticket_counts_history FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_counts_history_2027') THEN
+        CREATE TABLE ticket_counts_history_2027 PARTITION OF ticket_counts_history FOR VALUES FROM ('2027-01-01') TO ('2028-01-01');
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_counts_history_default') THEN
         CREATE TABLE ticket_counts_history_default PARTITION OF ticket_counts_history DEFAULT;
@@ -688,6 +740,13 @@ CREATE TABLE IF NOT EXISTS ticket_sales_history (
 ) PARTITION BY RANGE (announcement_time);
 DO $$
 BEGIN
+    DROP TABLE IF EXISTS ticket_sales_history_default;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_sales_history_2022') THEN
+        CREATE TABLE ticket_sales_history_2022 PARTITION OF ticket_sales_history FOR VALUES FROM ('2022-01-01') TO ('2023-01-01');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_sales_history_2023') THEN
+        CREATE TABLE ticket_sales_history_2023 PARTITION OF ticket_sales_history FOR VALUES FROM ('2023-01-01') TO ('2024-01-01');
+    END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_sales_history_2024') THEN
         CREATE TABLE ticket_sales_history_2024 PARTITION OF ticket_sales_history FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
     END IF;
@@ -696,6 +755,9 @@ BEGIN
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_sales_history_2026') THEN
         CREATE TABLE ticket_sales_history_2026 PARTITION OF ticket_sales_history FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_sales_history_2027') THEN
+        CREATE TABLE ticket_sales_history_2027 PARTITION OF ticket_sales_history FOR VALUES FROM ('2027-01-01') TO ('2028-01-01');
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_sales_history_default') THEN
         CREATE TABLE ticket_sales_history_default PARTITION OF ticket_sales_history DEFAULT;
@@ -730,7 +792,39 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     changed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
--- 4.13 pedigree_closure 再構築プロシージャ
+-- 4.13 dm_mining_predictions（タイム型データマイニング予想）JV_DM_INFO
+CREATE TABLE IF NOT EXISTS dm_mining_predictions (
+    race_id VARCHAR(12) NOT NULL REFERENCES races(race_id),
+    horse_number SMALLINT NOT NULL,
+    record_type VARCHAR(1) NOT NULL,
+    dm_time VARCHAR(5),
+    dm_error_plus VARCHAR(4),
+    dm_error_minus VARCHAR(4),
+    made_date DATE,
+    made_hm VARCHAR(4),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (race_id, horse_number, record_type)
+);
+CREATE INDEX IF NOT EXISTS idx_dm_mining_predictions_race ON dm_mining_predictions(race_id);
+CREATE INDEX IF NOT EXISTS idx_dm_mining_predictions_made ON dm_mining_predictions(made_date DESC, made_hm);
+
+-- 4.14 tm_mining_predictions（対戦型データマイニング予想）JV_TM_INFO
+CREATE TABLE IF NOT EXISTS tm_mining_predictions (
+    race_id VARCHAR(12) NOT NULL REFERENCES races(race_id),
+    horse_number SMALLINT NOT NULL,
+    record_type VARCHAR(1) NOT NULL,
+    tm_score VARCHAR(5),
+    made_date DATE,
+    made_hm VARCHAR(4),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (race_id, horse_number, record_type)
+);
+CREATE INDEX IF NOT EXISTS idx_tm_mining_predictions_race ON tm_mining_predictions(race_id);
+CREATE INDEX IF NOT EXISTS idx_tm_mining_predictions_made ON tm_mining_predictions(made_date DESC, made_hm);
+
+-- 4.15 pedigree_closure 再構築プロシージャ
 CREATE OR REPLACE PROCEDURE refresh_pedigree_closure()
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -811,6 +905,107 @@ DROP TRIGGER IF EXISTS trg_sync_race_date ON races;
 CREATE TRIGGER trg_sync_race_date
     AFTER UPDATE OF date ON races
     FOR EACH ROW EXECUTE FUNCTION sync_race_date();
+
+-- 血統名称更新伝播（horses.horse_name 更新時に子孫馬の血統名称を自動更新）
+CREATE OR REPLACE FUNCTION update_descendant_pedigree()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' AND (OLD.horse_name IS DISTINCT FROM NEW.horse_name) THEN
+        -- 1代目（直接の子）
+        UPDATE horses SET sire_name = NEW.horse_name WHERE sire_cd = NEW.horse_cd;
+        UPDATE horses SET dam_name = NEW.horse_name WHERE dam_cd = NEW.horse_cd;
+        
+        -- 2代目（孫）
+        UPDATE horses SET sire_sire_name = NEW.horse_name WHERE sire_sire_cd = NEW.horse_cd;
+        UPDATE horses SET sire_dam_name = NEW.horse_name WHERE sire_dam_cd = NEW.horse_cd;
+        UPDATE horses SET dam_sire_name = NEW.horse_name WHERE dam_sire_cd = NEW.horse_cd;
+        UPDATE horses SET dam_dam_name = NEW.horse_name WHERE dam_dam_cd = NEW.horse_cd;
+        
+        -- 3代目（曾孫）
+        UPDATE horses SET sire_sire_sire_name = NEW.horse_name WHERE sire_sire_sire_cd = NEW.horse_cd;
+        UPDATE horses SET sire_sire_dam_name = NEW.horse_name WHERE sire_sire_dam_cd = NEW.horse_cd;
+        UPDATE horses SET sire_dam_sire_name = NEW.horse_name WHERE sire_dam_sire_cd = NEW.horse_cd;
+        UPDATE horses SET sire_dam_dam_name = NEW.horse_name WHERE sire_dam_dam_cd = NEW.horse_cd;
+        UPDATE horses SET dam_sire_sire_name = NEW.horse_name WHERE dam_sire_sire_cd = NEW.horse_cd;
+        UPDATE horses SET dam_sire_dam_name = NEW.horse_name WHERE dam_sire_dam_cd = NEW.horse_cd;
+        UPDATE horses SET dam_dam_sire_name = NEW.horse_name WHERE dam_dam_sire_cd = NEW.horse_cd;
+        UPDATE horses SET dam_dam_dam_name = NEW.horse_name WHERE dam_dam_dam_cd = NEW.horse_cd;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_update_descendant_pedigree ON horses;
+CREATE TRIGGER trg_update_descendant_pedigree
+    AFTER UPDATE ON horses
+    FOR EACH ROW
+    WHEN (OLD.horse_name IS DISTINCT FROM NEW.horse_name)
+    EXECUTE FUNCTION update_descendant_pedigree();
+
+-- ゴーストレコード作成トリガー（race_entries への挿入・更新時に参照先マスタが存在しない場合に自動作成）
+CREATE OR REPLACE FUNCTION ensure_jockey_exists() RETURNS TRIGGER AS $$
+BEGIN
+    IF NEW.jockey_cd IS NOT NULL THEN
+        INSERT INTO jockeys (jockey_cd, jockey_name, is_stub, created_at, updated_at)
+        VALUES (NEW.jockey_cd, COALESCE(NEW.jockey_name, '未登録騎手'), TRUE, NOW(), NOW())
+        ON CONFLICT (jockey_cd) DO NOTHING;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION ensure_trainer_exists() RETURNS TRIGGER AS $$
+BEGIN
+    IF NEW.trainer_cd IS NOT NULL THEN
+        INSERT INTO trainers (trainer_cd, trainer_name, is_stub, created_at, updated_at)
+        VALUES (NEW.trainer_cd, COALESCE(NEW.trainer_name, '未登録調教師'), TRUE, NOW(), NOW())
+        ON CONFLICT (trainer_cd) DO NOTHING;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION ensure_owner_exists() RETURNS TRIGGER AS $$
+BEGIN
+    IF NEW.owner_cd IS NOT NULL THEN
+        INSERT INTO owners (owner_cd, owner_name, is_stub, created_at, updated_at)
+        VALUES (NEW.owner_cd, COALESCE(NEW.owner_name, '未登録馬主'), TRUE, NOW(), NOW())
+        ON CONFLICT (owner_cd) DO NOTHING;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION ensure_horse_exists() RETURNS TRIGGER AS $$
+BEGIN
+    IF NEW.horse_cd IS NOT NULL THEN
+        INSERT INTO horses (horse_cd, horse_name, is_stub, created_at, updated_at)
+        VALUES (NEW.horse_cd, COALESCE(NEW.horse_name, '未登録馬'), TRUE, NOW(), NOW())
+        ON CONFLICT (horse_cd) DO NOTHING;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_ensure_jockey_exists_before_insert ON race_entries;
+CREATE TRIGGER trg_ensure_jockey_exists_before_insert
+    BEFORE INSERT OR UPDATE ON race_entries
+    FOR EACH ROW EXECUTE FUNCTION ensure_jockey_exists();
+
+DROP TRIGGER IF EXISTS trg_ensure_trainer_exists_before_insert ON race_entries;
+CREATE TRIGGER trg_ensure_trainer_exists_before_insert
+    BEFORE INSERT OR UPDATE ON race_entries
+    FOR EACH ROW EXECUTE FUNCTION ensure_trainer_exists();
+
+DROP TRIGGER IF EXISTS trg_ensure_owner_exists_before_insert ON race_entries;
+CREATE TRIGGER trg_ensure_owner_exists_before_insert
+    BEFORE INSERT OR UPDATE ON race_entries
+    FOR EACH ROW EXECUTE FUNCTION ensure_owner_exists();
+
+DROP TRIGGER IF EXISTS trg_ensure_horse_exists_before_insert ON race_entries;
+CREATE TRIGGER trg_ensure_horse_exists_before_insert
+    BEFORE INSERT OR UPDATE ON race_entries
+    FOR EACH ROW EXECUTE FUNCTION ensure_horse_exists();
 
 -- =============================================================================
 -- 6. code_masters 初期データ

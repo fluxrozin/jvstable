@@ -130,6 +130,8 @@ FOREIGN KEY (race_id) REFERENCES races(race_id);
 
 ### トリガー関数定義
 
+**実装箇所**: `schemas/init.sql`
+
 ```sql
 CREATE OR REPLACE FUNCTION ensure_jockey_exists() RETURNS TRIGGER AS $$
 BEGIN
@@ -177,6 +179,8 @@ $$ LANGUAGE plpgsql;
 ```
 
 ### トリガー設定
+
+**実装箇所**: `schemas/init.sql`
 
 ```sql
 CREATE TRIGGER trg_ensure_jockey_exists_before_insert
@@ -358,11 +362,17 @@ $$;
 
 ## 7. チェック制約・ユニーク制約
 
+**実装場所**: `schemas/init.sql`
+
+本セクションで記載する制約は、`schemas/init.sql` の `CREATE TABLE` 文内で `CONSTRAINT` として定義されている。以下に示す `ALTER TABLE` 形式は参考用であり、実際の実装は `init.sql` を参照すること。
+
 ### チェック制約一覧
 
 全テーブルのチェック制約を以下にまとめる。
 
 #### racesテーブル
+
+**実装箇所**: `schemas/init.sql`
 
 ```sql
 -- レース番号（1-14R）
@@ -379,6 +389,8 @@ CHECK (distance IS NULL OR (distance >= 400 AND distance <= 6000));
 ```
 
 #### race_entriesテーブル
+
+**実装箇所**: `schemas/init.sql`
 
 ```sql
 -- 着順（1-18着）
@@ -416,6 +428,8 @@ CHECK (post_record_update_type IS NULL OR post_record_update_type IN ('0', '1', 
 
 #### horsesテーブル
 
+**実装箇所**: `schemas/init.sql`
+
 ```sql
 -- ステータス
 ALTER TABLE horses ADD CONSTRAINT chk_horses_status 
@@ -423,6 +437,8 @@ CHECK (status IS NULL OR status IN ('active', 'retired', 'deceased', 'deleted'))
 ```
 
 ### ユニーク制約
+
+**実装箇所**: `schemas/init.sql`
 
 ```sql
 -- レースの一意性
@@ -437,6 +453,8 @@ UNIQUE (race_id, horse_number, race_date);
 ---
 
 ## 8. トリガー関数一覧
+
+**実装場所**: `schemas/init.sql`（5. トリガーセクション）
 
 本データベースで使用されるトリガー関数とトリガーの一覧を以下に示す。
 
@@ -455,6 +473,8 @@ UNIQUE (race_id, horse_number, race_date);
 
 #### 8.2.1 `trg_sync_race_date`（race_date同期）
 
+**実装箇所**: `schemas/init.sql`
+
 **目的**: `races.date`が更新された際に、関連する`race_entries.race_date`を自動的に同期する。
 
 **定義場所**: [11-tables-races.md](11-tables-races.md#race_dateの同期メカニズム)
@@ -463,6 +483,8 @@ UNIQUE (race_id, horse_number, race_date);
 
 #### 8.2.2 `trg_update_descendant_pedigree`（血統名称更新伝播）
 
+**実装箇所**: `schemas/init.sql`
+
 **目的**: `horses`テーブルの血統名称（`sire_name`, `dam_name`等）が更新された際に、子孫馬の血統名称を自動的に更新する。
 
 **定義場所**: [10-tables-master.md](10-tables-master.md)（血統名称の更新伝播セクション）
@@ -470,6 +492,8 @@ UNIQUE (race_id, horse_number, race_date);
 **動作**: 親馬の血統名称が変更された場合、その馬を祖先に持つすべての子孫馬の血統名称を再計算する。
 
 #### 8.2.3 ゴーストレコード作成トリガー
+
+**実装箇所**: `schemas/init.sql`
 
 **目的**: `race_entries`への挿入・更新時に、参照先のマスタレコード（`jockeys`, `trainers`, `owners`, `horses`）が存在しない場合、自動的にゴーストレコードを作成する。
 

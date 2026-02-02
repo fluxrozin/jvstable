@@ -16,6 +16,7 @@ def _training_row_params(data: Dict[str, Any], idx: int) -> Dict[str, Any] | Non
     training_date = data.get("training_date")
     training_time = data.get("training_time")
     course_type = data.get("course_type")
+    training_course_cd = data.get("training_course_cd")
     if not horse_cd or not training_date or not course_type:
         return None
     lap_times_raw = data.get("lap_times")
@@ -39,6 +40,7 @@ def _training_row_params(data: Dict[str, Any], idx: int) -> Dict[str, Any] | Non
         f"training_timestamp_{idx}": training_timestamp,
         f"training_center_type_{idx}": data.get("training_center_type"),
         f"course_type_{idx}": course_type,
+        f"training_course_cd_{idx}": training_course_cd,
         f"track_direction_{idx}": data.get("track_direction"),
         f"lap_times_{idx}": lap_times_json,
         f"furlong_4_time_{idx}": data.get("furlong_4_time"),
@@ -92,7 +94,13 @@ def upsert_training_records_batch(conn: Conn, rows: List[Dict[str, Any]]) -> Non
         return
     rows = _dedupe_rows_by_key(
         rows,
-        ["horse_cd", "training_date", "training_time", "course_type"],
+        [
+            "horse_cd",
+            "training_date",
+            "training_time",
+            "course_type",
+            "training_course_cd",
+        ],
     )
     if not rows:
         return
@@ -114,19 +122,19 @@ def upsert_training_records_batch(conn: Conn, rows: List[Dict[str, Any]]) -> Non
         flat.update(p)
     placeholders = [
         f"(:horse_cd_{i}, :training_date_{i}, :training_time_{i}, :training_timestamp_{i},"
-        f" :training_center_type_{i}, :course_type_{i}, :track_direction_{i},"
+        f" :training_center_type_{i}, :course_type_{i}, :training_course_cd_{i}, :track_direction_{i},"
         f" CAST(:lap_times_{i} AS JSONB), :furlong_4_time_{i}, :lap_1_time_{i}, :source_type_{i})"
         for i in range(n)
     ]
     stmt = text(
         "INSERT INTO training_records ("
         " horse_cd, training_date, training_time, training_timestamp,"
-        " training_center_type, course_type, track_direction,"
+        " training_center_type, course_type, training_course_cd, track_direction,"
         " lap_times, furlong_4_time, lap_1_time, source_type"
         ") VALUES "
         + ", ".join(placeholders)
         + """
-        ON CONFLICT (horse_cd, training_date, training_time, course_type)
+        ON CONFLICT (horse_cd, training_date, training_time, course_type, training_course_cd)
         DO UPDATE SET
             training_timestamp = EXCLUDED.training_timestamp,
             training_center_type = EXCLUDED.training_center_type,

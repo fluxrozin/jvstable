@@ -59,7 +59,7 @@ load-data は**過去のデータを蓄積させる用**とし、発売中のス
 ### 1.3 データフロー（load-data 典型）
 
 1. **CLI**: `load-data --start-date YYYY-MM-DD --end-date YYYY-MM-DD [--courses 01,02,...] [--phase masters|races|odds] [--setup]` を解析。`--phase` 省略時は races → odds を順に実行。
-2. **Orchestration**: phase に応じて JV-Link を開く。**masters** 時は DIFF（option=4）→ DIFN（option=4）の順でマスタ全件／長期分を取得。**races** / **odds** 時は RACE を option=4（--setup 時）または option=1（通常）で指定期間取得。
+2. **Orchestration**: phase に応じて JV-Link を開く。**masters** 時は DIFF → DIFN の順でマスタを取得（--setup 時は option=4 で全件／長期分、通常は option=1 で増分）。**races** / **odds** 時は RACE を option=4（--setup 時）または option=1（通常）で指定期間取得。
 3. **Parser**: バイト列をレコードヘッダ（RECORD_ID）で判別し、RA/SE/UM/KS/CH/BN/BR/O1〜O4/HR/H1 等をパースして辞書化（`jv_data_parser.parse_record`）。
 4. **Loaders**: phase に応じてレコード種別をルーティングする。
    - **masters**: BR→breeders, BN→owners, KS→jockeys, CH→trainers, UM→horses（loaders.masters）。参照先不在時はゴースト（is_stub=TRUE）を loaders.masters.ensure_stub_masters で確保。

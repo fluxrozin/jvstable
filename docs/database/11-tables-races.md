@@ -74,15 +74,7 @@ CREATE TABLE races (
     track_cd_before VARCHAR(2),        -- 変更前トラックコード
     course_type_cd_before VARCHAR(2),  -- 変更前コース区分コード
     start_time VARCHAR(4),             -- 発走時刻（HHMM形式）
-    start_time_value TIME GENERATED ALWAYS AS (
-        CASE WHEN start_time IS NOT NULL AND LENGTH(start_time) >= 4 THEN
-            MAKE_TIME(
-                (SUBSTRING(start_time FROM 1 FOR 2))::INTEGER,
-                (SUBSTRING(start_time FROM 3 FOR 2))::INTEGER,
-                0
-            )
-        ELSE NULL END
-    ) STORED,
+    start_time_value TIME,             -- 発走時刻（TIME型）。ETL で start_time から変換して投入
     start_time_before VARCHAR(4),      -- 変更前発走時刻
     entry_count INTEGER,               -- 登録頭数
     starter_count INTEGER,             -- 出走頭数
@@ -111,8 +103,8 @@ CREATE TABLE races (
     post_prize_money_additional_before JSONB, -- 変更前付加賞金（3要素）
     post_corner_info JSONB,           -- コーナー通過順位（4x CORNER_INFO）
     post_record_update_type VARCHAR(1), -- レコード更新区分（0:初期値 1:基準タイム 2:コースレコード）
-    post_record_type VARCHAR(1),      -- レコード区分（JV_RC_RECORD 由来）
-    post_record_time VARCHAR(4),      -- レコードタイム（JV_RC_RECORD 由来）
+    post_record_type VARCHAR(1),      -- そのコースの現在のコースレコード区分（参照用）。course_records から投入
+    post_record_time VARCHAR(4),      -- そのコースの現在のコースレコードタイム（参照用）。course_records から投入
     
     -- メタデータ
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -123,14 +115,9 @@ CREATE TABLE races (
     CONSTRAINT chk_grade_cd CHECK (grade_cd IS NULL OR grade_cd IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' ')),
     CONSTRAINT chk_grade_cd_before CHECK (grade_cd_before IS NULL OR grade_cd_before IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' '))
 );
-
--- インデックス
-CREATE INDEX idx_races_date ON races(date);
-CREATE INDEX idx_races_date_course ON races(date, course_cd);
-CREATE INDEX idx_races_grade ON races(grade_cd);
-CREATE INDEX idx_races_grade_date ON races(grade_cd, date DESC);
-CREATE INDEX idx_races_graded_race_info ON races USING GIN (graded_race_info);
 ```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。
 
 ---
 
@@ -144,7 +131,7 @@ CREATE TABLE race_entries (
     race_id VARCHAR(12) NOT NULL,         -- レース識別子（YYYYKKJJRRNN形式）。races.race_id を参照
     horse_cd VARCHAR(10) NOT NULL,       -- 血統登録番号。horses.horse_cd を参照
     race_date DATE NOT NULL,             -- パーティションキー（races.date から冗長化）
-    interval_days INTEGER,               -- 前走からの日数（ETL計算）
+    interval_days INTEGER,               -- 前走からの日数（データロード時に Python で一括計算）
     record_type VARCHAR(1),              -- データ区分（1:出走馬名表 2:出馬表 3-7:速報〜成績 9:中止 0:削除）
     
     -- 検索用非正規化カラム（races から同期）
@@ -190,7 +177,6 @@ CREATE TABLE race_entries (
     blinker VARCHAR(1),                  -- ブリンカー使用区分（0:未使用 1:使用）
     impost_weight DECIMAL(4, 1),        -- 負担重量（斤量、単位0.5kg。JVは0.1kg単位で受信）
     impost_weight_before DECIMAL(4, 1),  -- 変更前負担重量（変更時のみ）
-    weight_class_cd VARCHAR(1),          -- 重量種別コード（コード表2008）
     body_weight INTEGER,                 -- 馬体重（単位: kg。999:計量不能、000:出走取消）
     weight_diff_sign VARCHAR(1),         -- 馬体重増減符号（+:増加 -:減少 スペース:その他）
     weight_diff INTEGER,                 -- 馬体重増減差（単位: kg。999:計量不能 000:前差なし）
@@ -202,7 +188,6 @@ CREATE TABLE race_entries (
     -- マイニング情報（DM/TM等、別レコード由来）
     dm_type VARCHAR(1),                  -- マイニング区分（1:前日 2:当日 3:直前）
     dm_time VARCHAR(5),                   -- マイニング予想走破タイム（9分99秒99形式）
-    tm_score VARCHAR(5),                  -- ターゲットスコア（TMレコード等）
     dm_rank INTEGER,                      -- マイニング予想順位（01～18位）
     dm_error_plus VARCHAR(4),             -- マイニング予想誤差(信頼度)＋（99秒99で設定）
     dm_error_minus VARCHAR(4),            -- マイニング予想誤差(信頼度)－（99秒99で設定）
@@ -221,11 +206,11 @@ CREATE TABLE race_entries (
     post_dead_heat_type VARCHAR(1),       -- 同着区分（0:同着馬なし、1:同着馬あり）
     post_dead_heat_count INTEGER,         -- 同着頭数（0:初期値、1:自身以外に同着1頭、2:自身以外に同着2頭）
     post_time VARCHAR(4),                 -- 走破タイム（9分99秒9形式、分秒4桁）
-    post_time_sec DECIMAL(5, 1),         -- 走破タイム秒単位（事後計算または別ソース）
+    post_time_sec DECIMAL(5, 1),         -- 走破タイム秒単位（ETL 時に Python で変換して投入）
     post_margin_cd VARCHAR(3),           -- 着差コード（前馬との着差、コード表2102）
     post_margin_plus_cd VARCHAR(3),      -- ＋着差コード（前馬が失格・降着発生時）
     post_margin_plus_plus_cd VARCHAR(3), -- ＋＋着差コード（前馬2頭が失格・降着発生時）
-    post_margin_length DECIMAL(4, 2),    -- 着差を馬身単位で表した数値（派生・コード表2102から変換）
+    post_margin_length DECIMAL(4, 2),    -- 着差を馬身単位で表した数値（ETL 時に Python で変換して投入、コード表2102）
     post_position_1c INTEGER,            -- 1コーナー通過時の順位
     post_position_2c INTEGER,            -- 2コーナー通過時の順位
     post_position_3c INTEGER,            -- 3コーナー通過時の順位
@@ -238,8 +223,8 @@ CREATE TABLE race_entries (
     post_winner_info JSONB,              -- 1着馬(相手馬)情報（繰返し3回、同着を考慮。血統登録番号・馬名等）
     post_time_diff_sec DECIMAL(4, 1),    -- 1着馬とのタイム差（秒。符号付き。自身1着時は2着馬との差）
     post_record_update_type VARCHAR(1),  -- レコード更新区分（0:初期値、1:基準タイム、2:コースレコード）
-    post_speed_figure DECIMAL(5, 1),     -- スピード指数（派生・バッチ計算、ml-features 等）
-    post_pace_position_4c_ratio DECIMAL(4, 3), -- 4コーナー順位の相対位置比（派生・ML用）
+    post_speed_figure DECIMAL(5, 1),     -- スピード指数（派生・データロード時に Python で一括計算、50-ml-features）
+    post_pace_position_4c_ratio DECIMAL(4, 3), -- 4コーナー順位の相対位置比（派生・データロード時に Python で一括計算、ML用）
     
     -- メタデータ
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,  -- レコード作成日時
@@ -267,33 +252,10 @@ CREATE TABLE race_entries (
     CONSTRAINT chk_distance CHECK (distance IS NULL OR (distance >= 400 AND distance <= 6000))  -- 芝〜障害（例: 中山障害4250m）を許容
 ) PARTITION BY RANGE (race_date);
 
--- パーティション定義（年単位）
-CREATE TABLE race_entries_2023 PARTITION OF race_entries FOR VALUES FROM ('2023-01-01') TO ('2024-01-01');
-CREATE TABLE race_entries_2024 PARTITION OF race_entries FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
-CREATE TABLE race_entries_2025 PARTITION OF race_entries FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
-CREATE TABLE race_entries_2026 PARTITION OF race_entries FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
-CREATE TABLE race_entries_default PARTITION OF race_entries DEFAULT;
-
--- インデックス
-CREATE INDEX idx_race_entries_race_id ON race_entries(race_id);
-CREATE INDEX idx_race_entries_horse_cd ON race_entries(horse_cd);
-CREATE INDEX idx_race_entries_jockey_cd ON race_entries(jockey_cd);
-CREATE INDEX idx_race_entries_trainer_cd ON race_entries(trainer_cd);
-
--- 前走データ取得用（最重要）
-CREATE INDEX idx_race_entries_horse_date ON race_entries(horse_cd, race_date DESC);
-CREATE INDEX idx_race_entries_jockey_date ON race_entries(jockey_cd, race_date DESC);
-CREATE INDEX idx_race_entries_trainer_date ON race_entries(trainer_cd, race_date DESC);
-
--- 条件付き過去走検索用
-CREATE INDEX idx_race_entries_history_course ON race_entries(horse_cd, course_cd, track_cd, distance, race_date DESC);
-
--- 馬主の前走データ取得用
-CREATE INDEX idx_race_entries_owner_date ON race_entries(owner_cd, race_date DESC);
-
--- JSONBフィールド用GINインデックス
-CREATE INDEX idx_race_entries_winner_info ON race_entries USING GIN (post_winner_info);
+-- パーティション定義（年単位）は [15-partitions.md](15-partitions.md) を参照。DDL は schemas/init.sql を正本とする。
 ```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。特に前走データ取得用インデックス（`idx_race_entries_horse_date`、`idx_race_entries_jockey_date`、`idx_race_entries_trainer_date`、`idx_race_entries_owner_date`）は最重要。
 
 ### 賞金の単位（post_prize_money 等）
 
@@ -456,9 +418,9 @@ CREATE TABLE race_entries_extra (
     CONSTRAINT uk_race_entries_extra_unique UNIQUE (race_id, horse_number),
     FOREIGN KEY (race_id) REFERENCES races(race_id)
 );
-
-CREATE INDEX idx_race_entries_extra_race_id ON race_entries_extra(race_id);
 ```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。
 
 ### 結合VIEW
 
@@ -493,14 +455,10 @@ CREATE TABLE race_events (
     PRIMARY KEY (id, happened_at)
 ) PARTITION BY RANGE (happened_at);
 
--- 年単位パーティショニング
-CREATE TABLE race_events_2024 PARTITION OF race_events FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
-CREATE TABLE race_events_2025 PARTITION OF race_events FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
-CREATE TABLE race_events_2026 PARTITION OF race_events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
-CREATE TABLE race_events_default PARTITION OF race_events DEFAULT;
-
-CREATE INDEX idx_race_events_search ON race_events(race_id, event_type, happened_at);
+-- パーティション定義は [15-partitions.md](15-partitions.md) を参照。DDL は schemas/init.sql を正本とする。
 ```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。
 
 ### イベント種別とペイロード構造
 
@@ -533,14 +491,10 @@ CREATE TABLE race_entry_snapshots (
     PRIMARY KEY (id, snapshot_time)
 ) PARTITION BY RANGE (snapshot_time);
 
--- 年単位パーティショニング
-CREATE TABLE race_entry_snapshots_2024 PARTITION OF race_entry_snapshots FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
-CREATE TABLE race_entry_snapshots_2025 PARTITION OF race_entry_snapshots FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
-CREATE TABLE race_entry_snapshots_2026 PARTITION OF race_entry_snapshots FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
-CREATE TABLE race_entry_snapshots_default PARTITION OF race_entry_snapshots DEFAULT;
-
-CREATE INDEX idx_race_entry_snapshots_key ON race_entry_snapshots(race_id, horse_number, snapshot_timing);
+-- パーティション定義は [15-partitions.md](15-partitions.md) を参照。DDL は schemas/init.sql を正本とする。
 ```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。
 
 ### 利用方針
 

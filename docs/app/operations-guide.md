@@ -193,7 +193,7 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 ### 4.4 load-data の処理の流れ（phase 別）
 
 - **フェーズ省略時（既定）**: 同一期間で **races → odds** を順に実行する。マスタは含めない。
-- **phase=masters**: データ種別は **DIFF**（旧フォーマット）→ **DIFN**（新フォーマット）の順で開く。処理するレコード種別は **UM（馬）・KS（騎手）・CH（調教師）・BN（馬主）・BR（生産者）の 5 種のみ**。HN（繁殖馬マスタ）・SK（産駒マスタ）・**COMM（CS＝コース）・SLOP（HC＝坂路調教）・WOOD（WC＝ウッドチップ調教）**はこの phase では取得・処理しない（これらは RACE ストリーム由来で、phase=races / phase=odds 実行時に **courses** および **training_records** に格納する）。DIFF（option=4）で 1986 年以降の全履歴を取得 → UPSERT。続けて DIFN（option=4）で 2023 年 8 月以降を取得 → UPSERT。**完了後に pedigree_closure（血統閉包）を自動で再構築する**。
+- **phase=masters**: データ種別は **DIFF**（旧フォーマット）→ **DIFN**（新フォーマット）の順で開く。処理するレコード種別は **UM（馬）・KS（騎手）・CH（調教師）・BN（馬主）・BR（生産者）の 5 種のみ**。HN（繁殖馬マスタ）・SK（産駒マスタ）・**COMM（CS＝コース）・SLOP（HC＝坂路調教）・WOOD（WC＝ウッドチップ調教）**はこの phase では取得・処理しない（これらは RACE ストリーム由来で、phase=races / phase=odds 実行時に **courses** および **training_records** に格納する）。`--setup` 時は DIFF（option=4）で 1986 年以降の全履歴、DIFN（option=4）で 2023 年 8 月以降を取得 → UPSERT。通常更新時は DIFF/DIFN とも option=1 で前回分からの増分を取得 → UPSERT。**完了後に pedigree_closure（血統閉包）を自動で再構築する**。
 - **phase=races**: RACE（option=1 または 4）を開き、RA/SE を races・race_entries に登録。RACE ストリーム内に CS/HC/WC があれば随時 courses / training_records に格納する。続けて **COMM**（CS＝コース）・**SLOP**（HC＝坂路調教）・**WOOD**（WC＝ウッドチップ調教）を**別ストリームとして開き**、CS を **courses** に、HC/WC を **training_records** に格納する。UM/KS/CH/BN/BR はこの phase では登録しない。
 - **phase=odds**: RACE を開き、O1〜O4/HR/H1 等を登録。レース・出走馬は取得しない。CS/HC/WC は phase=odds ではスキップするため、**courses / training_records への格納は phase=races 実行時のみ**行う。
 
@@ -209,9 +209,21 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 uv run python -m jvstable.cli refresh-pedigree
 ```
 
-- テーブル定義・プロシージャの詳細は [../database/tables-auxiliary.md](../database/tables-auxiliary.md) を参照する。
+- テーブル定義・プロシージャの詳細は [../database/13-tables-auxiliary.md](../database/13-tables-auxiliary.md) を参照する。
 
-### 4.6 データ取得の役割分担
+### 4.6 統計マテリアライズドビューの更新
+
+- **対象**: views.sql で定義された mv_horse_statistics, mv_jockey_statistics 等の統計マテリアライズドビュー。
+- **実行タイミング**: load-data で race_entries を投入した後や、日次バッチ後に実行する。
+- **手動実行**: 次を実行する（psql が使えない環境では CLI を使用する）。
+
+```bash
+uv run python -m jvstable.cli refresh-statistics
+```
+
+- プロシージャの定義は [../database/13-tables-auxiliary.md#統計マテリアライズドビュー](../database/13-tables-auxiliary.md#3-統計マテリアライズドビュー) を参照する。
+
+### 4.7 データ取得の役割分担
 
 | 役割 | 手段 | 実行例 |
 |------|------|--------|
@@ -230,6 +242,9 @@ load-data は過去のデータを蓄積させる用である。当日オッズ�
 | `seed-code-masters` | code_masters にシードを投入する（冪等）。**schemas/seeds/code_masters.sql を更新したあと、既存DBにだけ反映したいとき**に実行する（init-db は使わない。全データが消えるため） | `--log-file` |
 | `load-data` | 指定期間のデータを取得して保存する。フェーズ省略時はレース・出走馬→オッズを一連で実行。phase=masters 時は完了後に pedigree_closure を自動再構築する | `--start-date`, `--end-date`（必須）, `--courses`, `--phase`, `--setup`, `--log-file` |
 | `refresh-pedigree` | pedigree_closure（血統閉包）だけを再構築する。load-data --phase masters 時は自動実行されるため、閉包だけ更新したいとき用 | `--log-file` |
+| `apply-views` | views.sql を実行し、分析用ビュー・統計マテリアライズドビューを作成または更新する。init-db 実行後に実行する（psql が使えない環境向け） | `--file`（省略時: schemas/views.sql）, `--log-file` |
+| `apply-indexes` | indexes.sql を実行し、検索用インデックスを作成する。load-data 後に実行すると大量ロードが高速になる（psql が使えない環境向け） | `--file`（省略時: schemas/indexes.sql）, `--log-file` |
+| `refresh-statistics` | 統計マテリアライズドビュー（mv_horse_statistics 等）を一括更新する。load-data や日次バッチ後に実行する（psql が使えない環境向け） | `--log-file` |
 | `check-stubs` | 残留ゴースト（3 日以上 is_stub=TRUE）を検知する | `--log-file` |
 | `audit-load` | 指定 phase のロード処理件数とDB件数を照合する（races/odds/masters） | `--phase`（races/odds/masters。既定: races）, `--progress-key`, `--log-file` |
 
@@ -297,8 +312,8 @@ uv run python -m jvstable.cli seed-code-masters
 | **RACE** | 中央のみ。fromtime で指定した期間。 | 1986年以降の中央・地方・海外。 |
 | **マスタ（UM/KS/CH/BN/BR）** | 前回分からの変更・追加のみ（増分）。 | 1986年以降 or 全件（種別による）。 |
 
-- **初回構築**: RACE は `--setup` で option=4。マスタは DIFF → DIFN の2段階で option=4。
-- **通常更新**: RACE は option=1。マスタは従来どおり DIFF → DIFN で option=4。
+- **初回構築**: `--setup` を付けると RACE およびマスタ（DIFF → DIFN）を option=4 で取得。
+- **通常更新**: RACE およびマスタ（DIFF → DIFN）を option=1 で取得（増分のみ）。
 - 環境によっては option=4 でもダイアログが出ることがある。その場合は [TROUBLESHOOTING.md](../../TROUBLESHOOTING.md) を参照する。
 
 ### 7.2 データ種別の併記（DIFF / DIFN など）
@@ -314,7 +329,7 @@ uv run python -m jvstable.cli seed-code-masters
 - **DIFN, BLDN, SNPN 等**（下段）: 2023年8月8日以降に提供開始された拡張フォーマット。取得対象は「2023年8月8日以降に提供されているデータ」に限られる。
 - **DIFF, BLOD, SNAP 等**（上段）: 拡張前の旧フォーマット。1986年以降の全履歴が取得できる。
 
-本 CLI では、マスタ取得時に **DIFF（旧）を先に** option=4 で取得し、続けて **DIFN（新）** を option=4 で取得する。同一キーで UPSERT するため、1986年以降の完全なマスタが揃う。RACE は上記注釈の対象外である。
+本 CLI では、マスタ取得時に **DIFF（旧）を先に** 取得し、続けて **DIFN（新）** を取得する。`--setup` 時は両方 option=4（全件／長期分）で、同一キーで UPSERT するため 1986 年以降の完全なマスタが揃う。通常更新時は両方 option=1（増分）で取得する。RACE は上記注釈の対象外である。
 
 ### 7.3 マスタテーブルとデータ種別
 

@@ -58,7 +58,7 @@
 - [4.10 belonging_cd](#410-belonging_cd東西所属コード) | [4.11 apprentice_cd](#411-apprentice_cd騎手見習コード) | [4.12 weight_class_cd](#412-weight_class_cd重量種別コード)
 - [4.13 coat_color_cd](#413-coat_color_cd毛色コード) | [4.14 horse_symbol_cd](#414-horse_symbol_cd馬記号コード) | [4.15 race_type_cd](#415-race_type_cd競走種別コード)
 - [4.16 qualification_cd](#416-qualification_cd競走記号コード) | [4.17 eligibility_cd](#417-eligibility_cd競走条件コード) | [4.18 course_type_cd](#418-course_type_cdコース区分コード) | [4.19 post_margin_cd](#419-post_margin_cd着差コード)
-- [4.20 license_cd](#420-license_cd騎乗資格コード) | [4.21 gender_cd](#421-gender_cd性別区分コード) | [4.22 region_cd](#422-region_cd東西所属コード騎手調教師) | [4.23 deletion_type](#423-deletion_type抹消区分コード) | [4.24 post_dead_heat_type](#424-post_dead_heat_type同着区分) | [4.25 post_record_update_type](#425-post_record_update_typeレコード更新区分) | [4.26 post_record_type](#426-post_record_typeレコード区分)
+- [4.20 license_cd](#420-license_cd騎乗資格コード) | [4.21 gender_cd](#421-gender_cd性別区分コード) | [4.22 region_cd](#422-region_cd東西所属コード騎手調教師) | [4.23 deletion_type](#423-deletion_type抹消区分コード) | [4.24 post_dead_heat_type](#424-post_dead_heat_type同着区分) | [4.25 post_record_update_type](#425-post_record_update_typeレコード更新区分) | [4.26 post_record_type](#426-post_record_typeレコード区分) | [4.27 training_center_type](#427-training_center_typeトレセン区分)
 
 ---
 
@@ -416,7 +416,7 @@
 
 重量の決め方を表すコード。
 
-**使用箇所**: `races.weight_class_cd`, `race_entries.weight_class_cd`
+**使用箇所**: `races.weight_class_cd`
 
 | 値 | 内容（日本語） | 内容（英語） |
 |----|----------------|--------------|
@@ -778,11 +778,26 @@
 
 ---
 
+### 4.27 training_center_type（トレセン区分）
+
+調教記録のトレーニングセンター（トレセン）を表すコード。JV-Data の HC（坂路調教）および WC（ウッドチップ調教）レコードのトレセン区分に準ずる。
+
+**使用箇所**: `training_records.training_center_type`
+
+| 値 | 内容（日本語） | 内容（英語） |
+|----|----------------|--------------|
+| 0 | 美浦 | Miho |
+| 1 | 栗東 | Ritto |
+
+**備考**: JV-Data フォーマット仕様（HC/WC レコード）のトレセン区分に準拠。中央競馬の調教記録のみ設定され、地方競馬・海外の調教記録では NULL となる。
+
+---
+
 ## 5. code_masters との対応
 
 - **コード値の正本**: 本ドキュメント §4 がコード値と意味の正本である。
 - **code_masters の投入**: §4 の一覧を元に INSERT 文を生成する。
-- **JV コード表番号**: 2001（競馬場）, 2002（曜日）, 2003（グレード）, 2005（競走種別）, 2006（競走記号）, 2007（競走条件）, 2008（重量種別）, 2009（トラック）, 2010（馬場状態）, 2011（天候）, 2101（異常区分）, 2102（着差）, 2201（品種）, 2202（性別）, 2203（毛色）, 2204（馬記号）, 2301（東西所属）, 2302（騎乗資格）, 2303（騎手見習）。course_type_cd は独立した JV コード表がなく、構造体で定義される。
+- **JV コード表番号**: 2001（競馬場）, 2002（曜日）, 2003（グレード）, 2005（競走種別）, 2006（競走記号）, 2007（競走条件）, 2008（重量種別）, 2009（トラック）, 2010（馬場状態）, 2011（天候）, 2101（異常区分）, 2102（着差）, 2201（品種）, 2202（性別）, 2203（毛色）, 2204（馬記号）, 2301（東西所属）, 2302（騎乗資格）, 2303（騎手見習）。course_type_cd および training_center_type は独立した JV コード表がなく、構造体（HC/WC）で定義される。
 
 ---
 

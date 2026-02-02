@@ -29,11 +29,14 @@ _DESIGN_RECORD_SPEC_TO_SAVE_TARGET = {
     "HC": "training_records",
     "WC": "training_records",
     "CS": "courses",
+    "RC": "course_records",
     "UM": "horses",
     "KS": "jockeys",
     "CH": "trainers",
     "BN": "owners",
     "BR": "breeders",
+    "DM": "dm_mining_predictions",
+    "TM": "tm_mining_predictions",
 }
 
 # 設計書「O5/O6 はパースせず読み飛ばす」「H6 はローダーで投入しない」→ マッピングに含めない

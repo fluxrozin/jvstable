@@ -2,6 +2,8 @@
 
 本ドキュメントでは、機械学習に活用するための数値型フィールドへの変換、および派生特徴量の計算について定義する。
 
+**運用方針**: 数値変換（post_time_sec, post_time_diff_sec, post_margin_length）および派生フィールド（interval_days, post_pace_position_4c_ratio, post_speed_figure）は、**データロード時**（日次更新または手動ロード）に Python の data_loader / loaders/races.py で計算・投入する。DB 側の関数（margin_to_length）やプロシージャ（update_ml_features）は使用しない。
+
 ---
 
 ## 目次
@@ -25,7 +27,10 @@ JV-Dataの文字列型データを数値型に変換して保持する。
 | `post_time` | VARCHAR(4) | JV-Data元データ（分秒、「1375」= 1分37秒5） | `'1375'` |
 | `post_time_sec` | DECIMAL(5, 1) | 秒単位に変換（機械学習用） | `97.5` |
 
+**運用**: ETL 時に Python（loaders/races.py の `_post_time_to_sec`）で変換して投入する。DB 側の UPDATE は使用しない。
+
 ```sql
+-- 参考: 同等ロジックを SQL で行う場合
 UPDATE race_entries
 SET post_time_sec = 
     CASE 
@@ -45,17 +50,7 @@ WHERE post_time_sec IS NULL AND post_time IS NOT NULL;
 | `post_time_diff` | VARCHAR(4) | JV-Data元データ（秒差） | `'0003'` |
 | `post_time_diff_sec` | DECIMAL(4, 1) | 秒単位に変換（機械学習用） | `0.3` |
 
-```sql
-UPDATE race_entries
-SET post_time_diff_sec = 
-    CASE 
-        WHEN post_time_diff IS NULL OR post_time_diff = '' THEN NULL
-        ELSE 
-            CAST(SUBSTRING(post_time_diff, 1, 3) AS DECIMAL) +
-            CAST(SUBSTRING(post_time_diff, 4, 1) AS DECIMAL) * 0.1
-    END
-WHERE post_time_diff_sec IS NULL AND post_time_diff IS NOT NULL;
-```
+**運用**: ETL 時に Python（jv_data_parser の SE パース結果を loaders/races.py で投入）で変換して投入する。DB 側の UPDATE は使用しない。
 
 ### 着差（post_margin_cd → post_margin_length）
 
@@ -84,46 +79,13 @@ WHERE post_time_diff_sec IS NULL AND post_time_diff IS NOT NULL;
 | `'T'` | 10 | `10.00` |
 | `'U'` | 大差 | `20.00` |
 
-```sql
-CREATE OR REPLACE FUNCTION margin_to_length(chakusa_cd VARCHAR(3))
-RETURNS DECIMAL(4, 2) AS $$
-BEGIN
-    RETURN CASE SUBSTRING(chakusa_cd, 1, 1)
-        WHEN ' ' THEN 0.00
-        WHEN 'A' THEN 0.10
-        WHEN 'B' THEN 0.05
-        WHEN 'C' THEN 0.25
-        WHEN 'D' THEN 0.50
-        WHEN 'E' THEN 0.75
-        WHEN 'F' THEN 1.00
-        WHEN 'G' THEN 1.25
-        WHEN 'H' THEN 1.50
-        WHEN 'I' THEN 1.75
-        WHEN 'J' THEN 2.00
-        WHEN 'K' THEN 2.50
-        WHEN 'L' THEN 3.00
-        WHEN 'M' THEN 3.50
-        WHEN 'N' THEN 4.00
-        WHEN 'O' THEN 5.00
-        WHEN 'P' THEN 6.00
-        WHEN 'Q' THEN 7.00
-        WHEN 'R' THEN 8.00
-        WHEN 'S' THEN 9.00
-        WHEN 'T' THEN 10.00
-        WHEN 'U' THEN 20.00
-        ELSE NULL
-    END;
-END;
-$$ LANGUAGE plpgsql IMMUTABLE;
-
-UPDATE race_entries
-SET post_margin_length = margin_to_length(post_margin_cd)
-WHERE post_margin_length IS NULL AND post_margin_cd IS NOT NULL;
-```
+**運用**: 着差→馬身は ETL 時に Python（loaders/races.py の `_post_margin_cd_to_length`）で変換して投入する。DB 関数 `margin_to_length` は作成しない。JV-Data の着差コードは 3 桁（コード表 2102）のため、実装は code_masters および loaders/races.py の `_POST_MARGIN_CD_TO_LENGTH` を参照すること。
 
 ---
 
 ## 2. 機械学習用派生フィールドの計算
+
+**運用**: `interval_days`, `post_pace_position_4c_ratio`, `post_speed_figure` は、データロード完了後に Python の data_loader（`_update_interval_days`, `_update_post_pace_position_4c_ratio`, `_update_post_speed_figure`）で一括更新する。日次更新または手動ロードのたびに実行される。以下は計算ロジックの定義および参考（SQL）である。
 
 ### interval_days（前走からの間隔）
 
@@ -143,12 +105,10 @@ WHERE post_margin_length IS NULL AND post_margin_cd IS NOT NULL;
    - 前走の`race_date`が存在する場合: `interval_days = 対象レースのrace_date - 前走のrace_date`
    - 前走が存在しない場合（デビュー戦等）: `interval_days = NULL`
 
-3. **ETL処理タイミング**:
-   - `race_entries`への挿入時（`INSERT`）に自動計算
-   - `races.date`が更新された場合、関連する`race_entries`の`interval_days`を再計算
+3. **更新タイミング**: データロード完了後、data_loader の `_update_interval_days` で一括計算する。
 
 ```sql
--- interval_daysの計算（ETL処理時）
+-- 参考: 同等ロジック（data_loader ではウィンドウ関数で一括計算）
 UPDATE race_entries re
 SET interval_days = (
     SELECT re.race_date - MAX(re2.race_date)
@@ -169,7 +129,10 @@ WHERE interval_days IS NULL;
 
 ### post_pace_position_4c_ratio（4コーナー順位率）
 
+データロード完了後、`_update_post_pace_position_4c_ratio` で一括計算する。
+
 ```sql
+-- 参考: 同等ロジック
 UPDATE race_entries re
 SET post_pace_position_4c_ratio = 
     CASE 
@@ -187,7 +150,10 @@ WHERE re.race_id = r.race_id
 
 ### post_speed_figure（スピード指数）
 
+データロード完了後、`_update_post_speed_figure` で一括計算する。
+
 ```sql
+-- 参考: 同等ロジック
 UPDATE race_entries re
 SET post_speed_figure = (
     CASE 
@@ -217,26 +183,15 @@ WHERE re.race_id = r.race_id
 
 ## 3. 派生フィールド更新のスケジュール
 
-| フィールド | テーブル | 更新タイミング | 更新頻度 |
-|-----------|---------|--------------|---------|
-| `interval_days` | race_entries | データ取り込み時 | レース登録時 |
-| `post_pace_position_4c_ratio` | race_entries | 結果確定時 | レース後 |
-| `post_speed_figure` | race_entries | 結果確定時 | レース後 |
-| `aptitude_*` | （廃止: horses_detail を廃止したため、必要時は horses にカラム追加または MV で集計） | 定期バッチ | 週次 |
+派生フィールドは**データロード時**（日次更新または手動ロード）に、Python の data_loader で一括更新する。DB 側のプロシージャは使用しない。
 
-```sql
-CREATE OR REPLACE PROCEDURE update_ml_features()
-LANGUAGE plpgsql AS $$
-BEGIN
-    -- interval_daysの更新
-    -- post_pace_position_4c_ratioの更新
-    -- post_speed_figureの更新
-    -- 適性スコアの更新
-    
-    RAISE NOTICE 'ML features updated at %', NOW();
-END;
-$$;
-```
+| フィールド | テーブル | 更新タイミング | 実装 |
+|-----------|---------|--------------|------|
+| `post_time_sec`, `post_time_diff_sec`, `post_margin_length` | race_entries | ETL 投入時 | loaders/races.py で変換して投入 |
+| `interval_days` | race_entries | データロード完了後 | data_loader._update_interval_days |
+| `post_pace_position_4c_ratio` | race_entries | データロード完了後 | data_loader._update_post_pace_position_4c_ratio |
+| `post_speed_figure` | race_entries | データロード完了後 | data_loader._update_post_speed_figure |
+| `aptitude_*` | （廃止: horses_detail を廃止したため、必要時は horses にカラム追加または MV で集計） | — | — |
 
 ---
 
@@ -306,10 +261,10 @@ ORDER BY date DESC;
 | `post_time_sec` (DECIMAL) | 走破タイムを秒単位で保持、そのまま特徴量に |
 | `post_time_diff_sec` (DECIMAL) | タイム差を秒単位で保持、そのまま特徴量に |
 | `post_margin_length` (DECIMAL) | 着差を馬身単位で保持、数値比較可能 |
-| `post_speed_figure` (DECIMAL) | スピード指数を事後情報として保持 |
-| `post_pace_position_4c_ratio` (DECIMAL) | 4コーナー順位率を事後情報として保持 |
-| `interval_days` (INTEGER) | 前走間隔を事前に計算して保持 |
-| 変換関数 `margin_to_length()` | 着差コードから馬身への一貫した変換 |
+| `post_speed_figure` (DECIMAL) | スピード指数を事後情報として保持（データロード時に Python で一括計算） |
+| `post_pace_position_4c_ratio` (DECIMAL) | 4コーナー順位率を事後情報として保持（データロード時に Python で一括計算） |
+| `interval_days` (INTEGER) | 前走間隔を事前に計算して保持（データロード時に Python で一括計算） |
+| 着差→馬身 | ETL 時に Python（_post_margin_cd_to_length）で変換して投入。DB 関数は不要 |
 
 ---
 

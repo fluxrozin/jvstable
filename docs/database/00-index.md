@@ -17,10 +17,11 @@
 
 | ファイル | 内容 |
 |---------|------|
-| [10-tables-master.md](10-tables-master.md) | マスタテーブル（馬・騎手・調教師・馬主・生産者・コース） |
+| [10-tables-master.md](10-tables-master.md) | マスタテーブル（コース・コースレコード・馬・騎手・調教師・馬主・生産者） |
 | [11-tables-races.md](11-tables-races.md) | レース系テーブル（レース・出馬表・確定情報） |
 | [12-tables-odds.md](12-tables-odds.md) | オッズ・払戻・票数テーブル |
 | [13-tables-auxiliary.md](13-tables-auxiliary.md) | 補助テーブル（血統閉包・調教・エラーログ・監査ログ） |
+| [15-partitions.md](15-partitions.md) | パーティション定義一覧（DDL は schemas/init.sql を正本とする） |
 
 ### リレーション・インデックス
 
@@ -91,7 +92,7 @@
 | `init.sql` | データベース初期化スクリプト |
 | `indexes.sql` | インデックス定義 |
 | `seeds/code_masters.sql` | コードマスタ初期データ |
-| `*.schema.json` | JSONB カラム用 JSON Schema |
+| `jsonb/*.schema.json` | JSONB カラム用 JSON Schema |
 
 ## 設計の基本方針
 

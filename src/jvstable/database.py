@@ -243,6 +243,30 @@ def seed_code_masters(
         conn.execute(text(seed_sql))
 
 
+def run_sql_file(
+    engine: Engine,
+    file_path: Path | str,
+) -> None:
+    """指定した SQL ファイルの内容をそのまま実行する。
+
+    ビュー・マテリアライズドビュー・インデックスなど、DROP せずに定義を適用する用途で使用する。
+    psql -f の代替として、Python のみで SQL を投入したいときに利用する。
+
+    Args:
+        engine: SQLAlchemy エンジン
+        file_path: 実行する SQL ファイルのパス（schemas/views.sql や schemas/indexes.sql など）
+    """
+    path = Path(file_path)
+    if not path.is_absolute():
+        path = _project_root / path
+    if not path.exists():
+        raise FileNotFoundError(f"SQL ファイルが見つかりません: {path}")
+
+    sql = path.read_text(encoding="utf-8")
+    with engine.begin() as conn:
+        conn.execute(text(sql))
+
+
 def refresh_pedigree_closure(engine: Engine) -> None:
     """pedigree_closure テーブルを再構築する。
 
@@ -255,3 +279,17 @@ def refresh_pedigree_closure(engine: Engine) -> None:
     """
     with engine.begin() as conn:
         conn.execute(text("CALL refresh_pedigree_closure()"))
+
+
+def refresh_all_statistics(engine: Engine) -> None:
+    """統計マテリアライズドビューを一括更新する。
+
+    views.sql で定義された refresh_all_statistics() プロシージャを呼び出し、
+    mv_horse_statistics, mv_jockey_statistics 等のマテリアライズドビューを
+    REFRESH MATERIALIZED VIEW CONCURRENTLY で更新する。load-data や日次バッチ後に実行する。
+
+    Args:
+        engine: SQLAlchemy エンジン
+    """
+    with engine.begin() as conn:
+        conn.execute(text("CALL refresh_all_statistics()"))

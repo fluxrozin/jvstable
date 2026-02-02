@@ -120,7 +120,6 @@ JV-Dataは、同一のレースに対して時間の経過とともに複数の�
 | `race_entries` | `track_cd` | `races.track_cd` | 条件付き過去走検索の高速化 |
 | `race_entries` | `distance` | `races.distance` | 条件付き過去走検索の高速化 |
 | `race_entries` | `track_condition_cd` | `races.track_condition_cd` | 条件付き過去走検索の高速化 |
-| `race_entries` | `weight_class_cd` | `races.weight_class_cd` | 分析フィルタリング用 |
 | `race_entries` | `breed_cd` | `horses.breed_cd` | 出馬表取得時のJOIN回避（スナップショット） |
 
 ### 同期ルール
@@ -198,6 +197,7 @@ GROUP BY re.race_id, re.race_date, r.date;
 - **事後情報（post_ 付き）が null**: レース終了後の RA/SE がまだ来ていない。→ レース日以降の日付で再取得する。
 - **マスタ連携で null（jockey_name, trainer_name, owner_cd 等）**: KS, CH, BN, UM 等を **SE より先に** ロードするか、同一バッチ内でマスタを先に取り込む。
 - **オッズ・払戻・票数**: odds には単勝・複勝・枠連・馬連・ワイド・馬単の確定値（O1 単複枠＋O2〜O4）を投入。O1 時系列は odds_win_history。HR は payouts、H1 は ticket_counts。O5/O6/H6 はパースせず読み飛ばす。
+- **派生フィールド（interval_days, post_speed_figure, post_pace_position_4c_ratio 等）**: データロード完了後に Python の data_loader で一括計算・更新する。日次更新または手動ロードのたびに実行される。DB 側のプロシージャは使用しない。詳細は [50-ml-features.md](50-ml-features.md) を参照すること。
 
 ---
 

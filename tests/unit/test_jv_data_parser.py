@@ -14,6 +14,7 @@ from jvstable.jv_data_parser import (
     parse_ks,
     parse_o1,
     parse_o2,
+    parse_rc,
     parse_record,
     parse_se,
     parse_um,
@@ -343,6 +344,104 @@ def test_parse_br_full() -> None:
     assert career.get("main_prize_total") == "9999999999"
 
 
+def test_parse_rc_minimal() -> None:
+    """parse_rc: 最小限の RC で course_cd / track_cd / distance / record_type / record_time / set_race_id / set_date が取れる."""
+    # JV_RC_RECORD 501バイト。最低 107 バイト（RecTime まで）必要
+    base = bytearray(120)
+    base[0:2] = b"RC"
+    base[2:3] = b"1"  # データ区分 1（削除でない）
+    # RACE_ID at offset 12, 16 bytes: Year(4), MonthDay(4), JyoCD(2), Kaiji(2), Nichiji(2), RaceNum(2)
+    base[12:16] = b"2024"
+    base[16:20] = b"0107"
+    base[20:22] = b"05"  # course_cd (東京)
+    base[22:24] = b"01"
+    base[24:26] = b"01"
+    base[26:28] = b"11"
+    base[95:99] = b"1200"  # Kyori
+    base[99:101] = b"01"  # TrackCD
+    base[101:102] = b"1"  # RecKubun 1:基準タイム
+    base[102:106] = b"1085"  # RecTime (1:08.5)
+    data = bytes(base)
+    result = parse_rc(data)
+    assert result is not None
+    assert result.get("record_spec") == "RC"
+    assert result.get("course_cd") == "05"
+    assert result.get("track_cd") == "01"
+    assert result.get("distance") == 1200
+    assert result.get("record_type") == "1"
+    assert result.get("record_time") == "1085"
+    assert result.get("set_race_id") == "202405010111"
+    assert result.get("set_date") == "2024-01-07"
+
+
+def test_parse_rc_record_type_2() -> None:
+    """parse_rc: RecKubun 2（コースレコード）で record_type が 2 になる."""
+    base = bytearray(120)
+    base[0:2] = b"RC"
+    base[2:3] = b"1"
+    base[12:16] = b"2023"
+    base[16:20] = b"1201"
+    base[20:22] = b"01"
+    base[22:28] = b"010111"
+    base[95:99] = b"1800"
+    base[99:101] = b"02"
+    base[101:102] = b"2"  # コースレコード
+    base[102:106] = b"1092"
+    data = bytes(base)
+    result = parse_rc(data)
+    assert result is not None
+    assert result.get("record_type") == "2"
+    assert result.get("distance") == 1800
+    assert result.get("record_time") == "1092"
+
+
+def test_parse_rc_returns_none_for_data_kubun_0() -> None:
+    """parse_rc: データ区分 0（削除）の場合は None."""
+    base = bytearray(120)
+    base[0:2] = b"RC"
+    base[2:3] = b"0"
+    base[12:28] = b"2024010705010111"
+    base[95:106] = b"12000111085"
+    data = bytes(base)
+    assert parse_rc(data) is None
+
+
+def test_parse_rc_returns_none_for_rec_kubun_3() -> None:
+    """parse_rc: RecKubun 3（参考タイム）の場合は None."""
+    base = bytearray(120)
+    base[0:2] = b"RC"
+    base[2:3] = b"1"
+    base[12:28] = b"2024010705010111"
+    base[95:99] = b"1200"
+    base[99:101] = b"01"
+    base[101:102] = b"3"  # 参考タイムはスキップ
+    base[102:106] = b"1085"
+    data = bytes(base)
+    assert parse_rc(data) is None
+
+
+def test_parse_rc_short_data_returns_none() -> None:
+    """parse_rc: 長さ不足で None."""
+    assert parse_rc(b"RC") is None
+    assert parse_rc(b"RC1" + b"0" * 50) is None
+
+
+def test_parse_record_routes_rc() -> None:
+    """parse_record: RC バイト列で parse_rc が呼ばれ record_spec が付く."""
+    base = bytearray(120)
+    base[0:2] = b"RC"
+    base[2:3] = b"1"
+    base[12:22] = b"2024010705"
+    base[22:28] = b"010111"
+    base[95:106] = b"12000111085"
+    data = bytes(base)
+    result = parse_record(data)
+    assert result is not None
+    assert result.get("record_spec") == "RC"
+    assert result.get("course_cd") == "05"
+    assert result.get("record_type") == "1"
+
+
 def test_parse_record_routes_um() -> None:
     """parse_record: UM バイト列で parse_um が呼ばれ record_spec が付く."""
     base = bytearray(1610)
@@ -440,6 +539,7 @@ def test_parse_hc_minimal() -> None:
     assert result.get("training_date") == "2025-01-15"
     assert result.get("training_time") == "0930"
     assert result.get("course_type") == "HANRO"
+    assert result.get("training_course_cd") is None
     assert result.get("training_center_type") == "1"
     assert result.get("lap_times") is not None
     assert result.get("source_type") == "HC"
@@ -452,7 +552,7 @@ def test_parse_hc_wrong_spec_returns_none() -> None:
 
 
 def test_parse_wc_minimal() -> None:
-    """parse_wc: 最小限の WC で horse_cd / course_type=A が取れる."""
+    """parse_wc: 最小限の WC で horse_cd / course_type=WOOD / training_course_cd=0 が取れる."""
     base = bytearray(106)
     base[0:2] = b"WC"
     base[2:3] = b"1"
@@ -461,7 +561,7 @@ def test_parse_wc_minimal() -> None:
     base[12:20] = b"20250601"  # ChokyoDate
     base[20:24] = b"1000"  # ChokyoTime
     base[24:34] = b"9876543210"  # KettoNum
-    base[34:35] = b"0"  # Course (A)
+    base[34:35] = b"0"  # Course (0=A)
     base[35:36] = b"1"  # BabaAround (左)
     base[41:44] = b"24.5"  # LapTime10
     base[100:103] = b"11.0"  # LapTime1
@@ -471,25 +571,27 @@ def test_parse_wc_minimal() -> None:
     assert result.get("horse_cd") == "9876543210"
     assert result.get("training_date") == "2025-06-01"
     assert result.get("training_time") == "1000"
-    assert result.get("course_type") == "A"
+    assert result.get("course_type") == "WOOD"
+    assert result.get("training_course_cd") == "0"
     assert result.get("track_direction") == "1"
     assert result.get("training_center_type") == "0"
     assert result.get("source_type") == "WC"
 
 
 def test_parse_wc_course_type_b() -> None:
-    """parse_wc: Course=1 のとき course_type=B."""
+    """parse_wc: Course=1 のとき training_course_cd=1（B に対応）."""
     base = bytearray(106)
     base[0:2] = b"WC"
     base[2:3] = b"1"
     base[3:11] = b"20240101"
     base[12:20] = b"20250601"
     base[24:34] = b"1111111111"
-    base[34:35] = b"1"  # Course B
+    base[34:35] = b"1"  # Course 1 (=B)
     data = bytes(base)
     result = parse_wc(data)
     assert result is not None
-    assert result.get("course_type") == "B"
+    assert result.get("course_type") == "WOOD"
+    assert result.get("training_course_cd") == "1"
 
 
 def test_parse_record_routes_hc_wc() -> None:
@@ -511,11 +613,12 @@ def test_parse_record_routes_hc_wc() -> None:
     base_wc[3:11] = b"20240101"
     base_wc[12:20] = b"20250201"
     base_wc[24:34] = b"2222333333"
-    base_wc[34:35] = b"2"  # C
+    base_wc[34:35] = b"2"  # Course 2 (=C)
     result_wc = parse_record(bytes(base_wc))
     assert result_wc is not None
     assert result_wc.get("record_spec") == "WC"
-    assert result_wc.get("course_type") == "C"
+    assert result_wc.get("course_type") == "WOOD"
+    assert result_wc.get("training_course_cd") == "2"
 
 
 def test_parse_se_minimal() -> None:

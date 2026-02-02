@@ -14,7 +14,9 @@ from jvstable.data_loader import DataLoader, audit_load
 from jvstable.database import (
     create_engine_from_env,
     init_database_schema,
+    refresh_all_statistics,
     refresh_pedigree_closure,
+    run_sql_file,
     seed_code_masters,
 )
 
@@ -107,7 +109,7 @@ def load_data(
     courses: str | None = None,
     log_file: str | None = None,
     *,
-    phase: Literal["masters", "races", "odds"] | None = None,
+    phase: Literal["masters", "races", "odds", "mining"] | None = None,
     setup: bool = False,
 ) -> None:
     """
@@ -118,11 +120,12 @@ def load_data(
         end_date: 終了日（YYYY-MM-DD形式）
         courses: 競馬場コード（カンマ区切りの文字列、例: "01,02,03"）
         log_file: ログ出力先ファイルパス（省略時はコンソールのみ）
-        phase: None=レース・出走馬→オッズを一連で実行（既定）,
+        phase: None=レース・出走馬→オッズ→マイニングを一連で実行（既定）,
                "masters"=マスタのみ（DIFF→DIFN）,
                "races"=レース・出走馬のみ（RACE）,
-               "odds"=オッズ・払戻・票数のみ（RACE）
-        setup: True の場合、RACE をセットアップデータ（option=4）で取得する。
+               "odds"=オッズ・払戻・票数のみ（RACE）,
+               "mining"=マイニング予想のみ（MING）
+        setup: True の場合、RACE およびマスタ（DIFF/DIFN）をセットアップデータ（option=4）で取得する。
                初回構築時に推奨。全履歴を一括ストリームし、保持期間制限を避けつつ整合性を確保できる。
     """
     _add_log_file_handler(log_file)
@@ -148,7 +151,7 @@ def load_data(
     loader = DataLoader()
     try:
         if phase is None:
-            # フェーズ未指定: races → odds を一連で実行する（masters は含めない）
+            # フェーズ未指定: races → odds → mining を一連で実行する（masters は含めない）
             loader.load_race_data(
                 start,
                 end,
@@ -161,6 +164,13 @@ def load_data(
                 end,
                 course_list,
                 phase="odds",
+                use_setup_for_race=setup,
+            )
+            loader.load_race_data(
+                start,
+                end,
+                course_list,
+                phase="mining",
                 use_setup_for_race=setup,
             )
         else:
@@ -194,9 +204,50 @@ def refresh_pedigree_cmd(log_file: str | None = None) -> None:
     logger.info("pedigree_closure の再構築が完了しました")
 
 
+def apply_views_cmd(
+    log_file: str | None = None,
+    file_path: str | Path | None = None,
+) -> None:
+    """views.sql を実行し、分析用ビュー・統計マテリアライズドビューを作成または更新する。"""
+    _add_log_file_handler(log_file)
+    path = (
+        file_path if file_path is not None else _project_root / "schemas" / "views.sql"
+    )
+    logger.info("ビューを適用しています: %s", path)
+    engine = create_engine_from_env()
+    run_sql_file(engine, path)
+    logger.info("ビューの適用が完了しました")
+
+
+def apply_indexes_cmd(
+    log_file: str | None = None,
+    file_path: str | Path | None = None,
+) -> None:
+    """indexes.sql を実行し、検索用インデックスを作成する。"""
+    _add_log_file_handler(log_file)
+    path = (
+        file_path
+        if file_path is not None
+        else _project_root / "schemas" / "indexes.sql"
+    )
+    logger.info("インデックスを適用しています: %s", path)
+    engine = create_engine_from_env()
+    run_sql_file(engine, path)
+    logger.info("インデックスの適用が完了しました")
+
+
+def refresh_statistics_cmd(log_file: str | None = None) -> None:
+    """統計マテリアライズドビュー（mv_horse_statistics 等）を一括更新する。"""
+    _add_log_file_handler(log_file)
+    logger.info("統計マテリアライズドビューを更新しています...")
+    engine = create_engine_from_env()
+    refresh_all_statistics(engine)
+    logger.info("統計マテリアライズドビューの更新が完了しました")
+
+
 def check_stubs_cmd(log_file: str | None = None) -> None:
     """
-    残留ゴースト（3 日以上 is_stub=TRUE）を検知して出力する.
+    残留ゴースト（7 日以上 is_stub=TRUE）を検知して出力する.
 
     Args:
         log_file: ログ出力先ファイルパス（省略時は既定の logs/jvstable.log）
@@ -257,6 +308,17 @@ def audit_load_cmd(
         print(
             f"  SE(race_entries): 期待={se.get('expected')} / 実件数={se.get('actual')}  "
             f"{'OK' if se.get('ok') else '不一致'}"
+        )
+    elif result_phase == "mining":
+        dm = result.get("DM", {})
+        tm = result.get("TM", {})
+        print(
+            f"  DM(dm_mining_predictions): 期待={dm.get('expected')} / 実件数={dm.get('actual')}  "
+            f"{'OK' if dm.get('ok') else '不一致'}"
+        )
+        print(
+            f"  TM(tm_mining_predictions): 期待={tm.get('expected')} / 実件数={tm.get('actual')}  "
+            f"{'OK' if tm.get('ok') else '不一致'}"
         )
     else:
         # phase == "odds": 参考表示（1レコード→複数行のため厳密一致は求めない）
@@ -339,14 +401,14 @@ def main() -> None:
     )
     load_parser.add_argument(
         "--phase",
-        choices=["masters", "races", "odds"],
+        choices=["masters", "races", "odds", "mining"],
         default=None,
-        help="実行する段階: 省略時はレース・出走馬→オッズを一連で実行, masters=マスタのみ, races=レース・出走馬のみ, odds=オッズ・払戻・票数のみ",
+        help="実行する段階: 省略時はレース・出走馬→オッズ→マイニングを一連で実行, masters=マスタのみ, races=レース・出走馬のみ, odds=オッズ・払戻・票数のみ, mining=マイニング予想のみ",
     )
     load_parser.add_argument(
         "--setup",
         action="store_true",
-        help="RACE をセットアップデータ（option=4）で取得する。初回構築時に推奨。全履歴を一括取得し、保持期間制限を避けつつ整合性を確保する",
+        help="RACE およびマスタ（DIFF/DIFN）をセットアップデータ（option=4）で取得する。初回構築時に推奨。全履歴を一括取得し、保持期間制限を避けつつ整合性を確保する",
     )
     load_parser.set_defaults(
         func=lambda args: load_data(
@@ -389,10 +451,65 @@ def main() -> None:
         ),
     )
 
+    # apply-viewsコマンド
+    apply_views_parser = subparsers.add_parser(
+        "apply-views",
+        help="views.sql を実行し、分析用ビュー・統計マテリアライズドビューを作成または更新する（init-db 実行後に実行）",
+    )
+    apply_views_parser.add_argument(
+        "--file",
+        help="実行する SQL ファイルのパス（省略時は schemas/views.sql）",
+    )
+    apply_views_parser.add_argument(
+        "--log-file",
+        help="ログ出力先ファイルパス",
+    )
+    apply_views_parser.set_defaults(
+        func=lambda args: apply_views_cmd(
+            log_file=getattr(args, "log_file", None),
+            file_path=getattr(args, "file", None),
+        ),
+    )
+
+    # apply-indexesコマンド
+    apply_indexes_parser = subparsers.add_parser(
+        "apply-indexes",
+        help="indexes.sql を実行し、検索用インデックスを作成する（load-data 後に実行すると高速）",
+    )
+    apply_indexes_parser.add_argument(
+        "--file",
+        help="実行する SQL ファイルのパス（省略時は schemas/indexes.sql）",
+    )
+    apply_indexes_parser.add_argument(
+        "--log-file",
+        help="ログ出力先ファイルパス",
+    )
+    apply_indexes_parser.set_defaults(
+        func=lambda args: apply_indexes_cmd(
+            log_file=getattr(args, "log_file", None),
+            file_path=getattr(args, "file", None),
+        ),
+    )
+
+    # refresh-statisticsコマンド
+    refresh_stats_parser = subparsers.add_parser(
+        "refresh-statistics",
+        help="統計マテリアライズドビュー（mv_horse_statistics 等）を一括更新する。load-data や日次バッチ後に実行する（psql が使えない環境向け）",
+    )
+    refresh_stats_parser.add_argument(
+        "--log-file",
+        help="ログ出力先ファイルパス",
+    )
+    refresh_stats_parser.set_defaults(
+        func=lambda args: refresh_statistics_cmd(
+            log_file=getattr(args, "log_file", None)
+        ),
+    )
+
     # check-stubsコマンド
     check_parser = subparsers.add_parser(
         "check-stubs",
-        help="残留ゴースト（3 日以上 is_stub=TRUE のレコード）を検知して表示",
+        help="残留ゴースト（7 日以上 is_stub=TRUE のレコード）を検知して表示",
     )
     check_parser.add_argument(
         "--log-file",
@@ -417,7 +534,7 @@ def main() -> None:
     )
     audit_parser.add_argument(
         "--phase",
-        choices=["races", "odds", "masters"],
+        choices=["races", "odds", "masters", "mining"],
         default="races",
         help="照合対象の phase（既定: races）",
     )

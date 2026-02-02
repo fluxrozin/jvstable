@@ -7,7 +7,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Literal, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Literal, Optional, Tuple
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
@@ -18,6 +18,7 @@ from jvstable.jv_data_parser import parse_record
 from jvstable.loaders import _common as loaders_common
 from jvstable.loaders import courses as loaders_courses
 from jvstable.loaders import masters as loaders_masters
+from jvstable.loaders import mining as loaders_mining
 from jvstable.loaders import odds as loaders_odds
 from jvstable.loaders import races as loaders_races
 from jvstable.loaders import training as loaders_training
@@ -99,17 +100,19 @@ def audit_load(
     phase=races: 進捗の start_date/end_date で DB の races/race_entries 件数と RA/SE 期待件数を比較する。
     phase=odds: 進捗の start_date/end_date で DB の odds/odds_win_history/payouts/ticket_counts 件数と O1/O2 等の期待件数を比較する（1レコード→複数行のため参考値）。
     phase=masters: 進捗の record_count_by_spec（処理レコード数）と DB のユニーク件数を参考表示する。同一キーが DIFN で複数回送られるため期待＞実件数になり得る。all_ok は常に True（終了コード 0）。
+    phase=mining: 進捗の start_date/end_date で DB の dm_mining_predictions/tm_mining_predictions 件数と DM/TM 期待件数を比較する。
 
     Args:
         engine: DBエンジン
         progress_key: 進捗のキー（未指定時は直近の指定 phase で record_count_by_spec がある run）
-        phase: "races"（既定）, "odds", "masters"
+        phase: "races"（既定）, "odds", "masters", "mining"
 
     Returns:
         phase, key, start_date, end_date, all_ok, error（該当 run がない場合）,
         races 時: RA/SE の expected/actual/ok,
         odds 時: expected (O1,O2,...), actual (odds, odds_win_history, payouts, ticket_counts),
-        masters 時: expected (UM,KS,CH,BN,BR), actual (horses, jockeys, trainers, owners, breeders)
+        masters 時: expected (UM,KS,CH,BN,BR), actual (horses, jockeys, trainers, owners, breeders),
+        mining 時: DM/TM の expected/actual/ok
     """
     runs = _load_progress()
     run_info: Optional[Dict[str, Any]] = None
@@ -254,6 +257,40 @@ def audit_load(
             "SE": {"expected": expected_se, "actual": actual_se, "ok": ok_se},
         }
 
+    if phase == "mining":
+        expected_dm = counts.get("DM")
+        expected_tm = counts.get("TM")
+        with engine.connect() as conn:
+            # 指定期間の race_id に紐づく件数を取得
+            actual_dm = conn.execute(
+                text("""
+                    SELECT COUNT(*) FROM dm_mining_predictions d
+                    INNER JOIN races r ON d.race_id = r.race_id
+                    WHERE r.date >= :start AND r.date <= :end
+                """),
+                {"start": start_date, "end": end_date},
+            ).scalar()
+            actual_tm = conn.execute(
+                text("""
+                    SELECT COUNT(*) FROM tm_mining_predictions t
+                    INNER JOIN races r ON t.race_id = r.race_id
+                    WHERE r.date >= :start AND r.date <= :end
+                """),
+                {"start": start_date, "end": end_date},
+            ).scalar()
+        ok_dm = expected_dm is not None and actual_dm == expected_dm
+        ok_tm = expected_tm is not None and actual_tm == expected_tm
+        all_ok = ok_dm and ok_tm
+        return {
+            "phase": "mining",
+            "all_ok": all_ok,
+            "key": chosen_key,
+            "start_date": str(start_date),
+            "end_date": str(end_date),
+            "DM": {"expected": expected_dm, "actual": actual_dm, "ok": ok_dm},
+            "TM": {"expected": expected_tm, "actual": actual_tm, "ok": ok_tm},
+        }
+
     # phase == "odds"
     expected_odds = {k: counts.get(k) for k in ("O1", "O2", "O3", "O4", "HR", "H1")}
     with engine.connect() as conn:
@@ -320,6 +357,7 @@ _RECORD_SPEC_TO_SAVE_TARGET: Dict[str, str] = {
     "KS": "jockeys",
     "CH": "trainers",
     "UM": "horses",
+    "RC": "course_records",
     "CS": "courses",
     "HC": "training_records",
     "WC": "training_records",
@@ -331,6 +369,8 @@ _RECORD_SPEC_TO_SAVE_TARGET: Dict[str, str] = {
     "O4": "odds",
     "HR": "payouts",
     "H1": "ticket_counts",
+    "DM": "dm_mining_predictions",
+    "TM": "tm_mining_predictions",
 }
 
 
@@ -390,7 +430,7 @@ class DataLoader:
         end_date: date,
         courses: Optional[List[str]] = None,
         *,
-        phase: Literal["masters", "races", "odds"] = "races",
+        phase: Literal["masters", "races", "odds", "mining"] = "races",
         use_setup_for_race: bool = False,
     ) -> None:
         """
@@ -402,10 +442,12 @@ class DataLoader:
             courses: 競馬場コードのリスト（Noneの場合は全競馬場）
             phase: "masters"=マスタのみ（DIFF→DIFN）,
                    "races"=レース・出走馬のみ（RACE。既定）,
-                   "odds"=オッズ・払戻・票数のみ（RACE）
-            use_setup_for_race: True の場合、RACE を option=4（セットアップデータ）で取得する。
+                   "odds"=オッズ・払戻・票数のみ（RACE）,
+                   "mining"=マイニング予想のみ（MING）
+            use_setup_for_race: True の場合、RACE およびマスタ（DIFF/DIFN）を option=4（セットアップデータ）で取得する。
                                初回構築時に推奨。1986年以降の中央・地方・海外の全履歴を一括ストリームし、
                                保持期間制限を避けつつ races/race_entries とマスタの整合性を確保できる。
+                               False のときは RACE および DIFF/DIFN を option=1（通常データ・増分）で取得する。
         """
         started_at = time.monotonic()
         # 取得対象の説明（ログ用）
@@ -422,13 +464,15 @@ class DataLoader:
             phase,
             "4(セットアップ)" if use_setup_for_race else "1(通常)",
         )
-        if phase == "masters" or phase == "odds":
+        if phase == "masters" or phase == "odds" or phase == "mining":
             logger.info("取得対象: %s", target_desc)
         elif phase == "races":
             logger.info(
                 "取得対象: データ種別 RACE（RA/SE/CS/HC/WC）→ races/race_entries/courses/training_records"
             )
             logger.info("  続けて COMM/SLOP/WOOD → courses/training_records")
+        if phase == "mining":
+            target_desc = "データ種別 MING, レコード種別 DM/TM → dm_mining_predictions/tm_mining_predictions"
 
         try:
             # JV-Link の fromtime は「指定時刻より後」のデータのみ返す（指定日を含まない）解釈のため、
@@ -441,14 +485,16 @@ class DataLoader:
             option_race = 4 if use_setup_for_race else 1
 
             if phase == "masters":
-                # マスタは DIFF（旧フォーマット・1986年以降）→ DIFN（新フォーマット・2023年8月以降）の順で自動取得し、完全なマスタを揃える。
-                option_setup = 4  # 4=ダイアログ無しセットアップ（JV-Data 仕様）。環境・JV-Link によりダイアログが出る場合がある
-                # 第1段階: DIFF（旧フォーマット）で 1986年以降の全履歴を取得
+                # マスタは DIFF（旧フォーマット）→ DIFN（新フォーマット）の順で取得。option=4 は全件／長期、option=1 は増分（前回提供分からの変更・追加）。
+                option_masters = (
+                    4 if use_setup_for_race else 1
+                )  # 4=ダイアログ無しセットアップ。環境・JV-Link によりダイアログが出る場合がある
+                # 第1段階: DIFF（旧フォーマット）で取得（option=4 なら 1986年以降の全履歴、option=1 なら増分）
                 return_code_diff, readcount_diff, downloadcount_diff, _ = with_retry(
                     lambda: self.api.jv_open(
                         dataspec="DIFF",
                         fromtime=fromtime,
-                        option=option_setup,
+                        option=option_masters,
                     ),
                     should_retry=lambda r: r[0] != 0,
                     delays=(1.0, 2.0, 4.0),
@@ -471,7 +517,8 @@ class DataLoader:
                                 last,
                             )
                     logger.info(
-                        "取得・処理開始: データ種別=DIFF, option=4, ファイル数=%s",
+                        "取得・処理開始: データ種別=DIFF, option=%s, ファイル数=%s",
+                        option_masters,
                         readcount_diff,
                     )
                     logger.info(
@@ -514,7 +561,7 @@ class DataLoader:
                     lambda: self.api.jv_open(
                         dataspec="DIFN",
                         fromtime=fromtime,
-                        option=option_setup,
+                        option=option_masters,
                     ),
                     should_retry=lambda r: r[0] != 0,
                     delays=(1.0, 2.0, 4.0),
@@ -537,7 +584,8 @@ class DataLoader:
                                 last,
                             )
                     logger.info(
-                        "取得・処理開始: データ種別=DIFN, option=4, ファイル数=%s",
+                        "取得・処理開始: データ種別=DIFN, option=%s, ファイル数=%s",
+                        option_masters,
                         readcount_difn,
                     )
                     logger.info(
@@ -727,6 +775,75 @@ class DataLoader:
                     lastfiletimestamp,
                     _format_elapsed(elapsed),
                 )
+                return
+
+            if phase == "mining":
+                # マイニング予想（DM/TM）をデータ種別 MING で取得
+                progress_key = _get_progress_key(
+                    start_date, end_date, phase="mining", use_setup=use_setup_for_race
+                )
+                progress_runs = _load_progress()
+                resume_from_file_index: Optional[int] = None
+                if progress_key in progress_runs:
+                    last = progress_runs[progress_key].get("last_file_index")
+                    if isinstance(last, int) and last > 0:
+                        resume_from_file_index = last
+                        logger.info(
+                            "レジューム: ファイル %s から再開します（前回 %s ファイルまで処理済み）",
+                            last,
+                            last,
+                        )
+                try:
+                    self.api.jv_close()
+                except Exception as e:
+                    logger.debug("JVClose（MING 取得前）: %s", e)
+                return_code_ming, readcount_ming, downloadcount_ming, _ = with_retry(
+                    lambda: self.api.jv_open(
+                        dataspec="MING",
+                        fromtime=race_fromtime,
+                        option=option_race,
+                    ),
+                    should_retry=lambda r: r[0] != 0,
+                    delays=(1.0, 2.0, 4.0),
+                )
+                if return_code_ming == 0 and readcount_ming > 0:
+                    if downloadcount_ming > 0:
+                        self._wait_for_download(downloadcount_ming)
+                    logger.info(
+                        "取得・処理開始: データ種別=MING, option=%s, ファイル数=%s → dm_mining_predictions / tm_mining_predictions",
+                        option_race,
+                        readcount_ming,
+                    )
+                    self._read_and_save_data(
+                        readcount_ming,
+                        courses,
+                        phase="mining",
+                        current_dataspec="MING",
+                        start_date=start_date,
+                        end_date=end_date,
+                        resume_from_file_index=resume_from_file_index,
+                        progress_key=progress_key,
+                        progress_run_info={
+                            "start_date": str(start_date),
+                            "end_date": str(end_date),
+                            "phase": "mining",
+                            "use_setup": use_setup_for_race,
+                        },
+                    )
+                    elapsed = time.monotonic() - started_at
+                    logger.info(
+                        "マイニング予想（データ種別=MING）処理完了（%s）",
+                        _format_elapsed(elapsed),
+                    )
+                else:
+                    logger.debug(
+                        "MING スキップ: データなし (readcount=%s)", readcount_ming
+                    )
+                try:
+                    self.api.jv_close()
+                except Exception as e:
+                    logger.debug("JVClose（MING 完了後）: %s", e)
+                return
 
             elapsed = time.monotonic() - started_at
             logger.info(
@@ -1023,7 +1140,7 @@ class DataLoader:
         readcount: int,
         courses: Optional[List[str]] = None,
         *,
-        phase: Literal["races", "odds", "masters"] = "races",
+        phase: Literal["races", "odds", "masters", "mining"] = "races",
         masters_format: Optional[Literal["old", "new"]] = None,
         current_dataspec: Optional[str] = None,
         record_iter: Optional[
@@ -1091,19 +1208,11 @@ class DataLoader:
         buffer_race_data: Optional[Dict[str, Any]] = None
         buffer_se_list: List[Dict[str, Any]] = []
 
-        # phase=races 時: スタブ存在確認キャッシュ＋複数レースを1トランザクションにまとめる用
-        ensured_master_cache_races: Optional[Dict[str, Set[str]]] = None
+        # phase=races 時: 複数レースを1トランザクションにまとめる用
         races_conn_aux: Optional[Any] = None
         races_trans_aux: Optional[Any] = None
         races_flush_count_aux = 0
         _RACES_BATCH_COMMIT_SIZE = 20
-        if phase == "races":
-            ensured_master_cache_races = {
-                "horses": set(),
-                "jockeys": set(),
-                "trainers": set(),
-                "owners": set(),
-            }
 
         # odds フェーズ用バッチバッファ
         odds_buffer: List[Dict[str, Any]] = []
@@ -1222,6 +1331,78 @@ class DataLoader:
                 training_conn = None
                 training_trans = None
 
+        # phase=races または phase=mining 時: DM/TM（マイニング予想）をバッチUPSERT（200件ごと）＋コミット（1000件ごと）
+        dm_entries_buffer: List[Dict[str, Any]] = []
+        tm_entries_buffer: List[Dict[str, Any]] = []
+        mining_conn: Optional[Any] = None
+        mining_trans: Optional[Any] = None
+        mining_row_count = 0
+
+        def _flush_dm_mining_buffers() -> None:
+            """DM バッファをフラッシュし、1000件ごとにコミットする。"""
+            nonlocal mining_conn, mining_trans, mining_row_count
+            if mining_conn is None or not dm_entries_buffer:
+                return
+            loaders_mining.upsert_dm_mining_predictions_batch(
+                mining_conn, dm_entries_buffer
+            )
+            mining_row_count += len(dm_entries_buffer)
+            dm_entries_buffer.clear()
+            if (
+                mining_row_count % _MASTER_BATCH_COMMIT_SIZE == 0
+                and mining_row_count > 0
+            ):
+                assert mining_trans is not None
+                mining_trans.commit()
+                mining_trans = mining_conn.begin()
+                logger.debug(
+                    "マイニング(DM) %s 行コミット（累計 %s 行）",
+                    _MASTER_BATCH_COMMIT_SIZE,
+                    mining_row_count,
+                )
+
+        def _flush_tm_mining_buffers() -> None:
+            """TM バッファをフラッシュし、1000件ごとにコミットする。"""
+            nonlocal mining_conn, mining_trans, mining_row_count
+            if mining_conn is None or not tm_entries_buffer:
+                return
+            loaders_mining.upsert_tm_mining_predictions_batch(
+                mining_conn, tm_entries_buffer
+            )
+            mining_row_count += len(tm_entries_buffer)
+            tm_entries_buffer.clear()
+            if (
+                mining_row_count % _MASTER_BATCH_COMMIT_SIZE == 0
+                and mining_row_count > 0
+            ):
+                assert mining_trans is not None
+                mining_trans.commit()
+                mining_trans = mining_conn.begin()
+                logger.debug(
+                    "マイニング(TM) %s 行コミット（累計 %s 行）",
+                    _MASTER_BATCH_COMMIT_SIZE,
+                    mining_row_count,
+                )
+
+        def _close_mining_stream() -> None:
+            """マイニングバッファをフラッシュし、コミット・クローズする。"""
+            nonlocal mining_conn, mining_trans
+            if mining_conn is None:
+                return
+            _flush_dm_mining_buffers()
+            _flush_tm_mining_buffers()
+            try:
+                if mining_trans is not None:
+                    mining_trans.commit()
+            except Exception:
+                if mining_trans is not None:
+                    mining_trans.rollback()
+                raise
+            finally:
+                mining_conn.close()
+                mining_conn = None
+                mining_trans = None
+
         # phase=races 時: CS（コース）をバッチUPSERT（200件ごと）＋コミット（1000件ごと）
         courses_buffer: List[Dict[str, Any]] = []
         courses_conn: Optional[Any] = None
@@ -1293,7 +1474,6 @@ class DataLoader:
                 self.engine,
                 race_data,
                 se_list,
-                ensured_master_cache=ensured_master_cache_races,
                 conn=races_conn_aux,
             )
             db_elapsed_total += time.monotonic() - t_db
@@ -1313,6 +1493,7 @@ class DataLoader:
         jockeys_buffer: List[Dict[str, Any]] = []
         trainers_buffer: List[Dict[str, Any]] = []
         horses_buffer: List[Dict[str, Any]] = []
+        course_records_buffer: List[Dict[str, Any]] = []
 
         def _flush_master_buffers() -> None:
             """マスタバッファをすべてフラッシュし、master_record_count を更新する。"""
@@ -1339,6 +1520,12 @@ class DataLoader:
                 loaders_masters.upsert_horses_batch(master_conn, horses_buffer)
                 master_record_count += len(horses_buffer)
                 horses_buffer.clear()
+            if course_records_buffer:
+                loaders_masters.upsert_course_records_batch(
+                    master_conn, course_records_buffer
+                )
+                master_record_count += len(course_records_buffer)
+                course_records_buffer.clear()
 
         while True:
             try:
@@ -1450,16 +1637,24 @@ class DataLoader:
                             "JG",
                         ):
                             continue
-                        # phase "masters": DIFN の UM, KS, CH, BN, BR のみ処理（RA, SE, RC 等はスキップ）
+                        # phase=races かつ RACE ストリーム: CS/HC/WC は COMM/SLOP/WOOD で取り込むためここではスキップ
+                        if (
+                            phase == "races"
+                            and current_dataspec == "RACE"
+                            and record_spec in ("CS", "HC", "WC")
+                        ):
+                            continue
+                        # phase "masters": DIFN の UM, KS, CH, BN, BR, RC を処理（RA, SE 等はスキップ）
                         if phase == "masters" and record_spec not in (
                             "UM",
                             "KS",
                             "CH",
                             "BN",
                             "BR",
+                            "RC",
                         ):
                             continue
-                        # マスタ: UM, KS, CH, BN, BR, CS → バッファに追加し 200 件でバッチ UPSERT
+                        # マスタ: UM, KS, CH, BN, BR, RC, CS → バッファに追加し 200 件でバッチ UPSERT
                         if record_spec == "BR":
                             if phase == "masters":
                                 if master_conn is None:
@@ -1625,6 +1820,40 @@ class DataLoader:
                             )
                             if phase == "masters":
                                 record_count_in_file += 1
+                        elif record_spec == "RC":
+                            if phase == "masters":
+                                if master_conn is None:
+                                    master_conn = self.engine.connect()
+                                    master_trans = master_conn.begin()
+                                course_records_buffer.append(parsed)
+                                if (
+                                    len(course_records_buffer)
+                                    >= _MASTER_BATCH_UPSERT_SIZE
+                                ):
+                                    t_db_start = time.monotonic()
+                                    loaders_masters.upsert_course_records_batch(
+                                        master_conn, course_records_buffer
+                                    )
+                                    master_record_count += len(course_records_buffer)
+                                    course_records_buffer.clear()
+                                    db_elapsed_total += time.monotonic() - t_db_start
+                                    if (
+                                        master_record_count % _MASTER_BATCH_COMMIT_SIZE
+                                        == 0
+                                    ):
+                                        master_trans.commit()
+                                        master_trans = master_conn.begin()
+                                        logger.debug(
+                                            "マスタ %s 件コミット（累計 %s 件）",
+                                            _MASTER_BATCH_COMMIT_SIZE,
+                                            master_record_count,
+                                        )
+                            record_count += 1
+                            record_count_by_spec["RC"] = (
+                                record_count_by_spec.get("RC", 0) + 1
+                            )
+                            if phase == "masters":
+                                record_count_in_file += 1
                         elif record_spec == "CS":
                             if phase == "races":
                                 if courses_conn is None:
@@ -1718,6 +1947,48 @@ class DataLoader:
                             record_count_by_spec["WC"] = (
                                 record_count_by_spec.get("WC", 0) + 1
                             )
+                        elif record_spec == "DM":
+                            if phase == "races" or phase == "mining":
+                                entries = parsed.get("entries") or []
+                                if entries:
+                                    if mining_conn is None:
+                                        mining_conn = self.engine.connect()
+                                        mining_trans = mining_conn.begin()
+                                    dm_entries_buffer.extend(entries)
+                                    if (
+                                        len(dm_entries_buffer)
+                                        >= _MASTER_BATCH_UPSERT_SIZE
+                                    ):
+                                        t_db_start = time.monotonic()
+                                        _flush_dm_mining_buffers()
+                                        db_elapsed_total += (
+                                            time.monotonic() - t_db_start
+                                        )
+                                record_count += 1
+                                record_count_by_spec["DM"] = (
+                                    record_count_by_spec.get("DM", 0) + 1
+                                )
+                        elif record_spec == "TM":
+                            if phase == "races" or phase == "mining":
+                                entries = parsed.get("entries") or []
+                                if entries:
+                                    if mining_conn is None:
+                                        mining_conn = self.engine.connect()
+                                        mining_trans = mining_conn.begin()
+                                    tm_entries_buffer.extend(entries)
+                                    if (
+                                        len(tm_entries_buffer)
+                                        >= _MASTER_BATCH_UPSERT_SIZE
+                                    ):
+                                        t_db_start = time.monotonic()
+                                        _flush_tm_mining_buffers()
+                                        db_elapsed_total += (
+                                            time.monotonic() - t_db_start
+                                        )
+                                record_count += 1
+                                record_count_by_spec["TM"] = (
+                                    record_count_by_spec.get("TM", 0) + 1
+                                )
                         elif record_spec == "O1":
                             # O1: 単勝・複勝・枠連の確定値は odds に、単勝の履歴は odds_win_history に投入
                             o1_rows = parsed.get("rows") or []
@@ -2002,6 +2273,9 @@ class DataLoader:
                         # masters は DIFN まで完了してからクリア（DIFF のみ完了のときは進捗を残す）
                         if phase == "masters" and current_dataspec != "DIFN":
                             pass
+                        elif phase == "races" and current_dataspec == "RACE":
+                            # RACE完了時は進捗をクリアしない（MINGの進捗を保持するため）
+                            pass
                         else:
                             _clear_progress_run(progress_key)
                             logger.info("レジューム用進捗をクリアしました（正常完了）")
@@ -2102,12 +2376,19 @@ class DataLoader:
                             for _c, _t in odds_connections:
                                 _c.close()
                             odds_connections.clear()
-                    # phase=races 時: 調教・コースバッファをフラッシュしてからコミット・クローズ
-                    _close_training_stream()
-                    _close_courses_stream()
-                    # phase=races 時のみ: interval_days（前走からの日数）を一括計算
+                    # phase=races 時: 調教・コース・マイニングをフラッシュしてからコミット・クローズ
                     if phase == "races":
+                        _close_training_stream()
+                        _close_courses_stream()
+                        _close_mining_stream()
+                        # interval_days（前走からの日数）を一括計算
                         self._update_interval_days()
+                        # 派生カラム（4コーナー順位率・スピード指数）を一括計算
+                        self._update_post_pace_position_4c_ratio()
+                        self._update_post_speed_figure()
+                    # phase=mining 時: マイニングのみフラッシュしてからコミット・クローズ
+                    elif phase == "mining":
+                        _close_mining_stream()
                     # キャッシュクリア
                     self._clear_race_id_cache()
                     self._log_bottleneck_summary(
@@ -2264,6 +2545,74 @@ class DataLoader:
             )
             if result.rowcount and result.rowcount > 0:
                 logger.info("interval_days を %s 件更新しました", result.rowcount)
+
+    def _update_post_pace_position_4c_ratio(self) -> None:
+        """
+        race_entries.post_pace_position_4c_ratio（4コーナー順位率）を一括計算して更新する.
+
+        定義: docs/database/50-ml-features.md
+        """
+        logger.info("post_pace_position_4c_ratio の一括計算を開始しています")
+        with self.engine.begin() as conn:
+            result = conn.execute(
+                text("""
+                    UPDATE race_entries re
+                    SET post_pace_position_4c_ratio =
+                        CASE
+                            WHEN re.post_position_4c IS NOT NULL AND r.starter_count > 1
+                            THEN (re.post_position_4c - 1)::DECIMAL / (r.starter_count - 1)
+                            WHEN re.post_position_4c IS NOT NULL AND r.starter_count = 1
+                            THEN 0
+                            ELSE NULL
+                        END
+                    FROM races r
+                    WHERE re.race_id = r.race_id
+                      AND re.post_pace_position_4c_ratio IS NULL
+                      AND re.post_position_4c IS NOT NULL
+                """)
+            )
+            if result.rowcount and result.rowcount > 0:
+                logger.info(
+                    "post_pace_position_4c_ratio を %s 件更新しました", result.rowcount
+                )
+
+    def _update_post_speed_figure(self) -> None:
+        """
+        race_entries.post_speed_figure（スピード指数）を一括計算して更新する.
+
+        定義: docs/database/50-ml-features.md
+        """
+        logger.info("post_speed_figure の一括計算を開始しています")
+        with self.engine.begin() as conn:
+            result = conn.execute(
+                text("""
+                    UPDATE race_entries re
+                    SET post_speed_figure = (
+                        CASE
+                            WHEN r.distance <= 1200 THEN 70.0
+                            WHEN r.distance <= 1600 THEN 95.0
+                            WHEN r.distance <= 2000 THEN 120.0
+                            WHEN r.distance <= 2400 THEN 145.0
+                            ELSE 170.0
+                        END
+                        - re.post_time_sec
+                        + (r.distance - 1600) * 0.06
+                        + CASE r.track_condition_cd
+                            WHEN '1' THEN 0
+                            WHEN '2' THEN -1
+                            WHEN '3' THEN -2
+                            WHEN '4' THEN -3
+                            ELSE 0
+                          END
+                    ) * -1 + 80
+                    FROM races r
+                    WHERE re.race_id = r.race_id
+                      AND re.post_speed_figure IS NULL
+                      AND re.post_time_sec IS NOT NULL
+                """)
+            )
+            if result.rowcount and result.rowcount > 0:
+                logger.info("post_speed_figure を %s 件更新しました", result.rowcount)
 
     def _upsert_training_record(self, data: Dict[str, Any]) -> None:
         """training_records を UPSERT（キー: horse_cd, training_date, training_time, course_type）。馬が未登録の場合はゴーストで挿入する。"""
