@@ -1,6 +1,6 @@
 # DevOps・運用（DevOpsエンジニア視点）
 
-競馬データ取得〜PostgreSQL保存アプリケーションの環境、CI/CD、デプロイ、監視、バックアップ、運用手順を定義する。[docs/database/capacity-operations.md](../database/capacity-operations.md) を参照しつつ、アプリケーション側の運用を中心に記載する。手順の詳細は [operations-guide.md](operations-guide.md) を、障害時は [TROUBLESHOOTING.md](../../TROUBLESHOOTING.md) を参照する。
+競馬データ取得〜PostgreSQL保存アプリケーションの環境、CI/CD、デプロイ、監視、バックアップ、運用手順を定義する。[docs/database/60-capacity-operations.md](../database/60-capacity-operations.md) を参照しつつ、アプリケーション側の運用を中心に記載する。手順の詳細は [operations-guide.md](operations-guide.md) を、障害時は [TROUBLESHOOTING.md](../../TROUBLESHOOTING.md) を参照する。
 
 ---
 
@@ -80,9 +80,9 @@ JV-Link の AppID 等は必要に応じて環境変数または .env で指定�
 | 項目 | 方針 |
 |------|------|
 | **アプリログ** | 標準出力および `--log-file` で指定したファイル（既定: `logs/jvstable.log`）に、日時・レベル・メッセージを出力する。構造化ログ（race_id 等）は必要に応じて拡張する。 |
-| **エラーログ** | 例外・JV-Link の return_code・パース失敗をログに記録する。設計書では Fail-Soft 時に **error_logs** テーブルへ記録する方針（[docs/database/tables-auxiliary.md](../database/tables-auxiliary.md#5-error_logsエラーログ)）。実装状況に応じてアプリ側で error_logs 投入を検討する。 |
+| **エラーログ** | 例外・JV-Link の return_code・パース失敗をログに記録する。設計書では Fail-Soft 時に **error_logs** テーブルへ記録する方針（[docs/database/13-tables-auxiliary.md](../database/13-tables-auxiliary.md#4-error_logsエラーログ)）。実装状況に応じてアプリ側で error_logs 投入を検討する。 |
 | **メトリクス** | 初版では必須としない。将来的に「取得レコード数」「所要時間」「エラー件数」を Prometheus 等に送ることを検討する。 |
-| **DB 監視** | [docs/database/capacity-operations.md](../database/capacity-operations.md) に従い、接続数・WAL・ディスク使用量を監視する。アプリ側は `with engine.begin()` 等で接続リークを防ぐ。 |
+| **DB 監視** | [docs/database/60-capacity-operations.md](../database/60-capacity-operations.md) に従い、接続数・WAL・ディスク使用量を監視する。アプリ側は `with engine.begin()` 等で接続リークを防ぐ。 |
 
 ---
 
@@ -90,7 +90,7 @@ JV-Link の AppID 等は必要に応じて環境変数または .env で指定�
 
 | 項目 | 方針 |
 |------|------|
-| **DB バックアップ** | 日次 pg_dump および WAL アーカイブ（設計書・[capacity-operations.md](../database/capacity-operations.md) に準拠）。アプリケーションはバックアップを直接実行しない。docker-compose 利用時は `./pgdata` を別途バックアップする。 |
+| **DB バックアップ** | 日次 pg_dump および WAL アーカイブ（設計書・[60-capacity-operations.md](../database/60-capacity-operations.md) に準拠）。アプリケーションはバックアップを直接実行しない。docker-compose 利用時は `./pgdata` を別途バックアップする。 |
 | **アプリ設定** | `.env` とスケジュール定義を別途バックアップする。 |
 | **リカバリ** | DB はリストア後にアプリから再度 `load-data` で再投入可能（冪等・UPSERT）。必要に応じて期間を指定して再実行する。 |
 
@@ -117,7 +117,7 @@ JV-Link の AppID 等は必要に応じて環境変数または .env で指定�
 | **init-db** | スキーマを初期化する（常に完全初期化） | `--no-seed-code-masters`（シードを投入しない）, `--log-file` |
 | **seed-code-masters** | code_masters.sql を更新したあと、既存DBにだけ反映する（冪等） | `--log-file` |
 | **load-data** | 指定期間のデータを取得して保存する | `--start-date`, `--end-date`（必須）, `--courses`, `--phase`, `--setup`, `--log-file` |
-| **check-stubs** | 残留ゴースト（3 日以上 is_stub=TRUE）を検知する | `--log-file` |
+| **check-stubs** | 残留ゴースト（7 日以上 is_stub=TRUE）を検知する | `--log-file` |
 
 ### 7.3 定期実行（例）
 

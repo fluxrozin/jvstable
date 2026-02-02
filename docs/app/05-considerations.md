@@ -37,7 +37,7 @@
 |----|----------|--------------|------|
 | C11 | JV-Link モックの粒度 | **決定**: JRAVanAPI のメソッドだけをモックし、fixture のバイト列を返す。COM はモックしない。 | 決定 |
 | C12 | テスト用 DB のリセット | **決定**: 結合テストでは毎回 init-db（または DROP/CREATE）でクリーンな状態から実行する。ロールバックは採用しない。 | 決定 |
-| C13 | パフォーマンステスト | **決定**: 初版では CI にパフォーマンス閾値は設けない。必要なら 1 年分 load-data の所要時間・メモリを手動計測し README や capacity-operations に目安として記載。 | 決定 |
+| C13 | パフォーマンステスト | **決定**: 初版では CI にパフォーマンス閾値は設けない。必要なら 1 年分 load-data の所要時間・メモリを手動計測し README や [60-capacity-operations.md](../database/60-capacity-operations.md) に目安として記載。 | 決定 |
 | C14 | E2E の自動化 | **決定**: 初版では E2E を CI で自動化しない。リリース前に手動で実機テストを実施する。 | 決定 |
 | C23 | ミニマムデータセット（開発・CI用） | **決定**: 開発・CI 用に「特定 1 日分のミニマムデータセット」を定義する。RA/SE 等の最小限 fixture をテスト内で _build_ra_fixture /_build_se_fixture 等で用意し、結合テストとローカル確認で再利用。 | 決定 |
 
@@ -59,7 +59,7 @@
 | ID | 検討事項 | 選択肢・メモ | 状態 |
 |----|----------|--------------|------|
 | C19 | コース情報の取得 | **決定**: 初版は RA/SE と必要マスタに集中。courses（CS）は Phase 2 で取り込む。現状は data_loader 内の_upsert_course で CS を処理。 | 決定 |
-| C20 | 外部サイトスクレイピング | **決定**: Phase 2 以降で検討。JV-Data のみでは不足が明確になってから。実装時は etl-strategy の Fail-Soft・副本扱いに従う。 | 決定 |
+| C20 | 外部サイトスクレイピング | **決定**: Phase 2 以降で検討。JV-Data のみでは不足が明確になってから。実装時は 40-etl-overview の Fail-Soft・副本扱いに従う。 | 決定 |
 | C21 | リトライ戦略 | **決定**: JVOpen / JVGets の一時エラーに対し、最大 3 回・間隔 1s / 2s / 4s の指数バックオフでリトライする。 | 決定 |
 | C22 | 残留ゴースト検知 | **決定**: load-data とは分離し、CLI サブコマンド（check-stubs）とする。タスクスケジューラや cron で定期実行。 | 決定 |
 
@@ -120,7 +120,7 @@
 | **C10** | 増分・再実行オプション | 初版は「期間指定でフル取得・UPSERT」で十分。増分は Phase 3 で運用必要性が明らかになってから検討。 |
 | **C13** | パフォーマンステスト | 初版では CI にパフォーマンス閾値は設けない。手動計測の目安を README 等に記載可。 |
 | **C23** | ミニマムデータセット | 結合テスト内で _build_ra_fixture /_build_se_fixture 等の fixture を用意し、RA/SE の最小限バイト列で検証。 |
-| **C20** | 外部サイトスクレイピング | Phase 2 以降で検討。JV-Data 不足が明確になってから。etl-strategy に従う。 |
+| **C20** | 外部サイトスクレイピング | Phase 2 以降で検討。JV-Data 不足が明確になってから。40-etl-overview に従う。 |
 
 ---
 
@@ -147,7 +147,7 @@
 | - | C17 | ログはファイル出力（--log-file、既定 logs/jvstable.log）のみとする。標準出力の外部集約は行わない。 |
 | - | C18 | Secrets 管理は .env のままで行う。.gitignore に .env を記載済み。 |
 | - | C19 | コース情報（CS）は Phase 2。初版は RA/SE と必要マスタに集中。CS は data_loader._upsert_course で随時処理。 |
-| - | C20 | 外部サイトスクレイピングは Phase 2 以降で検討。etl-strategy に従う。 |
+| - | C20 | 外部サイトスクレイピングは Phase 2 以降で検討。40-etl-overview に従う。 |
 | - | C21 | リトライは最大 3 回・指数バックオフ（1s / 2s / 4s）。 |
 | - | C22 | 残留ゴースト検知は CLI サブコマンド check-stubs で定期実行。 |
 | - | C23 | 開発・CI 用に RA/SE 等の fixture を結合テスト内で定義。_build_ra_fixture /_build_se_fixture 等で再利用。 |
@@ -168,7 +168,7 @@
 | **C11** | **tests/integration/test_data_loader_integration.py** — JRAVanAPI をモックし、_build_ra_fixture /_build_se_fixture のバイト列を JVGets で返す。 |
 | **C12** | **tests/conftest.py** — db_engine で create_test_database / drop_test_database。**test_data_loader_integration** — init_database_schema 後に TRUNCATE でクリーン状態から実行。 |
 | **C21** | **retry.with_retry** — delays=(1.0, 2.0, 4.0)、最大 3 回。**data_loader** — JVOpen で with_retry を使用。 |
-| **C22** | **cli** — サブコマンド `check-stubs`。**check_stubs.run_check_stubs** / **format_check_stubs_output** — 残留ゴースト（3 日以上 is_stub=TRUE）の検知・出力。 |
+| **C22** | **cli** — サブコマンド `check-stubs`。**check_stubs.run_check_stubs** / **format_check_stubs_output** — 残留ゴースト（7 日以上 is_stub=TRUE）の検知・出力。 |
 | **C23** | **tests/integration/test_data_loader_integration.py** — _build_ra_fixture(),_build_se_fixture(horse_number, horse_cd)。RA 1 件 + SE 2 件の最小バイト列で結合テスト。 |
 | **Loaders 分割** | **loaders._common** / **loaders.masters** / **loaders.races** / **loaders.odds** に分割済み。CS/HC/WC は data_loader 内の_upsert_course /_upsert_training_record で処理。loaders.courses / loaders.training への移行は将来検討。02-architecture §2.1 を参照。 |
 

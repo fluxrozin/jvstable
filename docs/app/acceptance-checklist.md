@@ -9,7 +9,7 @@
 | # | 実施内容 | 期待結果 | 確認 |
 |---|----------|----------|------|
 | 1 | `uv run python -m jvstable.cli init-db` を実行する | エラーなく完了すること | ☐ |
-| 2 | 指定 DB に設計書で定義された全ベーステーブル（23テーブル）が存在する | races, race_entries, horses, jockeys, trainers, breeders, owners に加え、courses, code_masters, odds, pedigree_closure 等が作成されていること。一覧は [operations-guide.md](operations-guide.md) の「init-db で作成されるテーブル」を参照 | ☐ |
+| 2 | 指定 DB に設計書で定義された全ベーステーブルが存在する | races, race_entries, horses, jockeys, trainers, breeders, owners に加え、courses, course_records, code_masters, odds, odds_win_history, pedigree_closure, error_logs, audit_logs 等が作成されていること。一覧は [operations-guide.md](operations-guide.md) の「init-db で作成されるテーブル」を参照 | ☐ |
 | 3 | `race_entries` のパーティションが年単位で存在する | 設計書どおりのパーティションが作成されていること | ☐ |
 | 4 | 必須インデックス・FK が存在する | 設計書どおりのインデックス・FK が作成されていること | ☐ |
 
@@ -98,6 +98,6 @@
 |---|----------|----------|------|
 | 1 | `init-db` 実行後、`courses` テーブルが存在する | Phase 2 DDL が適用されていること | ☐ |
 | 2 | CS を含むデータで `load-data` を実行する | `courses` に UPSERT されること | ☐ |
-| 3 | `uv run python -m jvstable.cli check-stubs` を実行する | 3 日以上 is_stub=TRUE のレコードがテーブル別・件数付きで表示されること | ☐ |
+| 3 | `uv run python -m jvstable.cli check-stubs` を実行する | 7 日以上 is_stub=TRUE のレコードがテーブル別・件数付きで表示されること | ☐ |
 | 4 | `--log-file` を指定せずに `load-data` を実行する | 既定で `logs/jvstable.log` にログが出力されること | ☐ |
 | 5 | 環境変数 `LOG_LEVEL=DEBUG` で実行する | より詳細なログが出力されること | ☐ |

@@ -98,14 +98,14 @@ uv run python -m jvstable.cli init-db --no-seed-code-masters          # シー�
 
 #### init-db で作成されるテーブル（必要十分の確認）
 
-`init-db` 実行時、`schemas/init.sql` により以下の **23 テーブル**が作成される（`CREATE TABLE IF NOT EXISTS`）。設計書（tables-master / tables-races / tables-odds / tables-auxiliary）で定義されたベーステーブルはすべて含まれる。
+`init-db` 実行時、`schemas/init.sql` により設計書で定義されたベーステーブルが作成される（`CREATE TABLE IF NOT EXISTS`）。パーティション親テーブルの子パーティションは同一 init.sql 内の `DO $$ ...` で作成される。
 
 | 区分 | テーブル | 設計書 |
 |------|----------|--------|
-| **マスタ** | breeders, owners, jockeys, trainers, horses, courses, code_masters, jockey_transfers | tables-master.md |
-| **レース** | races, race_entries, race_entries_extra, race_events, race_entry_snapshots | tables-races.md |
-| **オッズ** | odds, odds_win_history, payouts, ticket_counts, ticket_counts_history, ticket_sales_history | tables-odds.md |
-| **補助** | training_records, pedigree_closure, error_logs, audit_logs | tables-auxiliary.md |
+| **マスタ** | breeders, owners, jockeys, trainers, horses, courses, course_records, code_masters, jockey_transfers | [10-tables-master.md](../database/10-tables-master.md) |
+| **レース** | races, race_entries, race_entries_extra, race_events, race_entry_snapshots | [11-tables-races.md](../database/11-tables-races.md) |
+| **オッズ** | odds, odds_win_history, payouts, ticket_counts, ticket_counts_history, ticket_sales_history | [12-tables-odds.md](../database/12-tables-odds.md) |
+| **補助** | training_records, pedigree_closure, error_logs, audit_logs, dm_mining_predictions, tm_mining_predictions | [13-tables-auxiliary.md](../database/13-tables-auxiliary.md) |
 
 - **パーティション**: race_entries, race_events, race_entry_snapshots, odds_win_history, ticket_counts_history, ticket_sales_history はレンジパーティションを持ち、init.sql 内の `DO $$ ...` で子パーティションを作成する。
 - **マテリアライズドビュー**（mv_horse_statistics 等）: 設計書にはあるが init.sql では作成しない。必要に応じて別途作成する。
@@ -245,7 +245,7 @@ load-data は過去のデータを蓄積させる用である。当日オッズ�
 | `apply-views` | views.sql を実行し、分析用ビュー・統計マテリアライズドビューを作成または更新する。init-db 実行後に実行する（psql が使えない環境向け） | `--file`（省略時: schemas/views.sql）, `--log-file` |
 | `apply-indexes` | indexes.sql を実行し、検索用インデックスを作成する。load-data 後に実行すると大量ロードが高速になる（psql が使えない環境向け） | `--file`（省略時: schemas/indexes.sql）, `--log-file` |
 | `refresh-statistics` | 統計マテリアライズドビュー（mv_horse_statistics 等）を一括更新する。load-data や日次バッチ後に実行する（psql が使えない環境向け） | `--log-file` |
-| `check-stubs` | 残留ゴースト（3 日以上 is_stub=TRUE）を検知する | `--log-file` |
+| `check-stubs` | 残留ゴースト（7 日以上 is_stub=TRUE）を検知する | `--log-file` |
 | `audit-load` | 指定 phase のロード処理件数とDB件数を照合する（races/odds/masters） | `--phase`（races/odds/masters。既定: races）, `--progress-key`, `--log-file` |
 
 `--log-file` を省略した場合は `logs/jvstable.log` に出力する（コンソールにも出る）。

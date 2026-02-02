@@ -98,8 +98,8 @@
 | ID | タスク | サブタスク | 工数 | 前提 |
 |----|--------|------------|------|------|
 | T1-1 | DDL を単一 SQL ファイルにまとめる | | **1.5** | - |
-| | | tables-races.md から races, race_entries（パーティション含む）の DDL を抽出し、1 ファイルにまとめる。 | 0.5 | |
-| | | tables-master.md から horses, jockeys, trainers, breeders, owners の DDL を抽出し、同一ファイルに追記する。 | 0.5 | |
+| | | 11-tables-races.md から races, race_entries（パーティション含む）の DDL を抽出し、1 ファイルにまとめる。 | 0.5 | |
+| | | 10-tables-master.md から horses, jockeys, trainers, breeders, owners の DDL を抽出し、同一ファイルに追記する。 | 0.5 | |
 | | | インデックス・トリガー・制約を設計書どおりに含め、実行順序を整理する。 | 0.5 | |
 | T1-2 | init-db で SQL ファイルを読み込んで実行する | | **1** | T1-1 |
 | | | database モジュールに「SQL ファイルパスを引数または既定値で受け取る」処理を追加する。 | 0.25 | |
@@ -247,7 +247,7 @@
 | ID | タスク | サブタスク | 工数 | 前提 |
 |----|--------|------------|------|------|
 | T2-9 | check-stubs の実装 | | 3 | Phase 1 完了 |
-| | | 「3 日以上 is_stub=TRUE のレコード」を検知するクエリを実装する。 | 0.75 | |
+| | | 「7 日以上 is_stub=TRUE のレコード」を検知するクエリを実装する。 | 0.75 | |
 | | | CLI サブコマンド check-stubs を追加する（または別スクリプト）。 | 0.75 | |
 | | | 出力形式（一覧・件数・テーブル別）を決め、README に定期実行手順を記載する。 | 0.5 | |
 | | | 単体・結合テストを追加する。 | 1 | |
@@ -305,7 +305,7 @@
 | 増分更新（C10） | 初版は「期間指定でフル取得・UPSERT」のまま。JV-Link の fromtime と DB の最大日付を比較し変更分のみ取得するオプションは、Phase 3 で運用必要性が明らかになってから検討。設計・突合ロジック・CLI オプション・テストを含む。 | 3〜5 人日 |
 | **load-data phase=races の DB ボトルネック解消** | 本ロードマップ §1.1 の既知のボトルネックに対応する。騎手・調教師名の一括取得、スタブ確保の一括化、race_entries の一括 UPSERT を実装し、1 レースあたりの DB 往復を十数回程度に削減する。1 レース = 1 トランザクションの設計は維持。loaders/races.py・loaders/masters.py の変更と結合テストの見直しを含む。 | 2〜3 人日 |
 | 監視・メトリクス | 取得レコード数・所要時間・エラー件数等をログまたは外部に送る。集計フォーマットの定義・出力先の選定・ドキュメント化を含む。 | 1.5〜2.5 人日 |
-| パフォーマンス計測（C13） | 初版では CI にパフォーマンス閾値は設けない。必要なら 1 年分 load-data の所要時間・メモリを手動計測し、README や capacity-operations に目安として記載。計測手順の整備・ドキュメント化。 | 0.5〜1 人日 |
+| パフォーマンス計測（C13） | 初版では CI にパフォーマンス閾値は設けない。必要なら 1 年分 load-data の所要時間・メモリを手動計測し、README や [60-capacity-operations.md](../database/60-capacity-operations.md) に目安として記載。計測手順の整備・ドキュメント化。 | 0.5〜1 人日 |
 | スキーマ変更（マイグレーション） | データを保持したままカラム追加等ができる migration の仕組み（01-product-requirements 非機能要件）。Alembic 等の導入・既存 init.sql との役割分担・初回適用手順の整備。 | 2〜4 人日 |
 
 **Phase 3 合計（目安）: 約 7〜12.5 人日**（将来検討のため、スコープ・優先度により変動する。）
@@ -316,10 +316,10 @@
 
 | 依存 | 内容 |
 |------|------|
-| docs/database | スキーマの正本。DDL は tables-races.md, tables-master.md 等から取得する。schemas/init.sql, schemas/seeds/code_masters.sql は設計書に準拠。 |
+| docs/database | スキーマの正本。DDL は 11-tables-races.md, 10-tables-master.md 等から取得する。schemas/init.sql, schemas/seeds/code_masters.sql は設計書に準拠。 |
 | docs/database/materials | JV-Data のバイト仕様。パーサ実装時は JVData_Specifications_format.csv, JVData_Struct.cs を参照する。 |
-| docs/database/etl-strategy.md | レコード種別ごとの ETL 設計・マッピング・冗長フィールド同期ルール。 |
-| docs/database/etl-column-gap.md | 未投入カラム一覧と対応方針。仕上げ・品質タスクで参照する。 |
+| docs/database/40-etl-overview.md | レコード種別ごとの ETL 設計・マッピング・冗長フィールド同期ルール。 |
+| docs/database/43-etl-column-gap.md | 未投入カラム一覧と対応方針。仕上げ・品質タスクで参照する。 |
 | docs/app 01〜05 | 要件・アーキテクチャ・品質・運用・検討事項の決定内容。実装との対応は 05-considerations §8 を参照。 |
 | docs/app acceptance-checklist.md | 受け入れ条件のチェックリスト。リリース判定に利用。 |
 | docs/app operations-guide.md | セットアップ・コマンド一覧・定期実行例。 |
@@ -335,6 +335,6 @@
 - 検討事項: [05-considerations.md](05-considerations.md)（実装・プロジェクトとの対応は §8 を参照）
 - 受け入れチェックリスト: [acceptance-checklist.md](acceptance-checklist.md)
 - 運用ガイド: [operations-guide.md](operations-guide.md)
-- データベース設計: [../database/overview.md](../database/overview.md)
-- ETL戦略: [../database/etl-strategy.md](../database/etl-strategy.md)
-- ETL カラム取得ギャップ: [../database/etl-column-gap.md](../database/etl-column-gap.md)
+- データベース設計: [../database/00-index.md](../database/00-index.md)
+- ETL概要: [../database/40-etl-overview.md](../database/40-etl-overview.md)
+- ETL カラム取得ギャップ: [../database/43-etl-column-gap.md](../database/43-etl-column-gap.md)

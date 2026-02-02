@@ -8,7 +8,7 @@
 
 | 種別 | パス | 用途 |
 |------|------|------|
-| 設計書 | docs/database（overview, naming-conventions, key-design, tables-*, relationships, etl-strategy, tables-auxiliary 等） | スキーマ・命名規則・race_id 形式・事後情報（post_）・ゴーストレコード・Fail-Soft・error_logs の検証基準 |
+| 設計書 | docs/database（00-index, 01-design-principles, 02-naming-conventions, 10〜13, 20-relationships, 40-etl-overview, 13-tables-auxiliary 等） | スキーマ・命名規則・race_id 形式・事後情報（post_）・ゴーストレコード・Fail-Soft・error_logs の検証基準 |
 | JV-Data 仕様 | docs/database/materials（JVData_Struct.cs, JVData_Specifications_*.csv, JVData_IF_Specifications.pdf） | パーサのバイト位置・フィールド長・型の正本。単体テストの期待値はここに準拠する。 |
 
 パーサ実装は **JVData_Struct.cs** の 1-based 開始位置を 0-based オフセット（bSt - 1）に変換して使用する。テスト用バイト列も同仕様に合わせて作成する。
@@ -19,9 +19,9 @@
 
 | 観点 | 目標 |
 |------|------|
-| **正確性** | JV-Data のバイト仕様（docs/database/materials）に基づき、パース結果が設計書のフィールドと一致すること。race_id は YYYYKKJJRRNN 形式（[naming-conventions.md](../database/naming-conventions.md)）とする。 |
-| **一貫性** | 同一入力で再実行した場合、DB 状態が冪等であること（UPSERT）。[key-design.md](../database/key-design.md) の最新マスタ正・UPSERT 方針に準拠する。 |
-| **堅牢性** | 異常データ・欠損・未知コードがあっても、可能な範囲で処理を継続し、エラーを記録すること（Fail-Soft）。[etl-strategy.md](../database/etl-strategy.md) および [tables-auxiliary.md](../database/tables-auxiliary.md#5-error_logsエラーログ) の error_logs を参照。マスタ参照先不在時はゴーストレコード（is_stub=TRUE）を作成する（[relationships.md](../database/relationships.md#3-ゴーストレコードパターン)）。 |
+| **正確性** | JV-Data のバイト仕様（docs/database/materials）に基づき、パース結果が設計書のフィールドと一致すること。race_id は YYYYKKJJRRNN 形式（[02-naming-conventions.md](../database/02-naming-conventions.md)）とする。 |
+| **一貫性** | 同一入力で再実行した場合、DB 状態が冪等であること（UPSERT）。[01-design-principles.md](../database/01-design-principles.md) の最新マスタ正・UPSERT 方針に準拠する。 |
+| **堅牢性** | 異常データ・欠損・未知コードがあっても、可能な範囲で処理を継続し、エラーを記録すること（Fail-Soft）。[40-etl-overview.md](../database/40-etl-overview.md) および [13-tables-auxiliary.md](../database/13-tables-auxiliary.md#4-error_logsエラーログ) の error_logs を参照。マスタ参照先不在時はゴーストレコード（is_stub=TRUE）を作成する（[20-relationships.md](../database/20-relationships.md)）。 |
 | **保守性** | 単体テスト・結合テストが CI で実行可能であり、リグレッションを検知できること。品質サイクル（Lint / Format / Type / Test）を `uv run` で反復する。 |
 
 ---
@@ -66,24 +66,24 @@
 | ID | 項目 | 期待結果 |
 |----|------|----------|
 | V01 | init-db 実行後、races, race_entries, horses, jockeys, trainers, breeders, owners, odds, code_masters 等が存在する。 | 指定 DB に schemas/init.sql のテーブルが作成されている。 |
-| V02 | load-data --phase races で RA+SE を取得した場合、races と race_entries にレコードが増え、race_id が一致する。 | 冗長化（race_date）は [tables-races.md](../database/tables-races.md) に従う。 |
-| V03 | load-data で RA+SE を取得した場合、race_entries.race_date が races.date と一致し、jockey_name / trainer_name が同期される。 | [relationships.md](../database/relationships.md) および loaders.races.sync_race_entries_redundant に準拠。 |
+| V02 | load-data --phase races で RA+SE を取得した場合、races と race_entries にレコードが増え、race_id が一致する。 | 冗長化（race_date）は [11-tables-races.md](../database/11-tables-races.md) に従う。 |
+| V03 | load-data で RA+SE を取得した場合、race_entries.race_date が races.date と一致し、jockey_name / trainer_name が同期される。 | [20-relationships.md](../database/20-relationships.md) および loaders.races.sync_race_entries_redundant に準拠。 |
 | V04 | 同一期間で load-data を 2 回実行しても、レコード数が増えず、updated_at 等が更新される（UPSERT）。 | 冪等である。 |
-| V05 | 存在しない jockey_cd / horse_cd を参照する SE を投入した場合、jockeys / horses に is_stub=TRUE の行が作成され、FK エラーにならない。 | [relationships.md](../database/relationships.md#3-ゴーストレコードパターン) に準拠。 |
+| V05 | 存在しない jockey_cd / horse_cd を参照する SE を投入した場合、jockeys / horses に is_stub=TRUE の行が作成され、FK エラーにならない。 | [20-relationships.md](../database/20-relationships.md) のゴーストレコードパターンに準拠。 |
 
 ### 4.2 データ品質検証
 
 | ID | 項目 | 期待結果 |
 |----|------|----------|
-| V06 | race_id の形式が YYYYKKJJRRNN（netkeiba 互換 12 桁）である。 | [naming-conventions.md](../database/naming-conventions.md#レースid形式) に従う。 |
-| V07 | 事後情報フィールド（post_final_position, post_time 等）が、レース確定前は NULL または未設定である。 | [naming-conventions.md](../database/naming-conventions.md) の事後情報プレフィックス（post_）に従う。 |
+| V06 | race_id の形式が YYYYKKJJRRNN（netkeiba 互換 12 桁）である。 | [02-naming-conventions.md](../database/02-naming-conventions.md) に従う。 |
+| V07 | 事後情報フィールド（post_final_position, post_time 等）が、レース確定前は NULL または未設定である。 | [02-naming-conventions.md](../database/02-naming-conventions.md) の事後情報プレフィックス（post_）に従う。 |
 | V08 | 必須フィールド（race_id, horse_cd, horse_number 等）に NULL が入らない。 | 設計書の NOT NULL 制約を満たす。 |
 
 ### 4.3 エラー・異常系
 
 | ID | 項目 | 期待結果 |
 |----|------|----------|
-| V09 | 不正なバイト列をパーサに渡した場合、例外で落ちずにスキップまたは None を返し、必要に応じて error_logs に記録される。 | Fail-Soft。[tables-auxiliary.md](../database/tables-auxiliary.md#5-error_logsエラーログ) 参照。 |
+| V09 | 不正なバイト列をパーサに渡した場合、例外で落ちずにスキップまたは None を返し、必要に応じて error_logs に記録される。 | Fail-Soft。[13-tables-auxiliary.md](../database/13-tables-auxiliary.md#4-error_logsエラーログ) 参照。 |
 | V10 | DB 接続失敗時、明確なエラーメッセージが表示される。 | 運用者が原因を特定しやすい。 |
 | V11 | 日付形式が不正（--start-date が YYYY-MM-DD でない）場合、CLI がエラーを返す。 | バリデーションが効いている。 |
 
@@ -126,6 +126,6 @@
 - **JV-Link モックの粒度**: COM を完全にモックするか、JVGets の戻り値だけを差し替えるか。現状は JVGets の戻り値を差し替える形で DataLoader 結合テストを実装している。
 - **テスト用 DB のリセット方法**: 結合テストでは init_database_schema の後に TRUNCATE でクリーンにしている。毎回 create_test_database / drop_test_database で DB 自体を再作成する方式は conftest で採用済み。
 - **パフォーマンステスト**: 大量期間の load-data の所要時間・メモリ使用量を計測するか。
-- **error_logs 投入**: 現行実装でパース失敗時に error_logs テーブルへ投入しているかは実装に依存する。設計書では Fail-Soft 時に error_logs に記録する方針（[etl-strategy.md](../database/etl-strategy.md)、[tables-auxiliary.md](../database/tables-auxiliary.md)）。
+- **error_logs 投入**: 現行実装でパース失敗時に error_logs テーブルへ投入しているかは実装に依存する。設計書では Fail-Soft 時に error_logs に記録する方針（[40-etl-overview.md](../database/40-etl-overview.md)、[13-tables-auxiliary.md](../database/13-tables-auxiliary.md)）。
 
 詳細は [05-considerations.md](05-considerations.md) に記載する。

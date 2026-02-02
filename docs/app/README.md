@@ -21,6 +21,6 @@
 
 ## 関連
 
-- データベース設計: [../database/overview.md](../database/overview.md)
-- ETL戦略: [../database/etl-strategy.md](../database/etl-strategy.md)
+- データベース設計: [../database/00-index.md](../database/00-index.md)
+- ETL概要: [../database/40-etl-overview.md](../database/40-etl-overview.md)
 - API・JV-Data 参照: `.cursor/rules/api-reference.mdc`
