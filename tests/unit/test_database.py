@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime, timezone
 from unittest.mock import MagicMock, patch
 
 from jvstable.database import (
     get_db_connection_string,
+    get_etl_watermark,
+    get_max_race_date,
     get_test_database_name,
     refresh_pedigree_closure,
+    set_etl_watermark,
 )
 
 
@@ -53,3 +57,56 @@ def test_refresh_pedigree_closure_calls_procedure() -> None:
     conn.execute.assert_called_once()
     call_args = conn.execute.call_args[0][0]
     assert "CALL refresh_pedigree_closure()" in str(call_args)
+
+
+def test_get_max_race_date_empty() -> None:
+    """get_max_race_date: races が空のとき None を返す."""
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.return_value = (None,)
+
+    result = get_max_race_date(conn)
+    assert result is None
+
+
+def test_get_max_race_date_returns_date() -> None:
+    """get_max_race_date: MAX(date) を date で返す."""
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.return_value = (date(2025, 2, 3),)
+
+    result = get_max_race_date(conn)
+    assert result == date(2025, 2, 3)
+
+
+def test_get_etl_watermark_missing() -> None:
+    """get_etl_watermark: 該当 phase が無いとき None を返す."""
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.return_value = None
+
+    result = get_etl_watermark(conn, "masters")
+    assert result is None
+
+
+def test_get_etl_watermark_returns_datetime() -> None:
+    """get_etl_watermark: last_fetched_at を返す."""
+    conn = MagicMock()
+    ts = datetime(2025, 2, 3, 12, 0, 0, tzinfo=timezone.utc)
+    conn.execute.return_value.fetchone.return_value = (ts,)
+
+    result = get_etl_watermark(conn, "masters")
+    assert result == ts
+
+
+def test_set_etl_watermark_executes_upsert() -> None:
+    """set_etl_watermark: INSERT ... ON CONFLICT を実行する."""
+    conn = MagicMock()
+    ts = datetime(2025, 2, 3, 12, 0, 0, tzinfo=timezone.utc)
+
+    set_etl_watermark(conn, "masters", ts)
+
+    conn.execute.assert_called_once()
+    call_args = conn.execute.call_args
+    statement = call_args[0][0]
+    params = call_args[0][1] if len(call_args[0]) > 1 else call_args[1]
+    assert "etl_watermarks" in str(statement)
+    assert params["phase"] == "masters"
+    assert params["last_fetched_at"] == ts

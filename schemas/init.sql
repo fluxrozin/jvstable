@@ -832,7 +832,14 @@ CREATE TABLE IF NOT EXISTS tm_mining_predictions (
 CREATE INDEX IF NOT EXISTS idx_tm_mining_predictions_race ON tm_mining_predictions(race_id);
 CREATE INDEX IF NOT EXISTS idx_tm_mining_predictions_made ON tm_mining_predictions(made_date DESC, made_hm);
 
--- 4.15 pedigree_closure 再構築プロシージャ
+-- 4.15 etl_watermarks（増分取得用水準）Phase 3 M3-2 用。設計書: 13-tables-auxiliary.md §8
+CREATE TABLE IF NOT EXISTS etl_watermarks (
+    phase VARCHAR(20) NOT NULL PRIMARY KEY,
+    last_fetched_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 4.16 pedigree_closure 再構築プロシージャ
 CREATE OR REPLACE PROCEDURE refresh_pedigree_closure()
 LANGUAGE plpgsql AS $$
 DECLARE

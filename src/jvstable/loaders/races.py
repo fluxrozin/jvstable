@@ -9,6 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
 from jvstable.loaders import _common as loaders_common
+from jvstable.loaders import masters as loaders_masters
 
 logger = logging.getLogger(__name__)
 
@@ -1609,6 +1610,7 @@ def flush_race_and_entries(
             post_record_type=post_record_type,
             post_record_time=post_record_time,
         )
+        loaders_masters.ensure_stub_masters_for_race_entries(c, se_list)
         jockey_name_map, trainer_name_map = _fetch_jockey_trainer_names_batch(
             c, se_list
         )

@@ -7,6 +7,8 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from jvstable.data_loader import (
     DataLoader,
     _clear_progress_run,
@@ -142,3 +144,44 @@ def test_clear_progress_run(tmp_path: Path) -> None:
         _clear_progress_run(key)
         runs = _load_progress()
         assert key not in runs
+
+
+def test_load_race_data_incremental_races_empty_db_raises() -> None:
+    """load_race_data incremental=True, phase=races で races が空のとき ValueError."""
+    engine = MagicMock()
+    conn = MagicMock()
+    engine.connect.return_value.__enter__.return_value = conn
+    engine.connect.return_value.__exit__.return_value = None
+    conn.execute.return_value.fetchone.return_value = (None,)
+
+    loader = DataLoader(db_engine=engine)
+    with patch("jvstable.data_loader.get_max_race_date", return_value=None):
+        with pytest.raises(
+            ValueError, match="初回は --incremental なしで実行してください"
+        ):
+            loader.load_race_data(
+                date(2025, 1, 1),
+                date(2025, 2, 3),
+                phase="races",
+                incremental=True,
+            )
+
+
+def test_load_race_data_incremental_masters_no_watermark_raises() -> None:
+    """load_race_data incremental=True, phase=masters で水準が無いとき ValueError."""
+    engine = MagicMock()
+    conn = MagicMock()
+    engine.connect.return_value.__enter__.return_value = conn
+    engine.connect.return_value.__exit__.return_value = None
+
+    loader = DataLoader(db_engine=engine)
+    with patch("jvstable.data_loader.get_etl_watermark", return_value=None):
+        with pytest.raises(
+            ValueError, match="初回は --incremental なしで実行してください"
+        ):
+            loader.load_race_data(
+                date(2025, 1, 1),
+                date(2025, 2, 3),
+                phase="masters",
+                incremental=True,
+            )

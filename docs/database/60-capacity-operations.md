@@ -7,7 +7,7 @@
 ## 目次
 
 1. [非機能要件](#1-非機能要件)
-2. [容量計画](#2-容量計画)
+2. [容量計画](#2-容量計画)（2.5 [load-data のパフォーマンス計測（手動）](#25-load-data-のパフォーマンス計測手動)）
 3. [パーティショニング戦略](#3-パーティショニング戦略)
 4. [実装の優先順位](#4-実装の優先順位)
 5. [リスク管理](#5-リスク管理)
@@ -95,6 +95,48 @@
 
 ---
 
+## 2.5 load-data のパフォーマンス計測（手動）
+
+**参照**: [05-considerations.md](../app/05-considerations.md) C13。CI にはパフォーマンス閾値を設けず、必要に応じて **手動** で 1 年分（または 1 ヶ月分）の load-data の所要時間・メモリ使用量を計測する。
+
+### 計測手順
+
+1. **対象期間を決める**  
+   例: 1 年（`--start-date YYYY-01-01 --end-date YYYY-12-31`）または 1 ヶ月。phase 別に計測する場合は `--phase masters` / `--phase races` / `--phase odds` を個別に実行する。
+
+2. **事前準備**  
+   - `init-db` 済みであること。計測対象が races / odds の場合は、必要に応じてマスタ（`--phase masters`）を先に 1 回実行しておく。
+   - 計測中は他負荷を抑え、同一条件で複数回計測する場合は DB を初期化してから再実行する。
+
+3. **所要時間の計測**  
+   - **推奨**: load-data 実行後、ログに出力される **METRICS**（`run_summary` の `elapsed_sec`）で計測する。`--log-file` でログを保存し、`grep "METRICS " logs/jvstable.log` で該当行を抽出する。
+   - **代替**: OS のコマンドでラップする。Windows の例: `Measure-Command { uv run python -m jvstable.cli load-data --start-date 2024-01-01 --end-date 2024-12-31 }`。Linux/macOS の例: `time uv run python -m jvstable.cli load-data ...`。
+
+4. **メモリ使用量の計測**  
+   - **Windows**: タスクマネージャーで「python」プロセスのメモリを確認する。または PowerShell: `Get-Process -Name python | Select-Object WorkingSet64`（実行中に複数回取得して最大値を記録）。
+   - **Linux**: `top` で PID を特定し、RES や `ps -o rss= -p <pid>` で RSS を記録。または `/proc/<pid>/status` の VmRSS を参照。
+   - 計測は「処理のピーク時」と「run 終了直前」の両方を記録するとよい。
+
+5. **結果の記録**  
+   実測値が得られた場合は、本項の「目安」に追記するか、[TROUBLESHOOTING.md](../../TROUBLESHOOTING.md) の「初回フルロード」・[README.md](../../README.md) に目安として記載する。
+
+### 所要時間・メモリの目安
+
+**所要時間**（環境により変動するためあくまで目安）:
+
+| 対象 | 目安 | 備考 |
+|------|------|------|
+| **1 年分フルロード**（races → odds 一連） | **数時間〜十数時間** | 1 年あたりの目安。5 年分は 5 年×N 回の分割実行を推奨。 |
+| **phase=races**（1 年分） | 環境による | M3-1 により 1 レースあたりの DB 往復は十数回程度に削減済み。 |
+| **phase=odds**（1 年分） | **おおむね 3〜4 時間** | 環境により変動。O3（ワイド等）・O2（馬連等）・O1（単複枠＋履歴）の順に重い。 |
+| **phase=masters**（初回 --setup） | 環境による | DIFF/DIFN の取得量と JV-Link 応答に依存。 |
+
+**メモリ**: プロセス常駐メモリは環境により異なる。数百 MB〜1 GB 程度を想定し、実測値が得られたら本項に追記する。
+
+**環境差の注記**: 所要時間・メモリは **CPU・メモリ・ディスク I/O・PostgreSQL の応答・JV-Link の応答** により大きく変動する。同一マシンでも DB がリモートかローカルか、インデックスをロード前につけるかロード後にまとめてつけるか（[schemas/README.md](../schemas/README.md) 参照）でも差が出る。目安は「計画時の参考」とし、実運用では実測を優先する。
+
+---
+
 ## 3. パーティショニング戦略
 
 ### 3.1 推奨構成
@@ -108,9 +150,9 @@
 
 **パーティション数上限のガイドライン**:
 
-* **推奨上限**: 50パーティション以下
-* **理由**: パーティション数が増加すると、プランニングオーバーヘッドが増大する
-* **対策**: `enable_partition_pruning = on`を設定（PostgreSQL 18ではデフォルト）
+- **推奨上限**: 50パーティション以下
+- **理由**: パーティション数が増加すると、プランニングオーバーヘッドが増大する
+- **対策**: `enable_partition_pruning = on`を設定（PostgreSQL 18ではデフォルト）
 
 ### 3.2 自動化運用 (pg_partman)
 
@@ -154,18 +196,18 @@ SELECT cron.schedule(
 
 ### フェーズ0: 初期データ構築
 
-* **対象期間**: 過去5年分（5年ずつ分割実行を推奨）
-* **見積もり工数**: 数日 ～ 数週間
+- **対象期間**: 過去5年分（5年ずつ分割実行を推奨）
+- **見積もり工数**: 数日 ～ 数週間
 
 ### フェーズ1: コアテーブル
 
-* **見積もり工数**: 1週間 ～ 2週間
-* **内容**: `races`, `horses`, `jockeys`, `trainers`, `race_entries`, `race_entries_extra`
+- **見積もり工数**: 1週間 ～ 2週間
+- **内容**: `races`, `horses`, `jockeys`, `trainers`, `race_entries`, `race_entries_extra`
 
 ### フェーズ2: オッズ・払戻金・血統分析
 
-* **見積もり工数**: 1週間 ～ 2週間
-* **内容**: `odds`, `odds_win_history`, `payouts`, `ticket_counts`, `pedigree_closure`
+- **見積もり工数**: 1週間 ～ 2週間
+- **内容**: `odds`, `odds_win_history`, `payouts`, `ticket_counts`, `pedigree_closure`
 
 ### フェーズ3-6: 追加テーブル、インデックス、VIEW、アーカイブ
 
@@ -185,8 +227,8 @@ SELECT cron.schedule(
 
 **目標**:
 
-* **RTO (Recovery Time Objective)**: 1時間以内
-* **RPO (Recovery Point Objective)**: 数分以内
+- **RTO (Recovery Time Objective)**: 1時間以内
+- **RPO (Recovery Point Objective)**: 数分以内
 
 **実現方法**:
 
@@ -263,14 +305,14 @@ find "$BACKUP_DIR" -name "jravan_backup_*.sql.gz" -mtime +30 -delete
 
 ### 8.3 インデックスメンテナンス
 
-* **REINDEX**: 月次メンテナンスウィンドウ等で実行（ロックがかかるため注意）
-* **VACUUM FULL**: 基本的には自動VACUUMに任せるが、著しい肥大化時は手動実行
+- **REINDEX**: 月次メンテナンスウィンドウ等で実行（ロックがかかるため注意）
+- **VACUUM FULL**: 基本的には自動VACUUMに任せるが、著しい肥大化時は手動実行
 
 ---
 
 ## 9. スキーマ変更のマイグレーション手順
 
-**方針との関係**: 設計ルール（database-design.mdc）では「既存DB向けのマイグレーションは行わない」「スキーマ変更時は必要に応じてDBを初期化（再作成）する」としている。本節の手順は、ロールバックや別環境での再適用時の参考として記載している。
+**方針（M3-5 導入後）**: 設計ルール（database-design.mdc §16）では、**新規環境は init.sql（init-db）、既存DBは Alembic** で役割を分けている。既存DBにデータを残したままカラム追加等を行う場合は **Alembic** を使用する。初回適用手順・日常の適用は [operations-guide.md](../app/operations-guide.md) の 6.6 を参照すること。本節の手順は、バックアップ・ロールバック・別環境での再適用時の参考として記載している。
 
 ### 9.1 マイグレーション前の準備
 
@@ -359,6 +401,6 @@ CREATE TABLE schema_migrations (
 
 ## 関連ドキュメント
 
-* [21-indexes.md](21-indexes.md): インデックス戦略
-* [11-tables-races.md](11-tables-races.md): レース系テーブル定義（パーティショニング）
-* [40-etl-overview.md](40-etl-overview.md): ETL概要
+- [21-indexes.md](21-indexes.md): インデックス戦略
+- [11-tables-races.md](11-tables-races.md): レース系テーブル定義（パーティショニング）
+- [40-etl-overview.md](40-etl-overview.md): ETL概要

@@ -11,7 +11,7 @@
 | **Phase 1** | **完了** | init-db（schemas/init.sql, schemas/seeds/code_masters.sql）、load-data（RA/SE/UM/KS/CH/BN/BR）、マスタ・races・race_entries の UPSERT、ゴースト・冗長フィールド同期、リトライ（retry.with_retry）、5年超警告・--log-file・LOG_LEVEL、check-stubs CLI、seed-code-masters、README/TROUBLESHOOTING/operations-guide 整備済み。結合テストは conftest（db_engine, create_test_database）と test_data_loader_integration（JRAVanAPI モック・RA+SE fixture）で検証。 |
 | **Phase 2** | **完了** | CS（コース）・O1〜O4（オッズ。O5/O6 は投入しない）・HR（払戻）・H1/H6（票数）・HC/WC（調教）のパースと courses / odds / odds_win_history / payouts / ticket_counts / training_records への保存。check-stubs 実装済み。CS/HC/WC は data_loader 内の_upsert_course /_upsert_training_record で処理。永続化は loaders（masters, races, odds, _common）に分割済み（02-architecture §2.1 参照）。load-data は --phase（省略時は races→odds を一連で実行、masters/races/odds で単体指定可）・--setup で制御。 |
 | **仕上げ・品質** | **完了** | M2.5-1: races の weather_cd_before 等は方針 A（現状未対応）で 43-etl-column-gap に注記。M2.5-2: race_entries は 43-etl-column-gap と loaders/races.py 突合済み。M2.5-3: training_records の evaluation_rank / training_comment / race_id は JV HC/WC に該当なしと文書化。M2.5-4: ミニマムデータセットを 03-quality-testing §6.1 と README に記載。M2.5-5: 初回フルロード案内を README / TROUBLESHOOTING に記載。T2.5-6 で検証済み。 |
-| **Phase 3** | **未着手** | 増分更新（C10）・監視・パフォーマンス計測（C13）・マイグレーションは将来検討。 |
+| **Phase 3** | **完了** | M3-1〜M3-5 実装済み。Alembic で既存DB向けマイグレーションを管理。新規環境は init-db、既存DBは `alembic upgrade head` / 初回は `alembic stamp head`。役割分担・手順は operations-guide 6.6 と database-design.mdc §16 に記載。 |
 
 **実装・プロジェクトとの対応**: 決定済み事項とファイル・モジュールの対応は [05-considerations.md](05-considerations.md) の「実装・プロジェクトとの対応」を参照する。
 
@@ -22,26 +22,17 @@
 - **horses**: status は投入済み。sale_* は UM 以外または別仕様で必要に応じ拡張可能。
 - **training_records**: track_condition は WC の BabaAround から投入済み。evaluation_rank, training_comment, race_id は JVData_Struct.cs で JV_HC_HANRO / JV_WC_WOOD に該当フィールドなしと確認済みのため未投入。
 
-### 1.1 既知のボトルネック（load-data phase=races）
+### 1.1 既知のボトルネック（load-data phase=races）— **M3-1 で解消済み**
 
-**現象**: `load-data --phase races` 実行時、ログ上「パース+DB」が 99.9% を占め、JV-Link 読取は 0.1% 程度である。出走馬 0 頭のレースは約 40〜150ms/レース、16 頭のレースは約 1.0〜1.8 秒/レースとなり、出走頭数に比例して処理時間が伸びる。**DB 往復がボトルネック**である。
+**現象**（対策前）: `load-data --phase races` 実行時、ログ上「パース+DB」が 99.9% を占め、JV-Link 読取は 0.1% 程度であった。出走馬 16 頭のレースで約 1.0〜1.8 秒/レースとなり、**DB 往復がボトルネック**であった。
 
-**原因**: `flush_race_and_entries`（`loaders/races.py`）内で、出走馬 1 頭ごとに以下を実行している。
+**対策**（Phase 3 M3-1 で実装済み）:
 
-| 処理 | 内容 | 1 レース 16 頭時の往復目安 |
-|------|------|-----------------------------|
-| `ensure_stub_masters(conn, se)` | horse / jockey / trainer / owner の存在確認（SELECT）＋なければ INSERT | 最大 4×2×16 ≒ 128 往復 |
-| `upsert_race_entry(conn, ...)` | `jockey_name` 用 SELECT、`trainer_name` 用 SELECT、race_entry の UPDATE/INSERT | 16×3 ≒ 48 往復 |
+1. **騎手・調教師名の一括取得**: `_fetch_jockey_trainer_names_batch(conn, se_list)` で 1 レースあたり 2 回の SELECT（`WHERE jockey_cd = ANY(:cds)` / `WHERE trainer_cd = ANY(:cds)`）にまとめている。
+2. **スタブ確保の一括化**: `loaders.masters.ensure_stub_masters_for_race_entries(conn, se_list)` で 1 レース分の horse_cd / jockey_cd / trainer_cd / owner_cd を集め、存在しないコードだけを 1 回の SELECT＋1 回の INSERT（`unnest`＋`ON CONFLICT DO NOTHING`）で挿入している。
+3. **race_entries の一括 UPSERT**: `upsert_race_entries_batch` で 1 レース分を 1 回の INSERT ... ON CONFLICT DO UPDATE にまとめている。
 
-レース単位の `sync_race_entries_redundant` は 1 往復のため影響は小さい。合計で 1 レースあたり 100〜200 往復程度となり、16 頭で約 1.5 秒/レースの主因となっている。
-
-**対策の方向性**（Phase 3 でタスク化）:
-
-1. **騎手・調教師名の一括取得**: 1 レース分の `se_list` から `jockey_cd` / `trainer_cd` を集め、`WHERE jockey_cd IN (...)` / `WHERE trainer_cd IN (...)` で 1 レースあたり 2 回の SELECT にまとめる。
-2. **スタブ確保の一括化**: 1 レース分の horse / jockey / trainer / owner をまとめて「存在しないものだけ」を判定し、必要なスタブを一括 INSERT（または `INSERT ... ON CONFLICT DO NOTHING` の一括実行）。
-3. **race_entries の一括 UPSERT**: 1 レース分のパラメータをまとめ、1 回の `INSERT ... ON CONFLICT DO UPDATE`（複数行）または `executemany` で保存する。
-
-上記を実施すると、1 レースあたりの DB 往復を十数回程度に削減できる想定である。トランザクション単位（1 レース = 1 トランザクション）は設計方針のまま維持する。
+1 レースあたりの DB 往復は十数回程度に削減されている。トランザクション単位（1 レース = 1 トランザクション）は設計方針のまま維持する。
 
 ---
 
@@ -73,7 +64,7 @@
 | **Phase 1** | 設計書スキーマでの RA/SE および必要マスタの取得・保存を実現する。 | **約 22 人日** | 完了 |
 | **Phase 2** | コース・オッズ・払戻・票数・調教の取り込みと check-stubs を追加する。 | **約 18 人日** | 完了 |
 | **仕上げ・品質** | ETL カラムギャップ解消、ミニマムデータセット定義、所要日数・案内のドキュメント化。 | **約 4〜7 人日（目安）** | 完了 |
-| **Phase 3** | 増分更新・監視・パフォーマンス計測・マイグレーションの検討。 | **約 7〜12.5 人日（目安）** | 未着手 |
+| **Phase 3** | 増分更新・監視・パフォーマンス計測・マイグレーションの検討。 | **約 7〜12.5 人日（目安）** | 完了 |
 
 ---
 
@@ -354,17 +345,154 @@
 
 ## 7. Phase 3（将来検討）
 
-**目標**: 運用の効率化と拡張。必要に応じて検討する（[05-considerations.md](05-considerations.md) の C10, C13 等に準拠）。
+**目標**: 運用の効率化と拡張。必要に応じて検討する（[05-considerations.md](05-considerations.md) の C10, C13 等に準拠）。各マイルストーンは独立して着手可能であり、優先順位は運用ニーズに応じて決める。
 
-| 項目 | 内容 | 工数（目安） |
-|------|------|----------------|
-| 増分更新（C10） | 初版は「期間指定でフル取得・UPSERT」のまま。JV-Link の fromtime と DB の最大日付を比較し変更分のみ取得するオプションは、Phase 3 で運用必要性が明らかになってから検討。設計・突合ロジック・CLI オプション・テストを含む。 | 3〜5 人日 |
-| **load-data phase=races の DB ボトルネック解消** | 本ロードマップ §1.1 の既知のボトルネックに対応する。騎手・調教師名の一括取得、スタブ確保の一括化、race_entries の一括 UPSERT を実装し、1 レースあたりの DB 往復を十数回程度に削減する。1 レース = 1 トランザクションの設計は維持。loaders/races.py・loaders/masters.py の変更と結合テストの見直しを含む。 | 2〜3 人日 |
-| 監視・メトリクス | 取得レコード数・所要時間・エラー件数等をログまたは外部に送る。集計フォーマットの定義・出力先の選定・ドキュメント化を含む。 | 1.5〜2.5 人日 |
-| パフォーマンス計測（C13） | 初版では CI にパフォーマンス閾値は設けない。必要なら 1 年分 load-data の所要時間・メモリを手動計測し、README や [60-capacity-operations.md](../database/60-capacity-operations.md) に目安として記載。計測手順の整備・ドキュメント化。 | 0.5〜1 人日 |
-| スキーマ変更（マイグレーション） | データを保持したままカラム追加等ができる migration の仕組み（01-product-requirements 非機能要件）。Alembic 等の導入・既存 init.sql との役割分担・初回適用手順の整備。 | 2〜4 人日 |
+### 7.1 マイルストーンと工数（目安）
 
-**Phase 3 合計（目安）: 約 7〜12.5 人日**（将来検討のため、スコープ・優先度により変動する。）
+| # | マイルストーン | 内容 | 工数（目安） | 状態 |
+|---|----------------|------|--------------|------|
+| M3-1 | **load-data phase=races の DB ボトルネック解消** | §1.1 の既知のボトルネックに対応。騎手・調教師名の一括取得、スタブ確保の一括化、race_entries の一括 UPSERT で 1 レースあたりの DB 往復を十数回程度に削減。 | 2〜3 人日 | **完了** |
+| M3-2 | 増分更新（C10） | JV-Link の fromtime と DB の最大日付を比較し、変更分のみ取得するオプションの検討・実装。 | 3〜5 人日 | **完了** |
+| M3-3 | 監視・メトリクス | 取得レコード数・所要時間・エラー件数等の集計フォーマット定義と出力（ログまたは外部）。 | 1.5〜2.5 人日 | **完了** |
+| M3-4 | パフォーマンス計測（C13） | 1 年分 load-data の所要時間・メモリの手動計測手順と README / 60-capacity-operations への目安記載。 | 0.5〜1 人日 | **完了** |
+| M3-5 | スキーマ変更（マイグレーション） | データ保持のままカラム追加等ができる migration の仕組み（Alembic 等）。init.sql との役割分担・初回適用手順。 | 2〜4 人日 | **完了** |
+
+**Phase 3 合計（目安）: 約 9〜15.5 人日**（実施するマイルストーンの組み合わせにより変動する。）
+
+### 7.2 実装計画（タスク詳細）
+
+以下は実行可能な粒度に分解したタスクである。工数は人日。前提は他タスクの ID で示す。
+
+#### 7.2.1 load-data phase=races の DB ボトルネック解消 — M3-1（2〜3 人日）
+
+**参照**: 本ロードマップ §1.1（既知のボトルネック）。1 レース = 1 トランザクションの設計は維持する。
+
+| ID | タスク | サブタスク | 工数 | 前提 |
+|----|--------|------------|------|------|
+| T3-1 | 騎手・調教師名の一括取得 | | **0.5** | - |
+| | | 1 レース分の se_list から jockey_cd / trainer_cd の重複を除いた集合を取得する。 | 0.25 | |
+| | | `WHERE jockey_cd IN (...)` / `WHERE trainer_cd IN (...)` で 1 レースあたり 2 回の SELECT にまとめ、jockey_name_map / trainer_name_map を組み立てる。 | 0.25 | |
+| T3-2 | スタブ確保の一括化 | | **0.75〜1** | - |
+| | | 1 レース分の se_list から horse_cd / jockey_cd / trainer_cd / owner_cd を集め、存在しないコードだけを 1 回の SELECT（複数 IN または EXISTS）で判定する。 | 0.25 | |
+| | | 存在しないものについて ensure_stub_* を「一括 INSERT（INSERT ... ON CONFLICT DO NOTHING の複数行）」に変更する。loaders/masters.py の一括スタブ挿入関数を追加または拡張する。 | 0.5 | |
+| | | flush_race_and_entries 内で 1 頭ごとではなく 1 レース分まとめてスタブ確保を呼ぶように変更する。 | 0.25 | |
+| T3-3 | race_entries の一括 UPSERT | | **0.75〜1** | T3-1 |
+| | | 既存の upsert_race_entries_batch（_RACE_ENTRY_BULK_COLUMNS /_build_race_entry_params / unnest）を、flush_race_and_entries から常に使用するパスに統一する。 | 0.25 | |
+| | | 1 頭ごとの upsert_race_entry 呼び出しを廃止し、1 レース分の params_list を組み立てて upsert_race_entries_batch に渡す。 | 0.5 | |
+| | | トランザクション境界（1 レース = 1 コミット）は維持する。 | 0.25 | |
+| T3-4 | 結合テスト・品質サイクル | | **0.25** | T3-1〜T3-3 |
+| | | test_data_loader_integration が通ることを確認する。必要に応じて fixture やアサーションを調整する。 | 0.125 | |
+| | | ruff check / ruff format / ty check / pytest を実行し、問題がないことを確認する。 | 0.125 | |
+
+**M3-1 完了条件**: load-data --phase races 実行時、1 レースあたりの DB 往復が十数回程度に削減されていること。既存の結合テストが合格すること。
+
+#### 7.2.2 増分更新（C10）— M3-2（3〜5 人日）
+
+**参照**: [05-considerations.md](05-considerations.md) C10。運用必要性が明らかになってから着手する。
+
+**設計決定（M3-2 実装時の前提）**:
+
+| 項目 | 決定内容 |
+|------|----------|
+| 水準の保存先 | マスタ用の「最終取得日時」は **DB の新規テーブル `etl_watermarks`** に保持する。phase と last_fetched_at（TIMESTAMP WITH TIME ZONE）を格納。設計書は [13-tables-auxiliary.md](../database/13-tables-auxiliary.md) の etl_watermarks を参照。 |
+| RACE 系の水準 | races / odds / mining の増分起点は **`races.date` の MAX** で共通とする。phase 別の別水準は持たない。 |
+| 空 DB で --incremental 指定時 | **エラー**とする。メッセージで「初回は --incremental なしで実行してください」と案内する。 |
+| --incremental 時の日付引数 | **終了日（--end-date）は必須**とする。取得範囲は「水準（MAX またはマスタ最終取得日時）〜 end_date」。start_date は増分時は無視する。 |
+| fromtime の境界 | 増分時も **MAX の日を含めて再取得**する。fromtime の開始は `(MAX(races.date) - 1日) 00:00:00` とする（取りこぼし防止）。JV-Link 仕様の「指定時刻より後」に合わせて実装時に確認する。 |
+
+**T3-5 仕様確認**: JVData_IF_Specifications.pdf で JVOpen の fromtime 仕様を確認済み。指定時刻より後のデータのみ返す。増分時の fromtime 境界は上記設計決定（(MAX(date)-1日) 00:00:00）に従い実装した。
+
+| ID | タスク | サブタスク | 工数 | 前提 |
+|----|--------|------------|------|------|
+| T3-5 | 増分取得の設計 | | **0.75** | - |
+| | | JV-Link の fromtime 仕様（JVOpen の引数等）を JVData_IF_Specifications.pdf で確認する。 | 0.25 | |
+| | | DB 側の「対象データ種別ごとの最大日付（または最終更新時刻）」の取得方法を決める（races.date MAX、phase 別の考慮等）。 | 0.25 | |
+| | | フル取得と増分取得の切り替え方（CLI オプション例: --incremental）を設計書に記載する。 | 0.25 | |
+| T3-6 | 突合ロジックの実装 | | **1〜1.5** | T3-5 |
+| | | data_loader または cli で、増分モード時に DB から最大日付を取得し、JVOpen に渡す fromtime を組み立てる。 | 0.5 | |
+| | | データ種別（RACE / MING 等）ごとに最大日付が異なる場合の扱いを決め、実装する。 | 0.5 | |
+| T3-7 | CLI オプション・ドキュメント | | **0.5** | T3-6 |
+| | | load-data に --incremental オプションを追加する。指定時は DB の最大日付以降のみ取得する。 | 0.25 | |
+| | | README または operations-guide に増分取得の使い方・注意点を記載する。 | 0.25 | |
+| T3-8 | テスト | | **0.75〜1.25** | T3-7 |
+| | | 増分モード時に対象期間が空の場合・1 件のみの場合の動作を単体または結合テストで検証する。 | 0.5 | |
+| | | フル取得と増分取得で同一期間を流したときの結果が一致することを検証する（任意）。 | 0.25〜0.75 | |
+
+**M3-2 完了条件**: --incremental 指定で DB の最大日付以降のみ取得できること。設計・注意点がドキュメント化されていること。
+
+#### 7.2.3 監視・メトリクス — M3-3（1.5〜2.5 人日）【完了】
+
+| ID | タスク | サブタスク | 工数 | 前提 |
+|----|--------|------------|------|------|
+| T3-9 | 集計フォーマットの定義 | | **0.5** | - |
+| | | 取得レコード数（種別別）、所要時間、エラー件数、スキップ件数等の項目を決める。 | 0.25 | |
+| | | ログ出力形式（JSON 1 行 / キー=値 / 表形式）を決め、ドキュメントに記載する。 | 0.25 | |
+| T3-10 | ログへのメトリクス出力 | | **0.5〜1** | T3-9 |
+| | | load-data 終了時（または phase 単位）に上記メトリクスをログに出力する。 | 0.5 | |
+| | | 既存ロガーと整合する形で実装する（LOG_LEVEL に応じた出し分けは任意）。 | 0〜0.5 | |
+| T3-11 | 外部送信（任意） | | **0.5〜1** | T3-10 |
+| | | メトリクスを外部システム（CloudWatch / Datadog / ファイル出力等）に送るオプションを検討・実装する。出力先の選定とドキュメント化を含む。 | 0.5〜1 | |
+
+**集計フォーマット（T3-9/T3-10 実装）**: load-data 実行時、phase 完了ごとおよび run 最後に **JSON 1 行**をログに出力する。行頭は `METRICS`（ログフィルタ用）。
+
+- **phase_metrics**（phase 完了時）: `event`, `phase`, `elapsed_sec`, `start_date`, `end_date`, `incremental`, `record_count_by_spec`（レコード種別別件数。例: RA, SE, O1, HR）。
+- **run_summary**（run 最後）: `event`, `elapsed_sec`（run 全体）, `phases`（実行した phase 一覧）, `record_count_by_spec`（全 phase の合算）, `start_date`, `end_date`, `incremental`。
+- ログレベルは INFO。`grep "METRICS " logs/jvstable.log` でメトリクス行のみ抽出可能。
+
+**M3-3 完了条件**: load-data 実行後に取得レコード数・所要時間等がログで確認できること。集計フォーマットがドキュメント化されていること。
+
+#### 7.2.4 パフォーマンス計測（C13）— M3-4（0.5〜1 人日）【完了】
+
+**参照**: [05-considerations.md](05-considerations.md) C13。CI にパフォーマンス閾値は設けない。計測手順と目安は [60-capacity-operations.md](../database/60-capacity-operations.md) §2.5 に記載済み。
+
+| ID | タスク | サブタスク | 工数 | 前提 |
+|----|--------|------------|------|------|
+| T3-12 | 計測手順の整備 | | **0.25** | - |
+| | | 1 年分（または 1 ヶ月分）の load-data を実行し、所要時間・メモリ使用量を手動で計測する手順をドキュメントに記載する。 | 0.25 | |
+| T3-13 | 目安の記載 | | **0.25〜0.75** | T3-12 |
+| | | 実測値または見積もりを README または [60-capacity-operations.md](../database/60-capacity-operations.md) に目安として追記する。 | 0.25 | |
+| | | 環境（CPU・メモリ・ディスク・JV-Link 応答）による差がある旨を注記する。 | 0〜0.5 | |
+
+**M3-4 完了条件**: 計測手順がドキュメント化され、目安が README または 60-capacity-operations に記載されていること。
+
+#### 7.2.5 スキーマ変更（マイグレーション）— M3-5（2〜4 人日）【完了】
+
+**参照**: 01-product-requirements 非機能要件。データを保持したままカラム追加等を行う仕組み。Alembic を採用。役割分担・初回適用手順は [operations-guide.md](operations-guide.md) 6.6 および [database-design.mdc](../.cursor/rules/database-design.mdc) §16 に記載済み。
+
+| ID | タスク | サブタスク | 工数 | 前提 |
+|----|--------|------------|------|------|
+| T3-14 | マイグレーション方針の決定 | | **0.5** | - |
+| | | Alembic 等のツールを採用するか、SQL スクリプトのバージョン管理で行うかを決める。 | 0.25 | |
+| | | 既存 schemas/init.sql との役割分担（新規環境は init.sql、既存 DB は migration で ALTER 等）を設計書に記載する。 | 0.25 | |
+| T3-15 | 初回セットアップ | | **1〜2** | T3-14 |
+| | | Alembic を採用する場合: alembic init、env.py で DB 接続を .env から読む設定、初回リビジョンの作成（現行 init.sql 相当をベース）。 | 0.5〜1 | |
+| | | 既存 init.sql は「新規作成用」として残し、migration は「既存 DB への適用用」として運用する。 | 0.25 | |
+| | | 初回適用手順（既存 DB に 1 回だけ適用する場合のコマンド例）を README または operations-guide に記載する。 | 0.25〜0.75 | |
+| T3-16 | ドキュメント・受け入れ | | **0.5〜1** | T3-15 |
+| | | スキーマ変更時は設計書（10-tables-master.md 等）と init.sql を更新し、必要に応じて migration リビジョンを追加する旨をドキュメント化する。 | 0.25 | |
+| | | 受け入れチェックリストに「既存 DB へ migration を適用し、データが保持されたままカラムが追加されること」を追加する（任意）。 | 0.25〜0.75 | |
+
+**M3-5 完了条件**: 既存 DB に対してデータを保持したままカラム追加等ができること。init.sql との役割分担と初回適用手順がドキュメント化されていること。
+
+### 7.3 優先順位・依存関係
+
+| マイルストーン | 推奨優先度 | 依存 | 備考 |
+|----------------|------------|------|------|
+| M3-1（ボトルネック解消） | 高 | なし | 初回フルロード・日次ロードの体感速度改善に直結する。 |
+| M3-2（増分更新） | 中 | なし | 運用で「前回以降の差分だけ流したい」需要が明らかになってからでよい。 |
+| M3-3（監視・メトリクス） | 中 | なし | 運用監視・障害調査のため、M3-1 と並行または後に実施可。 |
+| M3-4（パフォーマンス計測） | 低 | なし | 手動計測とドキュメント記載のみ。必要になった時点で実施。 |
+| M3-5（マイグレーション） | 中 | なし | スキーマを変更する必要が生じた時点で検討する。 |
+
+M3-1 と M3-2 / M3-3 は独立しているため、並行して着手可能である。M3-5 は初回適用時に既存 DB が存在する場合にのみ必要となる。
+
+### 7.4 Phase 3 の完了条件（マイルストーン単位）
+
+- **M3-1**: §1.1 のボトルネックが解消され、1 レースあたりの DB 往復が十数回程度に削減されていること。結合テストが合格すること。
+- **M3-2**: --incremental で増分取得が動作し、設計・注意点がドキュメント化されていること。
+- **M3-3**: load-data 実行後にメトリクスがログで確認でき、集計フォーマットがドキュメント化されていること。
+- **M3-4**: 計測手順と目安が README または 60-capacity-operations に記載されていること。
+- **M3-5**: 既存 DB にデータ保持のままスキーマ変更を適用できること。init.sql との役割分担と初回適用手順がドキュメント化されていること。
 
 ---
 

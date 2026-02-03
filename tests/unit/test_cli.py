@@ -127,6 +127,15 @@ def test_main_load_data_parses_args() -> None:
     ):
         mock_loader = MagicMock()
         mock_loader_class.return_value = mock_loader
+        # load_race_data は phase メトリクス dict を返す（run サマリ用）
+        mock_loader.load_race_data.return_value = {
+            "phase": "masters",
+            "elapsed_sec": 1.0,
+            "record_count_by_spec": {},
+            "start_date": "2025-01-01",
+            "end_date": "2025-01-31",
+            "incremental": False,
+        }
         cli.main()
     mock_loader.load_race_data.assert_called_once()
     call_kw = mock_loader.load_race_data.call_args[1]

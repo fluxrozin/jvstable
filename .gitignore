@@ -28,8 +28,9 @@ htmlcov/
 .ruff_cache/
 .mypy_cache/
 
-# Docker PostgreSQL データ（ホストの ./pgdata に永続化）
+# Docker PostgreSQL データ・ログ（ホストの ./pgdata, ./pglogs に永続化）
 pgdata/
+pglogs/
 
 # OS 生成ファイル
 .DS_Store

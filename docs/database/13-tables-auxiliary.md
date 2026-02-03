@@ -13,6 +13,7 @@
 5. [audit_logs（データ監査ログ）](#5-audit_logsデータ監査ログ)
 6. [dm_mining_predictions（タイム型データマイニング予想）](#6-dm_mining_predictionsタイム型データマイニング予想)
 7. [tm_mining_predictions（対戦型データマイニング予想）](#7-tm_mining_predictions対戦型データマイニング予想)
+8. [etl_watermarks（増分取得用水準）](#8-etl_watermarks増分取得用水準)
 
 ---
 
@@ -585,3 +586,42 @@ CREATE TABLE tm_mining_predictions (
 
 - **ETL**: TM レコード受信時に `(race_id, horse_number, record_type)` で UPSERT（INSERT ON CONFLICT UPDATE）。更新時は `updated_at` を自動更新する。
 - **出馬表での利用**: TMスコアが必要な場合は本テーブルを `race_id`, `horse_number` で JOIN して取得する（同一レース・馬番・データ区分の最新を参照）
+
+---
+
+## 8. etl_watermarks（増分取得用水準）
+
+`load-data --incremental` 実行時に、次回増分の起点とする「最終取得日時」を保持するためのメタデータテーブルである。Phase 3 M3-2（増分更新）で利用する。
+
+### 用途
+
+- **phase=masters**: DIFF/DIFN の増分取得の起点。JV-Link の fromtime に渡す「マスタ最終取得日時」を格納する。
+- **phase=races / odds / mining**: 増分起点は `races.date` の MAX で共通とするため、本テーブルには phase=masters 用の行のみを格納する（RACE 系は DB の MAX を都度取得する）。
+
+### 設計方針（M3-2 設計決定）
+
+- 水準の保存先: DB の新規テーブル `etl_watermarks` に保持する（進捗 JSON には持たない）。
+- マスタ用: `phase = 'masters'` の行の `last_fetched_at` を、`load-data --phase masters`（および --incremental）の正常終了時に更新する。
+- RACE 系: `races.date` の MAX を都度 SELECT し、fromtime を組み立てる。本テーブルに RACE 系の行を挿入する必要はない（任意で「最終実行日時」を記録する用途には使えるが、fromtime の計算には使わない）。
+
+### テーブル定義
+
+```sql
+CREATE TABLE etl_watermarks (
+    phase VARCHAR(20) NOT NULL PRIMARY KEY,   -- 'masters' 等。load-data の --phase と対応
+    last_fetched_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+```
+
+- **phase**: `load-data --phase` の値と一致させる。現状は `masters` のみを格納する想定。
+- **last_fetched_at**: 当該 phase で JV-Link からデータを取得した際の「取得終了時点」または JVOpen に渡した fromtime の終端。JV-Link の fromtime は YYYYMMDDhhmmss 形式のため、保存時は TIMESTAMP WITH TIME ZONE に変換して格納する。
+- **updated_at**: 行を更新した時刻。
+
+### 更新タイミング
+
+- **masters**: `load-data --phase masters` を **正常終了**したときに、その実行の終了時刻（または JVOpen に渡した fromtime の終端）で `last_fetched_at` を UPSERT する。初回は行が存在しないため INSERT、2 回目以降は UPDATE とする。
+
+### 参照
+
+- 増分取得の全体設計・CLI 仕様: [06-roadmap.md](../app/06-roadmap.md) §7.2.2、[05-considerations.md](../app/05-considerations.md) C10。

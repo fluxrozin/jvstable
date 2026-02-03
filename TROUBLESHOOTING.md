@@ -343,7 +343,9 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 
 ### 所要時間の目安
 
-5 年分の初回フルロードは環境（CPU・ディスク・JV-Link 応答）により異なる。**1 年あたり数時間〜十数時間程度**を想定する。実測値が得られた場合は本項または README に追記する。
+5 年分の初回フルロードは環境（CPU・ディスク・JV-Link 応答）により異なる。**1 年あたり数時間〜十数時間程度**を想定する。実測値が得られた場合は本項・README または [docs/database/60-capacity-operations.md](docs/database/60-capacity-operations.md) §2.5 に追記する。
+
+**計測手順・phase 別の目安**: load-data の所要時間・メモリを手動で計測する手順と、phase 別の目安は [docs/database/60-capacity-operations.md](docs/database/60-capacity-operations.md) §2.5（load-data のパフォーマンス計測）を参照。
 
 大量ロード時の高速化（ロード完了後にインデックスを一括作成する手順）は、下記「[初回フルロードが遅い場合（インデックスタイミング）](#初回フルロードが遅い場合インデックスタイミング)」を参照。
 

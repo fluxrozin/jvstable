@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -265,6 +266,44 @@ def seed_code_masters(
     seed_sql = path.read_text(encoding="utf-8")
     with engine.begin() as conn:
         conn.execute(text(seed_sql))
+
+
+def get_max_race_date(conn: Connection) -> date | None:
+    """races テーブルの date の最大値を返す。1件もない場合は None。"""
+    row = conn.execute(text("SELECT MAX(date) FROM races")).fetchone()
+    if row is None or row[0] is None:
+        return None
+    val = row[0]
+    return val if isinstance(val, date) else date.fromisoformat(str(val))
+
+
+def get_etl_watermark(conn: Connection, phase: str) -> datetime | None:
+    """etl_watermarks の指定 phase の last_fetched_at を返す。行がなければ None。"""
+    row = conn.execute(
+        text("SELECT last_fetched_at FROM etl_watermarks WHERE phase = :phase"),
+        {"phase": phase},
+    ).fetchone()
+    if row is None or row[0] is None:
+        return None
+    return row[0]
+
+
+def set_etl_watermark(
+    conn: Connection,
+    phase: str,
+    last_fetched_at: datetime,
+) -> None:
+    """etl_watermarks の指定 phase の last_fetched_at を UPSERT する。"""
+    conn.execute(
+        text("""
+            INSERT INTO etl_watermarks (phase, last_fetched_at, updated_at)
+            VALUES (:phase, :last_fetched_at, CURRENT_TIMESTAMP)
+            ON CONFLICT (phase) DO UPDATE SET
+                last_fetched_at = EXCLUDED.last_fetched_at,
+                updated_at = CURRENT_TIMESTAMP
+            """),
+        {"phase": phase, "last_fetched_at": last_fetched_at},
+    )
 
 
 def run_sql_file(

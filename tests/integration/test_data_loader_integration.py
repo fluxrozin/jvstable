@@ -122,3 +122,52 @@ def test_load_race_data_ra_se_saves_races_and_race_entries(db_engine) -> None:
         ).scalar()
     assert race_count == 1, "races に 1 件保存されていること"
     assert entry_count == 2, "race_entries に 2 件保存されていること"
+
+
+@pytest.mark.integration
+def test_load_race_data_incremental_one_race_uses_max_date_for_fromtime(
+    db_engine,
+) -> None:
+    """
+    増分モードで races に 1 件だけあるとき、MAX(date) を起点に fromtime が組み立てられること.
+
+    DB に 1 レース（date=2025-01-15）を挿入し、incremental=True で load_race_data を実行する。
+    JVOpen に渡す fromtime が (MAX(date)-1日) 00:00:00 ～ end_date 23:59:59 であることを検証する。
+    """
+    init_database_schema(db_engine)
+    with db_engine.begin() as conn:
+        conn.execute(
+            text(
+                "TRUNCATE race_entries, races, horses, jockeys, trainers, owners, breeders RESTART IDENTITY CASCADE"
+            )
+        )
+        conn.execute(
+            text("""
+                INSERT INTO races (race_id, date, course_cd, round_number, day_number, race_number)
+                VALUES ('202501150201', '2025-01-15', '05', '01', '02', 1)
+            """)
+        )
+
+    # RACE で readcount=0 を返し、実際の読取は行わない（fromtime の検証のみが目的）
+    mock_api = MagicMock()
+    mock_api.jv_open.return_value = (0, 0, 0, "")
+
+    loader = DataLoader(db_engine=db_engine, jra_api=mock_api)
+    loader.load_race_data(
+        start_date=date(2025, 1, 1),
+        end_date=date(2025, 2, 1),
+        courses=None,
+        phase="races",
+        incremental=True,
+    )
+
+    # 増分時: start_date は MAX(date)=2025-01-15 に置き換えられ、fromtime は (MAX-1日) 00:00:00 ～ end_date 23:59:59
+    mock_api.jv_open.assert_called()
+    # jv_open は dataspec=, fromtime=, option= で呼ばれる
+    fromtime_arg = mock_api.jv_open.call_args[1]["fromtime"]
+    assert "20250114000000" in fromtime_arg, (
+        "fromtime 開始が (MAX-1日) 00:00:00 であること"
+    )
+    assert "20250201235959" in fromtime_arg, (
+        "fromtime 終了が end_date 23:59:59 であること"
+    )

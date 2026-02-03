@@ -1,8 +1,10 @@
 """コマンドラインインターフェース."""
 
 import argparse
+import json
 import logging
 import os
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
@@ -10,7 +12,7 @@ from typing import Literal
 from dotenv import load_dotenv
 
 from jvstable.check_stubs import format_check_stubs_output, run_check_stubs
-from jvstable.data_loader import DataLoader, audit_load
+from jvstable.data_loader import _METRICS_PREFIX, DataLoader, audit_load
 from jvstable.database import (
     create_engine_from_env,
     init_database_schema,
@@ -111,13 +113,14 @@ def load_data(
     *,
     phase: Literal["masters", "races", "odds", "mining"] | None = None,
     setup: bool = False,
+    incremental: bool = False,
 ) -> None:
     """
     データを取得して保存.
 
     Args:
-        start_date: 開始日（YYYY-MM-DD形式）
-        end_date: 終了日（YYYY-MM-DD形式）
+        start_date: 開始日（YYYY-MM-DD形式。--incremental 時は RACE 系で無視され DB の最大日付以降となる）
+        end_date: 終了日（YYYY-MM-DD形式。--incremental 時も必須）
         courses: 競馬場コード（カンマ区切りの文字列、例: "01,02,03"）
         log_file: ログ出力先ファイルパス（省略時はコンソールのみ）
         phase: None=レース・出走馬→オッズ→マイニングを一連で実行（既定）,
@@ -127,6 +130,7 @@ def load_data(
                "mining"=マイニング予想のみ（MING）
         setup: True の場合、RACE およびマスタ（DIFF/DIFN）をセットアップデータ（option=4）で取得する。
                初回構築時に推奨。全履歴を一括ストリームし、保持期間制限を避けつつ整合性を確保できる。
+        incremental: True の場合、DB の水準（etl_watermarks または races.date MAX）以降のみ取得する。空 DB ではエラー。
     """
     _add_log_file_handler(log_file)
     try:
@@ -149,38 +153,55 @@ def load_data(
         )
 
     loader = DataLoader()
+    run_start = time.monotonic()
+    phase_results: list[dict] = []
     try:
         if phase is None:
             # フェーズ未指定: races → odds → mining を一連で実行する（masters は含めない）
-            loader.load_race_data(
-                start,
-                end,
-                course_list,
-                phase="races",
-                use_setup_for_race=setup,
-            )
-            loader.load_race_data(
-                start,
-                end,
-                course_list,
-                phase="odds",
-                use_setup_for_race=setup,
-            )
-            loader.load_race_data(
-                start,
-                end,
-                course_list,
-                phase="mining",
-                use_setup_for_race=setup,
-            )
+            for ph in ("races", "odds", "mining"):
+                r = loader.load_race_data(
+                    start,
+                    end,
+                    course_list,
+                    phase=ph,
+                    use_setup_for_race=setup,
+                    incremental=incremental,
+                )
+                if r is not None:
+                    phase_results.append(r)
         else:
-            loader.load_race_data(
+            r = loader.load_race_data(
                 start,
                 end,
                 course_list,
                 phase=phase,
                 use_setup_for_race=setup,
+                incremental=incremental,
             )
+            if r is not None:
+                phase_results.append(r)
+        run_elapsed = time.monotonic() - run_start
+        merged_rcs: dict[str, int] = {}
+        for p in phase_results:
+            for spec, n in (p.get("record_count_by_spec") or {}).items():
+                merged_rcs[spec] = merged_rcs.get(spec, 0) + n
+        run_summary = {
+            "event": "run_summary",
+            "elapsed_sec": round(run_elapsed, 2),
+            "phases": [p["phase"] for p in phase_results],
+            "record_count_by_spec": merged_rcs,
+            "start_date": str(start),
+            "end_date": str(end),
+            "incremental": incremental,
+        }
+        logger.info(
+            "%s%s", _METRICS_PREFIX, json.dumps(run_summary, ensure_ascii=False)
+        )
+    except ValueError as e:
+        if incremental and "初回は" in str(e):
+            logger.error("%s", e)
+        else:
+            raise
     except Exception:
         logger.exception("load_race_data で未処理の例外が発生したため終了する")
         raise
@@ -410,6 +431,11 @@ def main() -> None:
         action="store_true",
         help="RACE およびマスタ（DIFF/DIFN）をセットアップデータ（option=4）で取得する。初回構築時に推奨。全履歴を一括取得し、保持期間制限を避けつつ整合性を確保する",
     )
+    load_parser.add_argument(
+        "--incremental",
+        action="store_true",
+        help="DB の水準（etl_watermarks または races.date の最大日付）以降のみ取得する。空 DB の場合はエラー。--end-date は必須。",
+    )
     load_parser.set_defaults(
         func=lambda args: load_data(
             args.start_date,
@@ -418,6 +444,7 @@ def main() -> None:
             log_file=getattr(args, "log_file", None),
             phase=getattr(args, "phase", None),
             setup=getattr(args, "setup", False),
+            incremental=getattr(args, "incremental", False),
         )
     )
 
@@ -522,7 +549,7 @@ def main() -> None:
     # audit-loadコマンド
     audit_parser = subparsers.add_parser(
         "audit-load",
-        help="直近の指定 phase ロードの処理件数とDB件数を照合する（races/odds/masters）",
+        help="直近の指定 phase ロードの処理件数とDB件数を照合する（races/odds/masters/mining）",
     )
     audit_parser.add_argument(
         "--log-file",

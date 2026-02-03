@@ -11,7 +11,7 @@ JRA-VAN API で競馬の過去データを取得し、PostgreSQL に保存する
 5. `uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-12-31`
 6. **大量ロード時**: ロード完了後に `psql -f schemas/indexes.sql` でインデックスを一括作成すると高速（[schemas/README.md](schemas/README.md)）
 
-**初回フルロード（5 年分以上）**: 5 年を超える期間は **5 年×N 回** の分割実行を推奨する。所要時間の目安・インデックス作成のタイミングは [TROUBLESHOOTING.md](TROUBLESHOOTING.md) の「初回フルロード」を参照。
+**初回フルロード（5 年分以上）**: 5 年を超える期間は **5 年×N 回** の分割実行を推奨する。所要時間の目安・インデックス作成のタイミングは [TROUBLESHOOTING.md](TROUBLESHOOTING.md) の「初回フルロード」を参照。**load-data の所要時間・メモリの計測手順と目安**は [docs/database/60-capacity-operations.md](docs/database/60-capacity-operations.md) §2.5 を参照。**既存DBへのスキーマ変更（マイグレーション）**は [docs/app/operations-guide.md](docs/app/operations-guide.md) の 6.6 を参照。
 
 データ取得には **Windows・32bit Python・JV-Link** が必要。詳細なセットアップ・コマンド一覧は **[docs/app/operations-guide.md](docs/app/operations-guide.md)** を参照。
 

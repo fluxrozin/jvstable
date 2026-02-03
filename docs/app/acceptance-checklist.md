@@ -77,7 +77,9 @@
 | 3 | スタブ（is_stub=TRUE）で登録されたマスタに、後から正式データを流す | UPSERT により is_stub=FALSE に更新され、正規データで上書きされること | ☐ |
 | 4 | スキーマの日時型カラムを確認する | timestamp with time zone を使用し、JST として扱うことが設計・ドキュメントで明文化されていること | ☐ |
 
-※ スキーマ変更（マイグレーション）の仕組みは Phase 2 あたりで導入予定。Phase 2 以降の受け入れで検証する。
+| 5 | 既存DBへマイグレーションを適用する（任意） | `uv run alembic upgrade head` で未適用リビジョンが適用され、データが保持されたままカラム追加等ができること。初回は現行スキーマ適用済みの場合は `uv run alembic stamp head` で同期する。手順は [operations-guide.md](operations-guide.md) 6.6 を参照 | ☐ |
+
+※ スキーマ変更（マイグレーション）は M3-5 で Alembic を導入済み。既存DBへの適用は上記 5 で検証する。
 
 ---
 

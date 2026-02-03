@@ -13,27 +13,38 @@ JVStable が接続する PostgreSQL サーバーを用意する手順である�
 
 ### 1.1 環境変数の設定
 
-`.env.example` をコピーして `.env` を作成し、接続情報を設定する：
+プロジェクトルートの **`.env.example`** を参考に、`.env` を作成して接続情報を設定する。`.env.example` には PostgreSQL 用と pgAdmin 用の変数が定義されている。
 
 ```bash
 cp .env.example .env
+# .env を編集（DB_PASSWORD 等を必要に応じて変更）
 ```
 
-`.env` の例：
+**PostgreSQL 用（必須）**
 
-```env
-DB_HOST=localhost          # ローカルなら localhost、NAS なら NAS の IP またはホスト名
-DB_PORT=5432              # ホスト側のポート（競合時は 15132 等に変更）
-DB_NAME=jvstable_db
-DB_USER=myuser
-DB_PASSWORD=mypassword
-```
+| 変数 | 説明 | 例 |
+|------|------|-----|
+| DB_HOST | ホスト名または IP。ローカルなら `localhost`、NAS なら NAS の IP またはホスト名 | `localhost` |
+| DB_PORT | ホスト側のポート。競合時は 15132 等に変更 | `5432` |
+| DB_NAME | データベース名 | `jvstable_db` |
+| DB_USER | 接続ユーザ名 | `myuser` |
+| DB_PASSWORD | 接続パスワード | `mypassword` |
 
-- **新規にコンテナを作成する場合**: `DB_NAME` / `DB_USER` / `DB_PASSWORD` は任意でよい。
+**pgAdmin 用（任意）**
+
+pgAdmin を使う場合のみ参照する。使わない場合はそのままでよい。docker-compose はこれらをコンテナの環境変数に渡す。
+
+| 変数 | 説明 | 例 |
+|------|------|-----|
+| PGADMIN_PORT | pgAdmin のホスト側ポート | `5050` |
+| PGADMIN_EMAIL | pgAdmin ログイン用メールアドレス | `admin@localhost` |
+| PGADMIN_PASSWORD | pgAdmin ログイン用パスワード | `admin` |
+
+- **新規にコンテナを作成する場合**: `DB_NAME` / `DB_USER` / `DB_PASSWORD` は任意でよい。`.env.example` の既定値のままでもよい。
 - **既存のコンテナを使う場合**: 既存の設定と一致させる。
 - **ポート**: ホストの 5432 が使えない場合は `.env` で `DB_PORT=15132` などに変更する。`docker-compose.yml` のポートマッピングは `${DB_PORT:-5432}:5432` のため、`.env` の `DB_PORT` が使われる。
 
-**仕組み**: docker-compose は `docker-compose.yml` と同じディレクトリの `.env` を自動で読み込み、変数補間（`${DB_USER}` 等）に使う。Python スクリプトも同じ `.env` を読み、同じ接続情報で DB に接続する。
+**仕組み**: docker-compose は `docker-compose.yml` と同じディレクトリの `.env` を自動で読み込み、変数補間（`${DB_USER}` 等）に使う。Python スクリプト（init-db・load-data 等）も同じ `.env` を読み、同じ接続情報で DB に接続する。
 
 ### 1.2 コンテナの起動
 
@@ -42,14 +53,19 @@ DB_PASSWORD=mypassword
 docker-compose up -d
 ```
 
-### 1.3 データの永続化（pgdata）
+### 1.3 データの永続化とログ（pgdata・pglogs）
 
-`docker-compose.yml` ではホストの `./pgdata` をコンテナの `/var/lib/postgresql/data` にマウントしている：
+`docker-compose.yml` ではホストの `./pgdata` と `./pglogs` をコンテナにマウントしている。
 
-- **データベースファイル**: テーブル・インデックス・WAL 等は `./pgdata` に保存される。
-- **コンテナ削除後**: `./pgdata` を残しておけば、再び `docker-compose up -d` すれば同じデータに接続できる。
+| ホスト | コンテナ内 | 用途 |
+|--------|-------------|------|
+| `./pgdata` | `/var/lib/postgresql/data` | データベースファイル（テーブル・インデックス・WAL 等） |
+| `./pglogs` | `/var/log/postgresql` | PostgreSQL のログファイル |
+
+- **フォルダの事前作成**: **必要**である。初回の `docker-compose up -d` の前に、プロジェクトルートで `./pgdata` と `./pglogs` を作成しておく。作成しないとコンテナ起動に失敗する場合がある。
+- **コンテナ削除後**: `./pgdata` を残しておけば、再び `docker-compose up -d` すれば同じデータに接続できる。`./pglogs` はログの履歴として残る。
 - **注意**: `./pgdata` を削除するとデータは失われる。バックアップが必要な場合は `pgdata` ディレクトリをコピーする。
-- `.gitignore` に `pgdata/` が含まれており、Git にはコミットされない。
+- `.gitignore` に `pgdata/` と `pglogs/` が含まれており、Git にはコミットされない。
 
 ### 1.4 環境変数・設定の確認（オプション）
 
@@ -83,18 +99,6 @@ Synology NAS 等で PostgreSQL を動かし、Windows の JVStable からネッ�
    ```
 
 または Synology DSM の Docker アプリから `docker-compose.yml` をインポートして起動する（この場合も同じディレクトリに `.env` が必要）。
-
-### 2.3 .env を使わない場合
-
-NAS 上で環境変数を直接指定して起動する例：
-
-```bash
-export DB_USER=myuser
-export DB_PASSWORD=mypassword
-export DB_NAME=jvstable_db
-export DB_PORT=5432
-docker-compose up -d
-```
 
 ## 3. 接続確認
 

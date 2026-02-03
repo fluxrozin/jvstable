@@ -5,14 +5,20 @@ import logging
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Literal, Optional, Tuple
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-from jvstable.database import create_engine_from_env, refresh_pedigree_closure
+from jvstable.database import (
+    create_engine_from_env,
+    get_etl_watermark,
+    get_max_race_date,
+    refresh_pedigree_closure,
+    set_etl_watermark,
+)
 from jvstable.jra_api import JRAVanAPI
 from jvstable.jv_data_parser import parse_record
 from jvstable.loaders import _common as loaders_common
@@ -374,6 +380,36 @@ _RECORD_SPEC_TO_SAVE_TARGET: Dict[str, str] = {
 }
 
 
+# load-data メトリクス出力のプレフィックス（ログフィルタ用）。1 行 JSON。
+_METRICS_PREFIX = "METRICS "
+
+
+def _emit_phase_metrics(
+    phase: str,
+    elapsed_sec: float,
+    start_date: date,
+    end_date: date,
+    incremental: bool,
+    record_count_by_spec: Optional[Dict[str, int]] = None,
+) -> Dict[str, Any]:
+    """
+    phase 完了時のメトリクスを JSON 1 行でログに出力し、同じ内容の辞書を返す.
+    CLI の run サマリ集計に利用する.
+    """
+    rcs = record_count_by_spec or {}
+    metrics: Dict[str, Any] = {
+        "event": "phase_metrics",
+        "phase": phase,
+        "elapsed_sec": round(elapsed_sec, 2),
+        "start_date": str(start_date),
+        "end_date": str(end_date),
+        "incremental": incremental,
+        "record_count_by_spec": dict(rcs),
+    }
+    logger.info("%s%s", _METRICS_PREFIX, json.dumps(metrics, ensure_ascii=False))
+    return metrics
+
+
 def _format_elapsed(seconds: float) -> str:
     """
     経過秒数を「日・時間・分・秒」形式の文字列に変換する.
@@ -432,13 +468,14 @@ class DataLoader:
         *,
         phase: Literal["masters", "races", "odds", "mining"] = "races",
         use_setup_for_race: bool = False,
-    ) -> None:
+        incremental: bool = False,
+    ) -> Optional[Dict[str, Any]]:
         """
         指定期間のレースデータを取得して保存.
 
         Args:
-            start_date: 開始日
-            end_date: 終了日
+            start_date: 開始日（incremental 時は RACE 系で無視し、DB の MAX(date) を使用）
+            end_date: 終了日（incremental 時も必須）
             courses: 競馬場コードのリスト（Noneの場合は全競馬場）
             phase: "masters"=マスタのみ（DIFF→DIFN）,
                    "races"=レース・出走馬のみ（RACE。既定）,
@@ -448,8 +485,29 @@ class DataLoader:
                                初回構築時に推奨。1986年以降の中央・地方・海外の全履歴を一括ストリームし、
                                保持期間制限を避けつつ races/race_entries とマスタの整合性を確保できる。
                                False のときは RACE および DIFF/DIFN を option=1（通常データ・増分）で取得する。
+            incremental: True の場合、DB の水準（etl_watermarks または races.date MAX）以降のみ取得する。空 DB の場合はエラー。
+
+        Returns:
+            phase 完了時のメトリクス辞書（CLI の run サマリ用）。早期終了時も返す。
         """
         started_at = time.monotonic()
+        _INCREMENTAL_ERROR_MSG = "初回は --incremental なしで実行してください。"
+        if incremental:
+            if phase == "masters":
+                with self.engine.connect() as conn:
+                    last_fetched = get_etl_watermark(conn, "masters")
+                if last_fetched is None:
+                    raise ValueError(_INCREMENTAL_ERROR_MSG)
+                # JV-Link の fromtime は YYYYMMDDhhmmss。JST で渡す。
+                jst = timezone(timedelta(hours=9))
+                fromtime_masters = last_fetched.astimezone(jst).strftime("%Y%m%d%H%M%S")
+            else:
+                # races / odds / mining: races.date の MAX を起点とする
+                with self.engine.connect() as conn:
+                    max_date = get_max_race_date(conn)
+                if max_date is None:
+                    raise ValueError(_INCREMENTAL_ERROR_MSG)
+                start_date = max_date  # 以降は start_date を MAX の日として使用（MAX の日を含めて再取得）
         # 取得対象の説明（ログ用）
         if phase == "masters":
             target_desc = "データ種別 DIFF→DIFN, レコード種別 UM/KS/CH/BN/BR → horses/jockeys/trainers/owners/breeders"
@@ -458,11 +516,12 @@ class DataLoader:
         else:
             target_desc = "データ種別 RACE, レコード種別 O1～O4/HR/H1 等 → odds/payouts/ticket_counts"
         logger.info(
-            "データ取得開始: %s ～ %s（phase=%s, option=%s）",
+            "データ取得開始: %s ～ %s（phase=%s, option=%s%s）",
             start_date,
             end_date,
             phase,
             "4(セットアップ)" if use_setup_for_race else "1(通常)",
+            "、増分" if incremental else "",
         )
         if phase == "masters" or phase == "odds" or phase == "mining":
             logger.info("取得対象: %s", target_desc)
@@ -476,8 +535,13 @@ class DataLoader:
 
         try:
             # JV-Link の fromtime は「指定時刻より後」のデータのみ返す（指定日を含まない）解釈のため、
-            # 開始日を含めるには前日 00:00:00 を指定する。
-            fromtime = (start_date - timedelta(days=1)).strftime("%Y%m%d") + "000000"
+            # 開始日を含めるには前日 00:00:00 を指定する。増分時 phase=masters は上で fromtime_masters を算出済み。
+            if incremental and phase == "masters":
+                fromtime = fromtime_masters
+            else:
+                fromtime = (start_date - timedelta(days=1)).strftime(
+                    "%Y%m%d"
+                ) + "000000"
             # RACE 用: 終了日まで含めるため YYYYMMDDhhmmss-YYYYMMDDhhmmss の範囲形式を使う。
             race_fromtime = fromtime + "-" + end_date.strftime("%Y%m%d") + "235959"
             dataspec = "RACE"
@@ -627,7 +691,24 @@ class DataLoader:
                     logger.info("pedigree_closure を再構築しています...")
                     refresh_pedigree_closure(self.engine)
                     logger.info("pedigree_closure の再構築が完了しました")
-                    return
+                    if incremental:
+                        with self.engine.begin() as conn:
+                            set_etl_watermark(
+                                conn, "masters", datetime.now(timezone.utc)
+                            )
+                        logger.debug("etl_watermarks（phase=masters）を更新しました")
+                    elapsed = time.monotonic() - started_at
+                    progress_key_masters = _get_progress_key(
+                        start_date, end_date, phase="masters", use_setup=False
+                    )
+                    runs = _load_progress()
+                    rcs = (
+                        runs.get(progress_key_masters, {}).get("record_count_by_spec")
+                        or {}
+                    )
+                    return _emit_phase_metrics(
+                        "masters", elapsed, start_date, end_date, incremental, rcs
+                    )
 
             return_code, readcount, downloadcount, lastfiletimestamp = with_retry(
                 lambda: self.api.jv_open(
@@ -641,7 +722,15 @@ class DataLoader:
 
             if readcount == 0:
                 logger.warning("該当するデータがありません（データ種別=RACE）")
-                return
+                elapsed = time.monotonic() - started_at
+                progress_key = _get_progress_key(
+                    start_date, end_date, phase=phase, use_setup=use_setup_for_race
+                )
+                runs = _load_progress()
+                rcs = runs.get(progress_key, {}).get("record_count_by_spec") or {}
+                return _emit_phase_metrics(
+                    phase, elapsed, start_date, end_date, incremental, rcs
+                )
 
             if phase == "races":
                 race_target = "レコード種別 RA/SE/CS/HC/WC → races/race_entries/courses/training_records"
@@ -712,7 +801,11 @@ class DataLoader:
                     lastfiletimestamp,
                     _format_elapsed(elapsed),
                 )
-                return
+                runs = _load_progress()
+                rcs = runs.get(progress_key, {}).get("record_count_by_spec") or {}
+                return _emit_phase_metrics(
+                    "races", elapsed, start_date, end_date, incremental, rcs
+                )
 
             if phase == "odds":
                 # オッズは「race_id が races に存在する場合のみ」登録する。
@@ -775,7 +868,11 @@ class DataLoader:
                     lastfiletimestamp,
                     _format_elapsed(elapsed),
                 )
-                return
+                runs = _load_progress()
+                rcs = runs.get(progress_key, {}).get("record_count_by_spec") or {}
+                return _emit_phase_metrics(
+                    "odds", elapsed, start_date, end_date, incremental, rcs
+                )
 
             if phase == "mining":
                 # マイニング予想（DM/TM）をデータ種別 MING で取得
@@ -843,7 +940,12 @@ class DataLoader:
                     self.api.jv_close()
                 except Exception as e:
                     logger.debug("JVClose（MING 完了後）: %s", e)
-                return
+                elapsed = time.monotonic() - started_at
+                runs = _load_progress()
+                rcs = runs.get(progress_key, {}).get("record_count_by_spec") or {}
+                return _emit_phase_metrics(
+                    "mining", elapsed, start_date, end_date, incremental, rcs
+                )
 
             elapsed = time.monotonic() - started_at
             logger.info(
@@ -851,6 +953,7 @@ class DataLoader:
                 lastfiletimestamp,
                 _format_elapsed(elapsed),
             )
+            return None
 
         except Exception as e:
             logger.error(f"データ取得に失敗: {e}")
