@@ -1,7 +1,7 @@
 # Python リファクタリング指示プロンプト（設計フォーカス統合版）
 
 このコードベースの設計を改善してください。
-コーディングスタイルはruff/blackに任せるので無視してください。
+コーディングスタイルはruffに任せる。
 
 ---
 
@@ -16,22 +16,45 @@
 ### レイヤー構成
 
 ```
-cli/            # エントリポイント（コマンド定義のみ）
-orchestration/  # 処理の流れ・状態管理
-loaders/        # 永続化（DB への UPSERT）
-parsers/        # 純粋な変換（外部依存なし）
-core/           # ドメインに近い共通基盤（database, retry）
-infra/          # 外部システムとの接続（API、ファイルI/O）
+cli/                  # エントリポイント（コマンド定義のみ）
+orchestration/        # 処理の流れ・状態管理
+  ├── buffers/        # レコードのバッファリング
+  ├── phases/         # フェーズ管理・ハンドラ
+  ├── loaders/        # ローダーの設定・組み合わせ（※永続化本体ではない）
+  ├── progress.py     # レジューム用の進捗管理
+  ├── metrics.py      # メトリクス収集
+  └── derived_columns.py  # 派生カラムの計算
+loaders/              # 永続化（DB への UPSERT）
+parsers/              # 純粋な変換（外部依存なし）
+core/                 # ドメインに近い共通基盤（database, retry, types）
+infra/                # 外部システムとの接続（API、COM、HTTP）
 ```
+
+**注意: `loaders/` と `orchestration/loaders/` の違い**
+
+| パッケージ | 責務 |
+|-----------|------|
+| `loaders/` | 永続化の実装（UPSERT関数） |
+| `orchestration/loaders/` | 何をどうロードするかの設定・組み合わせ |
+
+紛らわしい場合は `orchestration/loader_configs/` などへのリネームを検討。
 
 ### 依存の方向（守るべきルール）
 
 ```
 cli/
- └──→ orchestration, loaders, core
+ └──→ data_loader, orchestration, core
+
+data_loader
+ ├──→ infra (jra_api)
+ ├──→ parsers
+ ├──→ orchestration (buffers, phases, progress, metrics)
+ └──→ loaders (一部直接利用)
 
 orchestration/
- └──→ loaders, core
+ ├── loaders/  ──→ loaders/（設定・呼び出し）
+ ├── buffers/  ──→ loaders/（flush時にUPSERT）
+ └── phases/   ──→ buffers/, orchestration内
 
 loaders/
  └──→ core
@@ -82,9 +105,10 @@ from core.types import RaceRecord  # 同じく下位のみ参照
 ### 構造の判断基準
 
 - 「この機能を消すとき、1フォルダ削除で済むか？」
-- 「外部サービスを差し替えるとき、1ファイルの変更で済むか？」
-- 「parsersは外部に一切依存していないか？」
-- 「core/に外部API呼び出しが混入していないか？」
+- 「外部サービスを差し替えるとき、`infra/` の1ファイル変更で済むか？」
+- 「`parsers/` は外部に一切依存していないか？」
+- 「`core/` に外部API呼び出しが混入していないか？」
+- 「`loaders/` と `orchestration/loaders/` の責務は明確に分かれているか？」
 
 ---
 
@@ -144,15 +168,21 @@ class ParseResult:
 
 #### dataclass vs Pydantic の使い分け
 
-| 用途 | 推奨 |
-|------|------|
-| 内部のデータ保持（状態変更なし） | `@dataclass(frozen=True, slots=True)` |
-| 外部入力のパース・バリデーション | `pydantic.BaseModel` |
-| JSON/APIレスポンスの変換 | `pydantic.BaseModel` |
-| パフォーマンス重視の内部処理 | `dataclass` または `NamedTuple` |
+| 用途 | 推奨 | 理由 |
+|------|------|------|
+| 内部のデータ保持（状態変更なし） | `@dataclass(frozen=True, slots=True)` | 軽量・高速 |
+| 外部入力のパース・バリデーション | `pydantic.BaseModel` | 堅牢性 |
+| JSON/APIレスポンスの変換 | `pydantic.BaseModel` | 自動変換 |
+| 大量データのバルク処理 | `NamedTuple` または `slots=True` の `dataclass` | メモリ効率・速度 |
+
+**パフォーマンス指針**:
+
+- データ量が多いバルク処理（ETL、バッチ）では `NamedTuple` や `slots=True` の `dataclass` を徹底
+- 外部境界（API入出力、ファイル読み込み）では `Pydantic` でバリデーションを徹底
+- 内部のホットパス（ループ内で大量生成されるオブジェクト）では `Pydantic` を避ける
 
 ```python
-# ✅ parsers/ では Pydantic でバリデーション
+# ✅ parsers/ では Pydantic でバリデーション（外部境界）
 from pydantic import BaseModel, field_validator
 
 class RaceRecord(BaseModel):
@@ -167,11 +197,16 @@ class RaceRecord(BaseModel):
             raise ValueError("distance must be positive")
         return v
 
-# ✅ 内部処理では dataclass で軽量に
+# ✅ 内部処理では dataclass で軽量に（バルク処理向け）
 @dataclass(frozen=True, slots=True)
 class ProcessedRace:
     race_id: str
     normalized_name: str
+
+# ✅ 超大量データには NamedTuple（最軽量）
+class RaceKey(NamedTuple):
+    race_id: str
+    date: str
 ```
 
 ### クラス設計
@@ -432,26 +467,65 @@ events.on("after_process", lambda d: save_progress(d["record"].id))
 - 「同じコードが複数箇所にあるか？」→ デコレータ/共通化
 - 「コア処理のテスト時に邪魔になるか？」→ 注入可能にする
 
+### 派生データ・計算ロジックの分離
+
+派生カラムの計算など、データ変換ロジックも独立したモジュールに分離する。
+
+```
+orchestration/
+├── derived_columns.py  # 派生カラムの計算（純粋関数）
+├── progress.py         # レジューム用の進捗管理
+└── metrics.py          # メトリクス収集
+```
+
+```python
+# ✅ 派生計算は純粋関数として分離
+# orchestration/derived_columns.py
+def calculate_speed_index(distance: int, time: float) -> float:
+    """純粋な計算ロジック（副作用なし）"""
+    return (distance / time) * 1000
+
+def calculate_weight_diff(current: int, previous: int | None) -> int | None:
+    if previous is None:
+        return None
+    return current - previous
+```
+
 ---
 
 ## 作業手順
 
 ### Step 1: 現状分析
 
-- 依存関係図を作成
+- **依存関係図を Mermaid 形式で作成**（循環があれば赤で示す）
 - 責務が混在しているファイル/関数を特定
 - 外部API・I/Oがcore/に混入していないか確認
-- 100行超の関数、6引数以上の関数を特定
+- 50行超の関数、4引数以上の関数を特定
 - **ログ/リトライ/進捗管理がコア処理に散在していないか確認**
 - **型診断**: 型チェッカー（ty）で型ヒントの欠落や矛盾を特定
 - **設定の混入**: ハードコードされた環境変数や設定値が散在していないか確認
 - **循環参照**: `import` の依存グラフを確認し、循環がないか検証
+- **既存のバグのあぶり出し**: リファクタリングの過程で、現在のコードに含まれる論理的なバグ（エッジケースでの未処理など）を発見した場合は、設計改善案と併せて報告すること
 
 ### Step 2: 構造の再設計
 
 - レイヤー構成に沿ってファイルを再配置
 - 外部システムとの接続は `infra/` に集約
 - 依存の方向を一方向に整理
+- **ファイル移動後は旧ファイルを確実に削除し、ディレクトリをクリーンに保つ**
+
+#### ファイル移動・削除のルール
+
+```
+1. 新しいファイルを作成
+2. import文を全箇所で更新
+3. テストが通ることを確認
+4. 旧ファイルを削除
+5. 空になったディレクトリも削除
+```
+
+**注意**: Cursorなどのエージェントモードでは、既存ファイルを無視して新規作成することがある。
+移動が完了したら、必ず旧ファイルの削除を確認せよ。
 
 #### インフラ層の分離
 
@@ -460,7 +534,7 @@ events.on("after_process", lambda d: save_progress(d["record"].id))
 ```
 infra/
 ├── __init__.py
-├── jra_api.py    # JV-Link COM ラッパー（外部API）← core/ から移動
+├── jra_api.py    # JV-Link COM ラッパー（外部API）
 └── （将来）file_source.py, mock_api.py など
 ```
 
@@ -470,8 +544,8 @@ infra/
 - DBスキーマ・接続管理 → `core/database.py`
 - リトライ・共通ユーティリティ → `core/`
 
-**`core/` に残すもの**: ドメインに近い共通基盤（database, retry）
-**`infra/` に移すもの**: 外部システムとの接続、差し替え可能にしたいもの
+**`core/` に残すもの**: ドメインに近い共通基盤（database, retry, types）
+**`infra/` に置くもの**: 外部システムとの接続、差し替え可能にしたいもの
 
 ### Step 3: 内部設計の改善
 
@@ -508,8 +582,9 @@ def test_parse_race_record_invalid_distance():
 
 ### Step 4: 横断的関心事の分離
 
-- ログ/メトリクス → デコレータに抽出
-- レジューム/状態管理 → コンテキストマネージャに抽出
+- ログ/メトリクス → デコレータまたは `orchestration/metrics.py` に集約
+- レジューム/状態管理 → コンテキストマネージャまたは `orchestration/progress.py` に集約
+- 派生計算 → `orchestration/derived_columns.py` に純粋関数として分離
 - 共通の依存 → ExecutionContext に集約
 - コア処理から付随機能を剥がす
 
@@ -522,7 +597,34 @@ def test_parse_race_record_invalid_distance():
 
 ## 出力
 
-1. **Before**: 現状の依存関係図と問題点（構造・内部設計・横断的関心事）
-2. **After**: 提案する構造と主要な関数/クラスの設計
+### 出力形式の指定
+
+- **依存関係図は Mermaid 形式（`graph TD`）で出力**すること
+- これにより視覚的に設計の歪みを確認できる
+
+```mermaid
+graph TD
+    CLI[cli/] --> DataLoader[data_loader.py]
+    CLI --> Orchestration[orchestration/]
+    CLI --> Core[core/]
+    
+    DataLoader --> Infra[infra/]
+    DataLoader --> Parsers[parsers/]
+    DataLoader --> Orchestration
+    DataLoader --> Loaders[loaders/]
+    
+    Orchestration --> Loaders
+    Loaders --> Core
+    Infra --> Core
+    
+    Parsers -.-> |依存なし| Parsers
+```
+
+### 出力項目
+
+1. **Before**: 現状の依存関係図（Mermaid）と問題点（構造・内部設計・横断的関心事）
+2. **After**: 提案する構造と依存関係図（Mermaid）、主要な関数/クラスの設計
 3. **横断的関心事**: 分離すべき箇所と適用パターン
-4. **移行計画**: どの順序で何を変更するか
+4. **命名の整理**: 紛らわしい名前（例: `loaders/` vs `orchestration/loaders/`）の改善案
+5. **移行計画**: どの順序で何を変更するか
+6. **削除対象**: 移動後に削除すべき旧ファイルのリスト
