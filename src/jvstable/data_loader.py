@@ -24,7 +24,6 @@ from jvstable.orchestration.buffers import (
     CoursesBuffer,
     TrainingBuffer,
 )
-from jvstable.orchestration.loaders import LoadConfig
 from jvstable.orchestration.constants import (
     JV_GETS_BUFFER_SIZE,
 )
@@ -33,6 +32,7 @@ from jvstable.orchestration.derived_columns import (
     update_post_pace_position_4c_ratio,
     update_post_speed_figure,
 )
+from jvstable.orchestration.loaders import LoadConfig
 from jvstable.orchestration.metrics import (
     emit_phase_metrics as _emit_phase_metrics,
 )
@@ -960,6 +960,40 @@ class DataLoader:
                 last_log_time = now
             time.sleep(0.1)  # 100ms待機
 
+    def _skip_to_resume_point(
+        self,
+        resume_from_file_index: Optional[int],
+    ) -> int:
+        """レジューム位置までスキップする.
+
+        Args:
+            resume_from_file_index: 再開ファイル番号（1-based）。None または 1 以下の場合はスキップしない。
+
+        Returns:
+            スキップ完了後のファイル数（0-based）。スキップしなかった場合は 0。
+        """
+        if resume_from_file_index is None or resume_from_file_index <= 1:
+            return 0
+
+        reading_count = 0
+        while reading_count < resume_from_file_index - 1:
+            rec = self.api.jv_gets(JV_GETS_BUFFER_SIZE)
+            ret_skip, _, _ = rec
+            if ret_skip == -1:
+                reading_count += 1
+            elif ret_skip == 0:
+                logger.warning(
+                    "レジューム: EOF に達したためスキップを打ち切り（%s ファイルまで）",
+                    reading_count,
+                )
+                break
+
+        logger.info(
+            "レジューム: ファイル %s までスキップ済み。ここから処理を開始します。",
+            reading_count + 1,
+        )
+        return reading_count
+
     def _read_and_save_data(
         self,
         readcount: int,
@@ -1010,8 +1044,6 @@ class DataLoader:
             phase,
             readcount,
         )
-        reading_count = 0
-        skip_done = False  # レジューム時、先頭ファイルのスキップが完了したか
         current_read_filename: Optional[str] = (
             None  # jv_gets 直前ログ用（落ちたファイルの特定）
         )
@@ -1031,36 +1063,18 @@ class DataLoader:
         )
         ctx.race_exists_cached = self._race_exists_cached
 
+        # レジューム処理: 再開ファイル番号の手前まで読み飛ばす（record_iter 使用時はスキップしない）
+        if record_iter is None:
+            reading_count = self._skip_to_resume_point(resume_from_file_index)
+        else:
+            reading_count = 0
+
         while True:
             try:
                 if record_iter is not None:
                     rec = next(record_iter, (0, None, None))
                     t_after_get = time.monotonic()
                 else:
-                    # レジューム時: 再開ファイル番号の手前まで読み飛ばす
-                    if (
-                        resume_from_file_index is not None
-                        and resume_from_file_index > 1
-                        and not skip_done
-                        and reading_count == 0
-                    ):
-                        while reading_count < resume_from_file_index - 1:
-                            rec = self.api.jv_gets(JV_GETS_BUFFER_SIZE)
-                            ret_skip, _, _ = rec
-                            if ret_skip == -1:
-                                reading_count += 1
-                            elif ret_skip == 0:
-                                logger.warning(
-                                    "レジューム: EOF に達したためスキップを打ち切り（%s ファイルまで）",
-                                    reading_count,
-                                )
-                                break
-                        skip_done = True
-                        logger.info(
-                            "レジューム: ファイル %s までスキップ済み。ここから処理を開始します。",
-                            reading_count + 1,
-                        )
-                        continue
                     # ネイティブクラッシュ時に「どのファイルを読もうとしたか」をログに残す（ファイル切替時のみ）
                     _log_filename = current_read_filename or "（初回）"
                     if _log_filename != last_logged_read_filename:
