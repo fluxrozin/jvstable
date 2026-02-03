@@ -6,11 +6,13 @@
 
 ## 目次
 
-1. [現状分析（Before）](#1-現状分析before)
+1. [現状分析（Before）](#1-現状分析before)  
+    - 1.1 依存関係図、1.2 問題点、1.3 ファイル・責務、**1.4 現状の実装詳細（行数・メソッド・呼び出し関係）**
 2. [目標構造（After）](#2-目標構造after)
 3. [横断的関心事の分離方針](#3-横断的関心事の分離方針)
 4. [命名の整理](#4-命名の整理)
-5. [移行計画（フェーズ別）](#5-移行計画フェーズ別)
+5. [移行計画（フェーズ別）](#5-移行計画フェーズ別)  
+    - Phase 2 は「2.1 ReadAndSaveOptions」〜「2.5 _prepare_load_config 分割」の具体手順を記載
 6. [削除・移動対象一覧](#6-削除移動対象一覧)
 7. [検証と品質サイクル](#7-検証と品質サイクル)
 
@@ -148,7 +150,7 @@ graph TD
 
 #### LoadConfig（orchestration/loaders/_config.py、56 行）の構成
 
-- **フィールド**: engine, api, start_date, end_date, phase, courses, use_setup, incremental, fromtime, fromtime_masters, race_fromtime, option, option_masters（__post_init__ で設定）
+- **フィールド**: engine, api, start_date, end_date, phase, courses, use_setup, incremental, fromtime, fromtime_masters, race_fromtime, option, option_masters（**post_init** で設定）
 - **コールバック（4 つ）**: read_and_save_data, wait_for_download, load_auxiliary_streams, race_exists_cached  
   いずれも DataLoader のメソッド参照を渡している（`_config.py` では Callable 型で保持）。
 
@@ -163,8 +165,8 @@ graph TD
 
 #### data_loader が import している orchestration のシンボル
 
-- **progress**: get_progress_key, load_progress, save_progress_run, clear_progress_run（エイリアス _get_progress_key, _load_progress, _save_progress_run, _clear_progress_run）
-- **metrics**: emit_phase_metrics, format_elapsed, log_bottleneck_summary, log_phase_completion, log_processing_summary（同様に _ 付きで利用）
+- **progress**: get_progress_key, load_progress, save_progress_run, clear_progress_run（エイリアス_get_progress_key, _load_progress, _save_progress_run,_clear_progress_run）
+- **metrics**: emit_phase_metrics, format_elapsed, log_bottleneck_summary, log_phase_completion, log_processing_summary（同様に_ 付きで利用）
 - **phases**: PhaseContext, handle_courses_record, handle_master_record, handle_mining_record, handle_odds_record, handle_race_record, handle_training_record
 - **constants**: JV_GETS_BUFFER_SIZE
 - **derived_columns**: update_interval_days, update_post_pace_position_4c_ratio, update_post_speed_figure
@@ -318,8 +320,10 @@ infra/                    # 外部システムとの接続（API、COM、HTTP）
 ### Phase 0: 準備（現状の固定・分析の確定）
 
 - [ ] 型チェック: `uv run ty check .` で型ヒントの欠落・矛盾を洗い出し、一覧化する。
-- [ ] 既存テストのグリーン確認: `uv run pytest` で全テスト通過を確認し、スナップショットや integration の結果を記録する。
-- [ ] 依存関係の可視化: `grep` 等で `from jvstable` の一覧を取得し、本計画書の Mermaid を必要に応じて更新する。
+- [ ] 既存テストのグリーン確認: `uv run pytest` で全テスト通過を確認する。  
+  - 関連テスト: `tests/unit/test_data_loader.py`, `tests/unit/test_data_loader_phases.py`, `tests/integration/test_data_loader_integration.py`, `tests/integration/test_data_loader_snapshot.py` 等。スナップショットや integration の結果を記録する。
+- [ ] 依存関係の可視化: `grep "from jvstable" src/jvstable tests` で import 一覧を取得し、本計画書の Mermaid を必要に応じて更新する。
+- [ ] 既存バグ・エッジケースの有無: リファクタ対象（data_loader, orchestration/loaders, phases）で未処理のエッジがあれば記録する。
 
 ### Phase 1: 型・モデルの集約（循環参照の予防）
 
@@ -334,17 +338,51 @@ infra/                    # 外部システムとの接続（API、COM、HTTP）
 
 ### Phase 2: data_loader の分割（内部設計）
 
-- [ ] `_read_and_save_data` の引数を dataclass（例: `ReadAndSaveOptions`）にまとめる。  
-  - 置き場所: `core/types.py`（共有する場合）または `orchestration/loaders/_config.py`（orchestration に閉じるなら後者）。
-- [ ] 読み取りループの本体を、orchestration の新関数（例: `read_and_save_loop`）に抽出する。  
-  - シグネチャ例: `read_and_save_loop(engine, api, options: ReadAndSaveOptions, phase_context_factory, ...) -> None`  
-  - `data_loader._read_and_save_data` は「options を組み立て、phase_context を用意し、read_and_save_loop を呼ぶ」だけにする。
-- [ ] `load_race_data` のフェーズ分岐を、既存の `load_masters_phase` / `load_races_phase` 等に委譲したまま、ログ・進捗の呼び出しを「ループの外」にまとめる。
-- [ ] `_load_auxiliary_streams` を 20 行単位で分割できるブロック（COMM/SLOP/WOOD のループ内など）は、 private 関数に切り出す。
-- [ ] `_prepare_load_config` は、incremental / fromtime 計算のブロックを小さな関数に分割する。
+#### 2.1 ReadAndSaveOptions の導入
 
-**成果物**: 分割後の `data_loader.py`（行数削減）、`orchestration/read_and_save_loop.py`（または `orchestration/phases/read_loop.py`）の新設。  
-**検証**: 単体テスト・統合テストの追加（境界値・EOF・レジューム）、`uv run pytest`。
+- [ ] `_read_and_save_data` の 14 引数を dataclass にまとめる。  
+  - 置き場所: `core/types.py`（共有する場合）または `orchestration/loaders/_config.py`（orchestration に閉じるなら後者）。  
+  - フィールド例: readcount, courses, phase, masters_format, current_dataspec, record_iter, total_record_count, start_date, end_date, resume_from_file_index, progress_key, progress_run_info, progress_file_index_key。
+- [ ] `_read_and_save_data(self, readcount, courses, *, phase=..., ...)` を `_read_and_save_data(self, options: ReadAndSaveOptions)` に変更し、内部で options の属性を参照する。
+
+#### 2.2 読み取りループの orchestration への抽出
+
+- [ ] 新規モジュールを用意する。  
+  - 候補: `orchestration/read_loop.py` または `orchestration/phases/read_loop.py`。  
+  - 関数名例: `read_and_save_loop(engine, api, options: ReadAndSaveOptions, race_exists_cached: Callable[[Any, str], bool], ...) -> None`。  
+  - 引数には「api（JVGets を呼ぶ）」「options」「race_exists_cached」を渡し、PhaseContext の生成はループ側で行う（engine, phase, start_date, end_date, courses, current_dataspec, masters_format は options から取得）。
+- [ ] 移動するブロック（現状の行番号目安）:  
+  - PhaseContext 生成〜レジューム完了（668-686）  
+  - while True 全体（688-952）  
+  - ループ内の「return_code > 0」のパース・スキップ・ハンドラ呼び出し（707-809）  
+  - 「return_code == -1」の進捗保存・_log_file_progress（811-856）  
+  - 「return_code == 0」の EOF 処理（858-943）。ただし `_flush_race_buffer` は read_loop 側で定義し、`_race_in_date_range` は orchestration/phases/_handlers から import する（data_loader 内の遅延 import を解消）。
+- [ ] 進捗・メトリクスは現状どおり read_loop 内で progress/metrics の関数を呼んでもよい（Phase 3 で分離する）。  
+  - 呼び出し: save_progress_run, clear_progress_run, log_bottleneck_summary, log_processing_summary, log_phase_completion。  
+  - 派生カラム（update_interval_days 等）・_clear_race_id_cache は、read_loop の引数で「phase=races 時の後処理コールバック」として渡すか、read_loop の戻り値で「phase と ctx」を返し呼び出し元で実行する形にできる。
+- [ ] `data_loader._read_and_save_data` は「ReadAndSaveOptions を組み立て → PhaseContext に渡す race_exists_cached を self._race_exists_cached に設定 → read_and_save_loop を呼ぶ」だけにする。  
+  - 必要なら、read_and_save_loop のシグネチャで「post_eof_callback（phase=races 時の派生カラム＋キャッシュクリア）」を受け取る形にし、DataLoader がそれを渡す。
+
+#### 2.3 load_race_data の整理
+
+- [ ] フェーズ分岐は既存の load_masters_phase / load_races_phase / load_odds_phase / load_mining_phase に委譲したままとする。  
+- [ ] ログ（取得対象の説明・データ取得開始）は現状のまま data_loader に残すか、または orchestration/metrics や専用の「開始ログ」関数に寄せる。
+
+#### 2.4 _load_auxiliary_streams の分割
+
+- [ ] COMM/SLOP/WOOD の 1 ストリーム分の処理を private 関数に切り出す。  
+  - 例: `_process_auxiliary_stream(self, dataspec: str, record_spec: str, fromtime_aux: str, option: int, handler, use_training_batch: bool, use_courses_batch: bool) -> int`（戻り値は処理件数）。  
+  - 現状 358-443 行の「for dataspec, record_spec, ... in streams」の 1 イテレーション分をこの関数にまとめる。
+- [ ] `_load_auxiliary_streams` は fromtime_aux の計算と、上記関数を 3 回（COMM/SLOP/WOOD）呼ぶだけにする。
+
+#### 2.5 _prepare_load_config の分割
+
+- [ ] incremental かつ phase=masters 時の fromtime_masters 計算（132-139 行）を `_compute_fromtime_masters(self) -> str` のような関数に抽出。  
+- [ ] incremental かつ phase!=masters 時の actual_start_date / get_max_race_date（142-146 行）を `_resolve_incremental_start_date(self, start_date, end_date) -> date` に抽出。  
+- [ ] fromtime / race_fromtime の計算（150-160 行）はそのままか、1 関数にまとめる。
+
+**成果物**: 分割後の `data_loader.py`（目標: 500 行以下）、`orchestration/read_loop.py`（または `orchestration/phases/read_loop.py`）、必要なら `core/types.py` の ReadAndSaveOptions。  
+**検証**: 単体テスト・統合テストの追加（境界値・EOF・レジューム）、`uv run pytest`。既存の `tests/unit/test_data_loader*.py` および `tests/integration/test_data_loader_*.py` が通ることを確認する。
 
 ### Phase 3: 横断的関心事の分離
 
@@ -379,7 +417,16 @@ infra/                    # 外部システムとの接続（API、COM、HTTP）
 - **Phase 2**: 読み取りループを orchestration に抽出した後も、`data_loader.py` は残す（中身を縮小するだけ）。削除対象なし。
 - **Phase 4**:  
   - `core/__init__.py` から JRAVanAPI の再エクスポートを削除する（現状、`from jvstable.core import JRAVanAPI` を使っている箇所はリポジトリ内にないため、core 側の修正のみでよい）。  
-  - `check_stubs` を orchestration に移動する場合: `src/jvstable/check_stubs.py` → `src/jvstable/orchestration/check_stubs.py` に移動し、旧ファイルを削除。cli は `from jvstable.orchestration.check_stubs import ...` に変更。`jvstable/cli/__init__.py` の re-export を更新。
+  - `check_stubs` を orchestration に移動する場合:  
+    - 移動: `src/jvstable/check_stubs.py` → `src/jvstable/orchestration/check_stubs.py`。  
+    - 更新するファイル:  
+      - `src/jvstable/cli/check_stubs.py`: `from jvstable.check_stubs import ...` → `from jvstable.orchestration.check_stubs import ...`  
+      - `src/jvstable/cli/__init__.py`: `from jvstable.check_stubs import ...` および re-export を `jvstable.orchestration.check_stubs` に変更  
+      - `tests/unit/test_cli.py`: パッチパス `jvstable.cli.check_stubs.run_check_stubs` 等 → `jvstable.orchestration.check_stubs.run_check_stubs` 等  
+      - `tests/unit/test_check_stubs.py`: `from jvstable.check_stubs import ...` → `from jvstable.orchestration.check_stubs import ...`  
+      - `tests/unit/test_database_design.py`: `from jvstable.check_stubs import _STUB_DAYS_THRESHOLD` → `from jvstable.orchestration.check_stubs import ...`  
+      - `tests/integration/test_check_stubs_integration.py`: `from jvstable.check_stubs import run_check_stubs` → `from jvstable.orchestration.check_stubs import ...`  
+    - 旧ファイル `src/jvstable/check_stubs.py` を削除する。
 - **リネーム時**: `orchestration/loaders/` → `orchestration/loader_configs/` にリネームした場合、`orchestration/loaders/` ディレクトリを削除し、新ディレクトリのみ残す。
 
 **削除対象の最終チェックリスト**（実施後に確認）:
@@ -407,3 +454,4 @@ infra/                    # 外部システムとの接続（API、COM、HTTP）
 | 日付 | 内容 |
 |------|------|
 | 2025-02-04 | 初版作成。現状分析・目標構造・移行計画・削除対象を定義。 |
+| 2025-02-04 | 実際の実装に基づき詳細化。1.4 現状の実装詳細（data_loader メソッド一覧・行数・_read_and_save_data 引数・LoadConfig・呼び出し関係・主要ファイル行数・ループ内ブロック構成）を追加。Phase 2 を 2.1〜2.5 に細分化（ReadAndSaveOptions、read_and_save_loop 抽出、_load_auxiliary_streams/_prepare_load_config 分割）。Phase 0 の関連テスト一覧、Phase 4 の check_stubs 移動時の更新ファイル一覧を追記。 |
