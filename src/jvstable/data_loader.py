@@ -960,6 +960,87 @@ class DataLoader:
                 last_log_time = now
             time.sleep(0.1)  # 100ms待機
 
+    def _log_file_progress(
+        self,
+        phase: str,
+        reading_count: int,
+        readcount: int,
+        record_count: int,
+        elapsed_file: float,
+        jv_gets_elapsed_file: float,
+        phase_started_at: float,
+        total_record_count: Optional[int] = None,
+        filename: Optional[str] = None,
+        is_final: bool = False,
+    ) -> None:
+        """ファイル切替時または最終ファイルの進捗ログを出力する.
+
+        Args:
+            phase: 処理フェーズ
+            reading_count: 処理済みファイル数
+            readcount: 予定ファイル数
+            record_count: 処理済みレコード数
+            elapsed_file: 当該ファイルの処理時間
+            jv_gets_elapsed_file: JVGets呼び出し時間
+            phase_started_at: フェーズ開始時刻
+            total_record_count: 全体レコード数（指定時のみ）
+            filename: ファイル名（指定時のみ）
+            is_final: 最終ファイルかどうか
+        """
+        parse_plus_db_elapsed = max(0.0, elapsed_file - jv_gets_elapsed_file)
+        pct_jv = (
+            100.0 * jv_gets_elapsed_file / elapsed_file if elapsed_file > 0 else 0.0
+        )
+        pct_parse_db = (
+            100.0 * parse_plus_db_elapsed / elapsed_file if elapsed_file > 0 else 0.0
+        )
+
+        file_label = "最終ファイル分" if is_final else "1ファイル分"
+        logger.debug(
+            "（phase=%s）%s: 合計 %s",
+            phase,
+            file_label,
+            _format_elapsed(elapsed_file),
+        )
+        logger.debug(
+            "  JV-Link読取 %s (%.1f%%), パース+DB %s (%.1f%%)",
+            _format_elapsed(jv_gets_elapsed_file),
+            pct_jv,
+            _format_elapsed(parse_plus_db_elapsed),
+            pct_parse_db,
+        )
+        if is_final:
+            logger.debug("  累計 %s レコード", record_count)
+        else:
+            logger.debug(
+                "  累計 %s ファイル %s レコード",
+                reading_count,
+                record_count,
+            )
+            elapsed_sec = time.monotonic() - phase_started_at
+            rate_per_sec = record_count / elapsed_sec if elapsed_sec > 0 else 0.0
+            if total_record_count is not None:
+                logger.info(
+                    "（phase=%s）進捗: %s/%s ファイル, %s/%s レコード（%.1f 件/秒）",
+                    phase,
+                    reading_count,
+                    readcount,
+                    record_count,
+                    total_record_count,
+                    rate_per_sec,
+                )
+            else:
+                logger.info(
+                    "（phase=%s）進捗: %s/%s ファイル, %s レコード処理済み（%.1f 件/秒）",
+                    phase,
+                    reading_count,
+                    readcount,
+                    record_count,
+                    rate_per_sec,
+                )
+            if filename:
+                logger.debug("ファイル切替: %s", filename)
+
     def _skip_to_resume_point(
         self,
         resume_from_file_index: Optional[int],
@@ -1222,63 +1303,20 @@ class DataLoader:
                         )
                     jv_gets_total_phase += jv_gets_elapsed_file
                     elapsed_file = time.monotonic() - last_file_at
-                    parse_plus_db_elapsed = max(
-                        0.0, elapsed_file - jv_gets_elapsed_file
-                    )
-                    pct_jv = (
-                        100.0 * jv_gets_elapsed_file / elapsed_file
-                        if elapsed_file > 0
-                        else 0.0
-                    )
-                    pct_parse_db = (
-                        100.0 * parse_plus_db_elapsed / elapsed_file
-                        if elapsed_file > 0
-                        else 0.0
-                    )
-                    logger.debug(
-                        "（phase=%s）1ファイル分: 合計 %s",
-                        phase,
-                        _format_elapsed(elapsed_file),
-                    )
-                    logger.debug(
-                        "  JV-Link読取 %s (%.1f%%), パース+DB %s (%.1f%%)",
-                        _format_elapsed(jv_gets_elapsed_file),
-                        pct_jv,
-                        _format_elapsed(parse_plus_db_elapsed),
-                        pct_parse_db,
-                    )
-                    logger.debug(
-                        "  累計 %s ファイル %s レコード",
-                        reading_count,
-                        ctx.record_count,
+                    self._log_file_progress(
+                        phase=phase,
+                        reading_count=reading_count,
+                        readcount=readcount,
+                        record_count=ctx.record_count,
+                        elapsed_file=elapsed_file,
+                        jv_gets_elapsed_file=jv_gets_elapsed_file,
+                        phase_started_at=phase_started_at,
+                        total_record_count=total_record_count,
+                        filename=filename,
+                        is_final=False,
                     )
                     last_file_at = time.monotonic()
                     jv_gets_elapsed_file = 0.0
-                    elapsed_sec = time.monotonic() - phase_started_at
-                    rate_per_sec = (
-                        ctx.record_count / elapsed_sec if elapsed_sec > 0 else 0.0
-                    )
-                    if total_record_count is not None:
-                        logger.info(
-                            "（phase=%s）進捗: %s/%s ファイル, %s/%s レコード（%.1f 件/秒）",
-                            phase,
-                            reading_count,
-                            readcount,
-                            ctx.record_count,
-                            total_record_count,
-                            rate_per_sec,
-                        )
-                    else:
-                        logger.info(
-                            "（phase=%s）進捗: %s/%s ファイル, %s レコード処理済み（%.1f 件/秒）",
-                            phase,
-                            reading_count,
-                            readcount,
-                            ctx.record_count,
-                            rate_per_sec,
-                        )
-                    if filename:
-                        logger.debug("ファイル切替: %s", filename)
 
                 elif return_code == 0:
                     # 全レコード読み込み終了（EOF）
@@ -1294,32 +1332,16 @@ class DataLoader:
                             logger.info("レジューム用進捗をクリアしました（正常完了）")
                     jv_gets_total_phase += jv_gets_elapsed_file
                     elapsed_file = time.monotonic() - last_file_at
-                    parse_plus_db_elapsed = max(
-                        0.0, elapsed_file - jv_gets_elapsed_file
+                    self._log_file_progress(
+                        phase=phase,
+                        reading_count=reading_count,
+                        readcount=readcount,
+                        record_count=ctx.record_count,
+                        elapsed_file=elapsed_file,
+                        jv_gets_elapsed_file=jv_gets_elapsed_file,
+                        phase_started_at=phase_started_at,
+                        is_final=True,
                     )
-                    pct_jv = (
-                        100.0 * jv_gets_elapsed_file / elapsed_file
-                        if elapsed_file > 0
-                        else 0.0
-                    )
-                    pct_parse_db = (
-                        100.0 * parse_plus_db_elapsed / elapsed_file
-                        if elapsed_file > 0
-                        else 0.0
-                    )
-                    logger.debug(
-                        "（phase=%s）最終ファイル分: 合計 %s",
-                        phase,
-                        _format_elapsed(elapsed_file),
-                    )
-                    logger.debug(
-                        "  JV-Link読取 %s (%.1f%%), パース+DB %s (%.1f%%)",
-                        _format_elapsed(jv_gets_elapsed_file),
-                        pct_jv,
-                        _format_elapsed(parse_plus_db_elapsed),
-                        pct_parse_db,
-                    )
-                    logger.debug("  累計 %s レコード", ctx.record_count)
 
                     # RaceBuffer フラッシュ用コールバック（日付範囲チェック付き）
                     def _flush_race_buffer() -> int:
