@@ -1,4 +1,10 @@
-"""オーケストレーション層 - DataLoader の責務分割モジュール群."""
+"""オーケストレーション層 - DataLoader の責務分割モジュール群.
+
+依存の方向:
+    cli/ → orchestration, loaders, core
+    orchestration/ → loaders, core
+    loaders/ → core
+"""
 
 from jvstable.orchestration.audit import audit_load
 from jvstable.orchestration.buffers import (
@@ -20,11 +26,29 @@ from jvstable.orchestration.constants import (
     ODDS_PARALLEL_THRESHOLD,
     RACES_BATCH_COMMIT_SIZE,
 )
+from jvstable.orchestration.derived_columns import (
+    update_all_derived_columns,
+    update_interval_days,
+    update_post_pace_position_4c_ratio,
+    update_post_speed_figure,
+)
+
+# フェーズローダー（将来の data_loader.py 統合用）
+from jvstable.orchestration.loaders import (
+    LoadConfig,
+    load_masters_phase,
+    load_mining_phase,
+    load_odds_phase,
+    load_races_phase,
+)
 from jvstable.orchestration.metrics import (
     METRICS_PREFIX,
     MetricsCollector,
     emit_phase_metrics,
     format_elapsed,
+    log_bottleneck_summary,
+    log_phase_completion,
+    log_processing_summary,
 )
 from jvstable.orchestration.phases import (
     PhaseContext,
@@ -55,7 +79,15 @@ __all__ = [
     "MetricsCollector",
     "emit_phase_metrics",
     "format_elapsed",
+    "log_bottleneck_summary",
+    "log_phase_completion",
+    "log_processing_summary",
     "METRICS_PREFIX",
+    # derived_columns
+    "update_interval_days",
+    "update_post_pace_position_4c_ratio",
+    "update_post_speed_figure",
+    "update_all_derived_columns",
     # buffers
     "RaceBuffer",
     "TrainingBuffer",
@@ -81,4 +113,10 @@ __all__ = [
     "JV_GETS_BUFFER_SIZE",
     "ODDS_BATCH_SIZE",
     "MINING_BATCH_UPSERT_SIZE",
+    # loaders
+    "LoadConfig",
+    "load_masters_phase",
+    "load_races_phase",
+    "load_odds_phase",
+    "load_mining_phase",
 ]

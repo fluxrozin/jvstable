@@ -1,0 +1,221 @@
+"""orchestration.progress の単体テスト（ProgressManager 中心）."""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from jvstable.orchestration.progress import (
+    ProgressManager,
+    get_progress_key,
+    load_progress,
+    save_progress_run,
+)
+
+
+def test_progress_manager_load_empty(tmp_path: Path) -> None:
+    """ProgressManager.load: 進捗が無いとき空辞書を返す."""
+    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+        pm = ProgressManager(
+            start_date=date(2024, 1, 1),
+            end_date=date(2024, 1, 31),
+            phase="races",
+            use_setup=False,
+        )
+        assert pm.load() == {}
+
+
+def test_progress_manager_save_and_load(tmp_path: Path) -> None:
+    """ProgressManager.save / load: 保存した内容を読み込める."""
+    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+        pm = ProgressManager(
+            start_date=date(2024, 1, 1),
+            end_date=date(2024, 1, 31),
+            phase="races",
+            use_setup=False,
+        )
+        pm.save({"last_file_index": 5, "custom": "value"})
+        info = pm.load()
+        assert info.get("last_file_index") == 5
+        assert info.get("custom") == "value"
+        pm.save({"last_file_index": 7})
+        info2 = pm.load()
+        assert info2.get("last_file_index") == 7
+        assert info2.get("custom") == "value"
+
+
+def test_progress_manager_clear(tmp_path: Path) -> None:
+    """ProgressManager.clear: 進捗が削除される."""
+    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+        pm = ProgressManager(
+            start_date=date(2024, 1, 1),
+            end_date=date(2024, 1, 31),
+            phase="races",
+            use_setup=False,
+        )
+        pm.save({"last_file_index": 5})
+        assert pm.load().get("last_file_index") == 5
+        pm.clear()
+        assert pm.load() == {}
+
+
+def test_progress_manager_get_resume_file_index_none(tmp_path: Path) -> None:
+    """ProgressManager.get_resume_file_index: 進捗が無いとき None."""
+    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+        pm = ProgressManager(
+            start_date=date(2024, 1, 1),
+            end_date=date(2024, 1, 31),
+            phase="races",
+            use_setup=False,
+        )
+        assert pm.get_resume_file_index("RACE") is None
+        assert pm.get_resume_file_index("DIFF") is None
+
+
+def test_progress_manager_get_resume_file_index_zero(tmp_path: Path) -> None:
+    """ProgressManager.get_resume_file_index: last_file_index が 0 のとき None."""
+    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+        pm = ProgressManager(
+            start_date=date(2024, 1, 1),
+            end_date=date(2024, 1, 31),
+            phase="masters",
+            use_setup=False,
+        )
+        pm.save({"last_file_index_diff": 0})
+        assert pm.get_resume_file_index("DIFF") is None
+
+
+def test_progress_manager_get_resume_file_index_positive(tmp_path: Path) -> None:
+    """ProgressManager.get_resume_file_index: 正の値が保存されているときそれを返す."""
+    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+        pm = ProgressManager(
+            start_date=date(2024, 1, 1),
+            end_date=date(2024, 1, 31),
+            phase="masters",
+            use_setup=False,
+        )
+        pm.save({"last_file_index_diff": 3})
+        assert pm.get_resume_file_index("DIFF") == 3
+        pm.save({"last_file_index_difn": 2})
+        assert pm.get_resume_file_index("DIFN") == 2
+
+
+def test_progress_manager_save_file_index(tmp_path: Path) -> None:
+    """ProgressManager.save_file_index: ストリーム別にファイルインデックスを保存する."""
+    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+        pm = ProgressManager(
+            start_date=date(2024, 1, 1),
+            end_date=date(2024, 1, 31),
+            phase="masters",
+            use_setup=False,
+        )
+        pm.save_file_index("DIFF", 5)
+        assert pm.get_resume_file_index("DIFF") == 5
+        pm.save_file_index("RACE", 10)
+        assert pm.get_resume_file_index("RACE") == 10
+
+
+def test_progress_manager_mark_completed(tmp_path: Path) -> None:
+    """ProgressManager.mark_completed: 完了情報が保存される."""
+    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+        pm = ProgressManager(
+            start_date=date(2024, 1, 1),
+            end_date=date(2024, 1, 31),
+            phase="races",
+            use_setup=False,
+        )
+        pm.mark_completed(record_count_by_spec={"RA": 1, "SE": 2})
+        info = pm.load()
+        assert info.get("phase") == "races"
+        assert info.get("start_date") == "2024-01-01"
+        assert info.get("end_date") == "2024-01-31"
+        assert info.get("record_count_by_spec") == {"RA": 1, "SE": 2}
+        assert "completed_at" in info
+
+
+def test_progress_manager_mark_completed_without_rcs(tmp_path: Path) -> None:
+    """ProgressManager.mark_completed: record_count_by_spec なしでも保存される."""
+    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+        pm = ProgressManager(
+            start_date=date(2024, 1, 1),
+            end_date=date(2024, 1, 31),
+            phase="races",
+            use_setup=False,
+        )
+        pm.mark_completed()
+        info = pm.load()
+        assert "completed_at" in info
+        assert (
+            "record_count_by_spec" not in info
+            or info.get("record_count_by_spec") is None
+        )
+
+
+def test_progress_manager_context_enter_exit_no_clear(tmp_path: Path) -> None:
+    """ProgressManager __enter__/__exit__: set_clear_on_success 未設定時はクリアしない."""
+    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+        pm = ProgressManager(
+            start_date=date(2024, 1, 1),
+            end_date=date(2024, 1, 31),
+            phase="races",
+            use_setup=False,
+        )
+        pm.save({"last_file_index": 3})
+        with pm:
+            assert pm.load().get("last_file_index") == 3
+        assert pm.load().get("last_file_index") == 3
+
+
+def test_progress_manager_context_clear_on_success(tmp_path: Path) -> None:
+    """ProgressManager: set_clear_on_success(True) で正常終了時に進捗をクリアする."""
+    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+        pm = ProgressManager(
+            start_date=date(2024, 1, 1),
+            end_date=date(2024, 1, 31),
+            phase="races",
+            use_setup=False,
+        )
+        pm.save({"last_file_index": 3})
+        pm.set_clear_on_success(True)
+        with pm:
+            pass
+        assert pm.load() == {}
+
+
+def test_progress_manager_context_no_clear_on_exception(tmp_path: Path) -> None:
+    """ProgressManager: 例外時は set_clear_on_success でもクリアしない."""
+    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+        pm = ProgressManager(
+            start_date=date(2024, 1, 1),
+            end_date=date(2024, 1, 31),
+            phase="races",
+            use_setup=False,
+        )
+        pm.save({"last_file_index": 3})
+        pm.set_clear_on_success(True)
+        with pytest.raises(ValueError):
+            with pm:
+                raise ValueError("test")
+        assert pm.load().get("last_file_index") == 3
+
+
+def test_save_progress_run_os_error(tmp_path: Path) -> None:
+    """save_progress_run: 書き込み失敗時は警告ログのみで例外を出さない."""
+    real_open = open
+
+    def open_raise_on_write(path, mode="r", **kwargs):
+        if mode == "w":
+            raise OSError("Permission denied")
+        return real_open(path, mode, **kwargs)
+
+    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+        key = get_progress_key(
+            date(2024, 1, 1), date(2024, 1, 31), phase="races", use_setup=False
+        )
+        (tmp_path / "load_progress.json").write_text("{}")
+        with patch("jvstable.orchestration.progress.open", open_raise_on_write):
+            save_progress_run(key, {"last_file_index": 1})
+        assert load_progress().get(key, {}).get("last_file_index") != 1

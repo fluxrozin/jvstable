@@ -8,11 +8,11 @@ from __future__ import annotations
 
 import re
 
-from jvstable.data_loader import _RECORD_SPEC_TO_SAVE_TARGET
 from jvstable.loaders._common import (
     normalize_grade_cd,
     race_id_string_from_dict,
 )
+from jvstable.orchestration.metrics import RECORD_SPEC_TO_SAVE_TARGET
 
 # --- 41-etl-records.md に基づく期待値 ---
 
@@ -58,14 +58,14 @@ _RACE_ID_PATTERN = re.compile(r"^\d{4}\d{2}\d{2}\d{2}\d{2}$")
 def test_record_spec_to_save_target_matches_etl_design() -> None:
     """data_loader のレコード種別→保存先が 41-etl-records の設計と一致する."""
     for spec, design_target in _DESIGN_RECORD_SPEC_TO_SAVE_TARGET.items():
-        assert spec in _RECORD_SPEC_TO_SAVE_TARGET, (
+        assert spec in RECORD_SPEC_TO_SAVE_TARGET, (
             f"設計書で定義されたレコード種別 {spec} が実装のマッピングに含まれること"
         )
-        assert _RECORD_SPEC_TO_SAVE_TARGET[spec] == design_target, (
-            f"レコード種別 {spec}: 実装={_RECORD_SPEC_TO_SAVE_TARGET[spec]}, "
+        assert RECORD_SPEC_TO_SAVE_TARGET[spec] == design_target, (
+            f"レコード種別 {spec}: 実装={RECORD_SPEC_TO_SAVE_TARGET[spec]}, "
             f"設計={design_target}"
         )
-    for spec in _RECORD_SPEC_TO_SAVE_TARGET:
+    for spec in RECORD_SPEC_TO_SAVE_TARGET:
         assert spec in _DESIGN_RECORD_SPEC_TO_SAVE_TARGET, (
             f"実装のマッピングに設計書外のレコード種別 {spec} が含まれないこと"
         )
@@ -74,7 +74,7 @@ def test_record_spec_to_save_target_matches_etl_design() -> None:
 def test_record_specs_not_stored_are_excluded() -> None:
     """設計書で「投入しない」とされる O5, O6, H6 は保存先マッピングに含まれない."""
     for spec in _DESIGN_RECORD_SPECS_NOT_STORED:
-        assert spec not in _RECORD_SPEC_TO_SAVE_TARGET, (
+        assert spec not in RECORD_SPEC_TO_SAVE_TARGET, (
             f"設計書 41: {spec} は投入しないためマッピングに含まれないこと"
         )
 

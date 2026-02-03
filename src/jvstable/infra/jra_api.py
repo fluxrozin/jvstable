@@ -1,4 +1,8 @@
-"""JRA-VAN Data Lab. SDK JV-Linkラッパーモジュール（Windows COM経由）."""
+"""JRA-VAN Data Lab. SDK JV-Linkラッパーモジュール（Windows COM経由）.
+
+このモジュールは外部システム（JV-Link COM）との接続を担当するため、
+infra/ パッケージに配置される。
+"""
 
 import platform
 from typing import Any, Optional, Tuple

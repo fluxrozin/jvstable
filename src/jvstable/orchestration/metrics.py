@@ -138,3 +138,124 @@ class MetricsCollector:
             incremental=incremental,
             record_count_by_spec=self._counts,
         )
+
+
+def log_bottleneck_summary(
+    phase: str,
+    phase_elapsed: float,
+    jv_gets_total_phase: float,
+    *,
+    parse_elapsed: float | None = None,
+    db_elapsed: float | None = None,
+) -> None:
+    """フェーズ終了時にボトルネック監査サマリを DEBUG で出力する.
+
+    Args:
+        phase: フェーズ名（masters, races, odds, mining）
+        phase_elapsed: フェーズ全体の経過時間（秒）
+        jv_gets_total_phase: JV-Link読取の合計時間（秒）
+        parse_elapsed: パース処理の合計時間（秒、オプション）
+        db_elapsed: DB処理の合計時間（秒、オプション）
+    """
+    parse_plus_db_total = max(0.0, phase_elapsed - jv_gets_total_phase)
+    if phase_elapsed <= 0:
+        pct_jv = 0.0
+        pct_parse_db = 0.0
+    else:
+        pct_jv = 100.0 * jv_gets_total_phase / phase_elapsed
+        pct_parse_db = 100.0 * parse_plus_db_total / phase_elapsed
+    main_cause = (
+        "パース+DB" if parse_plus_db_total >= jv_gets_total_phase else "JV-Link読取"
+    )
+    logger.debug(
+        "【ボトルネック監査サマリ】phase=%s: 合計 %s",
+        phase,
+        format_elapsed(phase_elapsed),
+    )
+    logger.debug(
+        "  JV-Link読取 %s (%.1f%%), パース+DB %s (%.1f%%). 主因: %s",
+        format_elapsed(jv_gets_total_phase),
+        pct_jv,
+        format_elapsed(parse_plus_db_total),
+        pct_parse_db,
+        main_cause,
+    )
+    if (
+        phase in ("masters", "races")
+        and parse_elapsed is not None
+        and db_elapsed is not None
+        and parse_plus_db_total > 0
+    ):
+        pct_parse = 100.0 * parse_elapsed / parse_plus_db_total
+        pct_db = 100.0 * db_elapsed / parse_plus_db_total
+        logger.info(
+            "【パース vs DB】パース %s (%.1f%%), DB %s (%.1f%%)",
+            format_elapsed(parse_elapsed),
+            pct_parse,
+            format_elapsed(db_elapsed),
+            pct_db,
+        )
+
+
+def log_processing_summary(
+    dataspec_label: str,
+    phase: str,
+    record_count_by_spec: dict[str, int],
+) -> None:
+    """処理・保存サマリをログ出力する.
+
+    Args:
+        dataspec_label: データ種別ラベル（DIFF/DIFN/RACE 等）
+        phase: フェーズ名（masters, races, odds, mining）
+        record_count_by_spec: レコード種別ごとの件数辞書
+    """
+    if not record_count_by_spec:
+        return
+    logger.info(
+        "処理・保存サマリ（データ種別=%s, phase=%s）:",
+        dataspec_label,
+        phase,
+    )
+    for spec in sorted(record_count_by_spec.keys()):
+        n = record_count_by_spec[spec]
+        target = RECORD_SPEC_TO_SAVE_TARGET.get(spec, "（未対応）")
+        logger.info("  %s → %s %s件", spec, target, n)
+
+
+def log_phase_completion(
+    phase: str,
+    reading_count: int,
+    readcount: int,
+    record_count: int,
+    phase_elapsed: float,
+    total_record_count: int | None = None,
+) -> None:
+    """データ読み込み完了ログを出力する.
+
+    Args:
+        phase: フェーズ名
+        reading_count: 読み込んだファイル数
+        readcount: 予定ファイル数
+        record_count: 処理したレコード数
+        phase_elapsed: フェーズ経過時間（秒）
+        total_record_count: 全体レコード数（指定時のみ表示）
+    """
+    if total_record_count is not None:
+        logger.info(
+            "データ読み込み完了（phase=%s）: %s/%s ファイル, %s/%s レコード（%s）",
+            phase,
+            reading_count,
+            readcount,
+            record_count,
+            total_record_count,
+            format_elapsed(phase_elapsed),
+        )
+    else:
+        logger.info(
+            "データ読み込み完了（phase=%s）: %s/%s ファイル, %s レコード（%s）",
+            phase,
+            reading_count,
+            readcount,
+            record_count,
+            format_elapsed(phase_elapsed),
+        )

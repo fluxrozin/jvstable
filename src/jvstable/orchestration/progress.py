@@ -152,3 +152,34 @@ class ProgressManager:
         if record_count_by_spec:
             info["record_count_by_spec"] = record_count_by_spec
         self.save(info)
+
+    # コンテキストマネージャサポート
+    _should_clear_on_exit: bool = False
+
+    def __enter__(self) -> "ProgressManager":
+        """コンテキスト開始. レジューム情報があればログ出力."""
+        info = self.load()
+        if info:
+            resume_index = info.get("last_file_index")
+            if resume_index:
+                logger.info(
+                    "レジューム: ファイル %s から再開します（前回 %s ファイルまで処理済み）",
+                    resume_index,
+                    resume_index,
+                )
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: Any,
+    ) -> None:
+        """コンテキスト終了. 正常終了時はフラグに応じて進捗をクリア."""
+        if exc_type is None and self._should_clear_on_exit:
+            self.clear()
+            logger.info("レジューム用進捗をクリアしました（正常完了）")
+
+    def set_clear_on_success(self, clear: bool = True) -> None:
+        """正常終了時に進捗をクリアするかを設定する."""
+        self._should_clear_on_exit = clear

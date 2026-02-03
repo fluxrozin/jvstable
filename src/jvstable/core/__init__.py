@@ -1,4 +1,8 @@
-"""基盤モジュール群（database, jra_api, retry）を提供する core パッケージ."""
+"""基盤モジュール群（database, retry）を提供する core パッケージ.
+
+JRAVanAPI は外部システム（JV-Link COM）との接続を担当するため、
+infra/ パッケージに移動した。後方互換性のため、ここから再エクスポートする。
+"""
 
 from jvstable.core.database import (
     create_engine_from_env,
@@ -17,8 +21,10 @@ from jvstable.core.database import (
     seed_code_masters,
     set_etl_watermark,
 )
-from jvstable.core.jra_api import JRAVanAPI
 from jvstable.core.retry import with_retry
+
+# 後方互換性のため infra から再エクスポート
+from jvstable.infra import JRAVanAPI
 
 __all__ = [
     # database
@@ -37,7 +43,7 @@ __all__ = [
     "run_sql_file",
     "seed_code_masters",
     "set_etl_watermark",
-    # jra_api
+    # jra_api（infra から再エクスポート）
     "JRAVanAPI",
     # retry
     "with_retry",

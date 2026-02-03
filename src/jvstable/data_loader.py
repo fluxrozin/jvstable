@@ -16,8 +16,8 @@ from jvstable.core.database import (
     refresh_pedigree_closure,
     set_etl_watermark,
 )
-from jvstable.core.jra_api import JRAVanAPI
 from jvstable.core.retry import with_retry
+from jvstable.infra import JRAVanAPI
 from jvstable.loaders.courses import upsert_course
 from jvstable.loaders.training import upsert_training_record
 from jvstable.orchestration.buffers import (
@@ -27,14 +27,25 @@ from jvstable.orchestration.buffers import (
 from jvstable.orchestration.constants import (
     JV_GETS_BUFFER_SIZE,
 )
-from jvstable.orchestration.metrics import (
-    RECORD_SPEC_TO_SAVE_TARGET as _RECORD_SPEC_TO_SAVE_TARGET,
+from jvstable.orchestration.derived_columns import (
+    update_interval_days,
+    update_post_pace_position_4c_ratio,
+    update_post_speed_figure,
 )
 from jvstable.orchestration.metrics import (
     emit_phase_metrics as _emit_phase_metrics,
 )
 from jvstable.orchestration.metrics import (
     format_elapsed as _format_elapsed,
+)
+from jvstable.orchestration.metrics import (
+    log_bottleneck_summary as _log_bottleneck_summary,
+)
+from jvstable.orchestration.metrics import (
+    log_phase_completion as _log_phase_completion,
+)
+from jvstable.orchestration.metrics import (
+    log_processing_summary as _log_processing_summary,
 )
 from jvstable.orchestration.phases import (
     PhaseContext,
@@ -770,56 +781,6 @@ class DataLoader:
                 last_log_time = now
             time.sleep(0.1)  # 100ms待機
 
-    def _log_bottleneck_summary(
-        self,
-        phase: str,
-        phase_started_at: float,
-        jv_gets_total_phase: float,
-        *,
-        parse_elapsed: Optional[float] = None,
-        db_elapsed: Optional[float] = None,
-    ) -> None:
-        """フェーズ終了時にボトルネック監査サマリを DEBUG で出力する."""
-        phase_elapsed = time.monotonic() - phase_started_at
-        parse_plus_db_total = max(0.0, phase_elapsed - jv_gets_total_phase)
-        if phase_elapsed <= 0:
-            pct_jv = 0.0
-            pct_parse_db = 0.0
-        else:
-            pct_jv = 100.0 * jv_gets_total_phase / phase_elapsed
-            pct_parse_db = 100.0 * parse_plus_db_total / phase_elapsed
-        main_cause = (
-            "パース+DB" if parse_plus_db_total >= jv_gets_total_phase else "JV-Link読取"
-        )
-        logger.debug(
-            "【ボトルネック監査サマリ】phase=%s: 合計 %s",
-            phase,
-            _format_elapsed(phase_elapsed),
-        )
-        logger.debug(
-            "  JV-Link読取 %s (%.1f%%), パース+DB %s (%.1f%%). 主因: %s",
-            _format_elapsed(jv_gets_total_phase),
-            pct_jv,
-            _format_elapsed(parse_plus_db_total),
-            pct_parse_db,
-            main_cause,
-        )
-        if (
-            phase in ("masters", "races")
-            and parse_elapsed is not None
-            and db_elapsed is not None
-            and parse_plus_db_total > 0
-        ):
-            pct_parse = 100.0 * parse_elapsed / parse_plus_db_total
-            pct_db = 100.0 * db_elapsed / parse_plus_db_total
-            logger.info(
-                "【パース vs DB】パース %s (%.1f%%), DB %s (%.1f%%)",
-                _format_elapsed(parse_elapsed),
-                pct_parse,
-                _format_elapsed(db_elapsed),
-                pct_db,
-            )
-
     def _read_and_save_data(
         self,
         readcount: int,
@@ -1166,41 +1127,35 @@ class DataLoader:
                         pct_parse_db,
                     )
                     logger.debug("  累計 %s レコード", ctx.record_count)
-                    # RaceBuffer: 残りバッファをフラッシュしてコミット・クローズ
-                    if ctx.race_buf is not None:
-                        if ctx.race_buf.has_buffered_race:
-                            # 日付範囲チェック用ヘルパー
-                            from jvstable.orchestration.phases._handlers import (
-                                _race_in_date_range,
-                            )
 
-                            if _race_in_date_range(
-                                ctx, ctx.race_buf.buffered_race_data
-                            ):
-                                se_count = ctx.race_buf.buffered_se_count
-                                ctx.race_buf.flush()
-                                ctx.record_count += 1 + se_count
-                        ctx.close_race_stream()
-                    # odds フェーズ: 残りバッファをフラッシュし、接続をコミット・クローズ
-                    ctx.close_odds_stream()
-                    # phase=races 時: 調教・コース・マイニングをフラッシュしてからコミット・クローズ
+                    # RaceBuffer フラッシュ用コールバック（日付範囲チェック付き）
+                    def _flush_race_buffer() -> int:
+                        from jvstable.orchestration.phases._handlers import (
+                            _race_in_date_range,
+                        )
+
+                        if ctx.race_buf and _race_in_date_range(
+                            ctx, ctx.race_buf.buffered_race_data
+                        ):
+                            se_count = ctx.race_buf.buffered_se_count
+                            ctx.race_buf.flush()
+                            return 1 + se_count
+                        return 0
+
+                    # ストリームのクローズとフラッシュを PhaseContext.finalize() に委譲
+                    ctx.finalize(flush_race_buffer_callback=_flush_race_buffer)
+
+                    # phase=races 時: 派生カラム（前走からの日数・4コーナー順位率・スピード指数）を一括計算
                     if phase == "races":
-                        ctx.close_training_stream()
-                        ctx.close_courses_stream()
-                        ctx.close_mining_stream()
-                        # interval_days（前走からの日数）を一括計算
-                        self._update_interval_days()
-                        # 派生カラム（4コーナー順位率・スピード指数）を一括計算
-                        self._update_post_pace_position_4c_ratio()
-                        self._update_post_speed_figure()
-                    # phase=mining 時: マイニングのみフラッシュしてからコミット・クローズ
-                    elif phase == "mining":
-                        ctx.close_mining_stream()
+                        update_interval_days(self.engine)
+                        update_post_pace_position_4c_ratio(self.engine)
+                        update_post_speed_figure(self.engine)
+
                     # キャッシュクリア
                     self._clear_race_id_cache()
-                    self._log_bottleneck_summary(
+                    _log_bottleneck_summary(
                         phase,
-                        phase_started_at,
+                        time.monotonic() - phase_started_at,
                         jv_gets_total_phase,
                         parse_elapsed=ctx.parse_elapsed_total
                         if phase in ("masters", "races")
@@ -1209,22 +1164,10 @@ class DataLoader:
                         if phase in ("masters", "races")
                         else None,
                     )
-                    # 処理・保存サマリ: レコード種別ごとの件数と保存先
-                    if ctx.record_count_by_spec:
-                        logger.info(
-                            "処理・保存サマリ（データ種別=%s, phase=%s）:",
-                            dataspec_label,
-                            phase,
-                        )
-                        for spec in sorted(ctx.record_count_by_spec.keys()):
-                            n = ctx.record_count_by_spec[spec]
-                            target = _RECORD_SPEC_TO_SAVE_TARGET.get(spec, "（未対応）")
-                            logger.info(
-                                "  %s → %s %s件",
-                                spec,
-                                target,
-                                n,
-                            )
+                    # 処理・保存サマリ
+                    _log_processing_summary(
+                        dataspec_label, phase, ctx.record_count_by_spec
+                    )
                     # 監査用: ロード完了時の件数を進捗に保存（Run vs DB 照合に利用）
                     if (
                         progress_key
@@ -1240,27 +1183,14 @@ class DataLoader:
                             },
                         )
                     phase_elapsed = time.monotonic() - phase_started_at
-                    if total_record_count is not None:
-                        logger.info(
-                            "データ読み込み完了（phase=%s）: %s/%s ファイル, %s/%s レコード（%s）",
-                            phase,
-                            reading_count,
-                            readcount,
-                            ctx.record_count,
-                            total_record_count,
-                            _format_elapsed(phase_elapsed),
-                        )
-                    else:
-                        logger.info(
-                            "データ読み込み完了（phase=%s）: %s/%s ファイル, %s レコード（%s）",
-                            phase,
-                            reading_count,
-                            readcount,
-                            ctx.record_count,
-                            _format_elapsed(phase_elapsed),
-                        )
-                    # phase=masters: 残りバッファをフラッシュしてからコミット・クローズ
-                    ctx.close_master_stream()
+                    _log_phase_completion(
+                        phase,
+                        reading_count,
+                        readcount,
+                        ctx.record_count,
+                        phase_elapsed,
+                        total_record_count,
+                    )
                     break
 
                 else:
@@ -1294,109 +1224,3 @@ class DataLoader:
     def _clear_race_id_cache(self) -> None:
         """race_id キャッシュをクリア."""
         self._race_id_cache.clear()
-
-    def _update_interval_days(self) -> None:
-        """
-        race_entries.interval_days（前走からの日数）を一括計算して更新する.
-
-        前走の定義: 同一馬・対象レースより前のレースのうち、
-        post_final_position IS NOT NULL または exception_cd IN ('4','5','6') のもの。
-        出走取消・除外（exception_cd IN ('1','2','3')）は前走に含めない。
-        """
-        logger.info("interval_days（前走からの日数）の一括計算を開始しています")
-        with self.engine.begin() as conn:
-            # 相関サブクエリだと行数分の評価で重いため、
-            # ウィンドウ関数で「直前の有効前走日」を一括計算してから UPDATE する
-            result = conn.execute(
-                text("""
-                    WITH with_prev AS (
-                        SELECT horse_cd, race_date,
-                            MAX(race_date) FILTER (
-                                WHERE post_final_position IS NOT NULL
-                                   OR exception_cd IN ('4', '5', '6')
-                            ) OVER (
-                                PARTITION BY horse_cd
-                                ORDER BY race_date
-                                ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
-                            ) AS prev_race_date
-                        FROM race_entries
-                    )
-                    UPDATE race_entries re
-                    SET interval_days = (re.race_date - p.prev_race_date)::INTEGER
-                    FROM with_prev p
-                    WHERE re.horse_cd = p.horse_cd
-                      AND re.race_date = p.race_date
-                      AND re.interval_days IS NULL
-                      AND p.prev_race_date IS NOT NULL
-                """)
-            )
-            if result.rowcount and result.rowcount > 0:
-                logger.info("interval_days を %s 件更新しました", result.rowcount)
-
-    def _update_post_pace_position_4c_ratio(self) -> None:
-        """
-        race_entries.post_pace_position_4c_ratio（4コーナー順位率）を一括計算して更新する.
-
-        定義: docs/database/50-ml-features.md
-        """
-        logger.info("post_pace_position_4c_ratio の一括計算を開始しています")
-        with self.engine.begin() as conn:
-            result = conn.execute(
-                text("""
-                    UPDATE race_entries re
-                    SET post_pace_position_4c_ratio =
-                        CASE
-                            WHEN re.post_position_4c IS NOT NULL AND r.starter_count > 1
-                            THEN (re.post_position_4c - 1)::DECIMAL / (r.starter_count - 1)
-                            WHEN re.post_position_4c IS NOT NULL AND r.starter_count = 1
-                            THEN 0
-                            ELSE NULL
-                        END
-                    FROM races r
-                    WHERE re.race_id = r.race_id
-                      AND re.post_pace_position_4c_ratio IS NULL
-                      AND re.post_position_4c IS NOT NULL
-                """)
-            )
-            if result.rowcount and result.rowcount > 0:
-                logger.info(
-                    "post_pace_position_4c_ratio を %s 件更新しました", result.rowcount
-                )
-
-    def _update_post_speed_figure(self) -> None:
-        """
-        race_entries.post_speed_figure（スピード指数）を一括計算して更新する.
-
-        定義: docs/database/50-ml-features.md
-        """
-        logger.info("post_speed_figure の一括計算を開始しています")
-        with self.engine.begin() as conn:
-            result = conn.execute(
-                text("""
-                    UPDATE race_entries re
-                    SET post_speed_figure = (
-                        CASE
-                            WHEN r.distance <= 1200 THEN 70.0
-                            WHEN r.distance <= 1600 THEN 95.0
-                            WHEN r.distance <= 2000 THEN 120.0
-                            WHEN r.distance <= 2400 THEN 145.0
-                            ELSE 170.0
-                        END
-                        - re.post_time_sec
-                        + (r.distance - 1600) * 0.06
-                        + CASE r.track_condition_cd
-                            WHEN '1' THEN 0
-                            WHEN '2' THEN -1
-                            WHEN '3' THEN -2
-                            WHEN '4' THEN -3
-                            ELSE 0
-                          END
-                    ) * -1 + 80
-                    FROM races r
-                    WHERE re.race_id = r.race_id
-                      AND re.post_speed_figure IS NULL
-                      AND re.post_time_sec IS NOT NULL
-                """)
-            )
-            if result.rowcount and result.rowcount > 0:
-                logger.info("post_speed_figure を %s 件更新しました", result.rowcount)

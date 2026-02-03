@@ -48,7 +48,39 @@ infra/
 
 **重要**: 下位レイヤーが上位レイヤーをimportしてはならない。
 
+### 循環参照の回避
+
+レイヤーを細かく分けると循環参照（Circular Import）が発生しやすい。
+共通の型定義は専用モジュールに隔離する。
+
+```
+core/
+├── types.py      # 共通の型定義（TypedDict, Protocol, type alias）
+├── models.py     # 共通のデータモデル（dataclass, Pydantic）
+├── database.py
+└── retry.py
+```
+
+```python
+# ❌ 循環参照が起きやすい
+# loaders/races.py
+from orchestration.buffers import RaceBuffer  # orchestration が loaders を使うのに逆方向
+
+# ✅ 型定義を分離して回避
+# core/types.py
+class RaceRecord(TypedDict):
+    race_id: str
+    name: str
+
+# loaders/races.py
+from core.types import RaceRecord  # 下位レイヤーのみ参照
+
+# orchestration/buffers/race.py
+from core.types import RaceRecord  # 同じく下位のみ参照
+```
+
 ### 構造の判断基準
+
 - 「この機能を消すとき、1フォルダ削除で済むか？」
 - 「外部サービスを差し替えるとき、1ファイルの変更で済むか？」
 - 「parsersは外部に一切依存していないか？」
@@ -61,16 +93,19 @@ infra/
 ### 関数設計
 
 #### 基本原則
+
 - **1関数 = 1つのこと**: 動詞1つで説明できること
 - **入力 → 出力を明確に**: 引数から戻り値への変換
 - **副作用の分離**: I/Oを行う関数と純粋な計算を分ける
 
 #### 分割基準
+
 - 20行を超えたら分割を検討
 - インデントが3段以上になったら抽出
 - コメントで「ここから〇〇」と書きたくなったら関数化
 
 #### 引数の設計
+
 - 3つ以下が理想、4つ以上なら dataclass でまとめる
 - フラグ引数は避ける → 別関数 or 設定オブジェクト
 
@@ -90,6 +125,7 @@ def save(data, options: SaveOptions = SaveOptions()):
 ```
 
 #### 戻り値の設計
+
 - 複数の値を返すなら dataclass / NamedTuple
 - Noneを返すより例外を投げる（エラー時）
 
@@ -106,13 +142,47 @@ class ParseResult:
     items: list[str]
 ```
 
+#### dataclass vs Pydantic の使い分け
+
+| 用途 | 推奨 |
+|------|------|
+| 内部のデータ保持（状態変更なし） | `@dataclass(frozen=True, slots=True)` |
+| 外部入力のパース・バリデーション | `pydantic.BaseModel` |
+| JSON/APIレスポンスの変換 | `pydantic.BaseModel` |
+| パフォーマンス重視の内部処理 | `dataclass` または `NamedTuple` |
+
+```python
+# ✅ parsers/ では Pydantic でバリデーション
+from pydantic import BaseModel, field_validator
+
+class RaceRecord(BaseModel):
+    race_id: str
+    name: str
+    distance: int
+    
+    @field_validator("distance")
+    @classmethod
+    def validate_distance(cls, v):
+        if v <= 0:
+            raise ValueError("distance must be positive")
+        return v
+
+# ✅ 内部処理では dataclass で軽量に
+@dataclass(frozen=True, slots=True)
+class ProcessedRace:
+    race_id: str
+    normalized_name: str
+```
+
 ### クラス設計
 
 #### クラスを使うべきとき
+
 - 状態を持ち、その状態に対する操作がある
 - ライフサイクル（初期化→使用→破棄）がある
 
 #### クラスを使うべきでないとき
+
 - データを保持するだけ → `dataclass`
 - 状態なし・1メソッドのみ → 関数で十分
 
@@ -184,6 +254,7 @@ class AppLogger:
 ### 依存性の注入
 
 #### 原則
+
 - 外部依存（DB、API、ファイル）は引数で受け取る
 - 関数/クラス内部で外部リソースを生成しない
 
@@ -210,6 +281,7 @@ def get_users(source: DataSource) -> list[User]:
 ```
 
 ### 内部設計の判断基準
+
 - 「この関数/クラスは何？」に一言で答えられるか
 - 「この関数を単体テストできるか？」
 - 「外部依存をモックなしでテストできるか？」
@@ -355,6 +427,7 @@ events.on("after_process", lambda d: save_progress(d["record"].id))
 | **イベント駆動** | 複数のリスナー、疎結合にしたい |
 
 ### 横断的関心事の判断基準
+
 - 「この処理を外しても、コア機能は動くか？」→ 動くなら分離対象
 - 「同じコードが複数箇所にあるか？」→ デコレータ/共通化
 - 「コア処理のテスト時に邪魔になるか？」→ 注入可能にする
@@ -364,18 +437,24 @@ events.on("after_process", lambda d: save_progress(d["record"].id))
 ## 作業手順
 
 ### Step 1: 現状分析
+
 - 依存関係図を作成
 - 責務が混在しているファイル/関数を特定
 - 外部API・I/Oがcore/に混入していないか確認
-- 50行超の関数、4引数以上の関数を特定
+- 100行超の関数、6引数以上の関数を特定
 - **ログ/リトライ/進捗管理がコア処理に散在していないか確認**
+- **型診断**: 型チェッカー（ty）で型ヒントの欠落や矛盾を特定
+- **設定の混入**: ハードコードされた環境変数や設定値が散在していないか確認
+- **循環参照**: `import` の依存グラフを確認し、循環がないか検証
 
 ### Step 2: 構造の再設計
+
 - レイヤー構成に沿ってファイルを再配置
 - 外部システムとの接続は `infra/` に集約
 - 依存の方向を一方向に整理
 
 #### インフラ層の分離
+
 外部システムとの接続（API、COM、HTTP）は `infra/` に集約する:
 
 ```
@@ -386,6 +465,7 @@ infra/
 ```
 
 **移動対象の判断基準**:
+
 - 外部サービス（API、COM、HTTP）を呼ぶ → `infra/`
 - DBスキーマ・接続管理 → `core/database.py`
 - リトライ・共通ユーティリティ → `core/`
@@ -394,18 +474,47 @@ infra/
 **`infra/` に移すもの**: 外部システムとの接続、差し替え可能にしたいもの
 
 ### Step 3: 内部設計の改善
+
 - 大きな関数を分割
 - 不要なクラスを関数に変換
 - 外部依存を引数で注入する形に変更
 - 必要なら Protocol で抽象化
+- **リファクタリングした各モジュールに対し、境界条件を網羅した `pytest` コードを作成し、動作を保証する**
+
+#### テストコードの指針
+
+```python
+# tests/test_<module>.py を同時に作成
+# 以下を網羅する:
+# - 正常系: 典型的な入力
+# - 境界値: 空リスト、0、最大値
+# - 異常系: 不正な入力、例外発生
+
+def test_parse_race_record_normal():
+    """正常系: 典型的なレコード"""
+    result = parse_race_record(valid_input)
+    assert result.race_id == "202401010101"
+
+def test_parse_race_record_empty():
+    """境界値: 空入力"""
+    with pytest.raises(ValueError):
+        parse_race_record("")
+
+def test_parse_race_record_invalid_distance():
+    """異常系: 不正な距離"""
+    with pytest.raises(ValidationError):
+        parse_race_record(invalid_distance_input)
+```
 
 ### Step 4: 横断的関心事の分離
+
 - ログ/メトリクス → デコレータに抽出
 - レジューム/状態管理 → コンテキストマネージャに抽出
 - 共通の依存 → ExecutionContext に集約
 - コア処理から付随機能を剥がす
 
 ### Step 5: インターフェース定義
+
 - 各モジュールの公開関数/クラスを `__init__.py` で明示
 - 関数シグネチャ（引数と戻り値の型）を明確化
 

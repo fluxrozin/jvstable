@@ -217,3 +217,36 @@ class PhaseContext:
         self.close_master_stream()
         self.close_race_stream()
         self.close_odds_stream()
+
+    def finalize(
+        self,
+        *,
+        flush_race_buffer_callback: Optional[Callable[[], int]] = None,
+    ) -> None:
+        """フェーズ終了時のストリームクローズ処理を実行する.
+
+        Args:
+            flush_race_buffer_callback: RaceBuffer の残りをフラッシュする際のコールバック。
+                戻り値は追加されたレコード数。
+        """
+        # RaceBuffer: 残りバッファをフラッシュしてコミット・クローズ
+        if self.race_buf is not None:
+            if self.race_buf.has_buffered_race and flush_race_buffer_callback:
+                added = flush_race_buffer_callback()
+                self.record_count += added
+            self.close_race_stream()
+
+        # odds フェーズ: 残りバッファをフラッシュし、接続をコミット・クローズ
+        self.close_odds_stream()
+
+        # phase=races 時: 調教・コース・マイニングをフラッシュ
+        if self.phase == "races":
+            self.close_training_stream()
+            self.close_courses_stream()
+            self.close_mining_stream()
+        # phase=mining 時: マイニングのみフラッシュ
+        elif self.phase == "mining":
+            self.close_mining_stream()
+
+        # phase=masters: マスタバッファをフラッシュ
+        self.close_master_stream()

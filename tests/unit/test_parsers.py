@@ -1345,6 +1345,64 @@ def test_parse_tm_multiple_entries() -> None:
     assert entries[1]["horse_number"] == 2
 
 
+def test_parse_dm_short_with_dm_header_returns_none() -> None:
+    """parse_dm: 11バイト以上303未満で DM ヘッダのとき警告分岐を通り None."""
+    data = bytearray(200)
+    data[0:2] = b"DM"
+    data[2:3] = b"1"
+    data[3:11] = b"20240101"
+    data[11:27] = b"2024050101010112"
+    assert 11 <= len(data) < 303
+    result = parse_dm(bytes(data))
+    assert result is None
+
+
+def test_parse_dm_entry_skip_when_all_empty() -> None:
+    """parse_dm: dm_time / dm_error_plus / dm_error_minus が全て空のエントリはスキップ."""
+    data = bytearray(310)
+    data[0:2] = b"DM"
+    data[2:3] = b"1"
+    data[3:11] = b"20240101"
+    data[11:27] = b"2024050101010112"
+    data[27:31] = b"1430"
+    data[31:33] = b"01"
+    data[33:38] = b"     "
+    data[38:42] = b"    "
+    data[42:46] = b"    "
+    result = parse_dm(bytes(data))
+    assert result is not None
+    entries = result.get("entries") or []
+    assert len(entries) == 0
+
+
+def test_parse_tm_short_with_tm_header_returns_none() -> None:
+    """parse_tm: 11バイト以上141未満で TM ヘッダのとき警告分岐を通り None."""
+    data = bytearray(100)
+    data[0:2] = b"TM"
+    data[2:3] = b"1"
+    data[3:11] = b"20240101"
+    data[11:27] = b"2024050101010112"
+    assert 11 <= len(data) < 141
+    result = parse_tm(bytes(data))
+    assert result is None
+
+
+def test_parse_tm_entry_skip_when_score_empty() -> None:
+    """parse_tm: tm_score が空のエントリはスキップされる."""
+    data = bytearray(150)
+    data[0:2] = b"TM"
+    data[2:3] = b"1"
+    data[3:11] = b"20240101"
+    data[11:27] = b"2024050101010112"
+    data[27:31] = b"1430"
+    data[31:33] = b"01"
+    data[33:37] = b"    "
+    result = parse_tm(bytes(data))
+    assert result is not None
+    entries = result.get("entries") or []
+    assert len(entries) == 0
+
+
 # === parse_record ルーティングテスト ===
 
 

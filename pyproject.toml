@@ -16,6 +16,7 @@ dependencies = [
     "pg8000>=1.31.5",
     "playwright>=1.57.0",
     "playwright-stealth>=2.0.1",
+    "pydantic>=2.12.5",
     "python-dotenv>=1.2.1",
     "pywin32>=311",
     "sqlalchemy>=2.0.46",

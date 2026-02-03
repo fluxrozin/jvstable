@@ -1,0 +1,102 @@
+"""マイニングフェーズのローダー."""
+
+from __future__ import annotations
+
+import logging
+import time
+from typing import Any, Dict, Optional
+
+from jvstable.core.retry import with_retry
+from jvstable.orchestration.loaders._config import LoadConfig
+from jvstable.orchestration.metrics import emit_phase_metrics, format_elapsed
+from jvstable.orchestration.progress import get_progress_key, load_progress
+
+logger = logging.getLogger(__name__)
+
+
+def load_mining_phase(
+    config: LoadConfig,
+    started_at: float,
+) -> Optional[Dict[str, Any]]:
+    """マイニングフェーズ（DM/TM）を実行する.
+
+    Args:
+        config: ロード設定
+        started_at: 処理開始時刻（time.monotonic()）
+
+    Returns:
+        フェーズ完了時のメトリクス辞書
+    """
+    progress_key = get_progress_key(
+        config.start_date, config.end_date, phase="mining", use_setup=config.use_setup
+    )
+    progress_runs = load_progress()
+    resume_from_file_index: Optional[int] = None
+    if progress_key in progress_runs:
+        last = progress_runs[progress_key].get("last_file_index")
+        if isinstance(last, int) and last > 0:
+            resume_from_file_index = last
+            logger.info(
+                "レジューム: ファイル %s から再開します（前回 %s ファイルまで処理済み）",
+                last,
+                last,
+            )
+
+    try:
+        config.api.jv_close()
+    except Exception as e:
+        logger.debug("JVClose（MING 取得前）: %s", e)
+
+    return_code_ming, readcount_ming, downloadcount_ming, _ = with_retry(
+        lambda: config.api.jv_open(
+            dataspec="MING",
+            fromtime=config.race_fromtime,
+            option=config.option,
+        ),
+        should_retry=lambda r: r[0] != 0,
+        delays=(1.0, 2.0, 4.0),
+    )
+
+    if return_code_ming == 0 and readcount_ming > 0:
+        if downloadcount_ming > 0 and config.wait_for_download:
+            config.wait_for_download(downloadcount_ming)
+        logger.info(
+            "取得・処理開始: データ種別=MING, option=%s, ファイル数=%s → dm_mining_predictions / tm_mining_predictions",
+            config.option,
+            readcount_ming,
+        )
+        if config.read_and_save_data:
+            config.read_and_save_data(
+                readcount_ming,
+                config.courses,
+                phase="mining",
+                current_dataspec="MING",
+                start_date=config.start_date,
+                end_date=config.end_date,
+                resume_from_file_index=resume_from_file_index,
+                progress_key=progress_key,
+                progress_run_info={
+                    "start_date": str(config.start_date),
+                    "end_date": str(config.end_date),
+                    "phase": "mining",
+                    "use_setup": config.use_setup,
+                },
+            )
+        elapsed = time.monotonic() - started_at
+        logger.info(
+            "マイニング予想（データ種別=MING）処理完了（%s）", format_elapsed(elapsed)
+        )
+    else:
+        logger.debug("MING スキップ: データなし (readcount=%s)", readcount_ming)
+
+    try:
+        config.api.jv_close()
+    except Exception as e:
+        logger.debug("JVClose（MING 完了後）: %s", e)
+
+    elapsed = time.monotonic() - started_at
+    runs = load_progress()
+    rcs = runs.get(progress_key, {}).get("record_count_by_spec") or {}
+    return emit_phase_metrics(
+        "mining", elapsed, config.start_date, config.end_date, config.incremental, rcs
+    )
