@@ -22,7 +22,7 @@ from .test_data_loader_integration import (
 )
 
 
-def _normalize_result(result: dict) -> dict:
+def _normalize_result(result: dict | None) -> dict | None:
     """比較用に elapsed_sec を固定する."""
     if result is None:
         return result
