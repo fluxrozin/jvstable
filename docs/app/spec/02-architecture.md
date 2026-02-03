@@ -70,7 +70,18 @@
 | `retry` | リトライ付き実行（1s / 2s / 4s の指数バックオフ、最大 3 回） |
 | `check_stubs` | 残留ゴースト（7 日以上 is_stub=TRUE）の検知・出力 |
 
-### 2.2 Loaders（永続化責務）
+### 2.2 Orchestration（オーケストレーション層）
+
+DataLoader から抽出された責務別モジュール群。
+
+| モジュール | 責務 |
+|------------|------|
+| `orchestration.progress` | レジューム用進捗管理（load_progress.json の読み書き）、audit_load による照合 |
+| `orchestration.metrics` | メトリクス収集・出力（処理件数、経過時間のログ出力） |
+| `orchestration.buffers` | バッファ管理クラス群（RaceBuffer, TrainingBuffer, MiningBuffer, MasterBuffer） |
+| `orchestration.constants` | 定数定義（バッチサイズ、コミット間隔など） |
+
+### 2.3 Loaders（永続化責務）
 
 | モジュール | 責務 |
 |------------|------|

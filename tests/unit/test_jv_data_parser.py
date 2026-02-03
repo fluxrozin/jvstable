@@ -7,6 +7,7 @@ from jvstable.jv_data_parser import (
     parse_br,
     parse_ch,
     parse_cs,
+    parse_dm,
     parse_h1,
     parse_h6,
     parse_hc,
@@ -14,9 +15,14 @@ from jvstable.jv_data_parser import (
     parse_ks,
     parse_o1,
     parse_o2,
+    parse_o3,
+    parse_o4,
+    parse_o5,
+    parse_o6,
     parse_rc,
     parse_record,
     parse_se,
+    parse_tm,
     parse_um,
     parse_wc,
 )
@@ -1021,3 +1027,376 @@ def test_parse_um_all_zeros() -> None:
     # Fail-Soft なのでエラーにはならないことを確認
     # 結果は None でも辞書でもよい（クラッシュしないことが重要）
     assert result is None or isinstance(result, dict)
+
+
+# === O3 (ワイドオッズ) テスト ===
+
+
+def test_parse_o3_minimal() -> None:
+    """parse_o3: 最小限の O3 バイト列で wide オッズが取れる."""
+    # O3は2654バイト必要
+    data = bytearray(2700)
+    data[0:2] = b"O3"
+    data[2:3] = b"1"
+    data[3:11] = b"20240101"
+    # RACE_ID: 位置12(1-based)→11(0-based) から16バイト
+    data[11:27] = b"2024050101010112"  # year4,jyo2,kaiji2,nichiji2,race2,day2,
+    # OddsWideInfo at 41(1-based)→40(0-based), 17バイト*153組
+    # Kumi(4) + OddsLow(5) + OddsHigh(5) + Ninki(3) = 17
+    # 1組目 (馬番0102, odds 12.3-45.6, ninki 001)
+    data[40:44] = b"0102"
+    data[44:49] = b" 1230"
+    data[49:54] = b" 4560"
+    data[54:57] = b"001"
+    result = parse_o3(bytes(data))
+    assert result is not None
+    assert result.get("record_spec") == "O3"
+    assert len(result.get("rows") or []) >= 1
+    row = result["rows"][0]
+    assert row["odds_type"] == "wide"
+    assert row["horse_numbers"] == [1, 2]
+
+
+def test_parse_o3_wrong_spec_returns_none() -> None:
+    """parse_o3: record_spec が O3 でない場合は None."""
+    data = b"O1" + b"1" + b"20240101" + _pad(2700)
+    assert parse_o3(data) is None
+
+
+def test_parse_o3_too_short() -> None:
+    """parse_o3: 長さ不足で None."""
+    data = b"O3" + b"1" + b"20240101" + _pad(100)
+    assert parse_o3(data) is None
+
+
+# === O4 (馬単オッズ) テスト ===
+
+
+def test_parse_o4_minimal() -> None:
+    """parse_o4: 最小限の O4 バイト列で exacta オッズが取れる."""
+    # O4は4031バイト必要
+    data = bytearray(4100)
+    data[0:2] = b"O4"
+    data[2:3] = b"1"
+    data[3:11] = b"20240101"
+    data[11:27] = b"2024050101010112"
+    # OddsUmatanInfo at 41(1-based)→40(0-based), 13バイト*306組
+    # Kumi(4) + Odds(6) + Ninki(3) = 13
+    data[40:44] = b"0102"
+    data[44:50] = b" 12300"
+    data[50:53] = b"001"
+    result = parse_o4(bytes(data))
+    assert result is not None
+    assert result.get("record_spec") == "O4"
+    assert len(result.get("rows") or []) >= 1
+    row = result["rows"][0]
+    assert row["odds_type"] == "exacta"
+    assert row["horse_numbers"] == [1, 2]
+
+
+def test_parse_o4_wrong_spec_returns_none() -> None:
+    """parse_o4: record_spec が O4 でない場合は None."""
+    data = b"O1" + b"1" + b"20240101" + _pad(4100)
+    assert parse_o4(data) is None
+
+
+def test_parse_o4_too_short() -> None:
+    """parse_o4: 長さ不足で None."""
+    data = b"O4" + b"1" + b"20240101" + _pad(100)
+    assert parse_o4(data) is None
+
+
+# === O5 (3連複オッズ) テスト ===
+
+
+def test_parse_o5_minimal() -> None:
+    """parse_o5: 最小限の O5 バイト列で trio オッズが取れる."""
+    # O5は12293バイト必要
+    data = bytearray(12400)
+    data[0:2] = b"O5"
+    data[2:3] = b"1"
+    data[3:11] = b"20240101"
+    data[11:27] = b"2024050101010112"
+    # OddsSanrenInfo at 41(1-based)→40(0-based), 15バイト*816組
+    # Kumi(6) + Odds(6) + Ninki(3) = 15
+    data[40:46] = b"010203"
+    data[46:52] = b" 12300"
+    data[52:55] = b"001"
+    result = parse_o5(bytes(data))
+    assert result is not None
+    assert result.get("record_spec") == "O5"
+    assert len(result.get("rows") or []) >= 1
+    row = result["rows"][0]
+    assert row["odds_type"] == "trio"
+    assert row["horse_numbers"] == [1, 2, 3]
+
+
+def test_parse_o5_wrong_spec_returns_none() -> None:
+    """parse_o5: record_spec が O5 でない場合は None."""
+    data = b"O1" + b"1" + b"20240101" + _pad(12400)
+    assert parse_o5(data) is None
+
+
+def test_parse_o5_too_short() -> None:
+    """parse_o5: 長さ不足で None."""
+    data = b"O5" + b"1" + b"20240101" + _pad(100)
+    assert parse_o5(data) is None
+
+
+# === O6 (3連単オッズ) テスト ===
+
+
+def test_parse_o6_minimal() -> None:
+    """parse_o6: 最小限の O6 バイト列で trifecta オッズが取れる."""
+    # O6 は 83285 バイト必要 (4896組 * 17バイト + ヘッダ等)
+    data = bytearray(83300)
+    data[0:2] = b"O6"
+    data[2:3] = b"1"
+    data[3:11] = b"20240101"
+    data[11:27] = b"2024050105010112"
+    # OddsSanrentanInfo at 41(1-based)→40(0-based), 17バイト*4896組
+    # Kumi(6) + Odds(7) + Ninki(4) = 17
+    data[40:46] = b"010203"
+    data[46:53] = b" 123000"
+    data[53:57] = b"0001"
+    result = parse_o6(bytes(data))
+    assert result is not None
+    assert result.get("record_spec") == "O6"
+    assert len(result.get("rows") or []) >= 1
+    row = result["rows"][0]
+    assert row["odds_type"] == "trifecta"
+    assert row["horse_numbers"] == [1, 2, 3]
+
+
+def test_parse_o6_wrong_spec_returns_none() -> None:
+    """parse_o6: record_spec が O6 でない場合は None."""
+    data = b"O1" + b"1" + b"20240101" + _pad(73600)
+    assert parse_o6(data) is None
+
+
+def test_parse_o6_too_short() -> None:
+    """parse_o6: 長さ不足で None."""
+    data = b"O6" + b"1" + b"20240101" + _pad(100)
+    assert parse_o6(data) is None
+
+
+# === DM (タイム型マイニング予想) テスト ===
+
+
+def test_parse_dm_minimal() -> None:
+    """parse_dm: 最小限の DM バイト列でマイニング予想が取れる."""
+    # DM は 303 バイト必要
+    data = bytearray(310)
+    data[0:2] = b"DM"
+    data[2:3] = b"1"
+    data[3:11] = b"20240101"
+    # RACE_ID: 位置12(1-based)→11(0-based) から16バイト
+    # フォーマット: year(4) + month_day(4) + jyo_cd(2) + kaiji(2) + nichiji(2) + race_num(2)
+    # race_id は year + jyo_cd + kaiji + nichiji + race_num = 12桁
+    data[11:27] = (
+        b"2024050105010112"  # year=2024, md=0501, jyo=05, kai=01, nichi=01, race=12
+    )
+    # MakeHM: 4バイト at 28(1-based)→27(0-based)
+    data[27:31] = b"1430"
+    # DMInfo[0]: 32(1-based)→31(0-based), 15バイト
+    # Umaban(2) + DMTime(5) + DMGosaP(4) + DMGosaM(4)
+    data[31:33] = b"01"  # 馬番 01
+    data[33:38] = b"12345"  # DMTime
+    data[38:42] = b"0100"  # DMGosaP
+    data[42:46] = b"0050"  # DMGosaM
+    result = parse_dm(bytes(data))
+    assert result is not None
+    assert result.get("record_spec") == "DM"
+    assert result.get("race_id") == "202405010112"
+    entries = result.get("entries") or []
+    assert len(entries) >= 1
+    entry = entries[0]
+    assert entry["horse_number"] == 1
+    assert entry["dm_time"] == "12345"
+
+
+def test_parse_dm_wrong_spec_returns_none() -> None:
+    """parse_dm: record_spec が DM でない場合は None."""
+    data = b"TM" + b"1" + b"20240101" + _pad(310)
+    assert parse_dm(data) is None
+
+
+def test_parse_dm_too_short() -> None:
+    """parse_dm: 長さ不足で None."""
+    data = b"DM" + b"1" + b"20240101" + _pad(50)
+    assert parse_dm(data) is None
+
+
+def test_parse_dm_multiple_entries() -> None:
+    """parse_dm: 複数の馬番エントリが取れる."""
+    data = bytearray(310)
+    data[0:2] = b"DM"
+    data[2:3] = b"1"
+    data[3:11] = b"20240101"
+    data[11:27] = b"2024050101010112"
+    data[27:31] = b"1430"
+    # 馬番01
+    data[31:33] = b"01"
+    data[33:38] = b"12345"
+    data[38:42] = b"0100"
+    data[42:46] = b"0050"
+    # 馬番02 (offset 31+15=46)
+    data[46:48] = b"02"
+    data[48:53] = b"12400"
+    data[53:57] = b"0080"
+    data[57:61] = b"0040"
+    result = parse_dm(bytes(data))
+    assert result is not None
+    entries = result.get("entries") or []
+    assert len(entries) >= 2
+    assert entries[0]["horse_number"] == 1
+    assert entries[1]["horse_number"] == 2
+
+
+# === TM (対戦型マイニング予想) テスト ===
+
+
+def test_parse_tm_minimal() -> None:
+    """parse_tm: 最小限の TM バイト列でマイニング予想が取れる."""
+    # TM は 141 バイト必要
+    data = bytearray(150)
+    data[0:2] = b"TM"
+    data[2:3] = b"1"
+    data[3:11] = b"20240101"
+    # RACE_ID: 位置12(1-based)→11(0-based) から16バイト
+    # フォーマット: year(4) + month_day(4) + jyo_cd(2) + kaiji(2) + nichiji(2) + race_num(2)
+    data[11:27] = (
+        b"2024050105010112"  # year=2024, md=0501, jyo=05, kai=01, nichi=01, race=12
+    )
+    # MakeHM: 4バイト at 28(1-based)→27(0-based)
+    data[27:31] = b"1430"
+    # TMInfo[0]: 32(1-based)→31(0-based), 6バイト
+    # Umaban(2) + TMScore(4)
+    data[31:33] = b"01"  # 馬番 01
+    data[33:37] = b"0850"  # TMScore
+    result = parse_tm(bytes(data))
+    assert result is not None
+    assert result.get("record_spec") == "TM"
+    assert result.get("race_id") == "202405010112"
+    entries = result.get("entries") or []
+    assert len(entries) >= 1
+    entry = entries[0]
+    assert entry["horse_number"] == 1
+    assert entry["tm_score"] == "0850"
+
+
+def test_parse_tm_wrong_spec_returns_none() -> None:
+    """parse_tm: record_spec が TM でない場合は None."""
+    data = b"DM" + b"1" + b"20240101" + _pad(150)
+    assert parse_tm(data) is None
+
+
+def test_parse_tm_too_short() -> None:
+    """parse_tm: 長さ不足で None."""
+    data = b"TM" + b"1" + b"20240101" + _pad(50)
+    assert parse_tm(data) is None
+
+
+def test_parse_tm_multiple_entries() -> None:
+    """parse_tm: 複数の馬番エントリが取れる."""
+    data = bytearray(150)
+    data[0:2] = b"TM"
+    data[2:3] = b"1"
+    data[3:11] = b"20240101"
+    data[11:27] = b"2024050101010112"
+    data[27:31] = b"1430"
+    # 馬番01
+    data[31:33] = b"01"
+    data[33:37] = b"0850"
+    # 馬番02 (offset 31+6=37)
+    data[37:39] = b"02"
+    data[39:43] = b"0720"
+    result = parse_tm(bytes(data))
+    assert result is not None
+    entries = result.get("entries") or []
+    assert len(entries) >= 2
+    assert entries[0]["horse_number"] == 1
+    assert entries[1]["horse_number"] == 2
+
+
+# === parse_record ルーティングテスト ===
+
+
+def test_parse_record_routes_o3() -> None:
+    """parse_record: O3 レコードが正しくルーティングされる."""
+    data = bytearray(2700)
+    data[0:2] = b"O3"
+    data[2:3] = b"1"
+    data[3:11] = b"20240101"
+    data[11:27] = b"2024050101010112"
+    result = parse_record(bytes(data))
+    assert result is not None
+    assert result.get("record_spec") == "O3"
+
+
+def test_parse_record_routes_o4() -> None:
+    """parse_record: O4 レコードが正しくルーティングされる."""
+    data = bytearray(4100)
+    data[0:2] = b"O4"
+    data[2:3] = b"1"
+    data[3:11] = b"20240101"
+    data[11:27] = b"2024050101010112"
+    result = parse_record(bytes(data))
+    assert result is not None
+    assert result.get("record_spec") == "O4"
+
+
+def test_parse_record_routes_o5() -> None:
+    """parse_record: O5 レコードが正しくルーティングされる."""
+    data = bytearray(12400)
+    data[0:2] = b"O5"
+    data[2:3] = b"1"
+    data[3:11] = b"20240101"
+    data[11:27] = b"2024050101010112"
+    result = parse_record(bytes(data))
+    assert result is not None
+    assert result.get("record_spec") == "O5"
+
+
+def test_parse_record_routes_o6() -> None:
+    """parse_record: O6 レコードが正しくルーティングされる."""
+    data = bytearray(83300)
+    data[0:2] = b"O6"
+    data[2:3] = b"1"
+    data[3:11] = b"20240101"
+    data[11:27] = b"2024050105010112"
+    result = parse_record(bytes(data))
+    assert result is not None
+    assert result.get("record_spec") == "O6"
+
+
+def test_parse_record_routes_dm() -> None:
+    """parse_record: DM レコードが正しくルーティングされる."""
+    data = bytearray(310)
+    data[0:2] = b"DM"
+    data[2:3] = b"1"
+    data[3:11] = b"20240101"
+    data[11:27] = b"2024050101010112"
+    data[27:31] = b"1430"
+    data[31:33] = b"01"
+    data[33:38] = b"12345"
+    data[38:42] = b"0100"
+    data[42:46] = b"0050"
+    result = parse_record(bytes(data))
+    assert result is not None
+    assert result.get("record_spec") == "DM"
+
+
+def test_parse_record_routes_tm() -> None:
+    """parse_record: TM レコードが正しくルーティングされる."""
+    data = bytearray(150)
+    data[0:2] = b"TM"
+    data[2:3] = b"1"
+    data[3:11] = b"20240101"
+    data[11:27] = b"2024050101010112"
+    data[27:31] = b"1430"
+    data[31:33] = b"01"
+    data[33:37] = b"0850"
+    result = parse_record(bytes(data))
+    assert result is not None
+    assert result.get("record_spec") == "TM"

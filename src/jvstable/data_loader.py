@@ -6,7 +6,6 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Literal, Optional, Tuple
 
 from sqlalchemy import text
@@ -22,421 +21,41 @@ from jvstable.database import (
 from jvstable.jra_api import JRAVanAPI
 from jvstable.jv_data_parser import parse_record
 from jvstable.loaders import _common as loaders_common
-from jvstable.loaders import courses as loaders_courses
 from jvstable.loaders import masters as loaders_masters
-from jvstable.loaders import mining as loaders_mining
 from jvstable.loaders import odds as loaders_odds
 from jvstable.loaders import races as loaders_races
-from jvstable.loaders import training as loaders_training
+from jvstable.orchestration.buffers import (
+    CoursesBuffer,
+    MasterBuffer,
+    MiningBuffer,
+    TrainingBuffer,
+)
+from jvstable.orchestration.metrics import (
+    RECORD_SPEC_TO_SAVE_TARGET as _RECORD_SPEC_TO_SAVE_TARGET,
+)
+from jvstable.orchestration.metrics import (
+    emit_phase_metrics as _emit_phase_metrics,
+)
+from jvstable.orchestration.metrics import (
+    format_elapsed as _format_elapsed,
+)
+from jvstable.orchestration.progress import (
+    clear_progress_run as _clear_progress_run,
+)
+from jvstable.orchestration.progress import (
+    get_progress_key as _get_progress_key,
+)
+from jvstable.orchestration.progress import (
+    load_progress as _load_progress,
+)
+from jvstable.orchestration.progress import (
+    save_progress_run as _save_progress_run,
+)
 from jvstable.retry import with_retry
 
 # ルートロガーの設定は cli で行う。ここでは basicConfig を呼ばない（
 # cli がターミナル=INFO・ファイル=DEBUG に振り分けるため、ルートは DEBUG にしておく必要がある）
 logger = logging.getLogger(__name__)
-
-# レジューム用進捗ファイル（logs/load_progress.json）
-_PROGRESS_DIR = Path(__file__).resolve().parent.parent.parent / "logs"
-
-
-def _get_progress_key(
-    start_date: date,
-    end_date: date,
-    phase: str,
-    use_setup: bool,
-) -> str:
-    """レジューム用の一意キーを返す."""
-    setup_suffix = "_setup" if use_setup else "_normal"
-    return f"{phase}{setup_suffix}_{start_date!s}_{end_date!s}"
-
-
-def _load_progress() -> Dict[str, Any]:
-    """進捗ファイルを読み込む. 存在しなければ空辞書."""
-    path = _PROGRESS_DIR / "load_progress.json"
-    if not path.exists():
-        return {}
-    try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-            return data.get("runs", {})
-    except (json.JSONDecodeError, OSError) as e:
-        logger.debug("進捗ファイル読み込みスキップ: %s", e)
-        return {}
-
-
-def _save_progress_run(
-    key: str,
-    run_info: Dict[str, Any],
-) -> None:
-    """指定キーの進捗を1件だけ保存する（runs を key で上書きせずマージ）. 他キーは維持する."""
-    path = _PROGRESS_DIR / "load_progress.json"
-    _PROGRESS_DIR.mkdir(parents=True, exist_ok=True)
-    runs = _load_progress()
-    # 同一 key 内はマージする（masters の DIFF/DIFN で last_file_index_diff と last_file_index_difn を両方保持するため）
-    runs[key] = {**runs.get(key, {}), **run_info}
-    try:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump({"runs": runs}, f, ensure_ascii=False, indent=2)
-    except OSError as e:
-        logger.warning("進捗ファイルの保存に失敗: %s", e)
-
-
-def _clear_progress_run(key: str) -> None:
-    """指定キーの進捗を削除する."""
-    path = _PROGRESS_DIR / "load_progress.json"
-    if not path.exists():
-        return
-    try:
-        runs = _load_progress()
-        if key in runs:
-            del runs[key]
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump({"runs": runs}, f, ensure_ascii=False, indent=2)
-    except (json.JSONDecodeError, OSError) as e:
-        logger.debug("進捗クリアスキップ: %s", e)
-
-
-def audit_load(
-    engine: Engine,
-    progress_key: Optional[str] = None,
-    phase: str = "races",
-) -> Dict[str, Any]:
-    """
-    直近（または指定キー）の指定 phase ロードの処理件数とDB件数を照合する.
-
-    phase=races: 進捗の start_date/end_date で DB の races/race_entries 件数と RA/SE 期待件数を比較する。
-    phase=odds: 進捗の start_date/end_date で DB の odds/odds_win_history/payouts/ticket_counts 件数と O1/O2 等の期待件数を比較する（1レコード→複数行のため参考値）。
-    phase=masters: 進捗の record_count_by_spec（処理レコード数）と DB のユニーク件数を参考表示する。同一キーが DIFN で複数回送られるため期待＞実件数になり得る。all_ok は常に True（終了コード 0）。
-    phase=mining: 進捗の start_date/end_date で DB の dm_mining_predictions/tm_mining_predictions 件数と DM/TM 期待件数を比較する。
-
-    Args:
-        engine: DBエンジン
-        progress_key: 進捗のキー（未指定時は直近の指定 phase で record_count_by_spec がある run）
-        phase: "races"（既定）, "odds", "masters", "mining"
-
-    Returns:
-        phase, key, start_date, end_date, all_ok, error（該当 run がない場合）,
-        races 時: RA/SE の expected/actual/ok,
-        odds 時: expected (O1,O2,...), actual (odds, odds_win_history, payouts, ticket_counts),
-        masters 時: expected (UM,KS,CH,BN,BR), actual (horses, jockeys, trainers, owners, breeders),
-        mining 時: DM/TM の expected/actual/ok
-    """
-    runs = _load_progress()
-    run_info: Optional[Dict[str, Any]] = None
-    chosen_key: Optional[str] = None
-
-    if progress_key and progress_key in runs:
-        run_info = runs[progress_key]
-        chosen_key = progress_key
-        if run_info.get("phase") != phase:
-            return {
-                "phase": phase,
-                "all_ok": False,
-                "key": chosen_key,
-                "error": f"指定 run (key={chosen_key}) の phase は {run_info.get('phase')} です。--phase {phase} と一致しません。",
-            }
-    else:
-        candidates = [
-            (k, v)
-            for k, v in runs.items()
-            if v.get("phase") == phase
-            and isinstance(v.get("record_count_by_spec"), dict)
-            and v.get("completed_at")
-        ]
-        candidates.sort(key=lambda x: x[1].get("completed_at", ""), reverse=True)
-        if candidates:
-            chosen_key, run_info = candidates[0]
-
-    if not run_info or not chosen_key:
-        return {
-            "phase": phase,
-            "all_ok": False,
-            "error": f"照合対象の run がありません（load-data --phase {phase} を完了した進捗が logs/load_progress.json に必要です）",
-        }
-
-    counts = run_info.get("record_count_by_spec") or {}
-
-    if phase == "masters":
-        # masters: 期待値＝処理レコード数、実件数＝DB ユニーク件数。同一キーが DIFN で複数回送られるため期待＞実件数になり得る（特に BR で差が大きい）。参考表示のみとし all_ok=True（終了コード 0）。
-        expected_um = counts.get("UM")
-        expected_ks = counts.get("KS")
-        expected_ch = counts.get("CH")
-        expected_bn = counts.get("BN")
-        expected_br = counts.get("BR")
-        with engine.connect() as conn:
-            actual_horses = conn.execute(
-                text("SELECT COUNT(*) FROM horses"),
-            ).scalar()
-            actual_jockeys = conn.execute(
-                text("SELECT COUNT(*) FROM jockeys"),
-            ).scalar()
-            actual_trainers = conn.execute(
-                text("SELECT COUNT(*) FROM trainers"),
-            ).scalar()
-            actual_owners = conn.execute(
-                text("SELECT COUNT(*) FROM owners"),
-            ).scalar()
-            actual_breeders = conn.execute(
-                text("SELECT COUNT(*) FROM breeders"),
-            ).scalar()
-        # 参考表示のため ok は算出するが、all_ok は常に True（UPSERT で処理件数とDB件数は一致しないため失敗にしない）
-        ok_um = expected_um is None or actual_horses >= expected_um
-        ok_ks = expected_ks is None or actual_jockeys >= expected_ks
-        ok_ch = expected_ch is None or actual_trainers >= expected_ch
-        ok_bn = expected_bn is None or actual_owners >= expected_bn
-        ok_br = expected_br is None or actual_breeders >= expected_br
-        return {
-            "phase": "masters",
-            "all_ok": True,
-            "key": chosen_key,
-            "start_date": run_info.get("start_date"),
-            "end_date": run_info.get("end_date"),
-            "expected": {
-                "UM": expected_um,
-                "KS": expected_ks,
-                "CH": expected_ch,
-                "BN": expected_bn,
-                "BR": expected_br,
-            },
-            "actual": {
-                "horses": actual_horses,
-                "jockeys": actual_jockeys,
-                "trainers": actual_trainers,
-                "owners": actual_owners,
-                "breeders": actual_breeders,
-            },
-            "UM": {"expected": expected_um, "actual": actual_horses, "ok": ok_um},
-            "KS": {"expected": expected_ks, "actual": actual_jockeys, "ok": ok_ks},
-            "CH": {"expected": expected_ch, "actual": actual_trainers, "ok": ok_ch},
-            "BN": {"expected": expected_bn, "actual": actual_owners, "ok": ok_bn},
-            "BR": {"expected": expected_br, "actual": actual_breeders, "ok": ok_br},
-        }
-
-    start_s = run_info.get("start_date")
-    end_s = run_info.get("end_date")
-    if start_s is None or end_s is None:
-        return {
-            "phase": phase,
-            "all_ok": False,
-            "key": chosen_key,
-            "error": "run に start_date / end_date がありません",
-        }
-
-    try:
-        start_date = datetime.strptime(str(start_s), "%Y-%m-%d").date()
-        end_date = datetime.strptime(str(end_s), "%Y-%m-%d").date()
-    except (ValueError, TypeError):
-        return {
-            "phase": phase,
-            "all_ok": False,
-            "key": chosen_key,
-            "start_date": start_s,
-            "end_date": end_s,
-            "error": "start_date / end_date の形式が不正です（YYYY-MM-DD）",
-        }
-
-    if phase == "races":
-        expected_ra = counts.get("RA")
-        expected_se = counts.get("SE")
-        with engine.connect() as conn:
-            actual_ra = conn.execute(
-                text(
-                    "SELECT COUNT(*) FROM races WHERE date >= :start AND date <= :end"
-                ),
-                {"start": start_date, "end": end_date},
-            ).scalar()
-            actual_se = conn.execute(
-                text(
-                    "SELECT COUNT(*) FROM race_entries WHERE race_date >= :start AND race_date <= :end"
-                ),
-                {"start": start_date, "end": end_date},
-            ).scalar()
-        ok_ra = expected_ra is not None and actual_ra == expected_ra
-        ok_se = expected_se is not None and actual_se == expected_se
-        all_ok = ok_ra and ok_se
-        return {
-            "phase": "races",
-            "all_ok": all_ok,
-            "key": chosen_key,
-            "start_date": str(start_date),
-            "end_date": str(end_date),
-            "RA": {"expected": expected_ra, "actual": actual_ra, "ok": ok_ra},
-            "SE": {"expected": expected_se, "actual": actual_se, "ok": ok_se},
-        }
-
-    if phase == "mining":
-        expected_dm = counts.get("DM")
-        expected_tm = counts.get("TM")
-        with engine.connect() as conn:
-            # 指定期間の race_id に紐づく件数を取得
-            actual_dm = conn.execute(
-                text("""
-                    SELECT COUNT(*) FROM dm_mining_predictions d
-                    INNER JOIN races r ON d.race_id = r.race_id
-                    WHERE r.date >= :start AND r.date <= :end
-                """),
-                {"start": start_date, "end": end_date},
-            ).scalar()
-            actual_tm = conn.execute(
-                text("""
-                    SELECT COUNT(*) FROM tm_mining_predictions t
-                    INNER JOIN races r ON t.race_id = r.race_id
-                    WHERE r.date >= :start AND r.date <= :end
-                """),
-                {"start": start_date, "end": end_date},
-            ).scalar()
-        ok_dm = expected_dm is not None and actual_dm == expected_dm
-        ok_tm = expected_tm is not None and actual_tm == expected_tm
-        all_ok = ok_dm and ok_tm
-        return {
-            "phase": "mining",
-            "all_ok": all_ok,
-            "key": chosen_key,
-            "start_date": str(start_date),
-            "end_date": str(end_date),
-            "DM": {"expected": expected_dm, "actual": actual_dm, "ok": ok_dm},
-            "TM": {"expected": expected_tm, "actual": actual_tm, "ok": ok_tm},
-        }
-
-    # phase == "odds"
-    expected_odds = {k: counts.get(k) for k in ("O1", "O2", "O3", "O4", "HR", "H1")}
-    with engine.connect() as conn:
-        # 指定期間の race_id に紐づく件数を取得
-        actual_odds = conn.execute(
-            text("""
-                SELECT COUNT(*) FROM odds o
-                INNER JOIN races r ON o.race_id = r.race_id
-                WHERE r.date >= :start AND r.date <= :end
-            """),
-            {"start": start_date, "end": end_date},
-        ).scalar()
-        actual_odds_win_history = conn.execute(
-            text("""
-                SELECT COUNT(*) FROM odds_win_history o
-                INNER JOIN races r ON o.race_id = r.race_id
-                WHERE r.date >= :start AND r.date <= :end
-            """),
-            {"start": start_date, "end": end_date},
-        ).scalar()
-        actual_payouts = conn.execute(
-            text("""
-                SELECT COUNT(*) FROM payouts p
-                INNER JOIN races r ON p.race_id = r.race_id
-                WHERE r.date >= :start AND r.date <= :end
-            """),
-            {"start": start_date, "end": end_date},
-        ).scalar()
-        actual_ticket_counts = conn.execute(
-            text("""
-                SELECT COUNT(*) FROM ticket_counts t
-                INNER JOIN races r ON t.race_id = r.race_id
-                WHERE r.date >= :start AND r.date <= :end
-            """),
-            {"start": start_date, "end": end_date},
-        ).scalar()
-    # odds は 1 レコード→複数行のため厳密一致は求めず、参考として expected/actual を返す。all_ok は True（終了コード 0）
-    return {
-        "phase": "odds",
-        "all_ok": True,
-        "key": chosen_key,
-        "start_date": str(start_date),
-        "end_date": str(end_date),
-        "expected": expected_odds,
-        "actual": {
-            "odds": actual_odds,
-            "odds_win_history": actual_odds_win_history,
-            "payouts": actual_payouts,
-            "ticket_counts": actual_ticket_counts,
-        },
-    }
-
-
-# マスタフェーズ: この件数ごとにトランザクションをコミットする
-_MASTER_BATCH_COMMIT_SIZE = 1000
-
-# マスタフェーズ: バッチ UPSERT の1回あたり件数（loaders.masters.MASTER_BATCH_UPSERT_SIZE と揃える）
-_MASTER_BATCH_UPSERT_SIZE = 200
-
-# レコード種別 → 保存先テーブル（ログサマリ用）
-_RECORD_SPEC_TO_SAVE_TARGET: Dict[str, str] = {
-    "BR": "breeders",
-    "BN": "owners",
-    "KS": "jockeys",
-    "CH": "trainers",
-    "UM": "horses",
-    "RC": "course_records",
-    "CS": "courses",
-    "HC": "training_records",
-    "WC": "training_records",
-    "RA": "races",
-    "SE": "race_entries",
-    "O1": "odds/odds_win_history",
-    "O2": "odds",
-    "O3": "odds",
-    "O4": "odds",
-    "HR": "payouts",
-    "H1": "ticket_counts",
-    "DM": "dm_mining_predictions",
-    "TM": "tm_mining_predictions",
-}
-
-
-# load-data メトリクス出力のプレフィックス（ログフィルタ用）。1 行 JSON。
-_METRICS_PREFIX = "METRICS "
-
-
-def _emit_phase_metrics(
-    phase: str,
-    elapsed_sec: float,
-    start_date: date,
-    end_date: date,
-    incremental: bool,
-    record_count_by_spec: Optional[Dict[str, int]] = None,
-) -> Dict[str, Any]:
-    """
-    phase 完了時のメトリクスを JSON 1 行でログに出力し、同じ内容の辞書を返す.
-    CLI の run サマリ集計に利用する.
-    """
-    rcs = record_count_by_spec or {}
-    metrics: Dict[str, Any] = {
-        "event": "phase_metrics",
-        "phase": phase,
-        "elapsed_sec": round(elapsed_sec, 2),
-        "start_date": str(start_date),
-        "end_date": str(end_date),
-        "incremental": incremental,
-        "record_count_by_spec": dict(rcs),
-    }
-    logger.info("%s%s", _METRICS_PREFIX, json.dumps(metrics, ensure_ascii=False))
-    return metrics
-
-
-def _format_elapsed(seconds: float) -> str:
-    """
-    経過秒数を「日・時間・分・秒」形式の文字列に変換する.
-
-    Args:
-        seconds: 経過秒数（浮動小数）
-
-    Returns:
-        「N日 N時間 N分 N秒」形式。0の単位は省略する（秒は常に表示）。
-    """
-    if seconds < 0:
-        return "0秒"
-    days = int(seconds // 86400)
-    remainder = seconds % 86400
-    hours = int(remainder // 3600)
-    remainder = remainder % 3600
-    minutes = int(remainder // 60)
-    secs = remainder % 60
-    parts: List[str] = []
-    if days > 0:
-        parts.append(f"{days}日")
-    if hours > 0:
-        parts.append(f"{hours}時間")
-    if minutes > 0:
-        parts.append(f"{minutes}分")
-    parts.append(f"{secs:.1f}秒")
-    return " ".join(parts)
 
 
 class DataLoader:
@@ -1041,20 +660,13 @@ class DataLoader:
                 if downloadcount > 0:
                     self._wait_for_download(downloadcount)
                 count = 0
-                training_buffer: List[Dict[str, Any]] = []
-                training_conn_aux: Optional[Any] = None
-                training_trans_aux: Optional[Any] = None
-                training_count_aux = 0
-                courses_buffer_aux: List[Dict[str, Any]] = []
-                courses_conn_aux: Optional[Any] = None
-                courses_trans_aux: Optional[Any] = None
-                courses_count_aux = 0
+                # バッファクラスを使用（TrainingBuffer / CoursesBuffer）
+                training_buf: Optional[TrainingBuffer] = None
+                courses_buf: Optional[CoursesBuffer] = None
                 if use_training_batch:
-                    training_conn_aux = self.engine.connect()
-                    training_trans_aux = training_conn_aux.begin()
+                    training_buf = TrainingBuffer(self.engine)
                 if use_courses_batch:
-                    courses_conn_aux = self.engine.connect()
-                    courses_trans_aux = courses_conn_aux.begin()
+                    courses_buf = CoursesBuffer(self.engine)
                 try:
                     while True:
                         rec = self.api.jv_gets(buffer_size)
@@ -1065,74 +677,24 @@ class DataLoader:
                             continue
                         parsed = parse_record(data)
                         if parsed and parsed.get("record_spec") == record_spec:
-                            if use_training_batch:
-                                training_buffer.append(parsed)
+                            if use_training_batch and training_buf is not None:
+                                training_buf.add(parsed)
                                 count += 1
-                                if len(training_buffer) >= _MASTER_BATCH_UPSERT_SIZE:
-                                    loaders_training.upsert_training_records_batch(
-                                        training_conn_aux, training_buffer
-                                    )
-                                    training_count_aux += len(training_buffer)
-                                    training_buffer.clear()
-                                    if (
-                                        training_count_aux % _MASTER_BATCH_COMMIT_SIZE
-                                        == 0
-                                    ):
-                                        assert training_trans_aux is not None
-                                        assert training_conn_aux is not None
-                                        training_trans_aux.commit()
-                                        training_trans_aux = training_conn_aux.begin()
-                            elif use_courses_batch:
-                                courses_buffer_aux.append(parsed)
+                            elif use_courses_batch and courses_buf is not None:
+                                courses_buf.add(parsed)
                                 count += 1
-                                if len(courses_buffer_aux) >= _MASTER_BATCH_UPSERT_SIZE:
-                                    loaders_courses.upsert_courses_batch(
-                                        courses_conn_aux, courses_buffer_aux
-                                    )
-                                    courses_count_aux += len(courses_buffer_aux)
-                                    courses_buffer_aux.clear()
-                                    if (
-                                        courses_count_aux % _MASTER_BATCH_COMMIT_SIZE
-                                        == 0
-                                    ):
-                                        assert courses_trans_aux is not None
-                                        assert courses_conn_aux is not None
-                                        courses_trans_aux.commit()
-                                        courses_trans_aux = courses_conn_aux.begin()
                             else:
                                 handler(parsed)
                                 count += 1
-                    if use_training_batch and training_conn_aux is not None:
-                        if training_buffer:
-                            loaders_training.upsert_training_records_batch(
-                                training_conn_aux, training_buffer
-                            )
-                        if training_trans_aux is not None:
-                            try:
-                                training_trans_aux.commit()
-                            except Exception:
-                                training_trans_aux.rollback()
-                                raise
-                    if use_courses_batch and courses_conn_aux is not None:
-                        if courses_buffer_aux:
-                            loaders_courses.upsert_courses_batch(
-                                courses_conn_aux, courses_buffer_aux
-                            )
-                        if courses_trans_aux is not None:
-                            try:
-                                courses_trans_aux.commit()
-                            except Exception:
-                                courses_trans_aux.rollback()
-                                raise
                 finally:
-                    if training_conn_aux is not None:
+                    if training_buf is not None:
                         try:
-                            training_conn_aux.close()
+                            training_buf.close()
                         except Exception:
                             pass
-                    if courses_conn_aux is not None:
+                    if courses_buf is not None:
                         try:
-                            courses_conn_aux.close()
+                            courses_buf.close()
                         except Exception:
                             pass
                 logger.info(
@@ -1397,147 +959,52 @@ class DataLoader:
                     for f in futures:
                         f.result()
 
-        # phase=races 時: HC/WC（調教）をバッチUPSERT（200件ごと）＋コミット（1000件ごと）
-        training_records_buffer: List[Dict[str, Any]] = []
-        training_conn: Optional[Any] = None
-        training_trans: Optional[Any] = None
-        training_record_count = 0
+        # phase=races 時: HC/WC（調教）をバッチUPSERT（TrainingBufferで管理）
+        training_buf: Optional[TrainingBuffer] = None
 
         buffer_size = 60000
 
-        def _flush_training_buffers() -> None:
-            """調教バッファをすべてフラッシュし、training_record_count を更新する。"""
-            nonlocal training_record_count
-            if training_conn is None or not training_records_buffer:
-                return
-            loaders_training.upsert_training_records_batch(
-                training_conn, training_records_buffer
-            )
-            training_record_count += len(training_records_buffer)
-            training_records_buffer.clear()
-
         def _close_training_stream() -> None:
             """調教バッファをフラッシュし、コミット・クローズする。"""
-            nonlocal training_conn, training_trans
-            if training_conn is None:
+            nonlocal training_buf
+            if training_buf is None:
                 return
-            _flush_training_buffers()
             try:
-                if training_trans is not None:
-                    training_trans.commit()
+                training_buf.close()
             except Exception:
-                if training_trans is not None:
-                    training_trans.rollback()
-                raise
+                pass
             finally:
-                training_conn.close()
-                training_conn = None
-                training_trans = None
+                training_buf = None
 
-        # phase=races または phase=mining 時: DM/TM（マイニング予想）をバッチUPSERT（200件ごと）＋コミット（1000件ごと）
-        dm_entries_buffer: List[Dict[str, Any]] = []
-        tm_entries_buffer: List[Dict[str, Any]] = []
-        mining_conn: Optional[Any] = None
-        mining_trans: Optional[Any] = None
-        mining_row_count = 0
-
-        def _flush_dm_mining_buffers() -> None:
-            """DM バッファをフラッシュし、1000件ごとにコミットする。"""
-            nonlocal mining_conn, mining_trans, mining_row_count
-            if mining_conn is None or not dm_entries_buffer:
-                return
-            loaders_mining.upsert_dm_mining_predictions_batch(
-                mining_conn, dm_entries_buffer
-            )
-            mining_row_count += len(dm_entries_buffer)
-            dm_entries_buffer.clear()
-            if (
-                mining_row_count % _MASTER_BATCH_COMMIT_SIZE == 0
-                and mining_row_count > 0
-            ):
-                assert mining_trans is not None
-                mining_trans.commit()
-                mining_trans = mining_conn.begin()
-                logger.debug(
-                    "マイニング(DM) %s 行コミット（累計 %s 行）",
-                    _MASTER_BATCH_COMMIT_SIZE,
-                    mining_row_count,
-                )
-
-        def _flush_tm_mining_buffers() -> None:
-            """TM バッファをフラッシュし、1000件ごとにコミットする。"""
-            nonlocal mining_conn, mining_trans, mining_row_count
-            if mining_conn is None or not tm_entries_buffer:
-                return
-            loaders_mining.upsert_tm_mining_predictions_batch(
-                mining_conn, tm_entries_buffer
-            )
-            mining_row_count += len(tm_entries_buffer)
-            tm_entries_buffer.clear()
-            if (
-                mining_row_count % _MASTER_BATCH_COMMIT_SIZE == 0
-                and mining_row_count > 0
-            ):
-                assert mining_trans is not None
-                mining_trans.commit()
-                mining_trans = mining_conn.begin()
-                logger.debug(
-                    "マイニング(TM) %s 行コミット（累計 %s 行）",
-                    _MASTER_BATCH_COMMIT_SIZE,
-                    mining_row_count,
-                )
+        # phase=races または phase=mining 時: DM/TM（マイニング予想）をバッチUPSERT（MiningBufferで管理）
+        mining_buf: Optional[MiningBuffer] = None
 
         def _close_mining_stream() -> None:
             """マイニングバッファをフラッシュし、コミット・クローズする。"""
-            nonlocal mining_conn, mining_trans
-            if mining_conn is None:
+            nonlocal mining_buf
+            if mining_buf is None:
                 return
-            _flush_dm_mining_buffers()
-            _flush_tm_mining_buffers()
             try:
-                if mining_trans is not None:
-                    mining_trans.commit()
+                mining_buf.close()
             except Exception:
-                if mining_trans is not None:
-                    mining_trans.rollback()
-                raise
+                pass
             finally:
-                mining_conn.close()
-                mining_conn = None
-                mining_trans = None
+                mining_buf = None
 
-        # phase=races 時: CS（コース）をバッチUPSERT（200件ごと）＋コミット（1000件ごと）
-        courses_buffer: List[Dict[str, Any]] = []
-        courses_conn: Optional[Any] = None
-        courses_trans: Optional[Any] = None
-        courses_record_count = 0
-
-        def _flush_courses_buffers() -> None:
-            """コースバッファをすべてフラッシュし、courses_record_count を更新する。"""
-            nonlocal courses_record_count
-            if courses_conn is None or not courses_buffer:
-                return
-            loaders_courses.upsert_courses_batch(courses_conn, courses_buffer)
-            courses_record_count += len(courses_buffer)
-            courses_buffer.clear()
+        # phase=races 時: CS（コース）をバッチUPSERT（CoursesBufferで管理）
+        courses_buf: Optional[CoursesBuffer] = None
 
         def _close_courses_stream() -> None:
             """コースバッファをフラッシュし、コミット・クローズする。"""
-            nonlocal courses_conn, courses_trans
-            if courses_conn is None:
+            nonlocal courses_buf
+            if courses_buf is None:
                 return
-            _flush_courses_buffers()
             try:
-                if courses_trans is not None:
-                    courses_trans.commit()
+                courses_buf.close()
             except Exception:
-                if courses_trans is not None:
-                    courses_trans.rollback()
-                raise
+                pass
             finally:
-                courses_conn.close()
-                courses_conn = None
-                courses_trans = None
+                courses_buf = None
 
         def _race_in_date_range(
             race_data: Optional[Dict[str, Any]],
@@ -1587,48 +1054,8 @@ class DataLoader:
                 races_trans_aux.commit()
                 races_trans_aux = races_conn_aux.begin()
 
-        # phase=masters 時: 1コネクションでバッチコミット（1000件ごと）＋バッチUPSERT（200件ごと）
-        master_conn: Optional[Any] = None
-        master_trans: Optional[Any] = None
-        master_record_count = 0
-        breeders_buffer: List[Dict[str, Any]] = []
-        owners_buffer: List[Dict[str, Any]] = []
-        jockeys_buffer: List[Dict[str, Any]] = []
-        trainers_buffer: List[Dict[str, Any]] = []
-        horses_buffer: List[Dict[str, Any]] = []
-        course_records_buffer: List[Dict[str, Any]] = []
-
-        def _flush_master_buffers() -> None:
-            """マスタバッファをすべてフラッシュし、master_record_count を更新する。"""
-            nonlocal master_record_count
-            if master_conn is None:
-                return
-            if breeders_buffer:
-                loaders_masters.upsert_breeders_batch(master_conn, breeders_buffer)
-                master_record_count += len(breeders_buffer)
-                breeders_buffer.clear()
-            if owners_buffer:
-                loaders_masters.upsert_owners_batch(master_conn, owners_buffer)
-                master_record_count += len(owners_buffer)
-                owners_buffer.clear()
-            if jockeys_buffer:
-                loaders_masters.upsert_jockeys_batch(master_conn, jockeys_buffer)
-                master_record_count += len(jockeys_buffer)
-                jockeys_buffer.clear()
-            if trainers_buffer:
-                loaders_masters.upsert_trainers_batch(master_conn, trainers_buffer)
-                master_record_count += len(trainers_buffer)
-                trainers_buffer.clear()
-            if horses_buffer:
-                loaders_masters.upsert_horses_batch(master_conn, horses_buffer)
-                master_record_count += len(horses_buffer)
-                horses_buffer.clear()
-            if course_records_buffer:
-                loaders_masters.upsert_course_records_batch(
-                    master_conn, course_records_buffer
-                )
-                master_record_count += len(course_records_buffer)
-                course_records_buffer.clear()
+        # phase=masters 時: MasterBuffer でバッチ管理（200件ごと UPSERT, 1000件ごとコミット）
+        master_buf: Optional[MasterBuffer] = None
 
         while True:
             try:
@@ -1757,32 +1184,14 @@ class DataLoader:
                             "RC",
                         ):
                             continue
-                        # マスタ: UM, KS, CH, BN, BR, RC, CS → バッファに追加し 200 件でバッチ UPSERT
+                        # マスタ: UM, KS, CH, BN, BR, RC → MasterBuffer で管理
                         if record_spec == "BR":
                             if phase == "masters":
-                                if master_conn is None:
-                                    master_conn = self.engine.connect()
-                                    master_trans = master_conn.begin()
-                                breeders_buffer.append(parsed)
-                                if len(breeders_buffer) >= _MASTER_BATCH_UPSERT_SIZE:
-                                    t_db_start = time.monotonic()
-                                    loaders_masters.upsert_breeders_batch(
-                                        master_conn, breeders_buffer
-                                    )
-                                    master_record_count += len(breeders_buffer)
-                                    breeders_buffer.clear()
-                                    db_elapsed_total += time.monotonic() - t_db_start
-                                    if (
-                                        master_record_count % _MASTER_BATCH_COMMIT_SIZE
-                                        == 0
-                                    ):
-                                        master_trans.commit()
-                                        master_trans = master_conn.begin()
-                                        logger.debug(
-                                            "マスタ %s 件コミット（累計 %s 件）",
-                                            _MASTER_BATCH_COMMIT_SIZE,
-                                            master_record_count,
-                                        )
+                                if master_buf is None:
+                                    master_buf = MasterBuffer(self.engine)
+                                t_db_start = time.monotonic()
+                                master_buf.add("BR", parsed)
+                                db_elapsed_total += time.monotonic() - t_db_start
                             else:
                                 loaders_masters.upsert_breeder(self.engine, parsed)
                             record_count += 1
@@ -1793,29 +1202,11 @@ class DataLoader:
                                 record_count_in_file += 1
                         elif record_spec == "BN":
                             if phase == "masters":
-                                if master_conn is None:
-                                    master_conn = self.engine.connect()
-                                    master_trans = master_conn.begin()
-                                owners_buffer.append(parsed)
-                                if len(owners_buffer) >= _MASTER_BATCH_UPSERT_SIZE:
-                                    t_db_start = time.monotonic()
-                                    loaders_masters.upsert_owners_batch(
-                                        master_conn, owners_buffer
-                                    )
-                                    master_record_count += len(owners_buffer)
-                                    owners_buffer.clear()
-                                    db_elapsed_total += time.monotonic() - t_db_start
-                                    if (
-                                        master_record_count % _MASTER_BATCH_COMMIT_SIZE
-                                        == 0
-                                    ):
-                                        master_trans.commit()
-                                        master_trans = master_conn.begin()
-                                        logger.debug(
-                                            "マスタ %s 件コミット（累計 %s 件）",
-                                            _MASTER_BATCH_COMMIT_SIZE,
-                                            master_record_count,
-                                        )
+                                if master_buf is None:
+                                    master_buf = MasterBuffer(self.engine)
+                                t_db_start = time.monotonic()
+                                master_buf.add("BN", parsed)
+                                db_elapsed_total += time.monotonic() - t_db_start
                             else:
                                 loaders_masters.upsert_owner(self.engine, parsed)
                             record_count += 1
@@ -1826,29 +1217,11 @@ class DataLoader:
                                 record_count_in_file += 1
                         elif record_spec == "KS":
                             if phase == "masters":
-                                if master_conn is None:
-                                    master_conn = self.engine.connect()
-                                    master_trans = master_conn.begin()
-                                jockeys_buffer.append(parsed)
-                                if len(jockeys_buffer) >= _MASTER_BATCH_UPSERT_SIZE:
-                                    t_db_start = time.monotonic()
-                                    loaders_masters.upsert_jockeys_batch(
-                                        master_conn, jockeys_buffer
-                                    )
-                                    master_record_count += len(jockeys_buffer)
-                                    jockeys_buffer.clear()
-                                    db_elapsed_total += time.monotonic() - t_db_start
-                                    if (
-                                        master_record_count % _MASTER_BATCH_COMMIT_SIZE
-                                        == 0
-                                    ):
-                                        master_trans.commit()
-                                        master_trans = master_conn.begin()
-                                        logger.debug(
-                                            "マスタ %s 件コミット（累計 %s 件）",
-                                            _MASTER_BATCH_COMMIT_SIZE,
-                                            master_record_count,
-                                        )
+                                if master_buf is None:
+                                    master_buf = MasterBuffer(self.engine)
+                                t_db_start = time.monotonic()
+                                master_buf.add("KS", parsed)
+                                db_elapsed_total += time.monotonic() - t_db_start
                             else:
                                 loaders_masters.upsert_jockey(self.engine, parsed)
                             record_count += 1
@@ -1859,29 +1232,11 @@ class DataLoader:
                                 record_count_in_file += 1
                         elif record_spec == "CH":
                             if phase == "masters":
-                                if master_conn is None:
-                                    master_conn = self.engine.connect()
-                                    master_trans = master_conn.begin()
-                                trainers_buffer.append(parsed)
-                                if len(trainers_buffer) >= _MASTER_BATCH_UPSERT_SIZE:
-                                    t_db_start = time.monotonic()
-                                    loaders_masters.upsert_trainers_batch(
-                                        master_conn, trainers_buffer
-                                    )
-                                    master_record_count += len(trainers_buffer)
-                                    trainers_buffer.clear()
-                                    db_elapsed_total += time.monotonic() - t_db_start
-                                    if (
-                                        master_record_count % _MASTER_BATCH_COMMIT_SIZE
-                                        == 0
-                                    ):
-                                        master_trans.commit()
-                                        master_trans = master_conn.begin()
-                                        logger.debug(
-                                            "マスタ %s 件コミット（累計 %s 件）",
-                                            _MASTER_BATCH_COMMIT_SIZE,
-                                            master_record_count,
-                                        )
+                                if master_buf is None:
+                                    master_buf = MasterBuffer(self.engine)
+                                t_db_start = time.monotonic()
+                                master_buf.add("CH", parsed)
+                                db_elapsed_total += time.monotonic() - t_db_start
                             else:
                                 loaders_masters.upsert_trainer(self.engine, parsed)
                             record_count += 1
@@ -1892,29 +1247,11 @@ class DataLoader:
                                 record_count_in_file += 1
                         elif record_spec == "UM":
                             if phase == "masters":
-                                if master_conn is None:
-                                    master_conn = self.engine.connect()
-                                    master_trans = master_conn.begin()
-                                horses_buffer.append(parsed)
-                                if len(horses_buffer) >= _MASTER_BATCH_UPSERT_SIZE:
-                                    t_db_start = time.monotonic()
-                                    loaders_masters.upsert_horses_batch(
-                                        master_conn, horses_buffer
-                                    )
-                                    master_record_count += len(horses_buffer)
-                                    horses_buffer.clear()
-                                    db_elapsed_total += time.monotonic() - t_db_start
-                                    if (
-                                        master_record_count % _MASTER_BATCH_COMMIT_SIZE
-                                        == 0
-                                    ):
-                                        master_trans.commit()
-                                        master_trans = master_conn.begin()
-                                        logger.debug(
-                                            "マスタ %s 件コミット（累計 %s 件）",
-                                            _MASTER_BATCH_COMMIT_SIZE,
-                                            master_record_count,
-                                        )
+                                if master_buf is None:
+                                    master_buf = MasterBuffer(self.engine)
+                                t_db_start = time.monotonic()
+                                master_buf.add("UM", parsed)
+                                db_elapsed_total += time.monotonic() - t_db_start
                             else:
                                 loaders_masters.upsert_horse(self.engine, parsed)
                             record_count += 1
@@ -1925,32 +1262,11 @@ class DataLoader:
                                 record_count_in_file += 1
                         elif record_spec == "RC":
                             if phase == "masters":
-                                if master_conn is None:
-                                    master_conn = self.engine.connect()
-                                    master_trans = master_conn.begin()
-                                course_records_buffer.append(parsed)
-                                if (
-                                    len(course_records_buffer)
-                                    >= _MASTER_BATCH_UPSERT_SIZE
-                                ):
-                                    t_db_start = time.monotonic()
-                                    loaders_masters.upsert_course_records_batch(
-                                        master_conn, course_records_buffer
-                                    )
-                                    master_record_count += len(course_records_buffer)
-                                    course_records_buffer.clear()
-                                    db_elapsed_total += time.monotonic() - t_db_start
-                                    if (
-                                        master_record_count % _MASTER_BATCH_COMMIT_SIZE
-                                        == 0
-                                    ):
-                                        master_trans.commit()
-                                        master_trans = master_conn.begin()
-                                        logger.debug(
-                                            "マスタ %s 件コミット（累計 %s 件）",
-                                            _MASTER_BATCH_COMMIT_SIZE,
-                                            master_record_count,
-                                        )
+                                if master_buf is None:
+                                    master_buf = MasterBuffer(self.engine)
+                                t_db_start = time.monotonic()
+                                master_buf.add("RC", parsed)
+                                db_elapsed_total += time.monotonic() - t_db_start
                             record_count += 1
                             record_count_by_spec["RC"] = (
                                 record_count_by_spec.get("RC", 0) + 1
@@ -1959,27 +1275,11 @@ class DataLoader:
                                 record_count_in_file += 1
                         elif record_spec == "CS":
                             if phase == "races":
-                                if courses_conn is None:
-                                    courses_conn = self.engine.connect()
-                                    courses_trans = courses_conn.begin()
-                                courses_buffer.append(parsed)
-                                if len(courses_buffer) >= _MASTER_BATCH_UPSERT_SIZE:
-                                    t_db_start = time.monotonic()
-                                    _flush_courses_buffers()
-                                    db_elapsed_total += time.monotonic() - t_db_start
-                                    if (
-                                        courses_record_count % _MASTER_BATCH_COMMIT_SIZE
-                                        == 0
-                                        and courses_record_count > 0
-                                    ):
-                                        assert courses_trans is not None
-                                        courses_trans.commit()
-                                        courses_trans = courses_conn.begin()
-                                        logger.debug(
-                                            "コース %s 件コミット（累計 %s 件）",
-                                            _MASTER_BATCH_COMMIT_SIZE,
-                                            courses_record_count,
-                                        )
+                                if courses_buf is None:
+                                    courses_buf = CoursesBuffer(self.engine)
+                                t_db_start = time.monotonic()
+                                courses_buf.add(parsed)
+                                db_elapsed_total += time.monotonic() - t_db_start
                             else:
                                 self._upsert_course(parsed)
                             record_count += 1
@@ -1990,62 +1290,22 @@ class DataLoader:
                                 record_count_in_file += 1
                         elif record_spec == "HC":
                             if phase == "races":
-                                if training_conn is None:
-                                    training_conn = self.engine.connect()
-                                    training_trans = training_conn.begin()
-                                training_records_buffer.append(parsed)
-                                if (
-                                    len(training_records_buffer)
-                                    >= _MASTER_BATCH_UPSERT_SIZE
-                                ):
-                                    t_db_start = time.monotonic()
-                                    _flush_training_buffers()
-                                    db_elapsed_total += time.monotonic() - t_db_start
-                                    if (
-                                        training_record_count
-                                        % _MASTER_BATCH_COMMIT_SIZE
-                                        == 0
-                                        and training_record_count > 0
-                                    ):
-                                        assert training_trans is not None
-                                        training_trans.commit()
-                                        training_trans = training_conn.begin()
-                                        logger.debug(
-                                            "調教 %s 件コミット（累計 %s 件）",
-                                            _MASTER_BATCH_COMMIT_SIZE,
-                                            training_record_count,
-                                        )
+                                if training_buf is None:
+                                    training_buf = TrainingBuffer(self.engine)
+                                t_db_start = time.monotonic()
+                                training_buf.add(parsed)
+                                db_elapsed_total += time.monotonic() - t_db_start
                             record_count += 1
                             record_count_by_spec["HC"] = (
                                 record_count_by_spec.get("HC", 0) + 1
                             )
                         elif record_spec == "WC":
                             if phase == "races":
-                                if training_conn is None:
-                                    training_conn = self.engine.connect()
-                                    training_trans = training_conn.begin()
-                                training_records_buffer.append(parsed)
-                                if (
-                                    len(training_records_buffer)
-                                    >= _MASTER_BATCH_UPSERT_SIZE
-                                ):
-                                    t_db_start = time.monotonic()
-                                    _flush_training_buffers()
-                                    db_elapsed_total += time.monotonic() - t_db_start
-                                    if (
-                                        training_record_count
-                                        % _MASTER_BATCH_COMMIT_SIZE
-                                        == 0
-                                        and training_record_count > 0
-                                    ):
-                                        assert training_trans is not None
-                                        training_trans.commit()
-                                        training_trans = training_conn.begin()
-                                        logger.debug(
-                                            "調教 %s 件コミット（累計 %s 件）",
-                                            _MASTER_BATCH_COMMIT_SIZE,
-                                            training_record_count,
-                                        )
+                                if training_buf is None:
+                                    training_buf = TrainingBuffer(self.engine)
+                                t_db_start = time.monotonic()
+                                training_buf.add(parsed)
+                                db_elapsed_total += time.monotonic() - t_db_start
                             record_count += 1
                             record_count_by_spec["WC"] = (
                                 record_count_by_spec.get("WC", 0) + 1
@@ -2054,19 +1314,11 @@ class DataLoader:
                             if phase == "races" or phase == "mining":
                                 entries = parsed.get("entries") or []
                                 if entries:
-                                    if mining_conn is None:
-                                        mining_conn = self.engine.connect()
-                                        mining_trans = mining_conn.begin()
-                                    dm_entries_buffer.extend(entries)
-                                    if (
-                                        len(dm_entries_buffer)
-                                        >= _MASTER_BATCH_UPSERT_SIZE
-                                    ):
-                                        t_db_start = time.monotonic()
-                                        _flush_dm_mining_buffers()
-                                        db_elapsed_total += (
-                                            time.monotonic() - t_db_start
-                                        )
+                                    if mining_buf is None:
+                                        mining_buf = MiningBuffer(self.engine)
+                                    t_db_start = time.monotonic()
+                                    mining_buf.extend_dm(entries)
+                                    db_elapsed_total += time.monotonic() - t_db_start
                                 record_count += 1
                                 record_count_by_spec["DM"] = (
                                     record_count_by_spec.get("DM", 0) + 1
@@ -2075,19 +1327,11 @@ class DataLoader:
                             if phase == "races" or phase == "mining":
                                 entries = parsed.get("entries") or []
                                 if entries:
-                                    if mining_conn is None:
-                                        mining_conn = self.engine.connect()
-                                        mining_trans = mining_conn.begin()
-                                    tm_entries_buffer.extend(entries)
-                                    if (
-                                        len(tm_entries_buffer)
-                                        >= _MASTER_BATCH_UPSERT_SIZE
-                                    ):
-                                        t_db_start = time.monotonic()
-                                        _flush_tm_mining_buffers()
-                                        db_elapsed_total += (
-                                            time.monotonic() - t_db_start
-                                        )
+                                    if mining_buf is None:
+                                        mining_buf = MiningBuffer(self.engine)
+                                    t_db_start = time.monotonic()
+                                    mining_buf.extend_tm(entries)
+                                    db_elapsed_total += time.monotonic() - t_db_start
                                 record_count += 1
                                 record_count_by_spec["TM"] = (
                                     record_count_by_spec.get("TM", 0) + 1
@@ -2556,17 +1800,13 @@ class DataLoader:
                             _format_elapsed(phase_elapsed),
                         )
                     # phase=masters: 残りバッファをフラッシュしてからコミット・クローズ
-                    if master_conn is not None:
-                        _flush_master_buffers()
+                    if master_buf is not None:
                         try:
-                            if master_trans is not None:
-                                master_trans.commit()
+                            master_buf.close()
                         except Exception:
-                            if master_trans is not None:
-                                master_trans.rollback()
-                            raise
+                            pass
                         finally:
-                            master_conn.close()
+                            master_buf = None
                     break
 
                 else:
@@ -2574,17 +1814,13 @@ class DataLoader:
                     raise RuntimeError(f"JVGetsエラー: {return_code}")
 
             except Exception as e:
-                if master_conn is not None:
+                if master_buf is not None:
                     try:
-                        if master_trans is not None:
-                            master_trans.rollback()
+                        master_buf.close()
                     except Exception:
                         pass
                     finally:
-                        try:
-                            master_conn.close()
-                        except Exception:
-                            pass
+                        master_buf = None
                 logger.error(f"データ読み込みエラー: {e}")
                 raise
 

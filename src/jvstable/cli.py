@@ -12,7 +12,7 @@ from typing import Literal
 from dotenv import load_dotenv
 
 from jvstable.check_stubs import format_check_stubs_output, run_check_stubs
-from jvstable.data_loader import _METRICS_PREFIX, DataLoader, audit_load
+from jvstable.data_loader import DataLoader
 from jvstable.database import (
     create_engine_from_env,
     init_database_schema,
@@ -21,6 +21,8 @@ from jvstable.database import (
     run_sql_file,
     seed_code_masters,
 )
+from jvstable.orchestration.metrics import METRICS_PREFIX as _METRICS_PREFIX
+from jvstable.orchestration.progress import audit_load
 
 # プロジェクトルートの.envファイルを読み込む
 _project_root = Path(__file__).parent.parent.parent

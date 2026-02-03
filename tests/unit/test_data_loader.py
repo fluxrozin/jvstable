@@ -9,13 +9,19 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from jvstable.data_loader import (
-    DataLoader,
-    _clear_progress_run,
-    _format_elapsed,
-    _get_progress_key,
-    _load_progress,
-    _save_progress_run,
+from jvstable.data_loader import DataLoader
+from jvstable.orchestration.metrics import format_elapsed as _format_elapsed
+from jvstable.orchestration.progress import (
+    clear_progress_run as _clear_progress_run,
+)
+from jvstable.orchestration.progress import (
+    get_progress_key as _get_progress_key,
+)
+from jvstable.orchestration.progress import (
+    load_progress as _load_progress,
+)
+from jvstable.orchestration.progress import (
+    save_progress_run as _save_progress_run,
 )
 
 
@@ -112,13 +118,13 @@ def test_get_progress_key() -> None:
 
 def test_load_progress_missing_file(tmp_path: Path) -> None:
     """_load_progress: ファイルが無いときは空辞書を返す."""
-    with patch("jvstable.data_loader._PROGRESS_DIR", tmp_path):
+    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
         assert _load_progress() == {}
 
 
 def test_save_and_load_progress(tmp_path: Path) -> None:
     """_save_progress_run で保存した内容を _load_progress で読み込める."""
-    with patch("jvstable.data_loader._PROGRESS_DIR", tmp_path):
+    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
         key = "races_setup_2022-01-01_2023-01-01"
         run_info = {
             "start_date": "2022-01-01",
@@ -134,7 +140,7 @@ def test_save_and_load_progress(tmp_path: Path) -> None:
 
 def test_clear_progress_run(tmp_path: Path) -> None:
     """_clear_progress_run: 指定キーの進捗が削除される."""
-    with patch("jvstable.data_loader._PROGRESS_DIR", tmp_path):
+    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
         key = "races_setup_2022-01-01_2023-01-01"
         progress_file = tmp_path / "load_progress.json"
         progress_file.write_text(
