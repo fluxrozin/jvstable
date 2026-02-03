@@ -1,6 +1,6 @@
-# Phase 1 受け入れチェックリスト
+# 受け入れチェックリスト
 
-[01-product-requirements.md](01-product-requirements.md) の受け入れ条件をチェックリスト形式にまとめたものである。リリース判定に利用する。
+[spec/01-product.md](spec/01-product.md) の受け入れ条件をチェックリスト形式にまとめたものである。リリース判定に利用する。
 
 ---
 
@@ -9,7 +9,7 @@
 | # | 実施内容 | 期待結果 | 確認 |
 |---|----------|----------|------|
 | 1 | `uv run python -m jvstable.cli init-db` を実行する | エラーなく完了すること | ☐ |
-| 2 | 指定 DB に設計書で定義された全ベーステーブルが存在する | races, race_entries, horses, jockeys, trainers, breeders, owners に加え、courses, course_records, code_masters, odds, odds_win_history, pedigree_closure, error_logs, audit_logs 等が作成されていること。一覧は [operations-guide.md](operations-guide.md) の「init-db で作成されるテーブル」を参照 | ☐ |
+| 2 | 指定 DB に設計書で定義された全ベーステーブルが存在する | races, race_entries, horses, jockeys, trainers, breeders, owners に加え、courses, course_records, code_masters, odds, odds_win_history, pedigree_closure, error_logs, audit_logs 等が作成されていること。一覧は [operations/02-commands.md](operations/02-commands.md) の「init-db」を参照 | ☐ |
 | 3 | `race_entries` のパーティションが年単位で存在する | 設計書どおりのパーティションが作成されていること | ☐ |
 | 4 | 必須インデックス・FK が存在する | 設計書どおりのインデックス・FK が作成されていること | ☐ |
 
@@ -68,7 +68,7 @@
 
 ## 7. 非機能要件（データ完全性・拡張性）
 
-[01-product-requirements.md](01-product-requirements.md) の非機能要件（メモリ・リソース管理、欠損検知、マスタデータの鮮度、タイムゾーン、マイグレーション戦略）を満たすことを確認する。
+[spec/01-product.md](spec/01-product.md) の非機能要件（メモリ・リソース管理、欠損検知、マスタデータの鮮度、タイムゾーン、マイグレーション戦略）を満たすことを確認する。
 
 | # | 実施内容 | 期待結果 | 確認 |
 |---|----------|----------|------|
@@ -77,7 +77,7 @@
 | 3 | スタブ（is_stub=TRUE）で登録されたマスタに、後から正式データを流す | UPSERT により is_stub=FALSE に更新され、正規データで上書きされること | ☐ |
 | 4 | スキーマの日時型カラムを確認する | timestamp with time zone を使用し、JST として扱うことが設計・ドキュメントで明文化されていること | ☐ |
 
-| 5 | 既存DBへマイグレーションを適用する（任意） | `uv run alembic upgrade head` で未適用リビジョンが適用され、データが保持されたままカラム追加等ができること。初回は現行スキーマ適用済みの場合は `uv run alembic stamp head` で同期する。手順は [operations-guide.md](operations-guide.md) 6.6 を参照 | ☐ |
+| 5 | 既存DBへマイグレーションを適用する（任意） | `uv run alembic upgrade head` で未適用リビジョンが適用され、データが保持されたままカラム追加等ができること。初回は現行スキーマ適用済みの場合は `uv run alembic stamp head` で同期する。手順は [operations/04-migration.md](operations/04-migration.md) を参照 | ☐ |
 
 ※ スキーマ変更（マイグレーション）は M3-5 で Alembic を導入済み。既存DBへの適用は上記 5 で検証する。
 

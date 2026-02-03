@@ -118,3 +118,38 @@ def test_announcement_timestamp_from_race_date_and_time_none() -> None:
     assert (
         announcement_timestamp_from_race_date_and_time("2025-01-29", "0129153") is None
     )
+
+
+# --- odds_from_jv_data 追加エッジケース ---
+
+
+def test_odds_from_jv_data_float_str() -> None:
+    """odds_from_jv_data: 小数点を含む文字列も処理する."""
+    # "352.1" → 小数点ありの場合、float としてパースして /10 → 35.21
+    assert odds_from_jv_data("352.1") == 35.21
+
+
+def test_odds_from_jv_data_negative() -> None:
+    """odds_from_jv_data: 負の値は None を返す."""
+    assert odds_from_jv_data(-100) is None
+    assert odds_from_jv_data("-100") is None
+
+
+def test_odds_from_jv_data_large_value() -> None:
+    """odds_from_jv_data: 大きな値も正常に処理する."""
+    # 99999 → 9999.9 倍
+    assert odds_from_jv_data(99999) == 9999.9
+    assert odds_from_jv_data("99999") == 9999.9
+
+
+def test_odds_from_jv_data_zero() -> None:
+    """odds_from_jv_data: 0 は 0.0 を返す."""
+    assert odds_from_jv_data(0) == 0.0
+    assert odds_from_jv_data("0") == 0.0
+    assert odds_from_jv_data("000") == 0.0
+
+
+def test_odds_from_jv_data_float_input() -> None:
+    """odds_from_jv_data: float 入力も処理する."""
+    assert odds_from_jv_data(1050.0) == 105.0
+    assert odds_from_jv_data(35.0) == 3.5

@@ -888,3 +888,136 @@ def test_parse_record_routes_o1_hr_h1() -> None:
     out_h1 = parse_record(bytes(base_h1))
     assert out_h1 is not None
     assert out_h1.get("record_spec") == "H1"
+
+
+# ============================================================
+# V09: 異常系テスト（Fail-Soft: 不正データでもスキップまたは None を返す）
+# ============================================================
+
+
+def test_parse_record_empty_bytes() -> None:
+    """parse_record: 空のバイト列は None を返す (V09)."""
+    assert parse_record(b"") is None
+
+
+def test_parse_record_one_byte() -> None:
+    """parse_record: 1バイトのみの場合は None を返す (V09)."""
+    assert parse_record(b"R") is None
+
+
+def test_parse_record_two_bytes_unknown_spec() -> None:
+    """parse_record: 2バイトで未知の spec の場合は None を返す (V09)."""
+    assert parse_record(b"XX") is None
+
+
+def test_parse_um_too_short() -> None:
+    """parse_um: 最小バイト長未満は None を返す (V09)."""
+    # UM は 1607+ バイト必要
+    short_data = b"UM" + b"1" + b"20240101" + b"0" * 100
+    assert parse_um(short_data) is None
+
+
+def test_parse_se_too_short() -> None:
+    """parse_se: 最小バイト長未満は None を返す (V09)."""
+    # SE の最小長を満たさない
+    short_data = b"SE" + b"1" + b"20240101" + b"0" * 10
+    assert parse_se(short_data) is None
+
+
+def test_parse_ks_too_short() -> None:
+    """parse_ks: 最小バイト長未満は None を返す (V09)."""
+    short_data = b"KS" + b"1" + b"20240101" + b"0" * 10
+    assert parse_ks(short_data) is None
+
+
+def test_parse_ch_too_short() -> None:
+    """parse_ch: 最小バイト長未満は None を返す (V09)."""
+    short_data = b"CH" + b"1" + b"20240101" + b"0" * 10
+    assert parse_ch(short_data) is None
+
+
+def test_parse_bn_too_short() -> None:
+    """parse_bn: 最小バイト長未満は None を返す (V09)."""
+    short_data = b"BN" + b"1" + b"20240101" + b"0" * 10
+    assert parse_bn(short_data) is None
+
+
+def test_parse_br_too_short() -> None:
+    """parse_br: 最小バイト長未満は None を返す (V09)."""
+    short_data = b"BR" + b"1" + b"20240101" + b"0" * 10
+    assert parse_br(short_data) is None
+
+
+def test_parse_cs_too_short() -> None:
+    """parse_cs: 最小バイト長未満は None を返す (V09)."""
+    short_data = b"CS" + b"1" + b"20240101" + b"0" * 10
+    assert parse_cs(short_data) is None
+
+
+def test_parse_hc_too_short() -> None:
+    """parse_hc: 最小バイト長未満は None を返す (V09)."""
+    short_data = b"HC" + b"1" + b"20240101" + b"0" * 10
+    assert parse_hc(short_data) is None
+
+
+def test_parse_wc_too_short() -> None:
+    """parse_wc: 最小バイト長未満は None を返す (V09)."""
+    short_data = b"WC" + b"1" + b"20240101" + b"0" * 10
+    assert parse_wc(short_data) is None
+
+
+def test_parse_o1_too_short() -> None:
+    """parse_o1: 最小バイト長未満は None を返す (V09)."""
+    short_data = b"O1" + b"1" + b"20240101" + b"0" * 10
+    assert parse_o1(short_data) is None
+
+
+def test_parse_o2_too_short() -> None:
+    """parse_o2: 最小バイト長未満は None を返す (V09)."""
+    short_data = b"O2" + b"1" + b"20240101" + b"0" * 10
+    assert parse_o2(short_data) is None
+
+
+def test_parse_hr_too_short() -> None:
+    """parse_hr: 最小バイト長未満は None を返す (V09)."""
+    short_data = b"HR" + b"1" + b"20240101" + b"0" * 10
+    assert parse_hr(short_data) is None
+
+
+def test_parse_h1_too_short() -> None:
+    """parse_h1: 最小バイト長未満は None を返す (V09)."""
+    short_data = b"H1" + b"1" + b"20240101" + b"0" * 10
+    assert parse_h1(short_data) is None
+
+
+def test_parse_h6_too_short() -> None:
+    """parse_h6: 最小バイト長未満は None を返す (V09)."""
+    short_data = b"H6" + b"1" + b"20240101" + b"0" * 10
+    assert parse_h6(short_data) is None
+
+
+def test_parse_rc_too_short() -> None:
+    """parse_rc: 最小バイト長未満は None を返す (V09)."""
+    short_data = b"RC" + b"1" + b"20240101" + b"0" * 10
+    assert parse_rc(short_data) is None
+
+
+def test_parse_record_non_ascii_spec() -> None:
+    """parse_record: 非 ASCII の spec は None を返す (V09)."""
+    # 日本語を含むバイト列
+    data = "あい".encode("shift_jis") + b"1" + b"20240101" + b"0" * 100
+    assert parse_record(data) is None
+
+
+def test_parse_um_all_zeros() -> None:
+    """parse_um: 全てゼロのデータは horse_cd が空で None を返す可能性 (V09)."""
+    data = bytearray(1610)
+    data[0:2] = b"UM"
+    data[2:3] = b"1"
+    data[3:11] = b"20240101"
+    # horse_cd はすべてゼロ → 空または "0000000000"
+    result = parse_um(bytes(data))
+    # 実装によっては None を返すか、空の horse_cd を返すか
+    # Fail-Soft なのでエラーにはならないことを確認
+    # 結果は None でも辞書でもよい（クラッシュしないことが重要）
+    assert result is None or isinstance(result, dict)

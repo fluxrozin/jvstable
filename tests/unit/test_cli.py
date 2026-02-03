@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import sys
 from unittest.mock import MagicMock, patch
 
@@ -140,3 +141,159 @@ def test_main_load_data_parses_args() -> None:
     mock_loader.load_race_data.assert_called_once()
     call_kw = mock_loader.load_race_data.call_args[1]
     assert call_kw.get("phase") == "masters"
+
+
+def test_main_load_data_invalid_date_format_logs_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """main load-data: 日付形式が不正な場合はエラーログを出力する (V11)."""
+    with (
+        patch.object(
+            sys,
+            "argv",
+            [
+                "jvstable",
+                "load-data",
+                "--start-date",
+                "2025/01/01",  # 不正な形式（ハイフンではなくスラッシュ）
+                "--end-date",
+                "2025-01-31",
+            ],
+        ),
+    ):
+        with caplog.at_level(logging.ERROR):
+            cli.main()
+        assert "日付の形式が正しくありません" in caplog.text
+
+
+def test_main_load_data_invalid_date_value_logs_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """main load-data: 存在しない日付はエラーログを出力する."""
+    with (
+        patch.object(
+            sys,
+            "argv",
+            [
+                "jvstable",
+                "load-data",
+                "--start-date",
+                "2025-02-30",  # 存在しない日付
+                "--end-date",
+                "2025-03-01",
+            ],
+        ),
+    ):
+        with caplog.at_level(logging.ERROR):
+            cli.main()
+        assert "日付の形式が正しくありません" in caplog.text
+
+
+def test_main_load_data_courses_option() -> None:
+    """main load-data: --courses オプションで競馬場コードを指定する (F05)."""
+    with (
+        patch.object(
+            sys,
+            "argv",
+            [
+                "jvstable",
+                "load-data",
+                "--start-date",
+                "2025-01-01",
+                "--end-date",
+                "2025-01-31",
+                "--courses",
+                "05,06",
+                "--phase",
+                "races",  # 単一フェーズを指定してテストを明確にする
+            ],
+        ),
+        patch("jvstable.cli.DataLoader") as mock_loader_class,
+    ):
+        mock_loader = MagicMock()
+        mock_loader_class.return_value = mock_loader
+        mock_loader.load_race_data.return_value = {
+            "phase": "races",
+            "elapsed_sec": 1.0,
+            "record_count_by_spec": {},
+            "start_date": "2025-01-01",
+            "end_date": "2025-01-31",
+            "incremental": False,
+        }
+        cli.main()
+    mock_loader.load_race_data.assert_called_once()
+    # load_race_data の第3引数が courses
+    call_args = mock_loader.load_race_data.call_args
+    assert call_args[0][2] == ["05", "06"]
+
+
+def test_main_load_data_incremental_option() -> None:
+    """main load-data: --incremental オプションで増分モードを指定する."""
+    with (
+        patch.object(
+            sys,
+            "argv",
+            [
+                "jvstable",
+                "load-data",
+                "--start-date",
+                "2025-01-01",
+                "--end-date",
+                "2025-01-31",
+                "--incremental",
+                "--phase",
+                "races",  # 単一フェーズを指定してテストを明確にする
+            ],
+        ),
+        patch("jvstable.cli.DataLoader") as mock_loader_class,
+    ):
+        mock_loader = MagicMock()
+        mock_loader_class.return_value = mock_loader
+        mock_loader.load_race_data.return_value = {
+            "phase": "races",
+            "elapsed_sec": 1.0,
+            "record_count_by_spec": {},
+            "start_date": "2025-01-01",
+            "end_date": "2025-01-31",
+            "incremental": True,
+        }
+        cli.main()
+    mock_loader.load_race_data.assert_called_once()
+    call_kw = mock_loader.load_race_data.call_args[1]
+    assert call_kw.get("incremental") is True
+
+
+def test_main_load_data_default_phases() -> None:
+    """main load-data: phase 未指定時は races → odds → mining の 3 フェーズを実行する."""
+    with (
+        patch.object(
+            sys,
+            "argv",
+            [
+                "jvstable",
+                "load-data",
+                "--start-date",
+                "2025-01-01",
+                "--end-date",
+                "2025-01-31",
+            ],
+        ),
+        patch("jvstable.cli.DataLoader") as mock_loader_class,
+    ):
+        mock_loader = MagicMock()
+        mock_loader_class.return_value = mock_loader
+        mock_loader.load_race_data.return_value = {
+            "phase": "races",
+            "elapsed_sec": 1.0,
+            "record_count_by_spec": {},
+            "start_date": "2025-01-01",
+            "end_date": "2025-01-31",
+            "incremental": False,
+        }
+        cli.main()
+    # phase 未指定時は races, odds, mining の 3 回呼ばれる
+    assert mock_loader.load_race_data.call_count == 3
+    phases = [
+        call.kwargs.get("phase") for call in mock_loader.load_race_data.call_args_list
+    ]
+    assert phases == ["races", "odds", "mining"]

@@ -1,0 +1,172 @@
+# コマンド一覧
+
+JVStable の CLI コマンドと主なオプションを説明する。
+
+---
+
+## 1. init-db
+
+スキーマを初期化する。
+
+```bash
+uv run python -m jvstable.cli init-db [オプション]
+```
+
+| オプション | 説明 |
+|------------|------|
+| `--no-seed-code-masters` | code_masters シードを投入しない |
+| `--log-file PATH` | ログ出力先ファイル（既定: `logs/jvstable.log`） |
+
+**動作**:
+
+- `schemas/init.sql` を読み込んで DDL を実行
+- 常に**完全初期化**（既存データは削除される）
+- 既定で `schemas/seeds/code_masters.sql` を投入
+
+---
+
+## 2. load-data
+
+指定期間のデータを取得して保存する。
+
+```bash
+uv run python -m jvstable.cli load-data --start-date YYYY-MM-DD --end-date YYYY-MM-DD [オプション]
+```
+
+### 2.1 必須オプション
+
+| オプション | 説明 |
+|------------|------|
+| `--start-date` | 取得開始日（YYYY-MM-DD） |
+| `--end-date` | 取得終了日（YYYY-MM-DD） |
+
+### 2.2 任意オプション
+
+| オプション | 説明 |
+|------------|------|
+| `--phase` | 取得対象（masters / races / odds / mining）。省略時は races → odds → mining を順に実行 |
+| `--setup` | option=4（セットアップ）で取得。初回構築時に使用 |
+| `--incremental` | DB の水準以降のデータのみ取得（増分モード） |
+| `--courses` | 競馬場コードをカンマ区切りで指定（例: `01,05`） |
+| `--log-file PATH` | ログ出力先ファイル |
+
+### 2.3 実行例
+
+```bash
+# 初回構築（マスタ）
+uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 1986-01-01 --phase masters --setup
+
+# 初回構築（レース・オッズ・マイニング）
+uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 2025-12-31 --setup
+
+# 通常更新
+uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-12-31
+
+# 増分取得
+uv run python -m jvstable.cli load-data --start-date 2020-01-01 --end-date 2025-02-03 --incremental
+```
+
+### 2.4 メトリクス出力
+
+load-data 実行後、以下の形式でメトリクスがログに出力される。
+
+```
+METRICS {"event": "run_summary", "elapsed_sec": 123.45, "phases": ["races", "odds"], "record_count_by_spec": {"RA": 100, "SE": 1500, "O1": 200}}
+```
+
+---
+
+## 3. seed-code-masters
+
+code_masters シードを既存 DB に投入する（冪等）。
+
+```bash
+uv run python -m jvstable.cli seed-code-masters [オプション]
+```
+
+| オプション | 説明 |
+|------------|------|
+| `--log-file PATH` | ログ出力先ファイル |
+
+**用途**: `schemas/seeds/code_masters.sql` を更新した後、既存 DB にだけ反映したい場合。
+
+---
+
+## 4. check-stubs
+
+残留ゴースト（7 日以上 is_stub=TRUE）を検知する。
+
+```bash
+uv run python -m jvstable.cli check-stubs [オプション]
+```
+
+| オプション | 説明 |
+|------------|------|
+| `--log-file PATH` | ログ出力先ファイル |
+
+**出力例**:
+
+```
+=== 残留ゴースト検知結果 ===
+horses: 5 件
+jockeys: 2 件
+trainers: 0 件
+owners: 1 件
+breeders: 0 件
+合計: 8 件
+```
+
+---
+
+## 5. Alembic（マイグレーション）
+
+既存 DB にスキーマ変更を適用する場合は Alembic を使用する。
+
+```bash
+# 未適用リビジョンを適用
+uv run alembic upgrade head
+
+# 現在のスキーマを「適用済み」としてマーク（初回のみ）
+uv run alembic stamp head
+
+# 現在のリビジョンを確認
+uv run alembic current
+
+# 履歴を確認
+uv run alembic history
+```
+
+詳細は [04-migration.md](04-migration.md) を参照する。
+
+---
+
+## 6. 共通オプション
+
+すべてのコマンドで使用できるオプション。
+
+| オプション | 説明 |
+|------------|------|
+| `--log-file PATH` | ログ出力先ファイル（既定: `logs/jvstable.log`） |
+
+### 6.1 ログレベル
+
+環境変数 `LOG_LEVEL` でログレベルを切り替える。
+
+```bash
+LOG_LEVEL=DEBUG uv run python -m jvstable.cli load-data ...
+```
+
+| 値 | 説明 |
+|----|------|
+| DEBUG | 詳細なデバッグ情報 |
+| INFO | 通常の情報（既定） |
+| WARNING | 警告のみ |
+| ERROR | エラーのみ |
+
+---
+
+## 7. 関連ドキュメント
+
+- 初回セットアップ: [01-setup.md](01-setup.md)
+- 運用シナリオ: [03-scenarios.md](03-scenarios.md)
+- マイグレーション: [04-migration.md](04-migration.md)

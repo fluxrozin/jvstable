@@ -102,4 +102,4 @@ Synology NAS 等で PostgreSQL を動かし、Windows の JVStable からネッ�
 
 ## 3. 接続確認
 
-クライアント（`psql` や DBeaver 等）で、`.env` の `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` / `DB_PASSWORD` を使って接続できることを確認する。接続できない場合は [TROUBLESHOOTING.md](../TROUBLESHOOTING.md) の DB 接続まわりを参照する。
+クライアント（`psql` や DBeaver 等）で、`.env` の `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` / `DB_PASSWORD` を使って接続できることを確認する。接続できない場合は [TROUBLESHOOTING.md](../../TROUBLESHOOTING.md) の DB 接続まわりを参照する。

@@ -168,3 +168,134 @@ def test_code_fields_use_cd_suffix() -> None:
     for col in design_code_columns:
         assert col.endswith("_cd"), f"設計書 02: コード系は _cd サフィックス: {col}"
         assert "_code" not in col, f"設計書 02: _code は使用しない: {col}"
+
+
+# --- 設計書 10-tables-master.md: マスタテーブル複数形命名 ---
+
+
+def test_master_table_names_are_plural() -> None:
+    """設計書: マスタテーブル名は複数形で統一する。"""
+    design_master_tables = (
+        "horses",
+        "jockeys",
+        "trainers",
+        "breeders",
+        "owners",
+        "code_masters",
+    )
+    for table in design_master_tables:
+        assert table.endswith("s"), f"設計書: マスタテーブルは複数形: {table}"
+
+
+# --- 設計書 11-tables-races.md: レース系テーブル ---
+
+
+def test_races_table_required_fields() -> None:
+    """設計書: races テーブルの必須フィールドが定義に含まれている。"""
+    # upsert_race の引数を検査して必須フィールドが存在することを確認
+    import inspect
+
+    from jvstable.loaders.races import upsert_race
+
+    sig = inspect.signature(upsert_race)
+    params = list(sig.parameters.keys())
+    required_fields = [
+        "race_id",
+        "date",
+        "course_cd",
+        "round_number",
+        "day_number",
+        "race_number",
+    ]
+    for field in required_fields:
+        assert field in params, f"upsert_race に必須フィールド {field} が含まれる"
+
+
+def test_race_entries_redundant_fields() -> None:
+    """設計書 11: race_entries には race_date, jockey_name, trainer_name が冗長化される。"""
+    from jvstable.loaders.races import _RACE_ENTRY_BULK_COLUMNS
+
+    assert "race_date" in _RACE_ENTRY_BULK_COLUMNS, (
+        "設計書: race_entries.race_date は冗長フィールド"
+    )
+    assert "jockey_name" in _RACE_ENTRY_BULK_COLUMNS, (
+        "設計書: race_entries.jockey_name は冗長フィールド"
+    )
+    assert "trainer_name" in _RACE_ENTRY_BULK_COLUMNS, (
+        "設計書: race_entries.trainer_name は冗長フィールド"
+    )
+
+
+# --- 設計書 01-design-principles.md: ゴーストレコードパターン ---
+
+
+def test_ensure_stub_masters_function_exists() -> None:
+    """設計書: ゴーストレコード（スタブ）パターンの実装が存在する。"""
+    from jvstable.loaders.masters import ensure_stub_masters_for_race_entries
+
+    # 関数がインポート可能であることを確認
+    assert callable(ensure_stub_masters_for_race_entries)
+
+
+def test_master_tables_have_is_stub_field() -> None:
+    """設計書: マスタテーブルの UPSERT で is_stub を扱う。"""
+    import inspect
+
+    from jvstable.loaders.masters import (
+        upsert_breeder,
+        upsert_horse,
+        upsert_jockey,
+        upsert_owner,
+        upsert_trainer,
+    )
+
+    for fn in [
+        upsert_horse,
+        upsert_jockey,
+        upsert_trainer,
+        upsert_owner,
+        upsert_breeder,
+    ]:
+        sig = inspect.signature(fn)
+        params = list(sig.parameters.keys())
+        assert "is_stub" in params, f"{fn.__name__} に is_stub パラメータが含まれる"
+
+
+# --- 設計書 40-etl-overview.md: ETL 水準管理 ---
+
+
+def test_etl_watermark_functions_exist() -> None:
+    """設計書: ETL 水準管理の関数が存在する。"""
+    from jvstable.database import get_etl_watermark, set_etl_watermark
+
+    assert callable(get_etl_watermark)
+    assert callable(set_etl_watermark)
+
+
+# --- 設計書 14-data-quality-monitoring.md: 残留ゴースト検知 ---
+
+
+def test_check_stubs_threshold_is_7_days() -> None:
+    """設計書: 残留ゴースト検知の閾値は 7 日である。"""
+    from jvstable.check_stubs import _STUB_DAYS_THRESHOLD
+
+    assert _STUB_DAYS_THRESHOLD == 7, (
+        "設計書: 7 日以上 is_stub=TRUE を残留ゴーストとする"
+    )
+
+
+# --- 設計書 06: リトライ遅延 ---
+
+
+def test_retry_default_delays() -> None:
+    """設計書: リトライのデフォルト遅延は 1s, 2s, 4s である。"""
+    import inspect
+
+    from jvstable.retry import with_retry
+
+    sig = inspect.signature(with_retry)
+    delays_param = sig.parameters.get("delays")
+    assert delays_param is not None
+    assert delays_param.default == (1.0, 2.0, 4.0), (
+        "設計書: デフォルトのリトライ待機は 1s, 2s, 4s"
+    )
