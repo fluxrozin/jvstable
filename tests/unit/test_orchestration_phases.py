@@ -484,29 +484,15 @@ def test_handle_mining_record_tm_with_entries(ctx_mining) -> None:
 
 def test_handle_odds_record_invalid_spec(ctx_odds) -> None:
     """O1〜O4/HR/H1 以外は False."""
-    assert (
-        handle_odds_record(
-            ctx_odds,
-            "RA",
-            {},
-            MagicMock(),
-            MagicMock(),
-            MagicMock(),
-            MagicMock(),
-            MagicMock(),
-            MagicMock(),
-            MagicMock(),
-            1000,
-        )
-        is False
-    )
+    mock_buf = MagicMock()
+    with patch.object(ctx_odds, "ensure_odds_buffer", return_value=mock_buf):
+        result = handle_odds_record(ctx_odds, "RA", {})
+    assert result is False
 
 
 def test_handle_odds_record_o1_append_only(ctx_odds) -> None:
-    """O1 でバッチサイズに満たないときはバッファに append のみ."""
-    flush_fn = MagicMock()
-    after_fn = MagicMock()
-    get_conn = MagicMock(return_value=MagicMock())
+    """O1 で OddsBuffer.add_odds / add_timeseries が呼び出される."""
+    mock_buf = MagicMock()
     parsed = {
         "rows": [
             {
@@ -517,91 +503,45 @@ def test_handle_odds_record_o1_append_only(ctx_odds) -> None:
             {"odds_type": "place", "race_date": "2022-01-01"},
         ],
     }
-    result = handle_odds_record(
-        ctx_odds,
-        "O1",
-        parsed,
-        flush_fn,
-        after_fn,
-        get_conn,
-        MagicMock(),
-        MagicMock(),
-        MagicMock(),
-        MagicMock(),
-        odds_batch_size=1000,
-    )
+    with patch.object(ctx_odds, "ensure_odds_buffer", return_value=mock_buf):
+        result = handle_odds_record(ctx_odds, "O1", parsed)
     assert result is True
-    assert len(ctx_odds.odds_buffer) == 2
-    assert len(ctx_odds.odds_timeseries_buffer) == 1
-    flush_fn.assert_not_called()
+    # 2行とも add_odds が呼ばれる
+    assert mock_buf.add_odds.call_count == 2
+    # win タイプで race_date/announcement_time がある行だけ add_timeseries が呼ばれる
+    assert mock_buf.add_timeseries.call_count == 1
+    assert ctx_odds.odds_rows_in_file == 2
+    assert ctx_odds.odds_win_history_rows_in_file == 1
 
 
 def test_handle_odds_record_o2_o3_o4(ctx_odds) -> None:
-    """O2/O3/O4 でバッファに append、バッチサイズでフラッシュ."""
-    flush_fn = MagicMock()
-    after_fn = MagicMock()
-    get_conn = MagicMock(return_value=MagicMock())
-    upsert_odds = MagicMock()
+    """O2/O3/O4 で OddsBuffer.add_odds が呼び出される."""
+    mock_buf = MagicMock()
     parsed = {"rows": [{"race_id": "1"}, {"race_id": "2"}]}
-    result = handle_odds_record(
-        ctx_odds,
-        "O2",
-        parsed,
-        flush_fn,
-        after_fn,
-        get_conn,
-        upsert_odds,
-        MagicMock(),
-        MagicMock(),
-        MagicMock(),
-        odds_batch_size=2,
-    )
+    with patch.object(ctx_odds, "ensure_odds_buffer", return_value=mock_buf):
+        result = handle_odds_record(ctx_odds, "O2", parsed)
     assert result is True
-    assert len(ctx_odds.odds_buffer) == 0
-    flush_fn.assert_called()
+    assert mock_buf.add_odds.call_count == 2
+    assert ctx_odds.odds_rows_in_file == 2
 
 
 def test_handle_odds_record_hr(ctx_odds) -> None:
-    """HR で payout_buffer に追加、バッチサイズで upsert_payout_batch_fn 呼び出し."""
-    get_conn = MagicMock(return_value=MagicMock())
-    upsert_payout = MagicMock()
+    """HR で OddsBuffer.add_payout が呼び出される."""
+    mock_buf = MagicMock()
     parsed = {"rows": [{"race_id": "1"}, {"race_id": "2"}]}
-    result = handle_odds_record(
-        ctx_odds,
-        "HR",
-        parsed,
-        MagicMock(),
-        MagicMock(),
-        get_conn,
-        MagicMock(),
-        MagicMock(),
-        upsert_payout,
-        MagicMock(),
-        odds_batch_size=2,
-    )
+    with patch.object(ctx_odds, "ensure_odds_buffer", return_value=mock_buf):
+        result = handle_odds_record(ctx_odds, "HR", parsed)
     assert result is True
-    assert len(ctx_odds.payout_buffer) == 0
-    upsert_payout.assert_called_once()
+    assert mock_buf.add_payout.call_count == 2
+    assert ctx_odds.payout_rows_in_file == 2
 
 
 def test_handle_odds_record_h1(ctx_odds) -> None:
-    """H1 で ticket_count_buffer に追加、バッチサイズで upsert_ticket_count 呼び出し."""
-    get_conn = MagicMock(return_value=MagicMock())
-    upsert_ticket = MagicMock()
+    """H1 で OddsBuffer.add_ticket_count が呼び出される."""
+    mock_buf = MagicMock()
     parsed = {"rows": [{"race_id": "1"}, {"race_id": "2"}]}
-    result = handle_odds_record(
-        ctx_odds,
-        "H1",
-        parsed,
-        MagicMock(),
-        MagicMock(),
-        get_conn,
-        MagicMock(),
-        MagicMock(),
-        MagicMock(),
-        upsert_ticket,
-        odds_batch_size=2,
-    )
+    with patch.object(ctx_odds, "ensure_odds_buffer", return_value=mock_buf):
+        result = handle_odds_record(ctx_odds, "H1", parsed)
     assert result is True
-    assert len(ctx_odds.ticket_count_buffer) == 0
-    upsert_ticket.assert_called_once()
+    assert mock_buf.add_ticket_count.call_count == 2
+    assert ctx_odds.ticket_count_rows_in_file == 2

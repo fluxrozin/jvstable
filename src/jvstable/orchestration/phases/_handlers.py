@@ -265,14 +265,6 @@ def handle_odds_record(
     ctx: PhaseContext,
     record_spec: str,
     parsed: Dict[str, Any],
-    flush_odds_batch_fn: Any,
-    odds_after_batch_fn: Any,
-    get_odds_conn_fn: Any,
-    upsert_odds_batch_fn: Any,
-    upsert_odds_win_history_batch_fn: Any,
-    upsert_payout_batch_fn: Any,
-    upsert_ticket_count_batch_fn: Any,
-    odds_batch_size: int,
 ) -> bool:
     """オッズレコード（O1〜O4, HR, H1）を処理する.
 
@@ -280,20 +272,14 @@ def handle_odds_record(
         ctx: フェーズコンテキスト
         record_spec: レコード種別（O1/O2/O3/O4/HR/H1）
         parsed: パース済みレコード
-        flush_odds_batch_fn: バッチフラッシュ関数
-        odds_after_batch_fn: バッチ後処理関数
-        get_odds_conn_fn: オッズ接続取得関数
-        upsert_odds_batch_fn: オッズバッチ upsert 関数
-        upsert_odds_win_history_batch_fn: 単勝履歴バッチ upsert 関数
-        upsert_payout_batch_fn: 払戻バッチ upsert 関数
-        upsert_ticket_count_batch_fn: 票数バッチ upsert 関数
-        odds_batch_size: バッチサイズ
 
     Returns:
         処理した場合 True、スキップした場合 False
     """
     if record_spec not in ("O1", "O2", "O3", "O4", "HR", "H1"):
         return False
+
+    odds_buf = ctx.ensure_odds_buffer()
 
     if record_spec == "O1":
         # O1: 単勝・複勝・枠連の確定値は odds に、単勝の履歴は odds_win_history に投入
@@ -304,26 +290,10 @@ def handle_odds_record(
                 and row.get("race_date")
                 and row.get("announcement_time")
             ):
-                ctx.odds_timeseries_buffer.append(row)
+                odds_buf.add_timeseries(row)
                 ctx.odds_win_history_rows_in_file += 1
-            ctx.odds_buffer.append(row)
+            odds_buf.add_odds(row)
             ctx.odds_rows_in_file += 1
-
-        if len(ctx.odds_timeseries_buffer) >= odds_batch_size:
-            flush_odds_batch_fn(
-                ctx.odds_timeseries_buffer,
-                upsert_odds_win_history_batch_fn,
-            )
-            ctx.odds_timeseries_buffer.clear()
-            odds_after_batch_fn()
-
-        if len(ctx.odds_buffer) >= odds_batch_size:
-            flush_odds_batch_fn(
-                ctx.odds_buffer,
-                upsert_odds_batch_fn,
-            )
-            ctx.odds_buffer.clear()
-            odds_after_batch_fn()
 
         ctx.increment_record_count("O1")
         return True
@@ -333,15 +303,7 @@ def handle_odds_record(
         o2o4_rows = parsed.get("rows") or []
         ctx.odds_rows_in_file += len(o2o4_rows)
         for row in o2o4_rows:
-            ctx.odds_buffer.append(row)
-
-        if len(ctx.odds_buffer) >= odds_batch_size:
-            flush_odds_batch_fn(
-                ctx.odds_buffer,
-                upsert_odds_batch_fn,
-            )
-            ctx.odds_buffer.clear()
-            odds_after_batch_fn()
+            odds_buf.add_odds(row)
 
         ctx.increment_record_count(record_spec)
         return True
@@ -351,17 +313,7 @@ def handle_odds_record(
         hr_rows = parsed.get("rows") or []
         ctx.payout_rows_in_file += len(hr_rows)
         for row in hr_rows:
-            ctx.payout_buffer.append(row)
-
-        if len(ctx.payout_buffer) >= odds_batch_size:
-            upsert_payout_batch_fn(
-                ctx.engine,
-                ctx.payout_buffer,
-                ctx.race_exists_cached,
-                conn=get_odds_conn_fn(0),
-            )
-            ctx.payout_buffer.clear()
-            odds_after_batch_fn()
+            odds_buf.add_payout(row)
 
         ctx.increment_record_count("HR")
         return True
@@ -371,17 +323,7 @@ def handle_odds_record(
         h1_rows = parsed.get("rows") or []
         ctx.ticket_count_rows_in_file += len(h1_rows)
         for row in h1_rows:
-            ctx.ticket_count_buffer.append(row)
-
-        if len(ctx.ticket_count_buffer) >= odds_batch_size:
-            upsert_ticket_count_batch_fn(
-                ctx.engine,
-                ctx.ticket_count_buffer,
-                ctx.race_exists_cached,
-                conn=get_odds_conn_fn(0),
-            )
-            ctx.ticket_count_buffer.clear()
-            odds_after_batch_fn()
+            odds_buf.add_ticket_count(row)
 
         ctx.increment_record_count("H1")
         return True

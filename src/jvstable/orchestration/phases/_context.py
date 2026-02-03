@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
+from typing import Any, Callable, Dict, List, Literal, Optional
 
 from sqlalchemy.engine import Engine
 
@@ -16,6 +16,7 @@ from jvstable.orchestration.buffers import (
     CoursesBuffer,
     MasterBuffer,
     MiningBuffer,
+    OddsBuffer,
     RaceBuffer,
     TrainingBuffer,
 )
@@ -51,18 +52,7 @@ class PhaseContext:
     courses_buf: Optional[CoursesBuffer] = field(default=None, init=False)
     mining_buf: Optional[MiningBuffer] = field(default=None, init=False)
     master_buf: Optional[MasterBuffer] = field(default=None, init=False)
-
-    # オッズ用バッチバッファ
-    odds_buffer: List[Dict[str, Any]] = field(default_factory=list, init=False)
-    odds_timeseries_buffer: List[Dict[str, Any]] = field(
-        default_factory=list, init=False
-    )
-    payout_buffer: List[Dict[str, Any]] = field(default_factory=list, init=False)
-    ticket_count_buffer: List[Dict[str, Any]] = field(default_factory=list, init=False)
-
-    # オッズ用接続管理
-    odds_connections: List[Tuple[Any, Any]] = field(default_factory=list, init=False)
-    odds_batches_since_commit: int = field(default=0, init=False)
+    odds_buf: Optional[OddsBuffer] = field(default=None, init=False)
 
     # 統計カウンター
     record_count: int = field(default=0, init=False)
@@ -116,6 +106,14 @@ class PhaseContext:
         if self.master_buf is None:
             self.master_buf = MasterBuffer(self.engine)
         return self.master_buf
+
+    def ensure_odds_buffer(self) -> OddsBuffer:
+        """OddsBuffer を遅延初期化して返す."""
+        if self.odds_buf is None:
+            if self.race_exists_cached is None:
+                raise ValueError("race_exists_cached が設定されていない")
+            self.odds_buf = OddsBuffer(self.engine, self.race_exists_cached)
+        return self.odds_buf
 
     def increment_record_count(self, record_spec: str, count: int = 1) -> None:
         """レコードカウントを増やす."""
@@ -200,6 +198,17 @@ class PhaseContext:
             )
             self.race_buf = None
 
+    def close_odds_stream(self) -> None:
+        """オッズバッファをフラッシュし、コミット・クローズする."""
+        if self.odds_buf is None:
+            return
+        try:
+            self.odds_buf.close()
+        except Exception:
+            pass
+        finally:
+            self.odds_buf = None
+
     def close_all_streams(self) -> None:
         """すべてのバッファストリームをクローズする."""
         self.close_training_stream()
@@ -207,3 +216,4 @@ class PhaseContext:
         self.close_mining_stream()
         self.close_master_stream()
         self.close_race_stream()
+        self.close_odds_stream()

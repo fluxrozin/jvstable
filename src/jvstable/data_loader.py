@@ -3,9 +3,8 @@
 import logging
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Callable, Dict, Iterator, List, Literal, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Literal, Optional, Tuple
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
@@ -19,28 +18,14 @@ from jvstable.core.database import (
 )
 from jvstable.core.jra_api import JRAVanAPI
 from jvstable.core.retry import with_retry
-from jvstable.loaders import odds as loaders_odds
 from jvstable.loaders.courses import upsert_course
 from jvstable.loaders.training import upsert_training_record
 from jvstable.orchestration.buffers import (
     CoursesBuffer,
     TrainingBuffer,
 )
-from jvstable.orchestration.phases import (
-    PhaseContext,
-    handle_courses_record,
-    handle_master_record,
-    handle_mining_record,
-    handle_odds_record,
-    handle_race_record,
-    handle_training_record,
-)
 from jvstable.orchestration.constants import (
     JV_GETS_BUFFER_SIZE,
-    ODDS_BATCH_SIZE,
-    ODDS_COMMIT_EVERY_BATCHES,
-    ODDS_PARALLEL_MAX_WORKERS,
-    ODDS_PARALLEL_THRESHOLD,
 )
 from jvstable.orchestration.metrics import (
     RECORD_SPEC_TO_SAVE_TARGET as _RECORD_SPEC_TO_SAVE_TARGET,
@@ -50,6 +35,15 @@ from jvstable.orchestration.metrics import (
 )
 from jvstable.orchestration.metrics import (
     format_elapsed as _format_elapsed,
+)
+from jvstable.orchestration.phases import (
+    PhaseContext,
+    handle_courses_record,
+    handle_master_record,
+    handle_mining_record,
+    handle_odds_record,
+    handle_race_record,
+    handle_training_record,
 )
 from jvstable.orchestration.progress import (
     clear_progress_run as _clear_progress_run,
@@ -897,73 +891,6 @@ class DataLoader:
         )
         ctx.race_exists_cached = self._race_exists_cached
 
-        # odds フェーズ用: 接続管理とバッチ処理（ctx.odds_connections を使用）
-
-        def _odds_conn(i: int) -> Any:
-            """phase=odds の i 番目の接続を返す。未作成なら遅延作成する。"""
-            if phase != "odds":
-                return None
-            while len(ctx.odds_connections) <= i:
-                _c = self.engine.connect()
-                _t = _c.begin()
-                ctx.odds_connections.append((_c, _t))
-                if len(ctx.odds_connections) == 1:
-                    ctx.odds_batches_since_commit = 0
-            return ctx.odds_connections[i][0]
-
-        def _odds_after_batch() -> None:
-            """phase=odds でバッチ投入後に呼び、N回ごとに全接続をコミットする。"""
-            if not ctx.odds_connections:
-                return
-            ctx.odds_batches_since_commit += 1
-            if ctx.odds_batches_since_commit >= ODDS_COMMIT_EVERY_BATCHES:
-                for idx in range(len(ctx.odds_connections)):
-                    _c, _t = ctx.odds_connections[idx]
-                    _t.commit()
-                    ctx.odds_connections[idx] = (_c, _c.begin())
-                ctx.odds_batches_since_commit = 0
-
-        def _flush_odds_batch_parallel(
-            _buf: List[Dict[str, Any]],
-            upsert_batch_fn: Callable[..., None],
-        ) -> None:
-            """行数に応じて1本または複数本で並列フラッシュする。"""
-            _n = len(_buf)
-            if phase != "odds" or _n < ODDS_PARALLEL_THRESHOLD:
-                n_workers = 1
-            else:
-                n_workers = min(
-                    max(2, _n // ODDS_PARALLEL_THRESHOLD),
-                    ODDS_PARALLEL_MAX_WORKERS,
-                )
-            if n_workers == 1:
-                upsert_batch_fn(
-                    self.engine,
-                    _buf,
-                    self._race_exists_cached,
-                    conn=_odds_conn(0),
-                )
-            else:
-                chunk_size = _n // n_workers
-                chunks = [
-                    _buf[i * chunk_size : (i + 1) * chunk_size]
-                    for i in range(n_workers - 1)
-                ]
-                chunks.append(_buf[(n_workers - 1) * chunk_size :])
-                with ThreadPoolExecutor(max_workers=n_workers) as _exec:
-                    futures = [
-                        _exec.submit(
-                            upsert_batch_fn,
-                            self.engine,
-                            ch,
-                            self._race_exists_cached,
-                            _odds_conn(i),
-                        )
-                        for i, ch in enumerate(chunks)
-                    ]
-                    for f in futures:
-                        f.result()
-
         while True:
             try:
                 if record_iter is not None:
@@ -1106,19 +1033,7 @@ class DataLoader:
                             handle_mining_record(ctx, record_spec, parsed)
                         # オッズ: O1〜O4, HR, H1 → handle_odds_record
                         elif record_spec in ("O1", "O2", "O3", "O4", "HR", "H1"):
-                            handle_odds_record(
-                                ctx,
-                                record_spec,
-                                parsed,
-                                _flush_odds_batch_parallel,
-                                _odds_after_batch,
-                                _odds_conn,
-                                loaders_odds.upsert_odds_batch,
-                                loaders_odds.upsert_odds_win_history_batch,
-                                loaders_odds.upsert_payout_batch,
-                                loaders_odds.upsert_ticket_count_batch,
-                                ODDS_BATCH_SIZE,
-                            )
+                            handle_odds_record(ctx, record_spec, parsed)
                         # レース: RA, SE → handle_race_record
                         elif record_spec in ("RA", "SE"):
                             handle_race_record(ctx, record_spec, parsed, data)
@@ -1267,54 +1182,7 @@ class DataLoader:
                                 ctx.record_count += 1 + se_count
                         ctx.close_race_stream()
                     # odds フェーズ: 残りバッファをフラッシュし、接続をコミット・クローズ
-                    odds_conn_final = _odds_conn(0) if ctx.odds_connections else None
-                    if ctx.odds_buffer:
-                        loaders_odds.upsert_odds_batch(
-                            self.engine,
-                            ctx.odds_buffer,
-                            self._race_exists_cached,
-                            conn=odds_conn_final,
-                        )
-                        ctx.odds_buffer.clear()
-                    if ctx.odds_timeseries_buffer:
-                        loaders_odds.upsert_odds_win_history_batch(
-                            self.engine,
-                            ctx.odds_timeseries_buffer,
-                            self._race_exists_cached,
-                            conn=odds_conn_final,
-                        )
-                        ctx.odds_timeseries_buffer.clear()
-                    if ctx.payout_buffer:
-                        loaders_odds.upsert_payout_batch(
-                            self.engine,
-                            ctx.payout_buffer,
-                            self._race_exists_cached,
-                            conn=odds_conn_final,
-                        )
-                        ctx.payout_buffer.clear()
-                    if ctx.ticket_count_buffer:
-                        loaders_odds.upsert_ticket_count_batch(
-                            self.engine,
-                            ctx.ticket_count_buffer,
-                            self._race_exists_cached,
-                            conn=odds_conn_final,
-                        )
-                        ctx.ticket_count_buffer.clear()
-                    if ctx.odds_connections:
-                        try:
-                            for _c, _t in ctx.odds_connections:
-                                _t.commit()
-                        except Exception:
-                            for _c, _t in ctx.odds_connections:
-                                try:
-                                    _t.rollback()
-                                except Exception:
-                                    pass
-                            raise
-                        finally:
-                            for _c, _t in ctx.odds_connections:
-                                _c.close()
-                            ctx.odds_connections.clear()
+                    ctx.close_odds_stream()
                     # phase=races 時: 調教・コース・マイニングをフラッシュしてからコミット・クローズ
                     if phase == "races":
                         ctx.close_training_stream()
