@@ -8,49 +8,106 @@ PostgreSQL のバックアップとリカバリの手順を説明する。
 
 | 項目 | 方針 |
 |------|------|
-| **DB バックアップ** | pg_dump による日次バックアップ |
+| **DB バックアップ** | docker-compose の `backups` サービスによる pg_dump の定期実行 |
 | **アプリ設定** | `.env` とスケジュール定義を別途バックアップ |
 
----
-
-## 2. pg_dump によるバックアップ
-
-データベースを指定して `pg_dump` を実行すると、**テーブル・ビュー・マテリアライズドビュー・関数・トリガ・インデックス・制約・シーケンス・計算式（生成列）など、その DB に属するオブジェクトをすべて一括でバックアップ**する。
-
-| バックアップ対象の例 |
-|----------------------|
-| テーブル（データ含む） |
-| ビュー（定義） |
-| マテリアライズドビュー（定義およびデータ） |
-| インデックス・制約・シーケンス |
-| 関数・トリガ |
-| 生成列（GENERATED 列）や計算式の定義 |
-| スキーマ・ロール・権限（`-d` のみの場合は DB 内オブジェクト） |
-
-`-t` でテーブルを限定しない限り、上記はすべて 1 つのダンプに含まれる。
-
-### 手順（カスタム形式）
-
-```bash
-pg_dump -h localhost -p 5432 -U myuser -d jvstable_db -Fc -f backup.dump
-```
-
-| オプション | 説明 |
-|------------|------|
-| `-Fc` | カスタム形式（圧縮、並列リストア対応） |
-| `-f` | 出力ファイル |
+本プロジェクトでは、**docker-compose.yml の `backups` サービス**（[prodrigestivill/postgres-backup-local](https://github.com/prodrigestivill/docker-postgres-backup-local)）を用いて、Postgres コンテナ（`db`）に接続し、スケジュールに従って pg_dump を実行する。ホストの cron やタスクスケジューラは不要である。
 
 ---
 
-## 3. リストア
+## 2. backups サービスによるバックアップ
+
+### 2.1 構成
+
+- **イメージ**: `prodrigestivill/postgres-backup-local:18`
+- **接続先**: 同一 compose 内の `db` サービス（`POSTGRES_HOST=db`）
+- **出力**: ホストの `./pgdumps` にマウント（コンテナ内は `/backups`）
+- **形式**: pg_dump のプレーン SQL を gzip 圧縮（`.sql.gz`）
+- **対象**: データベース全体（テーブル・ビュー・マテリアライズドビュー・関数・トリガ・インデックス・制約・シーケンス・計算式など一括）
+
+### 2.2 環境変数（docker-compose / .env）
+
+| 変数 | 説明 | 既定値（compose） | .env.example |
+|------|------|-------------------|--------------|
+| `POSTGRES_HOST` | DB ホスト | - | 利用せず（compose で db） |
+| `POSTGRES_DB` | データベース名 | `${DB_NAME:-jvstable_db}` | - |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` | 接続認証 | `${DB_USER}` / `${DB_PASSWORD}` | - |
+| `SCHEDULE` | cron 式（実行間隔） | `@weekly` | `0 4 * * 2`（火曜 4:00） |
+| `BACKUP_KEEP_DAYS` | 保持日数（過ぎたバックアップを削除） | `60` | `60` |
+| `BACKUP_SUFFIX` | ファイル拡張子 | `.sql.gz` | 未指定時 .sql.gz |
+
+`.env` で `BACKUP_SCHEDULE` を設定すると compose の `SCHEDULE` に渡せる（例: 週次なら `0 4 * * 2`）。
+
+### 2.3 手動で今すぐバックアップする
+
+スケジュールを待たずに、今すぐバックアップが正しく動くか確認したい場合は、**バックアップを実行するサーバ（Docker が動いているホスト）にリモートログインしたターミナル**で以下を実行する。
 
 ```bash
-pg_restore -h localhost -p 5432 -U myuser -d jvstable_db -c backup.dump
+docker exec jvstable-backups /backup.sh
 ```
 
-| オプション | 説明 |
-|------------|------|
-| `-c` | リストア前に既存オブジェクトを DROP |
+実行後、**`./pgdumps` フォルダ内に `.sql.gz` ファイルが生成されていれば成功**である。
+
+---
+
+## 3. リストア（復元）
+
+万が一の際にバックアップからデータを復元する手順である。基本的には、pg_dump で作成された `.sql.gz` ファイルを解凍し、psql でデータベースに流し込む流れになる。
+
+### 3.1 復元するファイルの確認
+
+サーバ側の **`./pgdumps/last/`** フォルダ（バックアップイメージが最新を指すシンボリックリンクを置く場合）や **`./pgdumps`** 直下から、復元したいファイル名を確認する。
+
+例: `jvstable_db-20260203-105926.sql.gz`
+
+### 3.2 既存データのクリーンアップ（推奨）
+
+データの競合を避けるため、一度データベースの中身を空にするか、既存のコンテナを停止してボリュームをリセットするのが安全である。
+
+1. **実行中のコンテナを停止・削除する**
+
+   ```bash
+   docker compose down
+   ```
+
+2. **pgdata ディレクトリを削除し、作り直す**  
+   サーバ側にあるデータ実体を削除する。
+
+   ```bash
+   sudo rm -rf ./pgdata
+   mkdir pgdata
+   ```
+
+3. **まっさらな状態で DB を起動する**
+
+   ```bash
+   docker compose up -d
+   ```
+
+この時点で、`.env` の **`DB_NAME`** で指定した名前（例: `jvstable_db`）の**空のデータベース**が作成される。
+
+### 3.3 リストアの実行
+
+バックアップファイルは `.gz` で圧縮されているため、解凍しながら `db` コンテナ内の psql へ流し込む。**サーバ側のターミナル**で、`pgdumps` がある階層（プロジェクトルート）から以下を実行する。
+
+```bash
+# zcat で解凍し、パイプで docker 内の psql に渡す
+zcat ./pgdumps/last/対象のファイル名.sql.gz | docker exec -i jvstable-postgres psql -U myuser -d jvstable_db
+```
+
+| オプション・引数 | 説明 |
+|------------------|------|
+| `-i` | インタラクティブモード（標準入力を受け付けるため必須） |
+| `-U` | `.env` で設定した **DB_USER**（例: `myuser`） |
+| `-d` | `.env` で設定した **DB_NAME**（例: `jvstable_db`） |
+
+実際のファイル名に置き換える例:
+
+```bash
+zcat ./pgdumps/last/jvstable_db-20260203-105926.sql.gz | docker exec -i jvstable-postgres psql -U myuser -d jvstable_db
+```
+
+リストアが完了すると、バックアップ時点のデータでデータベースが復元されている。
 
 ---
 
@@ -61,7 +118,7 @@ pg_dump によるリストアができない場合に限り、init-db と load-d
 **注意**:
 
 - **所要時間**: 全期間の再取得には数日〜数週間かかり、運用負荷が大きい。
-- **時系列データの喪失**: 再取得は「現在取得可能なデータ」の再投入であり、バックアップ時点の状態には戻らない。取得元に残っていないデータや、過去にだけ存在した時点のスナップショットは復元されない。**通常の復旧は pg_dump のリストアで行うこと。**
+- **時系列データの喪失**: 再取得は「現在取得可能なデータ」の再投入であり、バックアップ時点の状態には戻らない。取得元に残っていないデータや、過去にだけ存在した時点のスナップショットは復元されない。**通常の復旧はバックアップのリストアで行うこと。**
 
 ```bash
 # スキーマを初期化
@@ -76,33 +133,12 @@ uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 2025-
 
 ---
 
-## 5. バックアップのスケジュール
+## 5. スケジュールとリテンション
 
-**PostgreSQL の公式 Docker イメージ（サーバー側コンテナ）にはバックアップのスケジュール実行機能は含まれていない。** 本運用では、pg_dump（PostgreSQL 標準ツール）をホスト側で定期実行する。**ホストが Windows の場合は、Windows のタスクスケジューラでバッチまたは PowerShell をスケジュール実行する。** Postgres が Docker で動いている場合は、ホストから `localhost:5432` に接続して pg_dump を実行するか、ホストから `docker exec <container> pg_dump ...` でコンテナ内の pg_dump を実行する。
+- **実行スケジュール**: `backups` コンテナ内の cron が `SCHEDULE`（または `.env` の `BACKUP_SCHEDULE`）に従って実行する。既定は `@weekly`。`.env.example` では `0 4 * * 2`（毎週火曜 4:00）を例示している。
+- **リテンション**: `BACKUP_KEEP_DAYS` を超えたバックアップは自動削除される。既定・例ともに 60 日。
 
-### 5.1 日次バックアップ（例・Windows）
-
-タスクスケジューラで毎日実行する。バックアップ先は任意のパスに変更する。pg_dump は PostgreSQL をインストールした環境、または Docker 利用時は `docker exec` で実行する。
-
-**PowerShell の例**（`C:\backups` に保存、7 日より古いファイルを削除）:
-
-```powershell
-$BackupDir = "C:\backups"
-$Date = Get-Date -Format "yyyyMMdd"
-$env:PGPASSWORD = "yourpassword"
-& pg_dump -h localhost -p 5432 -U myuser -d jvstable_db -Fc -f "$BackupDir\jvstable_$Date.dump"
-Get-ChildItem $BackupDir -Filter "jvstable_*.dump" | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-7) } | Remove-Item
-```
-
-タスクスケジューラでは「プログラムの開始」に `powershell.exe`、「引数」に `-File C:\path\to\backup.ps1` のようにスクリプトを指定し、トリガーで日次実行を設定する。
-
-### 5.2 リテンションポリシー
-
-| 種別 | 保持期間 |
-|------|---------|
-| 日次バックアップ | 7 日 |
-| 週次バックアップ | 4 週 |
-| 月次バックアップ | 12 ヶ月 |
+ホスト（Windows 等）のタスクスケジューラで pg_dump を回す運用も可能だが、本構成では **backups コンテナのスケジュール実行を標準**とする。
 
 ---
 
@@ -111,3 +147,4 @@ Get-ChildItem $BackupDir -Filter "jvstable_*.dump" | Where-Object { $_.LastWrite
 - 運用シナリオ: [03-scenarios.md](03-scenarios.md)
 - DevOps: [06-devops.md](06-devops.md)
 - 容量計画: [../../database/60-capacity-operations.md](../../database/60-capacity-operations.md)
+- docker-compose: [../../docker-compose.yml](../../docker-compose.yml)

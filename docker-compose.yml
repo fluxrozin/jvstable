@@ -21,6 +21,23 @@ services:
       -c log_directory=/var/log/postgresql
       -c log_filename=postgresql-%Y-%m-%d.log
 
+  backups:
+    image: prodrigestivill/postgres-backup-local:18
+    container_name: jvstable-backups
+    restart: always
+    environment:
+      - POSTGRES_HOST=db
+      - POSTGRES_DB=${DB_NAME:-jvstable_db}
+      - POSTGRES_USER=${DB_USER:-myuser}
+      - POSTGRES_PASSWORD=${DB_PASSWORD:-mypassword}
+      - SCHEDULE=${BACKUP_SCHEDULE:-@weekly}
+      - BACKUP_KEEP_DAYS=${BACKUP_KEEP_DAYS:-60}
+      - BACKUP_SUFFIX=.sql.gz
+    volumes:
+      - ./pgdumps:/backups
+    depends_on:
+      - db
+
   pgadmin:
     image: dpage/pgadmin4:latest
     container_name: jvstable-pgadmin
