@@ -33,6 +33,12 @@ def load_races_phase(
         フェーズ完了時のメトリクス辞書
     """
     logger.info(
+        "取得・処理開始: データ種別=RACE, option=%s, ファイル数=%s（ダウンロード=%s）",
+        config.option,
+        readcount,
+        downloadcount,
+    )
+    logger.info(
         "  → レコード種別 RA/SE/CS/HC/WC → races/race_entries/courses/training_records"
     )
 

@@ -34,6 +34,17 @@ def load_odds_phase(
     Returns:
         フェーズ完了時のメトリクス辞書
     """
+    logger.info(
+        "取得・処理開始: データ種別=RACE, option=%s, ファイル数=%s（ダウンロード=%s）",
+        config.option,
+        readcount,
+        downloadcount,
+    )
+    logger.info("  → レコード種別 O1～O4/HR/H1 等 → odds/payouts/ticket_counts")
+
+    if downloadcount > 0 and config.wait_for_download:
+        config.wait_for_download(downloadcount)
+
     # オッズは「race_id が races に存在する場合のみ」登録する。
     # 指定期間にレースが1件も無いとオッズが一切入らないため、事前に警告する。
     with config.engine.connect() as conn:
@@ -60,9 +71,6 @@ def load_odds_phase(
                 "ヒント: races には全期間で %s 件ありますが、指定日には0件です。",
                 total_races,
             )
-
-    if downloadcount > 0 and config.wait_for_download:
-        config.wait_for_download(downloadcount)
 
     progress_key = get_progress_key(
         config.start_date, config.end_date, phase="odds", use_setup=False

@@ -29,14 +29,12 @@ def load_masters_phase(
     Returns:
         フェーズ完了時のメトリクス辞書
     """
-    option_masters = 4 if config.use_setup else 1
-
     # 第1段階: DIFF（旧フォーマット）で取得
     return_code_diff, readcount_diff, downloadcount_diff, _ = with_retry(
         lambda: config.api.jv_open(
             dataspec="DIFF",
             fromtime=config.fromtime,
-            option=option_masters,
+            option=config.option_masters,
         ),
         should_retry=lambda r: r[0] != 0,
         delays=(1.0, 2.0, 4.0),
@@ -59,7 +57,7 @@ def load_masters_phase(
                 )
         logger.info(
             "取得・処理開始: データ種別=DIFF, option=%s, ファイル数=%s",
-            option_masters,
+            config.option_masters,
             readcount_diff,
         )
         logger.info(
@@ -99,7 +97,7 @@ def load_masters_phase(
         lambda: config.api.jv_open(
             dataspec="DIFN",
             fromtime=config.fromtime,
-            option=option_masters,
+            option=config.option_masters,
         ),
         should_retry=lambda r: r[0] != 0,
         delays=(1.0, 2.0, 4.0),
@@ -122,7 +120,7 @@ def load_masters_phase(
                 )
         logger.info(
             "取得・処理開始: データ種別=DIFN, option=%s, ファイル数=%s",
-            option_masters,
+            config.option_masters,
             readcount_difn,
         )
         logger.info(

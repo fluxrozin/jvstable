@@ -45,8 +45,10 @@ def mock_api_no_data():
 
 def test_load_race_data_masters_phase(mock_api_no_data, mock_engine) -> None:
     """masters フェーズの正常系（データなしで早期 return）."""
-    with patch("jvstable.data_loader.refresh_pedigree_closure"):
-        with patch("jvstable.data_loader._load_progress", return_value={}):
+    with patch("jvstable.orchestration.loaders.masters.refresh_pedigree_closure"):
+        with patch(
+            "jvstable.orchestration.loaders.masters.load_progress", return_value={}
+        ):
             loader = DataLoader(db_engine=mock_engine, jra_api=mock_api_no_data)
             result = loader.load_race_data(
                 start_date=date(2024, 1, 1),
@@ -102,22 +104,18 @@ def test_load_race_data_mining_phase(mock_api_no_data, mock_engine) -> None:
 
 def test_load_race_data_phase_return_structure(mock_api_no_data, mock_engine) -> None:
     """各フェーズの戻り値に event, phase, start_date, end_date, incremental, record_count_by_spec が含まれる."""
-    with patch("jvstable.data_loader._load_progress", return_value={}):
+    with (
+        patch("jvstable.data_loader._load_progress", return_value={}),
+        patch("jvstable.orchestration.loaders.masters.refresh_pedigree_closure"),
+        patch("jvstable.orchestration.loaders.masters.load_progress", return_value={}),
+    ):
         loader = DataLoader(db_engine=mock_engine, jra_api=mock_api_no_data)
         for phase in ("masters", "races", "odds", "mining"):
-            if phase == "masters":
-                with patch("jvstable.data_loader.refresh_pedigree_closure"):
-                    result = loader.load_race_data(
-                        start_date=date(2024, 1, 1),
-                        end_date=date(2024, 1, 7),
-                        phase=phase,
-                    )
-            else:
-                result = loader.load_race_data(
-                    start_date=date(2024, 1, 1),
-                    end_date=date(2024, 1, 7),
-                    phase=phase,
-                )
+            result = loader.load_race_data(
+                start_date=date(2024, 1, 1),
+                end_date=date(2024, 1, 7),
+                phase=phase,
+            )
             assert result is not None
             assert result["event"] == "phase_metrics"
             assert result["phase"] == phase

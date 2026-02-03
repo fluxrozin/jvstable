@@ -13,8 +13,6 @@ from jvstable.core.database import (
     create_engine_from_env,
     get_etl_watermark,
     get_max_race_date,
-    refresh_pedigree_closure,
-    set_etl_watermark,
 )
 from jvstable.core.retry import with_retry
 from jvstable.infra import JRAVanAPI
@@ -32,7 +30,13 @@ from jvstable.orchestration.derived_columns import (
     update_post_pace_position_4c_ratio,
     update_post_speed_figure,
 )
-from jvstable.orchestration.loaders import LoadConfig
+from jvstable.orchestration.loaders import (
+    LoadConfig,
+    load_masters_phase,
+    load_mining_phase,
+    load_odds_phase,
+    load_races_phase,
+)
 from jvstable.orchestration.metrics import (
     emit_phase_metrics as _emit_phase_metrics,
 )
@@ -177,476 +181,6 @@ class DataLoader:
             race_exists_cached=self._race_exists_cached,
         )
 
-    def _load_masters_phase(
-        self, config: LoadConfig, started_at: float
-    ) -> Optional[Dict[str, Any]]:
-        """masters フェーズを実行する.
-
-        Args:
-            config: ロード設定
-            started_at: 処理開始時刻（time.monotonic()）
-
-        Returns:
-            フェーズ完了時のメトリクス辞書
-        """
-        # マスタは DIFF（旧フォーマット）→ DIFN（新フォーマット）の順で取得。
-        # option=4 は全件／長期、option=1 は増分（前回提供分からの変更・追加）。
-
-        # 第1段階: DIFF（旧フォーマット）で取得
-        return_code_diff, readcount_diff, downloadcount_diff, _ = with_retry(
-            lambda: self.api.jv_open(
-                dataspec="DIFF",
-                fromtime=config.fromtime,
-                option=config.option_masters,
-            ),
-            should_retry=lambda r: r[0] != 0,
-            delays=(1.0, 2.0, 4.0),
-        )
-        if return_code_diff == 0 and readcount_diff > 0:
-            progress_key_masters = _get_progress_key(
-                config.start_date,
-                config.end_date,
-                phase="masters",
-                use_setup=False,
-            )
-            progress_runs = _load_progress()
-            resume_diff: Optional[int] = None
-            if progress_key_masters in progress_runs:
-                last = progress_runs[progress_key_masters].get("last_file_index_diff")
-                if isinstance(last, int) and last > 0:
-                    resume_diff = last
-                    logger.info(
-                        "レジューム: DIFF ファイル %s から再開します（前回 %s ファイルまで処理済み）",
-                        last,
-                        last,
-                    )
-            logger.info(
-                "取得・処理開始: データ種別=DIFF, option=%s, ファイル数=%s",
-                config.option_masters,
-                readcount_diff,
-            )
-            logger.info(
-                "  → レコード種別 UM/KS/CH/BN/BR → horses/jockeys/trainers/owners/breeders"
-            )
-            if downloadcount_diff > 0:
-                self._wait_for_download(downloadcount_diff)
-            self._read_and_save_data(
-                readcount_diff,
-                config.courses,
-                phase="masters",
-                masters_format="old",
-                current_dataspec="DIFF",
-                resume_from_file_index=resume_diff,
-                progress_key=progress_key_masters,
-                progress_run_info={
-                    "start_date": str(config.start_date),
-                    "end_date": str(config.end_date),
-                    "phase": "masters",
-                    "masters_stream": "DIFF",
-                },
-                progress_file_index_key="last_file_index_diff",
-            )
-            elapsed = time.monotonic() - started_at
-            logger.info(
-                "マスタ（DIFF・旧フォーマット）完了（%s）",
-                _format_elapsed(elapsed),
-            )
-        else:
-            logger.debug(
-                "DIFF スキップ: データなし (readcount=%s)",
-                readcount_diff,
-            )
-        try:
-            self.api.jv_close()
-        except Exception as e:
-            logger.debug("JVClose（DIFN 取得前）: %s", e)
-
-        # 第2段階: DIFN（新フォーマット）で 2023年8月以降を取得し、同一キーで UPSERT
-        return_code_difn, readcount_difn, downloadcount_difn, _ = with_retry(
-            lambda: self.api.jv_open(
-                dataspec="DIFN",
-                fromtime=config.fromtime,
-                option=config.option_masters,
-            ),
-            should_retry=lambda r: r[0] != 0,
-            delays=(1.0, 2.0, 4.0),
-        )
-        if return_code_difn == 0 and readcount_difn > 0:
-            progress_key_masters = _get_progress_key(
-                config.start_date,
-                config.end_date,
-                phase="masters",
-                use_setup=False,
-            )
-            progress_runs = _load_progress()
-            resume_difn: Optional[int] = None
-            if progress_key_masters in progress_runs:
-                last = progress_runs[progress_key_masters].get("last_file_index_difn")
-                if isinstance(last, int) and last > 0:
-                    resume_difn = last
-                    logger.info(
-                        "レジューム: DIFN ファイル %s から再開します（前回 %s ファイルまで処理済み）",
-                        last,
-                        last,
-                    )
-            logger.info(
-                "取得・処理開始: データ種別=DIFN, option=%s, ファイル数=%s",
-                config.option_masters,
-                readcount_difn,
-            )
-            logger.info(
-                "  → レコード種別 UM/KS/CH/BN/BR → horses/jockeys/trainers/owners/breeders"
-            )
-            if downloadcount_difn > 0:
-                self._wait_for_download(downloadcount_difn)
-            self._read_and_save_data(
-                readcount_difn,
-                config.courses,
-                phase="masters",
-                masters_format="new",
-                current_dataspec="DIFN",
-                resume_from_file_index=resume_difn,
-                progress_key=progress_key_masters,
-                progress_run_info={
-                    "start_date": str(config.start_date),
-                    "end_date": str(config.end_date),
-                    "phase": "masters",
-                    "masters_stream": "DIFN",
-                },
-                progress_file_index_key="last_file_index_difn",
-            )
-            elapsed = time.monotonic() - started_at
-            logger.info(
-                "マスタ（DIFN・新フォーマット）完了（%s）",
-                _format_elapsed(elapsed),
-            )
-        else:
-            logger.debug(
-                "DIFN スキップ: データなし (readcount=%s)",
-                readcount_difn,
-            )
-        try:
-            self.api.jv_close()
-        except Exception as e:
-            logger.debug("JVClose（RACE 取得前）: %s", e)
-
-        # pedigree_closure の再構築
-        logger.info("pedigree_closure を再構築しています...")
-        refresh_pedigree_closure(self.engine)
-        logger.info("pedigree_closure の再構築が完了しました")
-        if config.incremental:
-            with self.engine.begin() as conn:
-                set_etl_watermark(conn, "masters", datetime.now(timezone.utc))
-            logger.debug("etl_watermarks（phase=masters）を更新しました")
-        elapsed = time.monotonic() - started_at
-        progress_key_masters = _get_progress_key(
-            config.start_date,
-            config.end_date,
-            phase="masters",
-            use_setup=False,
-        )
-        runs = _load_progress()
-        rcs = runs.get(progress_key_masters, {}).get("record_count_by_spec") or {}
-        return _emit_phase_metrics(
-            "masters",
-            elapsed,
-            config.start_date,
-            config.end_date,
-            config.incremental,
-            rcs,
-        )
-
-    def _load_races_phase(
-        self,
-        config: LoadConfig,
-        started_at: float,
-        readcount: int,
-        downloadcount: int,
-        lastfiletimestamp: str,
-    ) -> Optional[Dict[str, Any]]:
-        """races フェーズを実行する.
-
-        Args:
-            config: ロード設定
-            started_at: 処理開始時刻（time.monotonic()）
-            readcount: 読み込み予定ファイル数
-            downloadcount: ダウンロード予定ファイル数
-            lastfiletimestamp: 最終ファイルタイムスタンプ
-
-        Returns:
-            フェーズ完了時のメトリクス辞書
-        """
-        logger.info(
-            "取得・処理開始: データ種別=RACE, option=%s, ファイル数=%s（ダウンロード=%s）",
-            config.option,
-            readcount,
-            downloadcount,
-        )
-        logger.info(
-            "  → レコード種別 RA/SE/CS/HC/WC → races/race_entries/courses/training_records"
-        )
-
-        if downloadcount > 0:
-            self._wait_for_download(downloadcount)
-
-        progress_key = _get_progress_key(
-            config.start_date,
-            config.end_date,
-            phase="races",
-            use_setup=config.use_setup,
-        )
-        progress_runs = _load_progress()
-        resume_from_file_index: Optional[int] = None
-        if progress_key in progress_runs:
-            last = progress_runs[progress_key].get("last_file_index")
-            if isinstance(last, int) and last > 0:
-                resume_from_file_index = last
-                logger.info(
-                    "レジューム: ファイル %s から再開します（前回 %s ファイルまで処理済み）",
-                    last,
-                    last,
-                )
-        self._read_and_save_data(
-            readcount,
-            config.courses,
-            phase="races",
-            current_dataspec="RACE",
-            start_date=config.start_date,
-            end_date=config.end_date,
-            resume_from_file_index=resume_from_file_index,
-            progress_key=progress_key,
-            progress_run_info={
-                "start_date": str(config.start_date),
-                "end_date": str(config.end_date),
-                "phase": "races",
-                "use_setup": config.use_setup,
-            },
-        )
-        elapsed = time.monotonic() - started_at
-        logger.info(
-            "レース・出走馬（データ種別=RACE）処理完了（%s）",
-            _format_elapsed(elapsed),
-        )
-        try:
-            self.api.jv_close()
-        except Exception as e:
-            logger.debug("JVClose（COMM/SLOP/WOOD 取得前）: %s", e)
-        logger.info(
-            "取得・処理開始: データ種別=COMM/SLOP/WOOD（レコード種別 CS→courses, HC/WC→training_records）"
-        )
-        self._load_auxiliary_streams(
-            config.race_fromtime, config.option, start_date=config.start_date
-        )
-        elapsed = time.monotonic() - started_at
-        logger.info(
-            "データ取得完了: 最終タイムスタンプ=%s（合計 %s）",
-            lastfiletimestamp,
-            _format_elapsed(elapsed),
-        )
-        runs = _load_progress()
-        rcs = runs.get(progress_key, {}).get("record_count_by_spec") or {}
-        return _emit_phase_metrics(
-            "races",
-            elapsed,
-            config.start_date,
-            config.end_date,
-            config.incremental,
-            rcs,
-        )
-
-    def _load_odds_phase(
-        self,
-        config: LoadConfig,
-        started_at: float,
-        readcount: int,
-        downloadcount: int,
-        lastfiletimestamp: str,
-    ) -> Optional[Dict[str, Any]]:
-        """odds フェーズを実行する.
-
-        Args:
-            config: ロード設定
-            started_at: 処理開始時刻（time.monotonic()）
-            readcount: 読み込み予定ファイル数
-            downloadcount: ダウンロード予定ファイル数
-            lastfiletimestamp: 最終ファイルタイムスタンプ
-
-        Returns:
-            フェーズ完了時のメトリクス辞書
-        """
-        logger.info(
-            "取得・処理開始: データ種別=RACE, option=%s, ファイル数=%s（ダウンロード=%s）",
-            config.option,
-            readcount,
-            downloadcount,
-        )
-        logger.info("  → レコード種別 O1～O4/HR/H1 等 → odds/payouts/ticket_counts")
-
-        if downloadcount > 0:
-            self._wait_for_download(downloadcount)
-
-        # オッズは「race_id が races に存在する場合のみ」登録する。
-        # 指定期間にレースが1件も無いとオッズが一切入らないため、事前に警告する。
-        with self.engine.connect() as conn:
-            race_count = conn.execute(
-                text(
-                    "SELECT COUNT(*) FROM races WHERE date >= :start AND date <= :end"
-                ),
-                {"start": config.start_date, "end": config.end_date},
-            ).scalar()
-            total_races = conn.execute(
-                text("SELECT COUNT(*) FROM races"),
-            ).scalar()
-        if race_count == 0:
-            logger.warning(
-                "指定期間（%s ～ %s）に races テーブルにレースが1件も登録されていません。",
-                config.start_date,
-                config.end_date,
-            )
-            logger.warning(
-                "  オッズは「該当 race_id が races に存在する場合のみ」保存されます。"
-                "先に同じ期間で --phase races を実行してから --phase odds を実行してください。"
-            )
-            if total_races and total_races > 0:
-                logger.warning(
-                    "ヒント: races には全期間で %s 件ありますが、指定日には0件です。",
-                    total_races,
-                )
-        progress_key = _get_progress_key(
-            config.start_date, config.end_date, phase="odds", use_setup=False
-        )
-        progress_runs = _load_progress()
-        resume_from_file_index: Optional[int] = None
-        if progress_key in progress_runs:
-            last = progress_runs[progress_key].get("last_file_index")
-            if isinstance(last, int) and last > 0:
-                resume_from_file_index = last
-                logger.info(
-                    "レジューム: ファイル %s から再開します（前回 %s ファイルまで処理済み）",
-                    last,
-                    last,
-                )
-        self._read_and_save_data(
-            readcount,
-            config.courses,
-            phase="odds",
-            current_dataspec="RACE",
-            resume_from_file_index=resume_from_file_index,
-            progress_key=progress_key,
-            progress_run_info={
-                "start_date": str(config.start_date),
-                "end_date": str(config.end_date),
-                "phase": "odds",
-            },
-        )
-        elapsed = time.monotonic() - started_at
-        logger.info(
-            "データ取得完了（phase=odds, データ種別=RACE）: 最終タイムスタンプ=%s（合計 %s）",
-            lastfiletimestamp,
-            _format_elapsed(elapsed),
-        )
-        runs = _load_progress()
-        rcs = runs.get(progress_key, {}).get("record_count_by_spec") or {}
-        return _emit_phase_metrics(
-            "odds",
-            elapsed,
-            config.start_date,
-            config.end_date,
-            config.incremental,
-            rcs,
-        )
-
-    def _load_mining_phase(
-        self,
-        config: LoadConfig,
-        started_at: float,
-    ) -> Optional[Dict[str, Any]]:
-        """mining フェーズを実行する.
-
-        Args:
-            config: ロード設定
-            started_at: 処理開始時刻（time.monotonic()）
-
-        Returns:
-            フェーズ完了時のメトリクス辞書
-        """
-        progress_key = _get_progress_key(
-            config.start_date,
-            config.end_date,
-            phase="mining",
-            use_setup=config.use_setup,
-        )
-        progress_runs = _load_progress()
-        resume_from_file_index: Optional[int] = None
-        if progress_key in progress_runs:
-            last = progress_runs[progress_key].get("last_file_index")
-            if isinstance(last, int) and last > 0:
-                resume_from_file_index = last
-                logger.info(
-                    "レジューム: ファイル %s から再開します（前回 %s ファイルまで処理済み）",
-                    last,
-                    last,
-                )
-        try:
-            self.api.jv_close()
-        except Exception as e:
-            logger.debug("JVClose（MING 取得前）: %s", e)
-        return_code_ming, readcount_ming, downloadcount_ming, _ = with_retry(
-            lambda: self.api.jv_open(
-                dataspec="MING",
-                fromtime=config.race_fromtime,
-                option=config.option,
-            ),
-            should_retry=lambda r: r[0] != 0,
-            delays=(1.0, 2.0, 4.0),
-        )
-        if return_code_ming == 0 and readcount_ming > 0:
-            if downloadcount_ming > 0:
-                self._wait_for_download(downloadcount_ming)
-            logger.info(
-                "取得・処理開始: データ種別=MING, option=%s, ファイル数=%s → dm_mining_predictions / tm_mining_predictions",
-                config.option,
-                readcount_ming,
-            )
-            self._read_and_save_data(
-                readcount_ming,
-                config.courses,
-                phase="mining",
-                current_dataspec="MING",
-                start_date=config.start_date,
-                end_date=config.end_date,
-                resume_from_file_index=resume_from_file_index,
-                progress_key=progress_key,
-                progress_run_info={
-                    "start_date": str(config.start_date),
-                    "end_date": str(config.end_date),
-                    "phase": "mining",
-                    "use_setup": config.use_setup,
-                },
-            )
-            elapsed = time.monotonic() - started_at
-            logger.info(
-                "マイニング予想（データ種別=MING）処理完了（%s）",
-                _format_elapsed(elapsed),
-            )
-        else:
-            logger.debug("MING スキップ: データなし (readcount=%s)", readcount_ming)
-        try:
-            self.api.jv_close()
-        except Exception as e:
-            logger.debug("JVClose（MING 完了後）: %s", e)
-        elapsed = time.monotonic() - started_at
-        runs = _load_progress()
-        rcs = runs.get(progress_key, {}).get("record_count_by_spec") or {}
-        return _emit_phase_metrics(
-            "mining",
-            elapsed,
-            config.start_date,
-            config.end_date,
-            config.incremental,
-            rcs,
-        )
-
     def load_race_data(
         self,
         start_date: date,
@@ -716,7 +250,7 @@ class DataLoader:
 
         try:
             if phase == "masters":
-                return self._load_masters_phase(config, started_at)
+                return load_masters_phase(config, started_at)
 
             return_code, readcount, downloadcount, lastfiletimestamp = with_retry(
                 lambda: self.api.jv_open(
@@ -749,17 +283,17 @@ class DataLoader:
                 )
 
             if phase == "races":
-                return self._load_races_phase(
+                return load_races_phase(
                     config, started_at, readcount, downloadcount, lastfiletimestamp
                 )
 
             if phase == "odds":
-                return self._load_odds_phase(
+                return load_odds_phase(
                     config, started_at, readcount, downloadcount, lastfiletimestamp
                 )
 
             if phase == "mining":
-                return self._load_mining_phase(config, started_at)
+                return load_mining_phase(config, started_at)
 
             # 未知のフェーズ（到達しないはず）
             elapsed = time.monotonic() - started_at
