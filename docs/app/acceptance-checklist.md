@@ -101,3 +101,37 @@
 | 3 | `uv run python -m jvstable.cli check-stubs` を実行する | 7 日以上 is_stub=TRUE のレコードがテーブル別・件数付きで表示されること | ☐ |
 | 4 | `--log-file` を指定せずに `load-data` を実行する | 既定で `logs/jvstable.log` にログが出力されること | ☐ |
 | 5 | 環境変数 `LOG_LEVEL=DEBUG` で実行する | より詳細なログが出力されること | ☐ |
+
+---
+
+## 確認結果（コード・ドキュメント突合）
+
+以下はコード・ドキュメントの突合により確認した結果である。☐ は**手動または実機での実行確認**が残る項目を示す。
+
+### 実装・仕様で充足している項目
+
+| セクション | 項目 | 根拠 |
+|------------|------|------|
+| **1. スキーマ初期化** | init-db コマンド、テーブル作成、パーティション、FK | `cli.py` の init-db、`schemas/init.sql` に CREATE TABLE / PARTITION BY RANGE / FK が定義。operations-guide に「init-db で作成されるテーブル」一覧あり。 |
+| **2. レース詳細** | race_id 12 文字・UPSERT | `loaders/_common.py` の `race_id_string_from_dict` で 12 文字生成。`loaders/races.py` で ON CONFLICT DO UPDATE。 |
+| **3. 出走馬** | race_date 同期・jockey_name/trainer_name | `sync_race_entries_redundant` で races から同期。`_build_race_entry_params` で jockey_name/trainer_name をマスタから設定。 |
+| **4. マスタ** | UM/KS/CH/BN/BR の UPSERT・ゴースト | `loaders/masters.py` で各マスタの ON CONFLICT DO UPDATE。参照先不在時は is_stub=TRUE で挿入（ensure_stub_*）。 |
+| **5. 期間・競馬場** | --start-date / --end-date / --courses | `cli.py` に `--start-date`, `--end-date`, `--courses` が定義され、data_loader に渡されている。 |
+| **6. 非機能・CLI** | リトライ 1s/2s/4s、5 年超警告、--log-file、ログ | `retry.with_retry` で delays=(1,2,4)。cli で 5 年超で警告ログ。`_DEFAULT_LOG_FILE = logs/jvstable.log`、--log-file オプションあり。LOG_LEVEL でコンソールレベル切替。 |
+| **7. 非機能** | chunk 単位コミット、スタブ上書き | data_loader で 1 レース単位・バッチ単位で commit。masters の ON CONFLICT で is_stub=EXCLUDED.is_stub により後から正式データで上書き可能。 |
+| **8. 結合テスト** | テスト用 DB・integration マーカー | conftest で create_test_database / drop_test_database、DB_NAME に_test を付与。pytest -m integration で実行可能。 |
+| **9. Phase 2** | courses、check-stubs 7 日、既定ログ、LOG_LEVEL | init.sql に courses。check_stubs.py で_STUB_DAYS_THRESHOLD=7、テーブル別・件数表示。cli で既定 logs/jvstable.log、LOG_LEVEL で DEBUG 等。 |
+
+### 手動・実機確認が必要な項目
+
+- **1.1〜1.4, 2.1〜2.3, 3.1〜3.4, 4.1〜4.3, 5.1〜5.2**: 実機で init-db / load-data を実行し、DB のテーブル・データを目視またはクエリで確認する必要がある。
+- **6.1**: 一時エラーを意図的に発生させてリトライ動作を確認する必要がある。
+- **8.1〜8.2**: PostgreSQL を起動し `uv run pytest -m integration` を実行して確認する必要がある。
+- **9.1〜9.5**: CS 取得・check-stubs 実行・ログ出力先・LOG_LEVEL を実機で確認する必要がある。
+
+### 要確認・ギャップ
+
+| セクション | 項目 | 状況 |
+|------------|------|------|
+| **7.2** | 欠損日・欠損範囲の検知 | データなし時はログに「スキップ」「readcount=0」等が出力され、再取得は同一期間の load-data 再実行で可能。**欠損日を一覧する専用レポート・コマンドは未実装**。ログから把握する運用で部分充足。 |
+| **7.4** | 日時型と JST の明文化 | **解消済み**。schemas/init.sql の日時型をすべて `TIMESTAMP WITH TIME ZONE` に変更した。JST は接続プールの connect イベントで `SET timezone = 'Asia/Tokyo'` を実行する方式で適用（02-architecture に記載）。トリガー内の現在時刻は `CURRENT_TIMESTAMP` のみ使用（`CURRENT_TIMESTAMP WITH TIME ZONE` は誤りで syntax error になる）。 |

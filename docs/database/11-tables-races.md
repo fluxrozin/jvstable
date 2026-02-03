@@ -107,8 +107,8 @@ CREATE TABLE races (
     post_record_time VARCHAR(4),      -- そのコースの現在のコースレコードタイム（参照用）。course_records から投入
     
     -- メタデータ
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     
     CONSTRAINT uk_races_unique UNIQUE (year, month_day, course_cd, round_number, day_number, race_number),
     CONSTRAINT chk_race_number CHECK (race_number >= 1 AND race_number <= 14),
@@ -227,8 +227,8 @@ CREATE TABLE race_entries (
     post_pace_position_4c_ratio DECIMAL(4, 3), -- 4コーナー順位の相対位置比（派生・データロード時に Python で一括計算、ML用）
     
     -- メタデータ
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,  -- レコード作成日時
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,   -- レコード更新日時
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,  -- レコード作成日時
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,   -- レコード更新日時
     
     PRIMARY KEY (id, race_date),
     CONSTRAINT uk_race_entries_unique UNIQUE (race_id, horse_number, race_date),
@@ -412,8 +412,8 @@ CREATE TABLE race_entries_extra (
     stable_comment_date DATE,            -- 厩舎コメントの日付（取得日または発表日）
     
     -- メタデータ
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,  -- レコード作成日時
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,  -- レコード更新日時
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,  -- レコード作成日時
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,  -- レコード更新日時
     
     CONSTRAINT uk_race_entries_extra_unique UNIQUE (race_id, horse_number),
     FOREIGN KEY (race_id) REFERENCES races(race_id)
@@ -447,10 +447,10 @@ CREATE TABLE race_events (
     id SERIAL,
     race_id VARCHAR(12) NOT NULL,
     event_type VARCHAR(20) NOT NULL,    -- 'WEATHER', 'JOCKEY_CHANGE', 'WEIGHT', 'CANCEL', 'COURSE_CHANGE'
-    happened_at TIMESTAMP NOT NULL,
+    happened_at TIMESTAMP WITH TIME ZONE NOT NULL,
     payload JSONB NOT NULL,
     
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     
     PRIMARY KEY (id, happened_at)
 ) PARTITION BY RANGE (happened_at);
@@ -482,10 +482,10 @@ CREATE TABLE race_entry_snapshots (
     race_id VARCHAR(12) NOT NULL,
     horse_number INTEGER NOT NULL,
     snapshot_timing VARCHAR(12) NOT NULL,  -- 'pre_race', 'post_race'
-    snapshot_time TIMESTAMP NOT NULL,
+    snapshot_time TIMESTAMP WITH TIME ZONE NOT NULL,
     payload JSONB NOT NULL,
     
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     
     CONSTRAINT uk_race_entry_snapshots UNIQUE (race_id, horse_number, snapshot_timing),
     PRIMARY KEY (id, snapshot_time)

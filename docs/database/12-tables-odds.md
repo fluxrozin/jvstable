@@ -70,8 +70,8 @@ CREATE TABLE odds (
     odds_high DECIMAL(12, 2),            -- 最高オッズ（複勝・ワイド用）
     popularity INTEGER,                  -- 人気順
     
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     
     UNIQUE(race_id, odds_type, horse_numbers)
 );
@@ -111,11 +111,11 @@ CREATE TABLE odds_win_history (
     odds_value DECIMAL(12, 2) NOT NULL,
     popularity INTEGER,
     announcement_time VARCHAR(8),             -- 発表日時 MMDDHHMM（announcement time）
-    announcement_timestamp TIMESTAMP NOT NULL,
+    announcement_timestamp TIMESTAMP WITH TIME ZONE NOT NULL,
     race_date DATE NOT NULL,            -- パーティションキー
     
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     
     PRIMARY KEY (id, race_date),
     UNIQUE(race_id, horse_numbers, announcement_timestamp, race_date)
@@ -141,8 +141,8 @@ CREATE TABLE payouts (
     payout_amount BIGINT,                 -- 3連単等で億円級になるため BIGINT（単位: 円）
     popularity INTEGER,
     
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     
     UNIQUE(race_id, payout_type, horse_numbers)
 );
@@ -171,8 +171,8 @@ CREATE TABLE ticket_counts (
     horse_numbers JSONB NOT NULL,
     ticket_count BIGINT NOT NULL,
     
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     
     UNIQUE(race_id, ticket_type, horse_numbers)
 );
@@ -190,12 +190,12 @@ JV_H1_HYOSU構造体に対応し、時系列での票数推移を記録する。
 CREATE TABLE ticket_counts_history (
     id SERIAL,
     race_id VARCHAR(12) NOT NULL,
-    announcement_time TIMESTAMP NOT NULL,
+    announcement_time TIMESTAMP WITH TIME ZONE NOT NULL,
     ticket_type VARCHAR(10) NOT NULL,
     horse_numbers JSONB NOT NULL,
     ticket_count BIGINT NOT NULL,
     
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     
     PRIMARY KEY (id, announcement_time),
     UNIQUE (race_id, ticket_type, horse_numbers, announcement_time)
@@ -216,7 +216,7 @@ CREATE TABLE ticket_counts_history (
 CREATE TABLE ticket_sales_history (
     id SERIAL,
     race_id VARCHAR(12) NOT NULL,
-    announcement_time TIMESTAMP NOT NULL,
+    announcement_time TIMESTAMP WITH TIME ZONE NOT NULL,
     
     -- 各券種の合計票数（発表時点のプール）
     win_total BIGINT DEFAULT 0,              -- 単勝(win)合計票数
@@ -229,7 +229,7 @@ CREATE TABLE ticket_sales_history (
     trifecta_total BIGINT DEFAULT 0,         -- 3連単(trifecta)合計票数
     total_turnover BIGINT DEFAULT 0,         -- 総売上（全券種合計）
     
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     
     PRIMARY KEY (id, announcement_time)
 ) PARTITION BY RANGE (announcement_time);

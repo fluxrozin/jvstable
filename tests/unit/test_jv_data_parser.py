@@ -543,6 +543,10 @@ def test_parse_hc_minimal() -> None:
     assert result.get("training_center_type") == "1"
     assert result.get("lap_times") is not None
     assert result.get("source_type") == "HC"
+    assert result.get("track_condition") is None
+    assert result.get("evaluation_rank") is None
+    assert result.get("training_comment") is None
+    assert result.get("race_id") is None
 
 
 def test_parse_hc_wrong_spec_returns_none() -> None:
@@ -576,6 +580,10 @@ def test_parse_wc_minimal() -> None:
     assert result.get("track_direction") == "1"
     assert result.get("training_center_type") == "0"
     assert result.get("source_type") == "WC"
+    assert result.get("track_condition") == "1"  # BabaAround (1-based 36)
+    assert result.get("evaluation_rank") is None
+    assert result.get("training_comment") is None
+    assert result.get("race_id") is None
 
 
 def test_parse_wc_course_type_b() -> None:

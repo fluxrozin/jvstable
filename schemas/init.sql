@@ -1,6 +1,14 @@
 -- jvstable Phase 1 スキーマ初期化
 -- 設計書: docs/database/10-tables-master.md, 11-tables-races.md, 12-tables-odds.md, 13-tables-auxiliary.md
 -- 実行順: マスタ(horses, jockeys, trainers, breeders, owners) → races → race_entries
+--
+-- 日時型: すべて TIMESTAMP WITH TIME ZONE（timestamptz）を使用する。JST として扱う場合は
+-- 接続文字列に timezone=Asia/Tokyo を指定するか、セッションで SET timezone = 'Asia/Tokyo' を実行する。
+--
+-- 書き方の注意:
+-- - 型名: 「TIMESTAMP WITH TIME ZONE」または省略形「timestamptz」が正しい（CREATE TABLE 等で使用）。
+-- - 現在時刻の式: 関数は「CURRENT_TIMESTAMP」のみ。CURRENT_TIMESTAMP は戻り値が timestamptz のため、
+--   「CURRENT_TIMESTAMP WITH TIME ZONE」と書くと WITH が CTE 開始と解釈され syntax error になる。
 
 -- =============================================================================
 -- 1. マスタテーブル（FK 依存順: breeders, owners, jockeys, trainers, horses）
@@ -17,8 +25,8 @@ CREATE TABLE IF NOT EXISTS breeders (
     current_season_record JSONB,   -- 本年成績 SEI_RUIKEI_INFO 1件目（JV: 424, 60B）
     career_record JSONB,           -- 累計成績 SEI_RUIKEI_INFO 2件目（JV: 484, 60B）
     is_stub BOOLEAN DEFAULT FALSE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
 -- 1.2 owners（馬主情報）JV_BN_BANUSI 馬主マスタ477バイトフル対応
@@ -32,8 +40,8 @@ CREATE TABLE IF NOT EXISTS owners (
     current_season_record JSONB,
     career_record JSONB,
     is_stub BOOLEAN DEFAULT FALSE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
 -- 1.3 jockeys（騎手情報）JV_KS_KISYU 騎手マスタ4173バイトフル対応
@@ -63,8 +71,8 @@ CREATE TABLE IF NOT EXISTS jockeys (
     prior_season_record JSONB,
     career_record JSONB,
     is_stub BOOLEAN DEFAULT FALSE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
 -- 1.4 trainers（調教師情報）JV_CH_CHOKYOSI 調教師マスタ3862バイトフル対応
@@ -88,8 +96,8 @@ CREATE TABLE IF NOT EXISTS trainers (
     prior_season_record JSONB,
     career_record JSONB,
     is_stub BOOLEAN DEFAULT FALSE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
 -- 1.5 horses（馬情報）JV_UM_UMA 競走馬マスタ1609バイトフル対応
@@ -165,8 +173,8 @@ CREATE TABLE IF NOT EXISTS horses (
     dam_dam_dam_cd VARCHAR(10),
     dam_dam_dam_name VARCHAR(100),
     is_stub BOOLEAN DEFAULT FALSE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT chk_horses_status CHECK (status IS NULL OR status IN ('active', 'retired', 'deceased', 'deleted'))
 );
 
@@ -234,8 +242,8 @@ CREATE TABLE IF NOT EXISTS races (
     post_record_update_type VARCHAR(1),
     post_record_type VARCHAR(1),
     post_record_time VARCHAR(4),
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT uk_races_unique UNIQUE (year, month_day, course_cd, round_number, day_number, race_number),
     CONSTRAINT chk_race_number CHECK (race_number >= 1 AND race_number <= 14),
     CONSTRAINT chk_grade_cd CHECK (grade_cd IS NULL OR grade_cd IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' ')),
@@ -319,8 +327,8 @@ CREATE TABLE IF NOT EXISTS race_entries (
     post_record_update_type VARCHAR(1),
     post_speed_figure DECIMAL(5, 1),
     post_pace_position_4c_ratio DECIMAL(4, 3),
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id, race_date),
     CONSTRAINT uk_race_entries_unique UNIQUE (race_id, horse_number, race_date),
     CONSTRAINT fk_race_entries_race_id FOREIGN KEY (race_id) REFERENCES races(race_id),
@@ -412,8 +420,8 @@ CREATE TABLE IF NOT EXISTS courses (
     slope_max DECIMAL(3, 1),
     rotation_direction VARCHAR(10),
     full_gate INTEGER,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (course_cd, track_cd, distance)
 );
 
@@ -427,8 +435,8 @@ CREATE TABLE IF NOT EXISTS course_records (
     record_time_sec NUMERIC(5, 2),
     set_race_id VARCHAR(12),
     set_date DATE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (course_cd, track_cd, distance, record_type),
     CONSTRAINT chk_course_records_record_type CHECK (record_type IN ('1', '2'))
 );
@@ -446,8 +454,8 @@ CREATE TABLE IF NOT EXISTS odds (
     odds_low DECIMAL(12, 2),
     odds_high DECIMAL(12, 2),
     popularity INTEGER,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(race_id, odds_type, horse_numbers)
 );
 
@@ -459,10 +467,10 @@ CREATE TABLE IF NOT EXISTS odds_win_history (
     odds_value DECIMAL(12, 2) NOT NULL,
     popularity INTEGER,
     announcement_time VARCHAR(8),
-    announcement_timestamp TIMESTAMP NOT NULL,
+    announcement_timestamp TIMESTAMP WITH TIME ZONE NOT NULL,
     race_date DATE NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id, race_date),
     UNIQUE(race_id, horse_numbers, announcement_timestamp, race_date)
 ) PARTITION BY RANGE (race_date);
@@ -500,8 +508,8 @@ CREATE TABLE IF NOT EXISTS payouts (
     horse_numbers JSONB NOT NULL,
     payout_amount BIGINT,
     popularity INTEGER,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(race_id, payout_type, horse_numbers)
 );
 -- 既存の payouts が INTEGER で作られている場合は BIGINT に変更（Phase 2 以降）
@@ -521,8 +529,8 @@ CREATE TABLE IF NOT EXISTS ticket_counts (
     ticket_type VARCHAR(10) NOT NULL,
     horse_numbers JSONB NOT NULL,
     ticket_count BIGINT NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(race_id, ticket_type, horse_numbers)
 );
 
@@ -532,7 +540,7 @@ CREATE TABLE IF NOT EXISTS training_records (
     horse_cd VARCHAR(10) NOT NULL REFERENCES horses(horse_cd),
     training_date DATE NOT NULL,
     training_time VARCHAR(4),
-    training_timestamp TIMESTAMP,
+    training_timestamp TIMESTAMP WITH TIME ZONE,
     training_center_type VARCHAR(1),
     training_course_cd VARCHAR(1),   -- 調教コース（0～4、JV-Data Course そのまま）
     course_type VARCHAR(10) NOT NULL,
@@ -545,8 +553,8 @@ CREATE TABLE IF NOT EXISTS training_records (
     training_comment TEXT,
     race_id VARCHAR(12),
     source_type VARCHAR(10),
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(horse_cd, training_date, training_time, course_type, training_course_cd)
 );
 
@@ -567,8 +575,8 @@ CREATE TABLE IF NOT EXISTS jockey_transfers (
     start_date DATE NOT NULL,
     end_date DATE,
     reason VARCHAR(100),
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT fk_jockey_transfers_jockey_cd FOREIGN KEY (jockey_cd) REFERENCES jockeys(jockey_cd)
 );
 
@@ -579,8 +587,8 @@ CREATE TABLE IF NOT EXISTS code_masters (
     code_name VARCHAR(100) NOT NULL,
     code_name_eng VARCHAR(100),
     display_order INTEGER,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (code_type, code_value)
 );
 
@@ -591,7 +599,7 @@ CREATE TABLE IF NOT EXISTS pedigree_closure (
     generation INTEGER NOT NULL,
     ancestor_name VARCHAR(100),
     descendant_name VARCHAR(100),
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (ancestor_cd, descendant_cd, generation)
 );
 
@@ -603,8 +611,8 @@ CREATE TABLE IF NOT EXISTS race_entries_extra (
     stable_comment TEXT,
     stable_comment_source VARCHAR(20),
     stable_comment_date DATE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT uk_race_entries_extra_unique UNIQUE (race_id, horse_number),
     CONSTRAINT fk_race_entries_extra_race_id FOREIGN KEY (race_id) REFERENCES races(race_id)
 );
@@ -614,9 +622,9 @@ CREATE TABLE IF NOT EXISTS race_events (
     id SERIAL,
     race_id VARCHAR(12) NOT NULL,
     event_type VARCHAR(20) NOT NULL,
-    happened_at TIMESTAMP NOT NULL,
+    happened_at TIMESTAMP WITH TIME ZONE NOT NULL,
     payload JSONB NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id, happened_at)
 ) PARTITION BY RANGE (happened_at);
 DO $$
@@ -651,9 +659,9 @@ CREATE TABLE IF NOT EXISTS race_entry_snapshots (
     race_id VARCHAR(12) NOT NULL,
     horse_number INTEGER NOT NULL,
     snapshot_timing VARCHAR(12) NOT NULL,
-    snapshot_time TIMESTAMP NOT NULL,
+    snapshot_time TIMESTAMP WITH TIME ZONE NOT NULL,
     payload JSONB NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT uk_race_entry_snapshots UNIQUE (race_id, horse_number, snapshot_timing, snapshot_time),
     PRIMARY KEY (id, snapshot_time)
 ) PARTITION BY RANGE (snapshot_time);
@@ -687,11 +695,11 @@ END $$;
 CREATE TABLE IF NOT EXISTS ticket_counts_history (
     id SERIAL,
     race_id VARCHAR(12) NOT NULL,
-    announcement_time TIMESTAMP NOT NULL,
+    announcement_time TIMESTAMP WITH TIME ZONE NOT NULL,
     ticket_type VARCHAR(10) NOT NULL,
     horse_numbers JSONB NOT NULL,
     ticket_count BIGINT NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id, announcement_time),
     UNIQUE (race_id, ticket_type, horse_numbers, announcement_time)
 ) PARTITION BY RANGE (announcement_time);
@@ -725,7 +733,7 @@ END $$;
 CREATE TABLE IF NOT EXISTS ticket_sales_history (
     id SERIAL,
     race_id VARCHAR(12) NOT NULL,
-    announcement_time TIMESTAMP NOT NULL,
+    announcement_time TIMESTAMP WITH TIME ZONE NOT NULL,
     win_total BIGINT DEFAULT 0,
     place_total BIGINT DEFAULT 0,
     quinella_bracket_total BIGINT DEFAULT 0,
@@ -735,7 +743,7 @@ CREATE TABLE IF NOT EXISTS ticket_sales_history (
     trio_total BIGINT DEFAULT 0,
     trifecta_total BIGINT DEFAULT 0,
     total_turnover BIGINT DEFAULT 0,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id, announcement_time)
 ) PARTITION BY RANGE (announcement_time);
 DO $$
@@ -775,8 +783,8 @@ CREATE TABLE IF NOT EXISTS error_logs (
     source_table VARCHAR(50),
     source_record_id VARCHAR(100),
     error_data JSONB,
-    occurred_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    resolved_at TIMESTAMP,
+    occurred_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    resolved_at TIMESTAMP WITH TIME ZONE,
     resolution_note TEXT
 );
 
@@ -789,7 +797,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     old_values JSONB,
     new_values JSONB,
     changed_by VARCHAR(50),
-    changed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    changed_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
 -- 4.13 dm_mining_predictions（タイム型データマイニング予想）JV_DM_INFO
@@ -802,8 +810,8 @@ CREATE TABLE IF NOT EXISTS dm_mining_predictions (
     dm_error_minus VARCHAR(4),
     made_date DATE,
     made_hm VARCHAR(4),
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (race_id, horse_number, record_type)
 );
 CREATE INDEX IF NOT EXISTS idx_dm_mining_predictions_race ON dm_mining_predictions(race_id);
@@ -817,8 +825,8 @@ CREATE TABLE IF NOT EXISTS tm_mining_predictions (
     tm_score VARCHAR(5),
     made_date DATE,
     made_hm VARCHAR(4),
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (race_id, horse_number, record_type)
 );
 CREATE INDEX IF NOT EXISTS idx_tm_mining_predictions_race ON tm_mining_predictions(race_id);
@@ -828,8 +836,8 @@ CREATE INDEX IF NOT EXISTS idx_tm_mining_predictions_made ON tm_mining_predictio
 CREATE OR REPLACE PROCEDURE refresh_pedigree_closure()
 LANGUAGE plpgsql AS $$
 DECLARE
-    start_time TIMESTAMP;
-    end_time TIMESTAMP;
+    start_time TIMESTAMP WITH TIME ZONE;
+    end_time TIMESTAMP WITH TIME ZONE;
     row_count INTEGER;
 BEGIN
     start_time := NOW();

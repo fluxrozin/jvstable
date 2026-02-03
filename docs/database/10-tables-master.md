@@ -53,8 +53,8 @@ CREATE TABLE courses (
     full_gate INTEGER,                   -- フルゲート頭数
     
     -- メタデータ
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     
     PRIMARY KEY (course_cd, track_cd, distance)
 );
@@ -95,8 +95,8 @@ CREATE TABLE course_records (
     set_race_id VARCHAR(12),             -- このレコードを更新したレース（races.race_id）
     set_date DATE,                      -- 更新日（レース開催日）
     
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     
     PRIMARY KEY (course_cd, track_cd, distance, record_type),
     CONSTRAINT chk_record_type CHECK (record_type IN ('1', '2'))
@@ -231,8 +231,8 @@ CREATE TABLE horses (
     
     -- メタデータ
     is_stub BOOLEAN DEFAULT FALSE,       -- ゴーストレコードフラグ
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     
     CONSTRAINT chk_horses_status CHECK (status IS NULL OR status IN ('active', 'retired', 'deceased', 'deleted'))
 );
@@ -378,8 +378,8 @@ CREATE TABLE jockeys (
     
     -- メタデータ
     is_stub BOOLEAN DEFAULT FALSE,       -- ゴーストレコードフラグ
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 ```
 
@@ -410,8 +410,8 @@ CREATE TABLE jockey_transfers (
     
     -- メタデータ
     reason VARCHAR(100),                 -- 変更理由
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     
     FOREIGN KEY (jockey_cd) REFERENCES jockeys(jockey_cd)
 );
@@ -462,8 +462,8 @@ CREATE TABLE trainers (
     
     -- メタデータ
     is_stub BOOLEAN DEFAULT FALSE,        -- ゴーストレコードフラグ
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 ```
 
@@ -496,8 +496,8 @@ CREATE TABLE breeders (
     
     -- メタデータ
     is_stub BOOLEAN DEFAULT FALSE,        -- ゴーストレコードフラグ
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 ```
 
@@ -526,8 +526,8 @@ CREATE TABLE owners (
     
     -- メタデータ
     is_stub BOOLEAN DEFAULT FALSE,        -- ゴーストレコードフラグ
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 ```
 
@@ -556,8 +556,8 @@ CREATE TABLE code_masters (
     display_order INTEGER,                -- 表示順
     
     -- メタデータ
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     
     PRIMARY KEY (code_type, code_value)
 );

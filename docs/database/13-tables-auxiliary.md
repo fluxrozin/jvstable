@@ -36,7 +36,7 @@ CREATE TABLE pedigree_closure (
     ancestor_name VARCHAR(100),
     descendant_name VARCHAR(100),
     
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     
     PRIMARY KEY (ancestor_cd, descendant_cd, generation)
 );
@@ -68,8 +68,8 @@ CREATE TABLE pedigree_closure (
 CREATE OR REPLACE PROCEDURE refresh_pedigree_closure()
 LANGUAGE plpgsql AS $$
 DECLARE
-    start_time TIMESTAMP;
-    end_time TIMESTAMP;
+    start_time TIMESTAMP WITH TIME ZONE;
+    end_time TIMESTAMP WITH TIME ZONE;
     row_count INTEGER;
 BEGIN
     start_time := NOW();
@@ -160,7 +160,7 @@ CREATE TABLE training_records (
     horse_cd VARCHAR(10) NOT NULL REFERENCES horses(horse_cd),
     training_date DATE NOT NULL,
     training_time VARCHAR(4),
-    training_timestamp TIMESTAMP,
+    training_timestamp TIMESTAMP WITH TIME ZONE,
     training_center_type VARCHAR(1),    -- トレセン区分（0:美浦, 1:栗東）
     
     -- コース情報
@@ -183,8 +183,8 @@ CREATE TABLE training_records (
     
     -- メタデータ
     source_type VARCHAR(10),
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     
     UNIQUE(horse_cd, training_date, training_time, course_type, training_course_cd)
 );
@@ -462,8 +462,8 @@ CREATE TABLE error_logs (
     error_data JSONB,
     
     -- 時刻
-    occurred_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    resolved_at TIMESTAMP,
+    occurred_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    resolved_at TIMESTAMP WITH TIME ZONE,
     resolution_note TEXT
 );
 ```
@@ -488,7 +488,7 @@ CREATE TABLE audit_logs (
     new_values JSONB,
     
     changed_by VARCHAR(50),
-    changed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    changed_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 ```
 
@@ -527,8 +527,8 @@ CREATE TABLE dm_mining_predictions (
     made_date DATE,                         -- データ作成年月日（yyyymmdd）
     made_hm VARCHAR(4),                     -- データ作成時分（HHMM）
     
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     
     PRIMARY KEY (race_id, horse_number, record_type)
 );
@@ -572,8 +572,8 @@ CREATE TABLE tm_mining_predictions (
     made_date DATE,                         -- データ作成年月日（yyyymmdd）
     made_hm VARCHAR(4),                     -- データ作成時分（HHMM）
     
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     
     PRIMARY KEY (race_id, horse_number, record_type)
 );

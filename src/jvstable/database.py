@@ -8,8 +8,8 @@ from typing import Any
 
 import pg8000
 from dotenv import load_dotenv
-from sqlalchemy import create_engine, text
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.engine import Connection, Engine, make_url
 
 # プロジェクトルートの.envファイルを読み込む
 _project_root = Path(__file__).parent.parent.parent
@@ -33,8 +33,21 @@ def get_db_connection_string(
     return f"postgresql+pg8000://{user}:{password}@{host}:{port}/{database}"
 
 
+def _set_timezone_asia_tokyo(dbapi_connection: Any, connection_record: Any) -> None:
+    """プールで新規接続が作成されたときにセッションのタイムゾーンを JST に設定する（02-architecture タイムゾーン方針）。pg8000 は connect() の options 引数に対応していないため、接続後に SET で指定する。JVSTABLE_TZ_JST=0 のときはスキップ（結合テスト等で無効化可能）。"""
+    if os.getenv("JVSTABLE_TZ_JST", "1").strip() == "0":
+        return
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("SET timezone = 'Asia/Tokyo'")
+    finally:
+        cursor.close()
+
+
 def create_engine_from_env(database: str | None = None) -> Engine:
     """環境変数からデータベースエンジンを作成.
+
+    接続ごとにセッションの timezone を Asia/Tokyo（JST）に設定する（02-architecture に準拠）。
 
     Args:
         database: 省略時は DB_NAME を使用。
@@ -52,7 +65,18 @@ def create_engine_from_env(database: str | None = None) -> Engine:
         user=user,
         password=password,
     )
-    return create_engine(connection_string, echo=False)
+    # pg8000 は connect() の options 引数に対応していない。URL に ?options= が
+    # 含まれる（例: パスワードに & や ? が含まれる場合の誤解釈）と kwargs に
+    # 渡りエラーになるため、options を除去してから create_engine する。
+    url = make_url(connection_string)
+    if url.query and "options" in url.query:
+        q = dict(url.query)
+        del q["options"]
+        url = url.set(query=q)
+        connection_string = str(url)
+    engine = create_engine(connection_string, echo=False)
+    event.listen(engine.pool, "connect", _set_timezone_asia_tokyo)
+    return engine
 
 
 def get_test_database_name() -> str:

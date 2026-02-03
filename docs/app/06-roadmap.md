@@ -10,17 +10,17 @@
 |----------|------|------|
 | **Phase 1** | **完了** | init-db（schemas/init.sql, schemas/seeds/code_masters.sql）、load-data（RA/SE/UM/KS/CH/BN/BR）、マスタ・races・race_entries の UPSERT、ゴースト・冗長フィールド同期、リトライ（retry.with_retry）、5年超警告・--log-file・LOG_LEVEL、check-stubs CLI、seed-code-masters、README/TROUBLESHOOTING/operations-guide 整備済み。結合テストは conftest（db_engine, create_test_database）と test_data_loader_integration（JRAVanAPI モック・RA+SE fixture）で検証。 |
 | **Phase 2** | **完了** | CS（コース）・O1〜O4（オッズ。O5/O6 は投入しない）・HR（払戻）・H1/H6（票数）・HC/WC（調教）のパースと courses / odds / odds_win_history / payouts / ticket_counts / training_records への保存。check-stubs 実装済み。CS/HC/WC は data_loader 内の_upsert_course /_upsert_training_record で処理。永続化は loaders（masters, races, odds, _common）に分割済み（02-architecture §2.1 参照）。load-data は --phase（省略時は races→odds を一連で実行、masters/races/odds で単体指定可）・--setup で制御。 |
-| **仕上げ・品質** | **未完了** | ETL カラムギャップ解消、ミニマムデータセット（C23）のドキュメント化、初回フルロード所要日数・案内のドキュメント化（C04a）。C23 は結合テスト内で _build_ra_fixture /_build_se_fixture で fixture を用意済み（[03-quality-testing.md](03-quality-testing.md)、[05-considerations.md](05-considerations.md) §8 参照）。 |
+| **仕上げ・品質** | **完了** | M2.5-1: races の weather_cd_before 等は方針 A（現状未対応）で 43-etl-column-gap に注記。M2.5-2: race_entries は 43-etl-column-gap と loaders/races.py 突合済み。M2.5-3: training_records の evaluation_rank / training_comment / race_id は JV HC/WC に該当なしと文書化。M2.5-4: ミニマムデータセットを 03-quality-testing §6.1 と README に記載。M2.5-5: 初回フルロード案内を README / TROUBLESHOOTING に記載。T2.5-6 で検証済み。 |
 | **Phase 3** | **未着手** | 増分更新（C10）・監視・パフォーマンス計測（C13）・マイグレーションは将来検討。 |
 
 **実装・プロジェクトとの対応**: 決定済み事項とファイル・モジュールの対応は [05-considerations.md](05-considerations.md) の「実装・プロジェクトとの対応」を参照する。
 
-**仕上げ・品質の詳細**（[etl-column-gap.md](../database/etl-column-gap.md) 参照）:
+**仕上げ・品質の詳細**（[43-etl-column-gap.md](../database/43-etl-column-gap.md) 参照）:
 
-- **races**: `weather_cd_before`, `track_condition_cd_before`, `post_corner_info`, `post_record_type`, `post_record_time` 等が未投入。RA パーサ・ローダー拡張で対応可能。
-- **race_entries**: `body_weight`, `weight_diff_*`, `is_cancelled`, DM/TM 由来項目、`post_time_sec`, `post_winner_horse_cd`, `post_margin_length` 等が未投入。SE 拡張・WH/DM/TM 取得で対応可能。
-- **horses**: `status`, `sale_*` は UM 以外（HS 等）または別仕様。必要に応じ別レコードのパースを追加。
-- **training_records**: `track_condition`, `evaluation_rank`, `training_comment`, `race_id` はパーサで取得可能ならローダーに追加可能。
+- **races**: `weather_cd_before`, `track_condition_cd_before`, `track_moisture_before` は WE で取得可能だが速報時のみ・セットアップでは取得不可のため方針 A（現状未対応）で注記済み。post_corner_info, post_record_type, post_record_time 等は投入済み。
+- **race_entries**: 43-etl-column-gap と loaders/races.py の _RACE_ENTRY_BULK_COLUMNS / _build_race_entry_params を突合済み。body_weight, is_cancelled, dm_*, post_time_sec, post_margin_length 等は投入済み。
+- **horses**: status は投入済み。sale_* は UM 以外または別仕様で必要に応じ拡張可能。
+- **training_records**: track_condition は WC の BabaAround から投入済み。evaluation_rank, training_comment, race_id は JVData_Struct.cs で JV_HC_HANRO / JV_WC_WOOD に該当フィールドなしと確認済みのため未投入。
 
 ### 1.1 既知のボトルネック（load-data phase=races）
 
@@ -72,7 +72,7 @@
 |----------|------|----------------|------|
 | **Phase 1** | 設計書スキーマでの RA/SE および必要マスタの取得・保存を実現する。 | **約 22 人日** | 完了 |
 | **Phase 2** | コース・オッズ・払戻・票数・調教の取り込みと check-stubs を追加する。 | **約 18 人日** | 完了 |
-| **仕上げ・品質** | ETL カラムギャップ解消、ミニマムデータセット定義、所要日数・案内のドキュメント化。 | **約 4〜7 人日（目安）** | 未完了 |
+| **仕上げ・品質** | ETL カラムギャップ解消、ミニマムデータセット定義、所要日数・案内のドキュメント化。 | **約 4〜7 人日（目安）** | 完了 |
 | **Phase 3** | 増分更新・監視・パフォーマンス計測・マイグレーションの検討。 | **約 7〜12.5 人日（目安）** | 未着手 |
 
 ---
@@ -273,23 +273,79 @@
 
 **目標**: ETL カラムギャップの解消、ミニマムデータセット（C23）の定義、初回フルロード所要日数・案内のドキュメント化（C04a）。設計書の未投入カラムを投入し、開発・CI の再現性を高める。
 
-**参照**: [etl-column-gap.md](../database/etl-column-gap.md) に未投入カラム一覧と対応方針を記載している。
+**参照**: [43-etl-column-gap.md](../database/43-etl-column-gap.md) に未投入カラム一覧と対応方針を記載している。本計画は同ドキュメントの「まとめ」および各テーブル表の状態（✅/⚠️）に基づく。
 
 ### 6.1 マイルストーンと工数（目安）
 
 | # | マイルストーン | 内容 | 工数（目安） |
 |---|----------------|------|--------------|
-| M2.5-1 | ETL カラムギャップ（races） | RA パーサ・ローダー拡張。weather_cd_before, track_condition_cd_before, post_corner_info, post_record_type, post_record_time 等の投入。 | 1〜1.5 人日 |
-| M2.5-2 | ETL カラムギャップ（race_entries） | SE 由来・事後情報の全量投入。body_weight 等は WH 取得、dm_* 等は DM/TM 取得を追加する場合は別タスク。is_cancelled は exception_cd から導出。 | 1.5〜2 人日 |
-| M2.5-3 | ETL カラムギャップ（その他） | training_records の track_condition, evaluation_rank, training_comment, race_id。horses の status, sale_* は必要なら HS 等のパース追加。 | 0.5〜1 人日 |
-| M2.5-4 | ミニマムデータセット（C23） | 開発・CI 用に「特定 1 日分のミニマムデータセット」を定義。**現状**: 結合テスト内で _build_ra_fixture /_build_se_fixture で RA/SE の最小バイト列を用意済み（test_data_loader_integration）。03-quality-testing・05-considerations §8 に記載。必要に応じて UM/KS/CH/BN/BR の fixture を追加し、レコード数・日付をドキュメント化する。 | 0.5〜1 人日 |
-| M2.5-5 | 初回フルロード案内（C04a） | 5 年分の実測または見積もり（所要日数）を README / TROUBLESHOOTING に記載。長期は 5 年×N 回の分割実行で案内。 | 0.25 人日 |
+| M2.5-1 | ETL カラムギャップ（races） | weather_cd_before, track_condition_cd_before, track_moisture_before の扱いを方針決定。WE（天候馬場状態変更）で取得可能だが速報時のみ・セットアップでは取得不可のため、現状未対応のまま README に注記するか、WE 取得時に投入する拡張のいずれかとする。 | 0.5〜1 人日 |
+| M2.5-2 | ETL カラムギャップ（race_entries） | 43-etl-column-gap では body_weight, is_cancelled, dm_*, post_time_sec, post_margin_length 等は投入済み（✅）。突合確認と必要に応じた軽微な修正のみ。 | 0.25〜0.5 人日 |
+| M2.5-3 | ETL カラムギャップ（その他） | training_records の track_condition, evaluation_rank, training_comment, race_id をパーサ（HC/WC）・ローダーに追加。JVData_Struct.cs で該当バイト位置を確認し、取得可能なら投入する。horses の status は投入済み。courses の straight_distance 等は 📄 設計のみのため対象外。 | 0.5〜1 人日 |
+| M2.5-4 | ミニマムデータセット（C23） | 開発・CI 用に「特定 1 日分のミニマムデータセット」を定義。結合テスト内の _build_ra_fixture /_build_se_fixture を文書化し、必要に応じて UM/KS/CH/BN/BR の fixture 概要を追記する。 | 0.5〜1 人日 |
+| M2.5-5 | 初回フルロード案内（C04a） | 5 年分の所要日数（実測または見積もり）を README / TROUBLESHOOTING に記載。長期は 5 年×N 回の分割実行で案内する。 | 0.25 人日 |
 
-**仕上げ合計（目安）: 約 4〜7 人日**
+**仕上げ合計（目安）: 約 2〜4.25 人日**（43-etl-column-gap 突合後の縮小見積もり）
 
-### 6.2 完了条件
+### 6.2 仕上げの実装計画（タスク詳細）
 
-- etl-column-gap.md で「⚠️ 未投入」とされているカラムのうち、設計書・JV-Data 仕様で取得可能なものについて、パーサまたはローダーで投入する方針が決まり、必要分が実装されている。
+以下は実行可能な粒度に分解したタスクである。工数は人日。前提は他タスクの ID で示す。
+
+#### 6.2.1 ETL カラムギャップ（races）— M2.5-1
+
+| ID | タスク | サブタスク | 工数 | 前提 |
+|----|--------|------------|------|------|
+| T2.5-1 | races の未投入カラム方針の決定と反映 | | **0.5〜1** | - |
+| | | 43-etl-column-gap を確認し、未投入は weather_cd_before, track_condition_cd_before, track_moisture_before のみであることを把握する。 | 0.25 | |
+| | | 方針 A: 「WE は速報時のみ・セットアップでは取得不可」を README または TROUBLESHOOTING に注記し、現状未対応のままとする。 | 0.25 | |
+| | | 方針 B（任意）: WE レコード取得フローを追加し、取得時に _upsert_race で *_before を投入する。JV-Data 仕様で WE のバイト位置を確認してから実装。 | 0.5 | |
+
+#### 6.2.2 ETL カラムギャップ（race_entries）— M2.5-2
+
+| ID | タスク | サブタスク | 工数 | 前提 |
+|----|--------|------------|------|------|
+| T2.5-2 | race_entries の投入状態の突合確認 | | **0.25〜0.5** | - |
+| | | 43-etl-column-gap の race_entries 表と、loaders/races.py の_RACE_ENTRY_BULK_COLUMNS /_build_race_entry_params を突合する。 | 0.25 | |
+| | | 不足があればパーサまたはローダーを軽微に修正し、単体・結合テストで検証する。 | 0.25 | |
+
+#### 6.2.3 ETL カラムギャップ（training_records 他）— M2.5-3
+
+| ID | タスク | サブタスク | 工数 | 前提 |
+|----|--------|------------|------|------|
+| T2.5-3 | training_records の 4 カラム投入 | | **0.5〜1** | - |
+| | | JVData_Struct.cs および JVData_Specifications_*.csv で HC/WC の track_condition, evaluation_rank, training_comment, race_id（または相当フィールド）の有無・バイト位置を確認する。 | 0.25 | |
+| | | 取得可能な項目について parse_hc / parse_wc の戻り辞書に追加する。 | 0.25 | |
+| | | loaders/training.py の _training_row_params と INSERT/ON CONFLICT に track_condition, evaluation_rank, training_comment, race_id を追加する。 | 0.25 | |
+| | | 単体テスト（jv_data_parser, training ローダー）を追加または拡張する。 | 0.25 | |
+
+#### 6.2.4 ミニマムデータセット（C23）— M2.5-4
+
+| ID | タスク | サブタスク | 工数 | 前提 |
+|----|--------|------------|------|------|
+| T2.5-4 | ミニマムデータセットの定義とドキュメント化 | | **0.5〜1** | - |
+| | | 結合テストで利用している「RA 1 件 + SE 2 件」（race_id=202505010211、_build_ra_fixture /_build_se_fixture）を、ミニマムデータセットとして 03-quality-testing または README に明記する。 | 0.25 | |
+| | | レコード数・日付・用途（開発・CI・ローカル確認）を記載する。 | 0.25 | |
+| | | 必要に応じて UM/KS/CH/BN/BR の最小 fixture 概要を追記し、テストで再利用可能であることを記載する。 | 0.25 | |
+
+#### 6.2.5 初回フルロード案内（C04a）— M2.5-5
+
+| ID | タスク | サブタスク | 工数 | 前提 |
+|----|--------|------------|------|------|
+| T2.5-5 | 初回フルロードの所要日数・案内の記載 | | **0.25** | - |
+| | | 5 年分の実測値または見積もり（例: 1 年あたり N 時間など）を README または TROUBLESHOOTING に追記する。 | 0.125 | |
+| | | 5 年を超える期間は「5 年×N 回の分割実行」で案内する。インデックスタイミング（ロード後 indexes.sql）の記載があれば確認する。 | 0.125 | |
+
+#### 6.2.6 仕上げフェーズの受け入れ・品質サイクル
+
+| ID | タスク | サブタスク | 工数 | 前提 |
+|----|--------|------------|------|------|
+| T2.5-6 | 仕上げ完了時の検証 | | **0.25** | T2.5-1〜T2.5-5 |
+| | | 43-etl-column-gap の「⚠️ 未投入」のうち、方針決定・実装した項目を ✅ に更新する（または「WE 時のみ」等の注記を追加する）。 | 0.125 | |
+| | | 品質サイクル（ruff check / ruff format / ty check / pytest）を実行し、編集ファイルに問題がないことを確認する。 | 0.125 | |
+
+### 6.3 完了条件
+
+- 43-etl-column-gap.md で「⚠️ 未投入」とされているカラムのうち、設計書・JV-Data 仕様で取得可能なものについて、パーサまたはローダーで投入する方針が決まり、必要分が実装されている。
 - ミニマムデータセットが定義され、結合テスト・ローカル確認で利用されている。
 - 初回フルロード 5 年分の所要日数または見積もりが README / TROUBLESHOOTING に記載されている。
 - 派生・外部補完と定義されているカラム（📐 派生・📄 設計のみ）は対象外とする。

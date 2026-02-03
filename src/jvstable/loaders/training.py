@@ -46,6 +46,10 @@ def _training_row_params(data: Dict[str, Any], idx: int) -> Dict[str, Any] | Non
         f"furlong_4_time_{idx}": data.get("furlong_4_time"),
         f"lap_1_time_{idx}": data.get("lap_1_time"),
         f"source_type_{idx}": data.get("source_type"),
+        f"track_condition_{idx}": data.get("track_condition"),
+        f"evaluation_rank_{idx}": data.get("evaluation_rank"),
+        f"training_comment_{idx}": data.get("training_comment"),
+        f"race_id_{idx}": data.get("race_id"),
     }
 
 
@@ -123,14 +127,16 @@ def upsert_training_records_batch(conn: Conn, rows: List[Dict[str, Any]]) -> Non
     placeholders = [
         f"(:horse_cd_{i}, :training_date_{i}, :training_time_{i}, :training_timestamp_{i},"
         f" :training_center_type_{i}, :course_type_{i}, :training_course_cd_{i}, :track_direction_{i},"
-        f" CAST(:lap_times_{i} AS JSONB), :furlong_4_time_{i}, :lap_1_time_{i}, :source_type_{i})"
+        f" CAST(:lap_times_{i} AS JSONB), :furlong_4_time_{i}, :lap_1_time_{i}, :source_type_{i},"
+        f" :track_condition_{i}, :evaluation_rank_{i}, :training_comment_{i}, :race_id_{i})"
         for i in range(n)
     ]
     stmt = text(
         "INSERT INTO training_records ("
         " horse_cd, training_date, training_time, training_timestamp,"
         " training_center_type, course_type, training_course_cd, track_direction,"
-        " lap_times, furlong_4_time, lap_1_time, source_type"
+        " lap_times, furlong_4_time, lap_1_time, source_type,"
+        " track_condition, evaluation_rank, training_comment, race_id"
         ") VALUES "
         + ", ".join(placeholders)
         + """
@@ -143,6 +149,10 @@ def upsert_training_records_batch(conn: Conn, rows: List[Dict[str, Any]]) -> Non
             furlong_4_time = EXCLUDED.furlong_4_time,
             lap_1_time = EXCLUDED.lap_1_time,
             source_type = EXCLUDED.source_type,
+            track_condition = EXCLUDED.track_condition,
+            evaluation_rank = EXCLUDED.evaluation_rank,
+            training_comment = EXCLUDED.training_comment,
+            race_id = EXCLUDED.race_id,
             updated_at = CURRENT_TIMESTAMP
         """
     )

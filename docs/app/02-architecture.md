@@ -153,7 +153,7 @@ FK 制約を満たすため、以下の順で UPSERT する。
 | 要件 | 方針 |
 |------|------|
 | メモリ・リソース管理 | 大量期間の一括取得時は chunk 単位（例: 1ヶ月ごと）でコミット・リソース解放を行う。オッズ系は BATCH_SIZE 単位で flush。JV-Link および Python プロセスのクラッシュを防ぐ。 |
-| タイムゾーン | PostgreSQL の日時型は `timestamp with time zone` を使用し、JST として扱うことを設計・ドキュメントで明文化する。 |
+| タイムゾーン | PostgreSQL の日時型は `TIMESTAMP WITH TIME ZONE`（schemas/init.sql）を使用する。JST として扱う場合は、アプリケーションが接続プールの `connect` イベントで `SET timezone = 'Asia/Tokyo'` を実行する（pg8000 は URL の `options` 引数に対応していないため、接続後に SET で指定する）。トリガー等で現在時刻を代入する場合は `CURRENT_TIMESTAMP` のみとし、`CURRENT_TIMESTAMP WITH TIME ZONE` とは書かない（後者は syntax error になる）。 |
 | マスタデータの鮮度 | スタブ（`is_stub = TRUE`）で作成したレコードは、後日正式データが届いたときに UPSERT により `is_stub = FALSE` へ昇格する。 |
 
 ---

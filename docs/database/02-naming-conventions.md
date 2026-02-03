@@ -10,7 +10,7 @@
 2. [テーブル名プレフィックスの使用方針](#テーブル名プレフィックスの使用方針)
 3. [レースID形式](#レースid形式)
 4. [JV-Data → データベース フィールドマッピング](#jv-data--データベース-フィールドマッピング)
-5. [JV-Data仕様書とのデータ型対応](#jv-data仕様書とのデータ型対応)
+5. [JV-Data仕様書とのデータ型対応](#jv-data仕様書とのデータ型対応)（[PostgreSQL 日時型の書き方](#postgresql-日時型timestamp-with-time-zoneの書き方)を含む）
 
 ---
 
@@ -241,6 +241,20 @@ JV-Dataは**Shift_JIS（全角2バイト、半角1バイト）**で提供され�
 | Date (8バイト, yyyymmdd) | DATE | 文字列からDATE型に変換 | `'20260128'` → `DATE '2026-01-28'` |
 | Time (4バイト, HHMM) | VARCHAR(4) | 元データ保持用はVARCHAR | `start_time VARCHAR(4)` |
 | Time (4バイト, HHMM) | TIME | 分析用はTIME型に変換 | `start_time_value TIME` |
+
+### PostgreSQL 日時型（TIMESTAMP WITH TIME ZONE）の書き方
+
+スキーマ（DDL）およびトリガー・PL/pgSQL で日時型を扱う際のルールを以下に示す。
+
+| 用途 | 正しい書き方 | 誤り（syntax error 等） |
+|------|-------------|-------------------------|
+| 型名（CREATE TABLE 等） | `TIMESTAMP WITH TIME ZONE` または `timestamptz` | - |
+| デフォルト値（DEFAULT 句） | `DEFAULT CURRENT_TIMESTAMP` | - |
+| 現在時刻の式（トリガー・UPDATE 等） | `CURRENT_TIMESTAMP` | `CURRENT_TIMESTAMP WITH TIME ZONE`（WITH が CTE 開始と解釈され syntax error） |
+
+- **型名**: `TIMESTAMP WITH TIME ZONE` は SQL 標準の正式な型名。PostgreSQL の省略形 `timestamptz` も同義。
+- **現在時刻**: 関数 `CURRENT_TIMESTAMP` の戻り値はすでに `timestamp with time zone` であるため、式として「WITH TIME ZONE」を付けてはならない。付けるとパーサーが `WITH` を CTE（Common Table Expression）の開始と解釈し、**syntax error at or near "WITH"** になる。
+- **JST の適用**: アプリケーションは接続時に `SET timezone = 'Asia/Tokyo'` を実行する（02-architecture、schemas/init.sql のコメントを参照）。
 
 ### 配列・JSON型の対応
 

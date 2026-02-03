@@ -1244,6 +1244,10 @@ def parse_hc(data: bytes) -> Optional[dict[str, Any]]:
             "furlong_4_time": furlong_4_time,
             "lap_1_time": lap_1_time,
             "source_type": "HC",
+            "track_condition": None,
+            "evaluation_rank": None,
+            "training_comment": None,
+            "race_id": None,
         }
     except Exception:
         return None
@@ -1283,6 +1287,8 @@ def parse_wc(data: bytes) -> Optional[dict[str, Any]]:
         )
         course_type = "WOOD"
         track_direction = _extract_string(data, 35, 1).strip() or None
+        # BabaAround（馬場周り、1-based 36）を track_condition にも投入（JV_WC_WOOD）
+        track_condition = _extract_string(data, 35, 1).strip() or None
         lap_times_list: list[Optional[str]] = []
         for start in (41, 48, 55, 62, 69, 76, 83, 90, 97, 100):
             lap_times_list.append(_extract_string(data, start, 3).strip() or None)
@@ -1301,6 +1307,10 @@ def parse_wc(data: bytes) -> Optional[dict[str, Any]]:
             "furlong_4_time": furlong_4_time,
             "lap_1_time": lap_1_time,
             "source_type": "WC",
+            "track_condition": track_condition,
+            "evaluation_rank": None,
+            "training_comment": None,
+            "race_id": None,
         }
     except Exception:
         return None

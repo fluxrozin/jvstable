@@ -347,7 +347,7 @@ CREATE TABLE schema_migrations (
     target_table VARCHAR(100),
     migration_sql TEXT NOT NULL,
     executed_by VARCHAR(50),
-    executed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    executed_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     rollback_sql TEXT,
     status VARCHAR(20) DEFAULT 'PENDING',
     error_message TEXT,

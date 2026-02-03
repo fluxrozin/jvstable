@@ -4,6 +4,7 @@
 「取得できるような実装になっているか」の確認用である。カラムの型は `schemas/init.sql` に準拠する。
 
 **対象範囲**: 本ドキュメントは JV-Data の data_loader / jv_data_parser で投入するテーブルに限定する。以下は ETL 対象外のため本表では省略する。  
+
 - **code_masters**: シード（`schemas/seeds/code_masters.sql`）で投入  
 - **pedigree_closure**: プロシージャ `refresh_pedigree_closure()` で再構築  
 - **jockey_transfers**, **race_entries_extra**, **race_events**, **race_entry_snapshots**, **ticket_counts_history**, **ticket_sales_history**, **error_logs**, **audit_logs**: 現行 ETL では投入しない（設計上の将来拡張・手動投入用）
@@ -22,7 +23,7 @@
 
 ### カラムの種類（型）の扱い
 
-- **スキーマ上の型**: VARCHAR(n), INTEGER, SMALLINT, DECIMAL, DATE, TIMESTAMP, BOOLEAN, JSONB, NUMERIC[] 等は `init.sql` の定義に従う。
+- **スキーマ上の型**: VARCHAR(n), INTEGER, SMALLINT, DECIMAL, DATE, TIMESTAMP WITH TIME ZONE, BOOLEAN, JSONB, NUMERIC[] 等は `init.sql` の定義に従う。
 - **事後情報**: `post_` プレフィックス付きカラムはレース確定後の値。SE 事後部分や RA 事後部分から投入する。
 - **GENERATED**: `year`, `month_day` はストアド生成列のため ETL では指定しない。`start_time_value` は ETL で `start_time`（HHMM）から変換して投入する。
 - **JSONB**: `graded_race_info`, `post_prize_money`, `post_corner_info`, `post_winner_info` 等はパーサで構造化し JSON 文字列で投入する。
@@ -40,17 +41,19 @@
 | distance (SMALLINT), track_cd, course_type_cd, eligibility_name | ✅ | 同上 |
 | distance_before, track_cd_before, course_type_cd_before, start_time (VARCHAR(4)), start_time_before | ✅ | 同上 |
 | entry_count, starter_count, weather_cd, track_condition_cd, track_moisture | ✅ | 同上 |
-| weather_cd_before, track_condition_cd_before, track_moisture_before | ⚠️ 未投入 | WE（天候馬場状態変更）で取得可能。速報時のみ。セットアップでは取得不可。現状未対応 |
+| weather_cd_before, track_condition_cd_before, track_moisture_before | ⚠️ 未投入 | WE（天候馬場状態変更）で取得可能。**方針: 現状未対応**（WE は速報時のみ・セットアップでは取得不可）。必要に応じて WE 取得フローを追加し _upsert_race で投入する拡張が可能。詳細は [TROUBLESHOOTING.md](../../TROUBLESHOOTING.md) の「races の天候・馬場」を参照 |
 | post_finisher_count, post_lap_time (NUMERIC[]), post_steeplechase_mile_time, post_first_3f_time, post_first_4f_time, post_last_3f_time, post_last_4f_time | ✅ | RA 事後部分をパースし _upsert_race で投入 |
 | post_prize_money (JSONB), post_prize_money_before, post_prize_money_additional, post_prize_money_additional_before | ✅ | 同上 |
 | post_corner_info (JSONB) | ✅ | RA 事後部分をパースし _upsert_race で投入（parse_race_record で corner 4 要素を取得） |
 | post_record_update_type, post_record_type, post_record_time | ✅ | post_record_update_type は RA から投入。post_record_type/time は race フェーズで course_records を (course_cd, track_cd, distance, record_type='2') で参照して投入（全レースでそのコースの現在のコースレコードを参照用に投入） |
-| start_time_value (TIME) | ✅ | ETL で start_time（HHMM）から変換して _upsert_race で投入 |
+| start_time_value (TIME) | ✅ | ETL で start_time（HHMM）から変換して_upsert_race で投入 |
 | created_at, updated_at | ✅ | DEFAULT / ON CONFLICT で更新 |
 
 ---
 
 ## 2. race_entries
+
+**突合**: `loaders/races.py` の `_RACE_ENTRY_BULK_COLUMNS` および `_build_race_entry_params` と突合済み。一括投入カラムはすべて投入され、track_cd / distance / track_condition_cd は `_sync_race_entries_redundant` で races から同期、interval_days / post_speed_figure / post_pace_position_4c_ratio はデータロード完了後の一括計算で投入される。
 
 | カラム | 状態 | 備考 |
 |--------|------|------|
@@ -70,7 +73,7 @@
 | post_position_1c〜4c, post_last_3f_time (DECIMAL), post_last_4f_time | ✅ | 同上 |
 | post_prize_money (DECIMAL), post_prize_money_additional | ✅ | 同上（JV 百円を ETL で ×100） |
 | post_winner_horse_cd, post_winner_info (JSONB), post_time_diff_sec, post_record_update_type | ✅ | SE パーサで取得し _RACE_ENTRY_BULK_COLUMNS で投入 |
-| post_time_sec (DECIMAL) | ✅ | post_time（9分99秒9形式・4桁）から _post_time_to_sec で導出し投入 |
+| post_time_sec (DECIMAL) | ✅ | post_time（9分99秒9形式・4桁）から_post_time_to_sec で導出し投入 |
 | post_margin_length (DECIMAL) | ✅ | post_margin_cd（JV 2102・3桁）から _post_margin_cd_to_length で馬身に変換し投入 |
 | post_speed_figure, post_pace_position_4c_ratio | ✅ | データロード完了後に _update_post_speed_figure / _update_post_pace_position_4c_ratio で一括計算（50-ml-features 定義） |
 | created_at, updated_at | ✅ | DEFAULT / ON CONFLICT |
@@ -171,7 +174,7 @@
 
 | カラム | 状態 | 備考 |
 |--------|------|------|
-| race_id, horse_numbers (JSONB), odds_value (DECIMAL(12,2)), popularity, announcement_time (VARCHAR(8)), announcement_timestamp (TIMESTAMP), race_date (DATE) | ✅ | upsert_odds_win_history_batch で投入（O1 単勝のみ）。年単位パーティション |
+| race_id, horse_numbers (JSONB), odds_value (DECIMAL(12,2)), popularity, announcement_time (VARCHAR(8)), announcement_timestamp (TIMESTAMP WITH TIME ZONE), race_date (DATE) | ✅ | upsert_odds_win_history_batch で投入（O1 単勝のみ）。年単位パーティション |
 | created_at, updated_at | ✅ | DEFAULT / ON CONFLICT |
 
 ---
@@ -198,9 +201,10 @@
 
 | カラム | 状態 | 備考 |
 |--------|------|------|
-| horse_cd (VARCHAR(10) FK), training_date (DATE), training_time (VARCHAR(4)), training_timestamp (TIMESTAMP), training_center_type, course_type (VARCHAR(10)), training_course_cd (VARCHAR(1)), track_direction | ✅ | upsert_training_records_batch で投入（HC: course_type=HANRO, training_course_cd=NULL / WC: course_type=WOOD, training_course_cd=0～4）。JV_WC_WOOD の Course をそのまま 0～4 で格納。JV_HC_HANRO / JV_WC_WOOD |
+| horse_cd (VARCHAR(10) FK), training_date (DATE), training_time (VARCHAR(4)), training_timestamp (TIMESTAMP WITH TIME ZONE), training_center_type, course_type (VARCHAR(10)), training_course_cd (VARCHAR(1)), track_direction | ✅ | upsert_training_records_batch で投入（HC: course_type=HANRO, training_course_cd=NULL / WC: course_type=WOOD, training_course_cd=0～4）。JV_WC_WOOD の Course をそのまま 0～4 で格納。JV_HC_HANRO / JV_WC_WOOD |
 | lap_times (JSONB), furlong_4_time (VARCHAR(4)), lap_1_time (VARCHAR(3)), source_type | ✅ | 同上。loaders/training.py の INSERT に含まれる |
-| track_condition (VARCHAR(1)), evaluation_rank (VARCHAR(2)), training_comment (TEXT), race_id (VARCHAR(12)) | ⚠️ 未投入 | スキーマに存在するが loaders/training.py の INSERT に含まれていない。パーサが返していればローダーに追加可能。現状未対応 |
+| track_condition (VARCHAR(1)) | ✅ | WC の BabaAround（馬場周り、1-based 36）をパースし loaders/training.py で投入。HC は JV 仕様に該当フィールドなしのため NULL |
+| evaluation_rank (VARCHAR(2)), training_comment (TEXT), race_id (VARCHAR(12)) | ⚠️ 未投入 | **JVData_Struct.cs で確認済み**: JV_HC_HANRO / JV_WC_WOOD 構造体に該当フィールドなし。現状未投入のままとする。必要に応じ他レコード種別で取得する拡張が可能 |
 | created_at, updated_at | ✅ | DEFAULT / ON CONFLICT |
 
 ---
@@ -223,7 +227,7 @@
 2. **race_entries**  
    - **is_cancelled** は exception_cd から、**post_time_sec** は post_time から、**post_margin_length** は post_margin_cd から導出して投入済み。  
    - 派生: post_speed_figure, post_pace_position_4c_ratio はデータロード完了後に _update_post_speed_figure / _update_post_pace_position_4c_ratio で一括計算済み（50-ml-features 定義）。  
-   - body_weight, dm_*, post_winner_*, post_time_diff_sec, post_record_update_type 等は _RACE_ENTRY_BULK_COLUMNS で投入済み。track_cd, distance, track_condition_cd は _sync_race_entries_redundant で races から同期済み。
+   - body_weight, dm_*, post_winner_*, post_time_diff_sec, post_record_update_type 等は _RACE_ENTRY_BULK_COLUMNS で投入済み。track_cd, distance, track_condition_cd は_sync_race_entries_redundant で races から同期済み。
 
 3. **courses**  
    - course_name, straight_distance, slope_max, rotation_direction, full_gate は設計上「外部データで補完」。現行 ETL では未実装でよい。
@@ -232,15 +236,15 @@
    - status は deletion_type から "retired"/"active" を導出して投入済み。UM 以外（HS 等）のレコード種別は必要に応じて拡張する。
 
 5. **training_records**  
-   - track_condition, evaluation_rank, training_comment, race_id はスキーマにあり、パーサが返していればローダーに追加可能。現状未対応。
+   - track_condition は WC の BabaAround から投入済み。evaluation_rank, training_comment, race_id は JVData_Struct.cs で JV_HC_HANRO / JV_WC_WOOD に該当フィールドがないことを確認済みのため未投入。
 
 6. **派生フィールド**  
-   - interval_days, post_speed_figure, post_pace_position_4c_ratio はデータロード時（日次または手動）に Python の data_loader で一括更新する。実装済み（_update_interval_days / _update_post_speed_figure / _update_post_pace_position_4c_ratio）。DB 側のプロシージャは使用しない。
+   - interval_days, post_speed_figure, post_pace_position_4c_ratio はデータロード時（日次または手動）に Python の data_loader で一括更新する。実装済み（_update_interval_days /_update_post_speed_figure /_update_post_pace_position_4c_ratio）。DB 側のプロシージャは使用しない。
 
 7. **データマイニング**  
    - dm_mining_predictions / tm_mining_predictions は loaders/mining.py で投入済み。race_entries の dm_* / running_style_type は SE から投入済み。tm_score は tm_mining_predictions で管理（race_entries には持たない）。
 
-**「設計書の全カラムを取得できる実装」に近づけるには、(1) races の weather_cd_before 等を WE 取得時に投入する拡張、(2) training_records の track_condition / evaluation_rank / training_comment / race_id のパース・投入** が残タスクである。
+**残タスク**: (1) races の weather_cd_before 等は WE 取得フロー追加で投入可能（方針: 現状未対応）。(2) training_records の evaluation_rank / training_comment / race_id は JV HC/WC 構造体に該当フィールドがないため未投入（track_condition は WC から投入済み）。
 
 ---
 

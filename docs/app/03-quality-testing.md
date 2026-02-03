@@ -105,6 +105,23 @@
 
 ## 6. テストデータ・環境
 
+### 6.1 ミニマムデータセット（C23）
+
+開発・CI 用に「特定 1 日分の最小限データ」を **ミニマムデータセット** として定義する。結合テストおよびローカルでの動作確認で再利用する。
+
+| 項目 | 内容 |
+|------|------|
+| **定義場所** | `tests/integration/test_data_loader_integration.py` の `_build_ra_fixture()` / `_build_se_fixture(horse_number, horse_cd)` |
+| **構成** | RA 1 件 + SE 2 件（race_id=202505010211） |
+| **レコード数** | RA 1、SE 2（出走馬 2 頭分） |
+| **日付** | race_id は 2025 年・05 競馬場・01 回・02 日・11R を表す。結合テストでは取得期間を 2025-01-29 に指定して流している。 |
+| **用途** | **CI**（結合テスト）、**開発**（DataLoader + モック JV-Link の検証）、**ローカル確認**（init-db / load-data 相当の動作確認） |
+| **再利用** | 同一 fixture を JVGets モックの戻り値として返し、races / race_entries に期待どおり保存されることを検証する。 |
+
+**マスタ（UM/KS/CH/BN/BR）**: 本ミニマムではマスタレコードは取得しない。SE で参照する horse_cd / jockey_cd / trainer_cd / owner_cd はマスタに存在しないため、loaders によりゴーストレコード（is_stub=TRUE）が自動作成される。必要に応じて UM/KS/CH/BN/BR の最小 fixture をテスト内で定義し、結合テストで再利用できる。
+
+### 6.2 テスト環境の方針
+
 | 項目 | 方針 |
 |------|------|
 | **単体テスト** | バイト列・辞書はリポジトリ内の固定 fixture を使用する。パーサ用バイト列は **docs/database/materials/JVData_Struct.cs** のオフセット・長さに合わせて作成する（Shift-JIS）。 |
