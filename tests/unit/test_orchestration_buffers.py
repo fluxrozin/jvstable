@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+# _base の logger / Conn をカバーするため import
+import jvstable.orchestration.buffers._base as _  # noqa: F401
 from jvstable.orchestration.buffers import (
     CoursesBuffer,
     MasterBuffer,
@@ -59,7 +61,7 @@ class TestRaceBuffer:
         buf.add_entry({"horse_cd": "789012"})
         assert len(buf._se_list) == 2
 
-    @patch("jvstable.orchestration.buffers.loaders_races.flush_race_and_entries")
+    @patch("jvstable.orchestration.buffers.race.loaders_races.flush_race_and_entries")
     def test_flush_calls_loader(self, mock_flush: MagicMock) -> None:
         """flush が loaders_races.flush_race_and_entries を呼ぶ."""
         engine = MagicMock()
@@ -97,7 +99,7 @@ class TestTrainingBuffer:
         assert buf.total_count == 0
 
     @patch(
-        "jvstable.orchestration.buffers.loaders_training.upsert_training_records_batch"
+        "jvstable.orchestration.buffers.training.loaders_training.upsert_training_records_batch"
     )
     def test_add_triggers_flush_at_threshold(self, mock_upsert: MagicMock) -> None:
         """閾値に達すると flush される."""
@@ -124,7 +126,7 @@ class TestMiningBuffer:
         assert buf.total_count == 0
 
     @patch(
-        "jvstable.orchestration.buffers.loaders_mining.upsert_dm_mining_predictions_batch"
+        "jvstable.orchestration.buffers.mining.loaders_mining.upsert_dm_mining_predictions_batch"
     )
     def test_add_dm_triggers_flush(self, mock_upsert: MagicMock) -> None:
         """DM の閾値に達すると flush される."""
@@ -141,7 +143,7 @@ class TestMiningBuffer:
         assert mock_upsert.call_count == 1
 
     @patch(
-        "jvstable.orchestration.buffers.loaders_mining.upsert_tm_mining_predictions_batch"
+        "jvstable.orchestration.buffers.mining.loaders_mining.upsert_tm_mining_predictions_batch"
     )
     def test_add_tm_triggers_flush(self, mock_upsert: MagicMock) -> None:
         """TM の閾値に達すると flush される."""
@@ -158,7 +160,7 @@ class TestMiningBuffer:
         assert mock_upsert.call_count == 1
 
     @patch(
-        "jvstable.orchestration.buffers.loaders_mining.upsert_dm_mining_predictions_batch"
+        "jvstable.orchestration.buffers.mining.loaders_mining.upsert_dm_mining_predictions_batch"
     )
     def test_extend_dm_triggers_flush(self, mock_upsert: MagicMock) -> None:
         """extend_dm で閾値に達すると flush される."""
@@ -175,7 +177,7 @@ class TestMiningBuffer:
         assert mock_upsert.call_count == 1
 
     @patch(
-        "jvstable.orchestration.buffers.loaders_mining.upsert_tm_mining_predictions_batch"
+        "jvstable.orchestration.buffers.mining.loaders_mining.upsert_tm_mining_predictions_batch"
     )
     def test_extend_tm_triggers_flush(self, mock_upsert: MagicMock) -> None:
         """extend_tm で閾値に達すると flush される."""
@@ -201,7 +203,7 @@ class TestMasterBuffer:
         buf = MasterBuffer(engine)
         assert buf.total_count == 0
 
-    @patch("jvstable.orchestration.buffers.loaders_masters.upsert_horses_batch")
+    @patch("jvstable.orchestration.buffers.master.loaders_masters.upsert_horses_batch")
     def test_add_um_triggers_flush(self, mock_upsert: MagicMock) -> None:
         """UM の閾値に達すると flush される."""
         engine = MagicMock()
@@ -216,7 +218,7 @@ class TestMasterBuffer:
         buf.add("UM", {"horse_cd": "456"})
         assert mock_upsert.call_count == 1
 
-    @patch("jvstable.orchestration.buffers.loaders_masters.upsert_jockeys_batch")
+    @patch("jvstable.orchestration.buffers.master.loaders_masters.upsert_jockeys_batch")
     def test_add_ks_triggers_flush(self, mock_upsert: MagicMock) -> None:
         """KS の閾値に達すると flush される."""
         engine = MagicMock()
@@ -248,7 +250,9 @@ class TestCoursesBuffer:
         buf = CoursesBuffer(engine)
         assert buf.total_count == 0
 
-    @patch("jvstable.orchestration.buffers.loaders_courses.upsert_courses_batch")
+    @patch(
+        "jvstable.orchestration.buffers.courses.loaders_courses.upsert_courses_batch"
+    )
     def test_add_triggers_flush_at_threshold(self, mock_upsert: MagicMock) -> None:
         """閾値に達すると flush される."""
         engine = MagicMock()
@@ -277,7 +281,7 @@ class TestOddsBuffer:
         assert buf.payout_count == 0
         assert buf.ticket_count_count == 0
 
-    @patch("jvstable.orchestration.buffers.loaders_odds.upsert_odds_batch")
+    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch")
     def test_add_odds_triggers_flush(self, mock_upsert: MagicMock) -> None:
         """オッズの閾値に達すると flush される."""
         engine = MagicMock()
@@ -293,7 +297,9 @@ class TestOddsBuffer:
         buf.add_odds({"odds_type": "place"})
         assert mock_upsert.call_count == 1
 
-    @patch("jvstable.orchestration.buffers.loaders_odds.upsert_odds_win_history_batch")
+    @patch(
+        "jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_win_history_batch"
+    )
     def test_add_timeseries_triggers_flush(self, mock_upsert: MagicMock) -> None:
         """時系列の閾値に達すると flush される."""
         engine = MagicMock()
@@ -309,7 +315,7 @@ class TestOddsBuffer:
         buf.add_timeseries({"race_id": "456"})
         assert mock_upsert.call_count == 1
 
-    @patch("jvstable.orchestration.buffers.loaders_odds.upsert_payout_batch")
+    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_payout_batch")
     def test_add_payout_triggers_flush(self, mock_upsert: MagicMock) -> None:
         """払戻の閾値に達すると flush される."""
         engine = MagicMock()
@@ -325,7 +331,7 @@ class TestOddsBuffer:
         buf.add_payout({"payout_type": "place"})
         assert mock_upsert.call_count == 1
 
-    @patch("jvstable.orchestration.buffers.loaders_odds.upsert_ticket_count_batch")
+    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_ticket_count_batch")
     def test_add_ticket_count_triggers_flush(self, mock_upsert: MagicMock) -> None:
         """票数の閾値に達すると flush される."""
         engine = MagicMock()
@@ -341,10 +347,12 @@ class TestOddsBuffer:
         buf.add_ticket_count({"race_id": "456"})
         assert mock_upsert.call_count == 1
 
-    @patch("jvstable.orchestration.buffers.loaders_odds.upsert_odds_batch")
-    @patch("jvstable.orchestration.buffers.loaders_odds.upsert_odds_win_history_batch")
-    @patch("jvstable.orchestration.buffers.loaders_odds.upsert_payout_batch")
-    @patch("jvstable.orchestration.buffers.loaders_odds.upsert_ticket_count_batch")
+    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch")
+    @patch(
+        "jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_win_history_batch"
+    )
+    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_payout_batch")
+    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_ticket_count_batch")
     def test_flush_all_flushes_all_buffers(
         self,
         mock_ticket: MagicMock,
@@ -373,7 +381,7 @@ class TestOddsBuffer:
         assert mock_payout.call_count == 1
         assert mock_ticket.call_count == 1
 
-    @patch("jvstable.orchestration.buffers.loaders_odds.upsert_odds_batch")
+    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch")
     def test_close_commits_and_closes_connections(self, mock_upsert: MagicMock) -> None:
         """close が残りバッファをフラッシュし、接続をクローズする."""
         engine = MagicMock()
@@ -391,7 +399,7 @@ class TestOddsBuffer:
         mock_trans.commit.assert_called()
         mock_conn.close.assert_called()
 
-    @patch("jvstable.orchestration.buffers.loaders_odds.upsert_odds_batch")
+    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch")
     def test_commit_cycle_after_n_batches(self, mock_upsert: MagicMock) -> None:
         """N バッチごとにコミットされる."""
         engine = MagicMock()
@@ -414,7 +422,7 @@ class TestOddsBuffer:
         buf.add_odds({"odds_type": "4"})
         assert mock_trans.commit.call_count == 1
 
-    @patch("jvstable.orchestration.buffers.loaders_odds.upsert_odds_batch")
+    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch")
     def test_parallel_flush_single_worker_below_threshold(
         self, mock_upsert: MagicMock
     ) -> None:
@@ -438,7 +446,7 @@ class TestOddsBuffer:
 class TestRaceBufferExtended:
     """RaceBuffer の拡張テスト."""
 
-    @patch("jvstable.orchestration.buffers.loaders_races.flush_race_and_entries")
+    @patch("jvstable.orchestration.buffers.race.loaders_races.flush_race_and_entries")
     def test_close_flushes_and_commits(self, mock_flush: MagicMock) -> None:
         """close が残りバッファをフラッシュし、コミット・クローズする."""
         engine = MagicMock()
@@ -465,7 +473,7 @@ class TestRaceBufferExtended:
         mock_trans.commit.assert_called()
         mock_conn.close.assert_called()
 
-    @patch("jvstable.orchestration.buffers.loaders_races.flush_race_and_entries")
+    @patch("jvstable.orchestration.buffers.race.loaders_races.flush_race_and_entries")
     def test_buffer_race_flushes_previous(self, mock_flush: MagicMock) -> None:
         """新しいレースをバッファすると前のレースがフラッシュされる."""
         engine = MagicMock()
@@ -500,7 +508,7 @@ class TestRaceBufferExtended:
         assert mock_flush.call_count == 1
         assert buf.current_race_id == "202405010102"
 
-    @patch("jvstable.orchestration.buffers.loaders_races.flush_race_and_entries")
+    @patch("jvstable.orchestration.buffers.race.loaders_races.flush_race_and_entries")
     def test_commit_cycle_after_batch_size(self, mock_flush: MagicMock) -> None:
         """バッチサイズに達するとコミットされる."""
         engine = MagicMock()
@@ -547,7 +555,7 @@ class TestTrainingBufferExtended:
     """TrainingBuffer の拡張テスト."""
 
     @patch(
-        "jvstable.orchestration.buffers.loaders_training.upsert_training_records_batch"
+        "jvstable.orchestration.buffers.training.loaders_training.upsert_training_records_batch"
     )
     def test_close_flushes_remaining(self, mock_upsert: MagicMock) -> None:
         """close が残りバッファをフラッシュする."""
@@ -564,7 +572,7 @@ class TestTrainingBufferExtended:
         assert mock_upsert.call_count == 1
 
     @patch(
-        "jvstable.orchestration.buffers.loaders_training.upsert_training_records_batch"
+        "jvstable.orchestration.buffers.training.loaders_training.upsert_training_records_batch"
     )
     def test_commit_cycle(self, mock_upsert: MagicMock) -> None:
         """コミットサイクルが正しく動作する."""
@@ -588,10 +596,10 @@ class TestMiningBufferExtended:
     """MiningBuffer の拡張テスト."""
 
     @patch(
-        "jvstable.orchestration.buffers.loaders_mining.upsert_dm_mining_predictions_batch"
+        "jvstable.orchestration.buffers.mining.loaders_mining.upsert_dm_mining_predictions_batch"
     )
     @patch(
-        "jvstable.orchestration.buffers.loaders_mining.upsert_tm_mining_predictions_batch"
+        "jvstable.orchestration.buffers.mining.loaders_mining.upsert_tm_mining_predictions_batch"
     )
     def test_close_flushes_both(self, mock_tm: MagicMock, mock_dm: MagicMock) -> None:
         """close が DM/TM 両方をフラッシュする."""
@@ -613,7 +621,9 @@ class TestMiningBufferExtended:
 class TestMasterBufferExtended:
     """MasterBuffer の拡張テスト."""
 
-    @patch("jvstable.orchestration.buffers.loaders_masters.upsert_trainers_batch")
+    @patch(
+        "jvstable.orchestration.buffers.master.loaders_masters.upsert_trainers_batch"
+    )
     def test_add_ch_triggers_flush(self, mock_upsert: MagicMock) -> None:
         """CH の閾値に達すると flush される."""
         engine = MagicMock()
@@ -628,7 +638,7 @@ class TestMasterBufferExtended:
         buf.add("CH", {"trainer_cd": "456"})
         assert mock_upsert.call_count == 1
 
-    @patch("jvstable.orchestration.buffers.loaders_masters.upsert_owners_batch")
+    @patch("jvstable.orchestration.buffers.master.loaders_masters.upsert_owners_batch")
     def test_add_bn_triggers_flush(self, mock_upsert: MagicMock) -> None:
         """BN の閾値に達すると flush される."""
         engine = MagicMock()
@@ -643,7 +653,9 @@ class TestMasterBufferExtended:
         buf.add("BN", {"owner_cd": "456"})
         assert mock_upsert.call_count == 1
 
-    @patch("jvstable.orchestration.buffers.loaders_masters.upsert_breeders_batch")
+    @patch(
+        "jvstable.orchestration.buffers.master.loaders_masters.upsert_breeders_batch"
+    )
     def test_add_br_triggers_flush(self, mock_upsert: MagicMock) -> None:
         """BR の閾値に達すると flush される."""
         engine = MagicMock()
@@ -658,7 +670,9 @@ class TestMasterBufferExtended:
         buf.add("BR", {"breeder_cd": "456"})
         assert mock_upsert.call_count == 1
 
-    @patch("jvstable.orchestration.buffers.loaders_masters.upsert_course_records_batch")
+    @patch(
+        "jvstable.orchestration.buffers.master.loaders_courses.upsert_course_records_batch"
+    )
     def test_add_rc_triggers_flush(self, mock_upsert: MagicMock) -> None:
         """RC の閾値に達すると flush される."""
         engine = MagicMock()
@@ -673,8 +687,8 @@ class TestMasterBufferExtended:
         buf.add("RC", {"record_id": "456"})
         assert mock_upsert.call_count == 1
 
-    @patch("jvstable.orchestration.buffers.loaders_masters.upsert_horses_batch")
-    @patch("jvstable.orchestration.buffers.loaders_masters.upsert_jockeys_batch")
+    @patch("jvstable.orchestration.buffers.master.loaders_masters.upsert_horses_batch")
+    @patch("jvstable.orchestration.buffers.master.loaders_masters.upsert_jockeys_batch")
     def test_flush_all_flushes_all_specs(
         self, mock_jockeys: MagicMock, mock_horses: MagicMock
     ) -> None:
@@ -697,7 +711,9 @@ class TestMasterBufferExtended:
 class TestCoursesBufferExtended:
     """CoursesBuffer の拡張テスト."""
 
-    @patch("jvstable.orchestration.buffers.loaders_courses.upsert_courses_batch")
+    @patch(
+        "jvstable.orchestration.buffers.courses.loaders_courses.upsert_courses_batch"
+    )
     def test_close_flushes_remaining(self, mock_upsert: MagicMock) -> None:
         """close が残りバッファをフラッシュする."""
         engine = MagicMock()

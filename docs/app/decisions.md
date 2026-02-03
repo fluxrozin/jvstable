@@ -19,7 +19,7 @@ JVStable の設計・実装における重要な決定事項の要約である�
 | ID | 決定 | 詳細 |
 |----|------|------|
 | C05 | スキーマ DDL は単一 SQL ファイルで管理 | `schemas/init.sql`、init-db で読み込んで実行 |
-| C06 | パーサは同一モジュール内で種別ごとに関数分離 | 種別 10 以上でサブモジュール化を検討 |
+| C06 | パーサは `parsers` パッケージでサブモジュール化済み | `races`, `masters`, `training`, `courses`, `odds`, `mining` に分割。`jv_data_parser` は `parse_record` ディスパッチャのみ |
 | C07 | 並列取得は不可 | JV-Link（COM）が並列非対応のため |
 | C08 | スキーマは新規作成のみ | データ移行は行わず、初回フルロードで取り直す |
 | C10 | 増分は DB の水準以降のデータのみ取得 | `--incremental` で有効化 |
@@ -53,7 +53,7 @@ JVStable の設計・実装における重要な決定事項の要約である�
 
 | ID | 決定 | 詳細 |
 |----|------|------|
-| C19 | コース情報は data_loader 内で処理 | 責務が増えたら loaders に移行 |
+| C19 | コース・調教は loaders に移行済み | `loaders.courses`（upsert_course）、`loaders.training`（upsert_training_record）として分離 |
 | C20 | スクレイピングは将来拡張 | [extension/scraping/](extension/scraping/) 参照 |
 | C21 | リトライは 3 回・指数バックオフ | 1s / 2s / 4s |
 | C22 | 残留ゴースト検知は CLI サブコマンド | check-stubs で定期実行 |
@@ -66,7 +66,7 @@ JVStable の設計・実装における重要な決定事項の要約である�
 |------|----------|
 | C02 | [acceptance-checklist.md](acceptance-checklist.md) |
 | C05 | `schemas/init.sql`, `database.init_database_schema` |
-| C06 | `jv_data_parser.parse_*` |
+| C06 | `parsers` パッケージ（`races`, `masters`, `training`, `courses`, `odds`, `mining`）、`jv_data_parser.parse_record` |
 | C11 | `tests/integration/test_data_loader_integration.py` |
 | C12 | `tests/conftest.py`（create_test_database / drop_test_database） |
 | C21 | `retry.with_retry`（delays=(1.0, 2.0, 4.0)） |

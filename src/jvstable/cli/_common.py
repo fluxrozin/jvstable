@@ -1,0 +1,67 @@
+"""CLI 共通設定・ヘルパー."""
+
+import logging
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# プロジェクトルートの.envファイルを読み込む
+PROJECT_ROOT = Path(__file__).parent.parent.parent.parent
+load_dotenv(dotenv_path=PROJECT_ROOT / ".env")
+
+# ログレベル: 環境変数 LOG_LEVEL でターミナル出力レベルを切り替え（DEBUG, INFO, WARNING, ERROR）
+_LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
+_CONSOLE_LEVEL = getattr(logging, _LOG_LEVEL, logging.INFO)
+_LOG_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+
+# ルートロガーを DEBUG に設定し、ハンドラごとにレベルを振り分ける
+_root_logger = logging.getLogger()
+_root_logger.setLevel(logging.DEBUG)
+
+# コンソール（StreamHandler）: 既存のハンドラをクリアして明示的に追加
+_root_logger.handlers.clear()
+_console_handler = logging.StreamHandler()
+_console_handler.setLevel(_CONSOLE_LEVEL)
+_console_handler.setFormatter(logging.Formatter(_LOG_FORMAT))
+_root_logger.addHandler(_console_handler)
+
+# 5年（うるう年含め約1826日以上で警告）
+DAYS_5_YEARS = 1826
+
+# ログファイルの既定値（--log-file 未指定時に使用）
+DEFAULT_LOG_FILE = PROJECT_ROOT / "logs" / "jvstable.log"
+
+logger = logging.getLogger(__name__)
+
+
+def add_log_file_handler(log_file: str | Path | None) -> None:
+    """--log-file で指定されたパス（または既定値）に FileHandler を追加する.
+
+    同一パスに既に FileHandler が付いている場合は追加しない（重複ログを防ぐ）。
+    """
+    path: Path | None = None
+    if log_file:
+        path = Path(log_file)
+    else:
+        path = DEFAULT_LOG_FILE
+    if not path:
+        return
+    path = path.resolve()
+    root = logging.getLogger()
+    # 既に同じパスの FileHandler があれば追加しない
+    for h in root.handlers:
+        if (
+            isinstance(h, logging.FileHandler)
+            and Path(h.baseFilename).resolve() == path
+        ):
+            return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handler = logging.FileHandler(path, encoding="utf-8")
+    handler.setLevel(logging.DEBUG)
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+    )
+    root.setLevel(logging.DEBUG)
+    root.addHandler(handler)
+    logger.info("ログをファイルに出力します: %s（DEBUG 以上を記録）", path)

@@ -62,12 +62,10 @@
 
 | モジュール | 責務 |
 |------------|------|
-| `cli` | コマンド解析、init-db / load-data / seed-code-masters / check-stubs の振り分け、日付・オプション検証、ログファイル設定 |
+| `cli/` | コマンド解析パッケージ。init-db / load-data / seed-code-masters / check-stubs / audit-load の振り分け、日付・オプション検証、ログファイル設定。サブモジュール: `init_db`, `load_data`, `seed`, `check_stubs`, `audit` |
+| `core/` | 基盤モジュールパッケージ。`database`（環境変数からの接続、エンジン作成、スキーマ初期化）、`jra_api`（JV-Link COM ラッパー）、`retry`（リトライ付き実行）を含む |
 | `data_loader` | 期間・競馬場・phase に基づく取得オーケストレーション、JV-Link 読み込みループ、パース結果の loaders へのルーティング、レース存在キャッシュ |
-| `database` | 環境変数からの接続、エンジン作成、スキーマ初期化、code_masters シード、テスト用 DB 作成・削除 |
-| `jra_api` | JV-Link COM ラッパー（JVInit, JVOpen, JVStatus, JVGets, JVClose）。Windows/32bit チェック |
-| `jv_data_parser` | JV-Data バイト列のパース。Shift-JIS デコード、辞書出力。`docs/database/materials/JVData_Struct.cs` に基づく |
-| `retry` | リトライ付き実行（1s / 2s / 4s の指数バックオフ、最大 3 回） |
+| `parsers/` | JV-Data パーサパッケージ。`parse_record` ディスパッチャを提供。種別ごとにサブモジュール: `races`, `masters`, `training`, `courses`, `odds`, `mining` |
 | `check_stubs` | 残留ゴースト（7 日以上 is_stub=TRUE）の検知・出力 |
 
 ### 2.2 Orchestration（オーケストレーション層）
@@ -76,22 +74,40 @@ DataLoader から抽出された責務別モジュール群。
 
 | モジュール | 責務 |
 |------------|------|
-| `orchestration.progress` | レジューム用進捗管理（load_progress.json の読み書き）、audit_load による照合 |
+| `orchestration.progress` | レジューム用進捗管理（load_progress.json の読み書き） |
+| `orchestration.audit` | ロード結果の照合・監査（audit_load による DB とファイルの比較） |
 | `orchestration.metrics` | メトリクス収集・出力（処理件数、経過時間のログ出力） |
-| `orchestration.buffers` | バッファ管理クラス群（RaceBuffer, TrainingBuffer, MiningBuffer, MasterBuffer） |
-| `orchestration.constants` | 定数定義（バッチサイズ、コミット間隔など） |
+| `orchestration.buffers/` | バッファ管理パッケージ。サブモジュール: `race`, `training`, `courses`, `mining`, `master`, `odds`。一覧は 2.2.1 参照。 |
+| `orchestration.phases/` | フェーズ別ハンドラパッケージ。`PhaseContext`（バッファ・統計管理）と `handle_*_record`（レコード種別ごとの処理）を提供。 |
+| `orchestration.constants` | 定数定義（バッチサイズ、コミット間隔、JV-Link バッファサイズなど） |
+
+#### 2.2.1 バッファクラス一覧と統合状態
+
+`orchestration.buffers` で提供するバッファクラス。DataLoader の読み込みループでパース結果を蓄積し、閾値またはストリーム終了時に loaders へフラッシュする。
+
+| クラス | 用途 | 統合状態 |
+|--------|------|----------|
+| RaceBuffer | レース・出走馬（RA/SE） | 作成済（将来統合） |
+| TrainingBuffer | 調教記録（HC/WC） | ✓ 統合済 |
+| CoursesBuffer | コース情報（CS） | ✓ 統合済 |
+| MiningBuffer | マイニング予想（DM/TM） | ✓ 統合済 |
+| MasterBuffer | マスタ（BR/BN/KS/CH/UM/RC） | ✓ 統合済 |
+| OddsBuffer | オッズ・払戻・票数（O1〜O6/HR/H1/H6） | 作成済（将来統合） |
+
+- **統合済**: DataLoader の phase で当該バッファを使用し、flush 時に loaders を呼んで永続化するまで一連の流れに組み込まれている。
+- **作成済（将来統合）**: バッファクラスは実装済みだが、data_loader 側がまだ自前のリスト＋直接 loaders 呼び出しで処理している等、完全にバッファ経由に切り替えられていない。将来的に DataLoader をバッファ経由に統一する予定。
 
 ### 2.3 Loaders（永続化責務）
 
 | モジュール | 責務 |
 |------------|------|
 | `loaders._common` | 共通ヘルパ（race_id 文字列化、オッズ値変換、発表日時変換、grade_cd 正規化） |
-| `loaders.masters` | マスタ UPSERT（BR/BN/KS/CH/UM）、ゴースト確保（ensure_stub_masters） |
-| `loaders.races` | レース・出走馬の UPSERT とフラッシュ、冗長フィールド同期 |
+| `loaders.masters/` | マスタ UPSERT パッケージ。サブモジュール: `breeders`, `owners`, `jockeys`, `trainers`, `horses`, `stubs`（ゴースト確保） |
+| `loaders.races/` | レース・出走馬 UPSERT パッケージ。サブモジュール: `core`（races テーブル）、`entries`（race_entries テーブル）、冗長フィールド同期 |
 | `loaders.odds` | オッズ・単勝時系列・払戻・票数のバッチ UPSERT |
 | `loaders.mining` | データマイニング予想（DM/TM）の UPSERT |
-| `loaders.courses` | コース情報（CS）の UPSERT（data_loader 内の_upsert_course で処理） |
-| `loaders.training` | 調教記録（HC/WC）の UPSERT（data_loader 内の_upsert_training_record で処理） |
+| `loaders.courses` | コース情報（CS）とコースレコード（RC）の UPSERT |
+| `loaders.training` | 調教記録（HC/WC）の UPSERT |
 
 ---
 

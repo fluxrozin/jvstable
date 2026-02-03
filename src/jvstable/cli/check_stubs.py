@@ -1,0 +1,22 @@
+"""check-stubs コマンド."""
+
+import logging
+
+from jvstable.check_stubs import format_check_stubs_output, run_check_stubs
+from jvstable.cli._common import add_log_file_handler
+from jvstable.core.database import create_engine_from_env
+
+logger = logging.getLogger(__name__)
+
+
+def check_stubs_cmd(log_file: str | None = None) -> None:
+    """
+    残留ゴースト（7 日以上 is_stub=TRUE）を検知して出力する.
+
+    Args:
+        log_file: ログ出力先ファイルパス（省略時は既定の logs/jvstable.log）
+    """
+    add_log_file_handler(log_file)
+    engine = create_engine_from_env()
+    data = run_check_stubs(engine)
+    print(format_check_stubs_output(data))

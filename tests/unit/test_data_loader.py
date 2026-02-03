@@ -152,6 +152,34 @@ def test_clear_progress_run(tmp_path: Path) -> None:
         assert key not in runs
 
 
+def test_load_progress_invalid_json(tmp_path: Path) -> None:
+    """_load_progress: JSON が不正なときは空辞書を返す."""
+    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+        progress_file = tmp_path / "load_progress.json"
+        progress_file.write_text("not json", encoding="utf-8")
+        assert _load_progress() == {}
+
+
+def test_clear_progress_run_file_not_exists(tmp_path: Path) -> None:
+    """_clear_progress_run: ファイルが無いときは何もしない."""
+    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+        _clear_progress_run("nonexistent_key")
+    assert not (tmp_path / "load_progress.json").exists()
+
+
+def test_progress_manager_key() -> None:
+    """ProgressManager.key が get_progress_key と一致する."""
+    from jvstable.orchestration.progress import ProgressManager
+
+    pm = ProgressManager(
+        start_date=date(2022, 6, 1),
+        end_date=date(2022, 6, 30),
+        phase="odds",
+        use_setup=True,
+    )
+    assert pm.key == "odds_setup_2022-06-01_2022-06-30"
+
+
 def test_load_race_data_incremental_races_empty_db_raises() -> None:
     """load_race_data incremental=True, phase=races で races が空のとき ValueError."""
     engine = MagicMock()

@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import text
 
 from jvstable.check_stubs import run_check_stubs
-from jvstable.database import init_database_schema
+from jvstable.core.database import init_database_schema
 
 
 @pytest.mark.integration

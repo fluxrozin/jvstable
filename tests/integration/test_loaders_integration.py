@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text
 
-from jvstable.database import init_database_schema
+from jvstable.core.database import init_database_schema
 from jvstable.loaders.courses import upsert_courses_batch
 from jvstable.loaders.mining import (
     upsert_dm_mining_predictions_batch,

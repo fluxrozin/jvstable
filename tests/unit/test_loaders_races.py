@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from datetime import time as datetime_time
 
-from jvstable.loaders.races import (
-    _hhmm_to_time,
+from jvstable.loaders.races import build_race_context, minimal_race_data_from_se
+from jvstable.loaders.races._common import _hhmm_to_time
+from jvstable.loaders.races.entries import (
     _post_margin_cd_to_length,
     _post_time_to_sec,
-    build_race_context,
-    minimal_race_data_from_se,
 )
 
 # --- _hhmm_to_time ---

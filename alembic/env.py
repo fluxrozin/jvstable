@@ -14,7 +14,7 @@ from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv(dotenv_path=_project_root / ".env")
 
-from jvstable.database import create_engine_from_env  # noqa: E402
+from jvstable.core.database import create_engine_from_env  # noqa: E402
 
 config = context.config
 

@@ -1,11 +1,17 @@
-"""コース情報（courses）のバッチ UPSERT."""
+"""コース情報（courses）とコースレコード（course_records）の UPSERT（単件・バッチ）."""
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from sqlalchemy import text
+from sqlalchemy.engine import Engine
 
 # Connection は begin() の戻り値（Connection 互換）
 Conn = Any
+
+
+# --------------------------------------------------------------------------
+# courses UPSERT
+# --------------------------------------------------------------------------
 
 
 def _course_row_params(data: Dict[str, Any], idx: int) -> Dict[str, Any] | None:
@@ -73,6 +79,151 @@ def upsert_courses_batch(conn: Conn, rows: List[Dict[str, Any]]) -> None:
         ON CONFLICT (course_cd, track_cd, distance) DO UPDATE SET
             modification_date = EXCLUDED.modification_date,
             course_description = EXCLUDED.course_description,
+            updated_at = CURRENT_TIMESTAMP
+        """
+    )
+    conn.execute(stmt, flat)
+
+
+def upsert_course(engine: Engine, data: Dict[str, Any]) -> None:
+    """courses を UPSERT（キー: course_cd, track_cd, distance）。"""
+    course_cd = data.get("course_cd")
+    track_cd = data.get("track_cd")
+    distance = data.get("distance")
+    if not course_cd or not track_cd or distance is None:
+        return
+    try:
+        distance_int = int(distance)
+    except (TypeError, ValueError):
+        return
+    modification_date = data.get("modification_date")
+    course_description = data.get("course_description")
+    with engine.begin() as conn:
+        conn.execute(
+            text("""
+                INSERT INTO courses (
+                    course_cd, track_cd, distance,
+                    modification_date, course_description
+                ) VALUES (
+                    :course_cd, :track_cd, :distance,
+                    :modification_date, :course_description
+                )
+                ON CONFLICT (course_cd, track_cd, distance) DO UPDATE SET
+                    modification_date = EXCLUDED.modification_date,
+                    course_description = EXCLUDED.course_description,
+                    updated_at = CURRENT_TIMESTAMP
+            """),
+            {
+                "course_cd": course_cd,
+                "track_cd": track_cd,
+                "distance": distance_int,
+                "modification_date": modification_date,
+                "course_description": course_description,
+            },
+        )
+
+
+# --------------------------------------------------------------------------
+# course_records UPSERT
+# --------------------------------------------------------------------------
+
+
+def _record_time_to_seconds(record_time: Optional[str]) -> Optional[float]:
+    """JV-Data のレコードタイム（4桁: 分1桁・秒2桁・1/10秒1桁）を秒数に変換する。"""
+    if not record_time or len(record_time) != 4:
+        return None
+    try:
+        minutes = int(record_time[0:1])
+        seconds = int(record_time[1:3])
+        tenths = int(record_time[3:4]) / 10.0
+        return round(minutes * 60 + seconds + tenths, 2)
+    except (ValueError, TypeError):
+        return None
+
+
+def _dedupe_course_records_rows(
+    rows: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """course_records を (course_cd, track_cd, distance, record_type) で重複除去。"""
+    seen: Dict[tuple, Dict[str, Any]] = {}
+    for data in rows:
+        k = (
+            data.get("course_cd"),
+            data.get("track_cd"),
+            data.get("distance"),
+            data.get("record_type"),
+        )
+        if all(x is not None for x in k):
+            seen[k] = data
+    return list(seen.values())
+
+
+def _course_record_row_params(data: Dict[str, Any], i: int) -> Optional[Dict[str, Any]]:
+    """1件分の course_records 用パラメータを接尾辞 _i 付きで返す。"""
+    course_cd_raw = data.get("course_cd")
+    track_cd_raw = data.get("track_cd")
+    distance = data.get("distance")
+    record_type = data.get("record_type")
+    if (
+        course_cd_raw is None
+        or track_cd_raw is None
+        or distance is None
+        or record_type is None
+    ):
+        return None
+    course_cd = (
+        (str(course_cd_raw).strip().zfill(2)) if str(course_cd_raw).strip() else ""
+    )
+    track_cd = (str(track_cd_raw).strip().zfill(2)) if str(track_cd_raw).strip() else ""
+    record_time = (data.get("record_time") or "").strip() or None
+    record_time_sec = _record_time_to_seconds(record_time)
+    set_race_id = (data.get("set_race_id") or "").strip() or None
+    set_date = (data.get("set_date") or "").strip() or None
+    return {
+        f"course_cd_{i}": course_cd,
+        f"track_cd_{i}": track_cd,
+        f"distance_{i}": distance,
+        f"record_type_{i}": record_type,
+        f"record_time_{i}": record_time,
+        f"record_time_sec_{i}": record_time_sec,
+        f"set_race_id_{i}": set_race_id,
+        f"set_date_{i}": set_date,
+    }
+
+
+def upsert_course_records_batch(conn: Conn, rows: List[Dict[str, Any]]) -> None:
+    """course_records を複数行で 1 回の INSERT ON CONFLICT で UPSERT する。conn 必須。"""
+    if not rows:
+        return
+    rows = _dedupe_course_records_rows(rows)
+    if not rows:
+        return
+    params_list: List[Dict[str, Any]] = []
+    for idx, data in enumerate(rows):
+        p = _course_record_row_params(data, idx)
+        if p:
+            params_list.append(p)
+    if not params_list:
+        return
+    n = len(params_list)
+    flat: Dict[str, Any] = {}
+    for p in params_list:
+        flat.update(p)
+    placeholders = [
+        f"(:course_cd_{i}, :track_cd_{i}, :distance_{i}, :record_type_{i},"
+        f" :record_time_{i}, :record_time_sec_{i}, :set_race_id_{i}, CAST(:set_date_{i} AS date))"
+        for i in range(n)
+    ]
+    stmt = text(
+        "INSERT INTO course_records (course_cd, track_cd, distance, record_type,"
+        " record_time, record_time_sec, set_race_id, set_date) VALUES "
+        + ", ".join(placeholders)
+        + """
+        ON CONFLICT (course_cd, track_cd, distance, record_type) DO UPDATE SET
+            record_time = EXCLUDED.record_time,
+            record_time_sec = EXCLUDED.record_time_sec,
+            set_race_id = EXCLUDED.set_race_id,
+            set_date = EXCLUDED.set_date,
             updated_at = CURRENT_TIMESTAMP
         """
     )

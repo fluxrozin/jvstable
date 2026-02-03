@@ -1,0 +1,209 @@
+"""フェーズコンテキスト.
+
+ETL 処理の各フェーズで使用するバッファと状態を管理するクラス。
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
+
+from sqlalchemy.engine import Engine
+
+from jvstable.orchestration.buffers import (
+    CoursesBuffer,
+    MasterBuffer,
+    MiningBuffer,
+    RaceBuffer,
+    TrainingBuffer,
+)
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class PhaseContext:
+    """フェーズごとのバッファと状態を管理するコンテキスト.
+
+    Attributes:
+        engine: SQLAlchemy Engine
+        phase: フェーズ種別（"races", "odds", "masters", "mining"）
+        start_date: 開始日（日付フィルタ用）
+        end_date: 終了日（日付フィルタ用）
+        courses: 競馬場コードのリスト（フィルタ用、Noneの場合は全競馬場）
+        current_dataspec: 現在読み込んでいるデータ種別（DIFF/DIFN/RACE/MING）
+        masters_format: phase が "masters" のとき "old"（DIFF 用）または "new"（DIFN 用）
+    """
+
+    engine: Engine
+    phase: Literal["races", "odds", "masters", "mining"]
+    start_date: Optional[date] = None
+    end_date: Optional[date] = None
+    courses: Optional[List[str]] = None
+    current_dataspec: Optional[str] = None
+    masters_format: Optional[Literal["old", "new"]] = None
+
+    # バッファ（遅延初期化）
+    race_buf: Optional[RaceBuffer] = field(default=None, init=False)
+    training_buf: Optional[TrainingBuffer] = field(default=None, init=False)
+    courses_buf: Optional[CoursesBuffer] = field(default=None, init=False)
+    mining_buf: Optional[MiningBuffer] = field(default=None, init=False)
+    master_buf: Optional[MasterBuffer] = field(default=None, init=False)
+
+    # オッズ用バッチバッファ
+    odds_buffer: List[Dict[str, Any]] = field(default_factory=list, init=False)
+    odds_timeseries_buffer: List[Dict[str, Any]] = field(
+        default_factory=list, init=False
+    )
+    payout_buffer: List[Dict[str, Any]] = field(default_factory=list, init=False)
+    ticket_count_buffer: List[Dict[str, Any]] = field(default_factory=list, init=False)
+
+    # オッズ用接続管理
+    odds_connections: List[Tuple[Any, Any]] = field(default_factory=list, init=False)
+    odds_batches_since_commit: int = field(default=0, init=False)
+
+    # 統計カウンター
+    record_count: int = field(default=0, init=False)
+    record_count_in_file: int = field(default=0, init=False)
+    record_count_by_spec: Dict[str, int] = field(default_factory=dict, init=False)
+
+    # パフォーマンス計測
+    parse_elapsed_total: float = field(default=0.0, init=False)
+    db_elapsed_total: float = field(default=0.0, init=False)
+
+    # ファイル内行数（odds フェーズ用）
+    odds_rows_in_file: int = field(default=0, init=False)
+    odds_win_history_rows_in_file: int = field(default=0, init=False)
+    payout_rows_in_file: int = field(default=0, init=False)
+    ticket_count_rows_in_file: int = field(default=0, init=False)
+
+    # race_exists キャッシュ用コールバック（外部から注入）
+    race_exists_cached: Optional[Callable[[Any, str], bool]] = field(
+        default=None, init=False
+    )
+
+    def ensure_race_buffer(self) -> RaceBuffer:
+        """RaceBuffer を遅延初期化して返す."""
+        if self.race_buf is None:
+            self.race_buf = RaceBuffer(
+                self.engine,
+                use_batch_transaction=(self.phase == "races"),
+            )
+        return self.race_buf
+
+    def ensure_training_buffer(self) -> TrainingBuffer:
+        """TrainingBuffer を遅延初期化して返す."""
+        if self.training_buf is None:
+            self.training_buf = TrainingBuffer(self.engine)
+        return self.training_buf
+
+    def ensure_courses_buffer(self) -> CoursesBuffer:
+        """CoursesBuffer を遅延初期化して返す."""
+        if self.courses_buf is None:
+            self.courses_buf = CoursesBuffer(self.engine)
+        return self.courses_buf
+
+    def ensure_mining_buffer(self) -> MiningBuffer:
+        """MiningBuffer を遅延初期化して返す."""
+        if self.mining_buf is None:
+            self.mining_buf = MiningBuffer(self.engine)
+        return self.mining_buf
+
+    def ensure_master_buffer(self) -> MasterBuffer:
+        """MasterBuffer を遅延初期化して返す."""
+        if self.master_buf is None:
+            self.master_buf = MasterBuffer(self.engine)
+        return self.master_buf
+
+    def increment_record_count(self, record_spec: str, count: int = 1) -> None:
+        """レコードカウントを増やす."""
+        self.record_count += count
+        self.record_count_by_spec[record_spec] = (
+            self.record_count_by_spec.get(record_spec, 0) + count
+        )
+        if self.phase == "masters":
+            self.record_count_in_file += count
+
+    def add_parse_elapsed(self, elapsed: float) -> None:
+        """パース時間を加算."""
+        self.parse_elapsed_total += elapsed
+
+    def add_db_elapsed(self, elapsed: float) -> None:
+        """DB時間を加算."""
+        self.db_elapsed_total += elapsed
+
+    def reset_file_counters(self) -> None:
+        """ファイル切り替え時にカウンタをリセット."""
+        self.record_count_in_file = 0
+        self.odds_rows_in_file = 0
+        self.odds_win_history_rows_in_file = 0
+        self.payout_rows_in_file = 0
+        self.ticket_count_rows_in_file = 0
+
+    def close_training_stream(self) -> None:
+        """調教バッファをフラッシュし、コミット・クローズする."""
+        if self.training_buf is None:
+            return
+        try:
+            self.training_buf.close()
+        except Exception:
+            pass
+        finally:
+            self.training_buf = None
+
+    def close_courses_stream(self) -> None:
+        """コースバッファをフラッシュし、コミット・クローズする."""
+        if self.courses_buf is None:
+            return
+        try:
+            self.courses_buf.close()
+        except Exception:
+            pass
+        finally:
+            self.courses_buf = None
+
+    def close_mining_stream(self) -> None:
+        """マイニングバッファをフラッシュし、コミット・クローズする."""
+        if self.mining_buf is None:
+            return
+        try:
+            self.mining_buf.close()
+        except Exception:
+            pass
+        finally:
+            self.mining_buf = None
+
+    def close_master_stream(self) -> None:
+        """マスタバッファをフラッシュし、コミット・クローズする."""
+        if self.master_buf is None:
+            return
+        try:
+            self.master_buf.close()
+        except Exception:
+            pass
+        finally:
+            self.master_buf = None
+
+    def close_race_stream(self) -> None:
+        """レースバッファをコミット・クローズする."""
+        if self.race_buf is None:
+            return
+        try:
+            self.race_buf.close()
+        except Exception:
+            pass
+        finally:
+            self.db_elapsed_total += (
+                self.race_buf.db_elapsed_total if self.race_buf else 0.0
+            )
+            self.race_buf = None
+
+    def close_all_streams(self) -> None:
+        """すべてのバッファストリームをクローズする."""
+        self.close_training_stream()
+        self.close_courses_stream()
+        self.close_mining_stream()
+        self.close_master_stream()
+        self.close_race_stream()

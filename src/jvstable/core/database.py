@@ -13,7 +13,7 @@ from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Connection, Engine, make_url
 
 # プロジェクトルートの.envファイルを読み込む
-_project_root = Path(__file__).parent.parent.parent
+_project_root = Path(__file__).parent.parent.parent.parent
 load_dotenv(dotenv_path=_project_root / ".env")
 
 # 既定のスキーマファイル（Phase 1 設計書 DDL）

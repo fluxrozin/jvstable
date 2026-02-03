@@ -1,0 +1,207 @@
+"""JV-Data パーサーパッケージ.
+
+共通ユーティリティ、データクラス、およびレコード種別ごとのパーサーを提供する。
+
+主要エントリポイント:
+- parse_record: レコード種別に応じて適切なパーサを呼び出すディスパッチャ
+
+パーサーモジュール:
+- races: parse_race_record (RA), parse_se (SE)
+- masters: parse_um (UM), parse_ks (KS), parse_ch (CH), parse_bn (BN), parse_br (BR)
+- training: parse_hc (HC), parse_wc (WC)
+- courses: parse_cs (CS), parse_rc (RC)
+- odds: parse_o1-o6 (O1-O6), parse_hr (HR), parse_h1 (H1), parse_h6 (H6)
+- mining: parse_dm (DM), parse_tm (TM)
+- _common: 共通 dataclass とユーティリティ
+"""
+
+from typing import Any, Literal, Optional
+
+from jvstable.parsers._common import (
+    HMS,
+    RACE_ID,
+    RACE_INFO,
+    RECORD_ID,
+    YMD,
+    chakukaisu3_from_bytes,
+    chakukaisu6_from_bytes,
+    extract_bytes,
+    extract_string,
+    odds_jv_to_float,
+    parse_int,
+    parse_record_header,
+    race_date_from_data,
+    race_date_from_record_data,
+    race_id_from_data,
+    ymd_to_date,
+)
+from jvstable.parsers.courses import parse_cs, parse_rc
+from jvstable.parsers.masters import (
+    parse_bn,
+    parse_br,
+    parse_ch,
+    parse_ks,
+    parse_um,
+)
+from jvstable.parsers.mining import parse_dm, parse_tm
+from jvstable.parsers.odds import (
+    parse_h1,
+    parse_h6,
+    parse_hr,
+    parse_o1,
+    parse_o2,
+    parse_o3,
+    parse_o4,
+    parse_o5,
+    parse_o6,
+)
+from jvstable.parsers.races import parse_race_record, parse_se
+from jvstable.parsers.training import parse_hc, parse_wc
+
+__all__ = [
+    # Main dispatcher
+    "parse_record",
+    # Dataclasses
+    "YMD",
+    "HMS",
+    "RECORD_ID",
+    "RACE_ID",
+    "RACE_INFO",
+    # Utilities
+    "extract_string",
+    "extract_bytes",
+    "parse_record_header",
+    "ymd_to_date",
+    "race_id_from_data",
+    "race_date_from_data",
+    "race_date_from_record_data",
+    "odds_jv_to_float",
+    "parse_int",
+    "chakukaisu3_from_bytes",
+    "chakukaisu6_from_bytes",
+    # Parsers - Races
+    "parse_race_record",
+    "parse_se",
+    # Parsers - Masters
+    "parse_um",
+    "parse_ks",
+    "parse_ch",
+    "parse_bn",
+    "parse_br",
+    # Parsers - Training
+    "parse_hc",
+    "parse_wc",
+    # Parsers - Courses
+    "parse_cs",
+    "parse_rc",
+    # Parsers - Odds
+    "parse_o1",
+    "parse_o2",
+    "parse_o3",
+    "parse_o4",
+    "parse_o5",
+    "parse_o6",
+    "parse_hr",
+    "parse_h1",
+    "parse_h6",
+    # Parsers - Mining
+    "parse_dm",
+    "parse_tm",
+]
+
+
+def parse_record(
+    data: bytes,
+    *,
+    masters_format: Optional[Literal["old", "new"]] = None,
+) -> Optional[dict[str, Any]]:
+    """レコード種別（record_spec）に応じて適切なパーサを呼び、辞書を返す.
+
+    RA/SE/UM/KS/CH/BN/BR/CS/RC/HC/WC/O1-O6/HR/H1/H6/DM/TM を判別し、対応するパーサを実行する。
+    未対応の record_spec の場合は None を返す。
+    masters_format が "old" のとき、UM/BR は DIFF 用の旧フォーマットでパースする。
+
+    Args:
+        data: バイト配列（Shift-JIS）
+        masters_format: "old" のときマスタ（UM, BR）を旧フォーマット（DIFF）でパースする。
+                        None または "new" のときは拡張フォーマット（DIFN）。
+
+    Returns:
+        パース結果の辞書。record_spec を含む。未対応時は None。
+    """
+    if len(data) < 3:
+        return None
+    record_spec = extract_string(data, 0, 2)
+    use_old_format = masters_format == "old"
+    if record_spec == "RA":
+        return parse_race_record(data)
+    if record_spec == "SE":
+        out = parse_se(data)
+        if out is not None:
+            out["record_spec"] = "SE"
+        return out
+    if record_spec == "UM":
+        out = parse_um(data, use_old_format=use_old_format)
+        if out is not None:
+            out["record_spec"] = "UM"
+        return out
+    if record_spec == "KS":
+        out = parse_ks(data)
+        if out is not None:
+            out["record_spec"] = "KS"
+        return out
+    if record_spec == "CH":
+        out = parse_ch(data)
+        if out is not None:
+            out["record_spec"] = "CH"
+        return out
+    if record_spec == "BN":
+        out = parse_bn(data)
+        if out is not None:
+            out["record_spec"] = "BN"
+        return out
+    if record_spec == "BR":
+        out = parse_br(data, use_old_format=use_old_format)
+        if out is not None:
+            out["record_spec"] = "BR"
+        return out
+    if record_spec == "CS":
+        out = parse_cs(data)
+        if out is not None:
+            out["record_spec"] = "CS"
+        return out
+    if record_spec == "RC":
+        return parse_rc(data)
+    if record_spec == "HC":
+        out = parse_hc(data)
+        if out is not None:
+            out["record_spec"] = "HC"
+        return out
+    if record_spec == "WC":
+        out = parse_wc(data)
+        if out is not None:
+            out["record_spec"] = "WC"
+        return out
+    if record_spec == "O1":
+        return parse_o1(data)
+    if record_spec == "O2":
+        return parse_o2(data)
+    if record_spec == "O3":
+        return parse_o3(data)
+    if record_spec == "O4":
+        return parse_o4(data)
+    if record_spec == "O5":
+        return parse_o5(data)
+    if record_spec == "O6":
+        return parse_o6(data)
+    if record_spec == "HR":
+        return parse_hr(data)
+    if record_spec == "H1":
+        return parse_h1(data)
+    if record_spec == "H6":
+        return parse_h6(data)
+    if record_spec == "DM":
+        return parse_dm(data)
+    if record_spec == "TM":
+        return parse_tm(data)
+    return None

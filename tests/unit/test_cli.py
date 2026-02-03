@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import runpy
 import sys
 from unittest.mock import MagicMock, patch
 
@@ -33,9 +34,9 @@ def test_main_init_db_calls_init_database_schema() -> None:
     """main init-db: init_database_schema を呼び出し、デフォルトで seed_code_masters を呼ぶ."""
     with (
         patch.object(sys, "argv", ["jvstable", "init-db"]),
-        patch("jvstable.cli.create_engine_from_env") as mock_engine,
-        patch("jvstable.cli.init_database_schema") as mock_init,
-        patch("jvstable.cli.seed_code_masters") as mock_seed,
+        patch("jvstable.cli.init_db.create_engine_from_env") as mock_engine,
+        patch("jvstable.cli.init_db.init_database_schema") as mock_init,
+        patch("jvstable.cli.init_db.seed_code_masters") as mock_seed,
     ):
         mock_engine.return_value = MagicMock()
         cli.main()
@@ -49,9 +50,9 @@ def test_main_init_db_seed_code_masters_by_default() -> None:
     """main init-db: デフォルトで seed_code_masters を呼ぶ."""
     with (
         patch.object(sys, "argv", ["jvstable", "init-db"]),
-        patch("jvstable.cli.create_engine_from_env") as mock_engine,
-        patch("jvstable.cli.init_database_schema"),
-        patch("jvstable.cli.seed_code_masters") as mock_seed,
+        patch("jvstable.cli.init_db.create_engine_from_env") as mock_engine,
+        patch("jvstable.cli.init_db.init_database_schema"),
+        patch("jvstable.cli.init_db.seed_code_masters") as mock_seed,
     ):
         mock_engine.return_value = MagicMock()
         cli.main()
@@ -62,9 +63,9 @@ def test_main_init_db_no_seed_code_masters() -> None:
     """main init-db --no-seed-code-masters: seed_code_masters を呼ばない."""
     with (
         patch.object(sys, "argv", ["jvstable", "init-db", "--no-seed-code-masters"]),
-        patch("jvstable.cli.create_engine_from_env") as mock_engine,
-        patch("jvstable.cli.init_database_schema"),
-        patch("jvstable.cli.seed_code_masters") as mock_seed,
+        patch("jvstable.cli.init_db.create_engine_from_env") as mock_engine,
+        patch("jvstable.cli.init_db.init_database_schema"),
+        patch("jvstable.cli.init_db.seed_code_masters") as mock_seed,
     ):
         mock_engine.return_value = MagicMock()
         cli.main()
@@ -75,21 +76,71 @@ def test_main_seed_code_masters_cmd() -> None:
     """main seed-code-masters: seed_code_masters を呼ぶ."""
     with (
         patch.object(sys, "argv", ["jvstable", "seed-code-masters"]),
-        patch("jvstable.cli.create_engine_from_env") as mock_engine,
-        patch("jvstable.cli.seed_code_masters") as mock_seed,
+        patch("jvstable.cli.seed.create_engine_from_env") as mock_engine,
+        patch("jvstable.cli.seed.seed_code_masters") as mock_seed,
     ):
         mock_engine.return_value = MagicMock()
         cli.main()
     mock_seed.assert_called_once()
 
 
+def test_main_refresh_pedigree_cmd() -> None:
+    """main refresh-pedigree: refresh_pedigree_closure を呼ぶ."""
+    with (
+        patch.object(sys, "argv", ["jvstable", "refresh-pedigree"]),
+        patch("jvstable.cli.seed.create_engine_from_env") as mock_engine,
+        patch("jvstable.cli.seed.refresh_pedigree_closure") as mock_refresh,
+    ):
+        mock_engine.return_value = MagicMock()
+        cli.main()
+    mock_refresh.assert_called_once()
+
+
+def test_main_apply_views_cmd() -> None:
+    """main apply-views: run_sql_file(views.sql) を呼ぶ."""
+    with (
+        patch.object(sys, "argv", ["jvstable", "apply-views"]),
+        patch("jvstable.cli.seed.create_engine_from_env") as mock_engine,
+        patch("jvstable.cli.seed.run_sql_file") as mock_run,
+    ):
+        mock_engine.return_value = MagicMock()
+        cli.main()
+    mock_run.assert_called_once()
+    assert "views.sql" in str(mock_run.call_args[0][1])
+
+
+def test_main_apply_indexes_cmd() -> None:
+    """main apply-indexes: run_sql_file(indexes.sql) を呼ぶ."""
+    with (
+        patch.object(sys, "argv", ["jvstable", "apply-indexes"]),
+        patch("jvstable.cli.seed.create_engine_from_env") as mock_engine,
+        patch("jvstable.cli.seed.run_sql_file") as mock_run,
+    ):
+        mock_engine.return_value = MagicMock()
+        cli.main()
+    mock_run.assert_called_once()
+    assert "indexes.sql" in str(mock_run.call_args[0][1])
+
+
+def test_main_refresh_statistics_cmd() -> None:
+    """main refresh-statistics: refresh_all_statistics を呼ぶ."""
+    with (
+        patch.object(sys, "argv", ["jvstable", "refresh-statistics"]),
+        patch("jvstable.cli.seed.create_engine_from_env") as mock_engine,
+        patch("jvstable.cli.seed.refresh_all_statistics") as mock_refresh,
+    ):
+        mock_engine.return_value = MagicMock()
+        cli.main()
+    mock_refresh.assert_called_once()
+
+
 def test_main_check_stubs_cmd(capsys: pytest.CaptureFixture[str]) -> None:
     """main check-stubs: run_check_stubs の結果を format_check_stubs_output で表示する."""
     with (
         patch.object(sys, "argv", ["jvstable", "check-stubs"]),
-        patch("jvstable.cli.create_engine_from_env") as mock_engine,
-        patch("jvstable.cli.run_check_stubs") as mock_run,
-        patch("jvstable.cli.format_check_stubs_output") as mock_fmt,
+        patch("jvstable.cli.check_stubs.create_engine_from_env") as mock_engine,
+        patch("jvstable.cli.check_stubs.run_check_stubs") as mock_run,
+        patch("jvstable.cli.check_stubs.format_check_stubs_output") as mock_fmt,
     ):
         mock_engine.return_value = MagicMock()
         mock_run.return_value = {
@@ -124,7 +175,7 @@ def test_main_load_data_parses_args() -> None:
                 "masters",
             ],
         ),
-        patch("jvstable.cli.DataLoader") as mock_loader_class,
+        patch("jvstable.cli.load_data.DataLoader") as mock_loader_class,
     ):
         mock_loader = MagicMock()
         mock_loader_class.return_value = mock_loader
@@ -208,7 +259,7 @@ def test_main_load_data_courses_option() -> None:
                 "races",  # 単一フェーズを指定してテストを明確にする
             ],
         ),
-        patch("jvstable.cli.DataLoader") as mock_loader_class,
+        patch("jvstable.cli.load_data.DataLoader") as mock_loader_class,
     ):
         mock_loader = MagicMock()
         mock_loader_class.return_value = mock_loader
@@ -245,7 +296,7 @@ def test_main_load_data_incremental_option() -> None:
                 "races",  # 単一フェーズを指定してテストを明確にする
             ],
         ),
-        patch("jvstable.cli.DataLoader") as mock_loader_class,
+        patch("jvstable.cli.load_data.DataLoader") as mock_loader_class,
     ):
         mock_loader = MagicMock()
         mock_loader_class.return_value = mock_loader
@@ -278,7 +329,7 @@ def test_main_load_data_default_phases() -> None:
                 "2025-01-31",
             ],
         ),
-        patch("jvstable.cli.DataLoader") as mock_loader_class,
+        patch("jvstable.cli.load_data.DataLoader") as mock_loader_class,
     ):
         mock_loader = MagicMock()
         mock_loader_class.return_value = mock_loader
@@ -297,3 +348,120 @@ def test_main_load_data_default_phases() -> None:
         call.kwargs.get("phase") for call in mock_loader.load_race_data.call_args_list
     ]
     assert phases == ["races", "odds", "mining"]
+
+
+def test_cli_main_module_invokes_main() -> None:
+    """python -m jvstable.cli で __main__ が main() を呼ぶ（カバレッジ用）."""
+    with patch("jvstable.cli.main") as mock_main:
+        runpy.run_module("jvstable.cli.__main__", run_name="__main__")
+    mock_main.assert_called_once()
+
+
+def test_audit_load_cmd_error_exits(capsys: pytest.CaptureFixture[str]) -> None:
+    """audit-load: audit_load が error を返すとメッセージを表示して SystemExit(1)."""
+    with (
+        patch("jvstable.cli.audit.create_engine_from_env") as mock_engine,
+        patch("jvstable.cli.audit.audit_load") as mock_audit,
+    ):
+        mock_engine.return_value = MagicMock()
+        mock_audit.return_value = {"error": "照合対象の run がありません"}
+        with pytest.raises(SystemExit, match="1"):
+            cli.audit_load_cmd(phase="races")
+    out, _ = capsys.readouterr()
+    assert "照合対象の run がありません" in out
+
+
+def test_audit_load_cmd_success_races(capsys: pytest.CaptureFixture[str]) -> None:
+    """audit-load: phase=races で成功時は RA/SE を表示."""
+    with (
+        patch("jvstable.cli.audit.create_engine_from_env") as mock_engine,
+        patch("jvstable.cli.audit.audit_load") as mock_audit,
+    ):
+        mock_engine.return_value = MagicMock()
+        mock_audit.return_value = {
+            "phase": "races",
+            "key": "k1",
+            "start_date": "2022-01-01",
+            "end_date": "2022-01-31",
+            "all_ok": True,
+            "RA": {"expected": 10, "actual": 10, "ok": True},
+            "SE": {"expected": 120, "actual": 120, "ok": True},
+        }
+        cli.audit_load_cmd(phase="races")
+    out, _ = capsys.readouterr()
+    assert "phase=races" in out
+    assert "RA(races)" in out
+    assert "SE(race_entries)" in out
+
+
+def test_audit_load_cmd_success_masters(capsys: pytest.CaptureFixture[str]) -> None:
+    """audit-load: phase=masters で成功時は UM/KS/CH/BN/BR を表示."""
+    with (
+        patch("jvstable.cli.audit.create_engine_from_env") as mock_engine,
+        patch("jvstable.cli.audit.audit_load") as mock_audit,
+    ):
+        mock_engine.return_value = MagicMock()
+        mock_audit.return_value = {
+            "phase": "masters",
+            "key": "k1",
+            "all_ok": True,
+            "UM": {"expected": 90, "actual": 100},
+            "KS": {"expected": 40, "actual": 50},
+            "CH": {"expected": 25, "actual": 30},
+            "BN": {"expected": 35, "actual": 40},
+            "BR": {"expected": 15, "actual": 20},
+        }
+        cli.audit_load_cmd(phase="masters")
+    out, _ = capsys.readouterr()
+    assert "phase=masters" in out
+    assert "UM(horses)" in out
+    assert "BR(breeders)" in out
+
+
+def test_audit_load_cmd_success_odds(capsys: pytest.CaptureFixture[str]) -> None:
+    """audit-load: phase=odds で成功時は actual を表示."""
+    with (
+        patch("jvstable.cli.audit.create_engine_from_env") as mock_engine,
+        patch("jvstable.cli.audit.audit_load") as mock_audit,
+    ):
+        mock_engine.return_value = MagicMock()
+        mock_audit.return_value = {
+            "phase": "odds",
+            "key": "k1",
+            "start_date": "2022-01-01",
+            "end_date": "2022-01-31",
+            "all_ok": True,
+            "actual": {
+                "odds": 100,
+                "odds_win_history": 200,
+                "payouts": 50,
+                "ticket_counts": 80,
+            },
+        }
+        cli.audit_load_cmd(phase="odds")
+    out, _ = capsys.readouterr()
+    assert "phase=odds" in out
+    assert "odds" in out
+
+
+def test_audit_load_cmd_success_mining(capsys: pytest.CaptureFixture[str]) -> None:
+    """audit-load: phase=mining で成功時は DM/TM を表示."""
+    with (
+        patch("jvstable.cli.audit.create_engine_from_env") as mock_engine,
+        patch("jvstable.cli.audit.audit_load") as mock_audit,
+    ):
+        mock_engine.return_value = MagicMock()
+        mock_audit.return_value = {
+            "phase": "mining",
+            "key": "k1",
+            "start_date": "2022-01-01",
+            "end_date": "2022-01-31",
+            "all_ok": True,
+            "DM": {"expected": 5, "actual": 5, "ok": True},
+            "TM": {"expected": 5, "actual": 5, "ok": True},
+        }
+        cli.audit_load_cmd(phase="mining")
+    out, _ = capsys.readouterr()
+    assert "phase=mining" in out
+    assert "DM" in out
+    assert "TM" in out

@@ -1,5 +1,6 @@
 """オーケストレーション層 - DataLoader の責務分割モジュール群."""
 
+from jvstable.orchestration.audit import audit_load
 from jvstable.orchestration.buffers import (
     CoursesBuffer,
     MasterBuffer,
@@ -25,9 +26,17 @@ from jvstable.orchestration.metrics import (
     emit_phase_metrics,
     format_elapsed,
 )
+from jvstable.orchestration.phases import (
+    PhaseContext,
+    handle_courses_record,
+    handle_master_record,
+    handle_mining_record,
+    handle_odds_record,
+    handle_race_record,
+    handle_training_record,
+)
 from jvstable.orchestration.progress import (
     ProgressManager,
-    audit_load,
     clear_progress_run,
     get_progress_key,
     load_progress,
@@ -54,6 +63,14 @@ __all__ = [
     "MasterBuffer",
     "CoursesBuffer",
     "OddsBuffer",
+    # phases
+    "PhaseContext",
+    "handle_master_record",
+    "handle_race_record",
+    "handle_training_record",
+    "handle_courses_record",
+    "handle_mining_record",
+    "handle_odds_record",
     # constants
     "MASTER_BATCH_COMMIT_SIZE",
     "MASTER_BATCH_UPSERT_SIZE",

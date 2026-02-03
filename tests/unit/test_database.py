@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from unittest.mock import MagicMock, patch
 
-from jvstable.database import (
+from jvstable.core.database import (
     get_db_connection_string,
     get_etl_watermark,
     get_max_race_date,

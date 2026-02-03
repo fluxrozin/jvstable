@@ -1,6 +1,5 @@
 """データ取得・加工・保存のメインモジュール."""
 
-import json
 import logging
 import threading
 import time
@@ -11,24 +10,37 @@ from typing import Any, Callable, Dict, Iterator, List, Literal, Optional, Tuple
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-from jvstable.database import (
+from jvstable.core.database import (
     create_engine_from_env,
     get_etl_watermark,
     get_max_race_date,
     refresh_pedigree_closure,
     set_etl_watermark,
 )
-from jvstable.jra_api import JRAVanAPI
-from jvstable.jv_data_parser import parse_record
-from jvstable.loaders import _common as loaders_common
-from jvstable.loaders import masters as loaders_masters
+from jvstable.core.jra_api import JRAVanAPI
+from jvstable.core.retry import with_retry
 from jvstable.loaders import odds as loaders_odds
-from jvstable.loaders import races as loaders_races
+from jvstable.loaders.courses import upsert_course
+from jvstable.loaders.training import upsert_training_record
 from jvstable.orchestration.buffers import (
     CoursesBuffer,
-    MasterBuffer,
-    MiningBuffer,
     TrainingBuffer,
+)
+from jvstable.orchestration.phases import (
+    PhaseContext,
+    handle_courses_record,
+    handle_master_record,
+    handle_mining_record,
+    handle_odds_record,
+    handle_race_record,
+    handle_training_record,
+)
+from jvstable.orchestration.constants import (
+    JV_GETS_BUFFER_SIZE,
+    ODDS_BATCH_SIZE,
+    ODDS_COMMIT_EVERY_BATCHES,
+    ODDS_PARALLEL_MAX_WORKERS,
+    ODDS_PARALLEL_THRESHOLD,
 )
 from jvstable.orchestration.metrics import (
     RECORD_SPEC_TO_SAVE_TARGET as _RECORD_SPEC_TO_SAVE_TARGET,
@@ -51,7 +63,7 @@ from jvstable.orchestration.progress import (
 from jvstable.orchestration.progress import (
     save_progress_run as _save_progress_run,
 )
-from jvstable.retry import with_retry
+from jvstable.parsers import parse_record
 
 # ルートロガーの設定は cli で行う。ここでは basicConfig を呼ばない（
 # cli がターミナル=INFO・ファイル=DEBUG に振り分けるため、ルートは DEBUG にしておく必要がある）
@@ -599,7 +611,6 @@ class DataLoader:
         start_date が指定されていればその日付 00:00:00、なければ 00000000000000。
         範囲形式（YYYYMMDDhhmmss-YYYYMMDDhhmmss）は RACE 用であり、COMM 等では解釈されない場合がある。
         """
-        buffer_size = 60000
         # option 3 or 4: セットアップ＝コース情報全件／調教全件。単一点 fromtime を用いる。
         if option in (3, 4):
             fromtime_aux = (
@@ -610,9 +621,24 @@ class DataLoader:
         else:
             fromtime_aux = fromtime
         streams = [
-            ("COMM", "CS", "courses（コース）", self._upsert_course),
-            ("SLOP", "HC", "坂路調教", self._upsert_training_record),
-            ("WOOD", "WC", "ウッドチップ調教", self._upsert_training_record),
+            (
+                "COMM",
+                "CS",
+                "courses（コース）",
+                lambda d: upsert_course(self.engine, d),
+            ),
+            (
+                "SLOP",
+                "HC",
+                "坂路調教",
+                lambda d: upsert_training_record(self.engine, d),
+            ),
+            (
+                "WOOD",
+                "WC",
+                "ウッドチップ調教",
+                lambda d: upsert_training_record(self.engine, d),
+            ),
         ]
         for dataspec, record_spec, name, handler in streams:
             save_target = "courses" if record_spec == "CS" else "training_records"
@@ -669,7 +695,7 @@ class DataLoader:
                     courses_buf = CoursesBuffer(self.engine)
                 try:
                     while True:
-                        rec = self.api.jv_gets(buffer_size)
+                        rec = self.api.jv_gets(JV_GETS_BUFFER_SIZE)
                         ret, data, _ = rec
                         if ret <= 0:
                             break
@@ -851,8 +877,6 @@ class DataLoader:
             readcount,
         )
         reading_count = 0
-        record_count = 0
-        record_count_in_file = 0
         skip_done = False  # レジューム時、先頭ファイルのスキップが完了したか
         current_read_filename: Optional[str] = (
             None  # jv_gets 直前ログ用（落ちたファイルの特定）
@@ -860,63 +884,44 @@ class DataLoader:
         last_logged_read_filename: Optional[str] = (
             None  # 読取開始ログをファイル切替時のみ出す用
         )
-        # phase=odds 時: 1ファイルあたりの投入行数（ボトルネック分析用）
-        odds_rows_in_file = 0
-        odds_win_history_rows_in_file = 0
-        payout_rows_in_file = 0
-        ticket_count_rows_in_file = 0
-        # レコード種別ごとの保存件数（処理・保存サマリ用）
-        record_count_by_spec: Dict[str, int] = {}
-        # パース vs DB の内訳（phase=masters/races 時のボトルネック診断用）
-        parse_elapsed_total = 0.0
-        db_elapsed_total = 0.0
-        buffer_race_data: Optional[Dict[str, Any]] = None
-        buffer_se_list: List[Dict[str, Any]] = []
 
-        # phase=races 時: 複数レースを1トランザクションにまとめる用
-        races_conn_aux: Optional[Any] = None
-        races_trans_aux: Optional[Any] = None
-        races_flush_count_aux = 0
-        _RACES_BATCH_COMMIT_SIZE = 20
+        # PhaseContext でバッファと状態を管理
+        ctx = PhaseContext(
+            engine=self.engine,
+            phase=phase,
+            start_date=start_date,
+            end_date=end_date,
+            courses=courses,
+            current_dataspec=current_dataspec,
+            masters_format=masters_format,
+        )
+        ctx.race_exists_cached = self._race_exists_cached
 
-        # odds フェーズ用バッチバッファ
-        odds_buffer: List[Dict[str, Any]] = []
-        odds_timeseries_buffer: List[Dict[str, Any]] = []
-        payout_buffer: List[Dict[str, Any]] = []
-        ticket_count_buffer: List[Dict[str, Any]] = []
-        BATCH_SIZE = 5000
-        # phase=odds 時: 1本または複数本（行数に応じて自動変動）の接続でバッチ投入し、N回ごとにコミット
-        odds_connections: List[Tuple[Any, Any]] = []  # [(conn, trans), ...]
-        odds_batches_since_commit = 0
-        _ODDS_COMMIT_EVERY_BATCHES = 25
-        _ODDS_PARALLEL_THRESHOLD = 2000  # この行数以上で並列分割
-        _ODDS_PARALLEL_MAX_WORKERS = 8
+        # odds フェーズ用: 接続管理とバッチ処理（ctx.odds_connections を使用）
 
         def _odds_conn(i: int) -> Any:
             """phase=odds の i 番目の接続を返す。未作成なら遅延作成する。"""
-            nonlocal odds_connections, odds_batches_since_commit
             if phase != "odds":
                 return None
-            while len(odds_connections) <= i:
+            while len(ctx.odds_connections) <= i:
                 _c = self.engine.connect()
                 _t = _c.begin()
-                odds_connections.append((_c, _t))
-                if len(odds_connections) == 1:
-                    odds_batches_since_commit = 0
-            return odds_connections[i][0]
+                ctx.odds_connections.append((_c, _t))
+                if len(ctx.odds_connections) == 1:
+                    ctx.odds_batches_since_commit = 0
+            return ctx.odds_connections[i][0]
 
         def _odds_after_batch() -> None:
             """phase=odds でバッチ投入後に呼び、N回ごとに全接続をコミットする。"""
-            nonlocal odds_batches_since_commit
-            if not odds_connections:
+            if not ctx.odds_connections:
                 return
-            odds_batches_since_commit += 1
-            if odds_batches_since_commit >= _ODDS_COMMIT_EVERY_BATCHES:
-                for idx in range(len(odds_connections)):
-                    _c, _t = odds_connections[idx]
+            ctx.odds_batches_since_commit += 1
+            if ctx.odds_batches_since_commit >= ODDS_COMMIT_EVERY_BATCHES:
+                for idx in range(len(ctx.odds_connections)):
+                    _c, _t = ctx.odds_connections[idx]
                     _t.commit()
-                    odds_connections[idx] = (_c, _c.begin())
-                odds_batches_since_commit = 0
+                    ctx.odds_connections[idx] = (_c, _c.begin())
+                ctx.odds_batches_since_commit = 0
 
         def _flush_odds_batch_parallel(
             _buf: List[Dict[str, Any]],
@@ -924,12 +929,12 @@ class DataLoader:
         ) -> None:
             """行数に応じて1本または複数本で並列フラッシュする。"""
             _n = len(_buf)
-            if phase != "odds" or _n < _ODDS_PARALLEL_THRESHOLD:
+            if phase != "odds" or _n < ODDS_PARALLEL_THRESHOLD:
                 n_workers = 1
             else:
                 n_workers = min(
-                    max(2, _n // _ODDS_PARALLEL_THRESHOLD),
-                    _ODDS_PARALLEL_MAX_WORKERS,
+                    max(2, _n // ODDS_PARALLEL_THRESHOLD),
+                    ODDS_PARALLEL_MAX_WORKERS,
                 )
             if n_workers == 1:
                 upsert_batch_fn(
@@ -959,104 +964,6 @@ class DataLoader:
                     for f in futures:
                         f.result()
 
-        # phase=races 時: HC/WC（調教）をバッチUPSERT（TrainingBufferで管理）
-        training_buf: Optional[TrainingBuffer] = None
-
-        buffer_size = 60000
-
-        def _close_training_stream() -> None:
-            """調教バッファをフラッシュし、コミット・クローズする。"""
-            nonlocal training_buf
-            if training_buf is None:
-                return
-            try:
-                training_buf.close()
-            except Exception:
-                pass
-            finally:
-                training_buf = None
-
-        # phase=races または phase=mining 時: DM/TM（マイニング予想）をバッチUPSERT（MiningBufferで管理）
-        mining_buf: Optional[MiningBuffer] = None
-
-        def _close_mining_stream() -> None:
-            """マイニングバッファをフラッシュし、コミット・クローズする。"""
-            nonlocal mining_buf
-            if mining_buf is None:
-                return
-            try:
-                mining_buf.close()
-            except Exception:
-                pass
-            finally:
-                mining_buf = None
-
-        # phase=races 時: CS（コース）をバッチUPSERT（CoursesBufferで管理）
-        courses_buf: Optional[CoursesBuffer] = None
-
-        def _close_courses_stream() -> None:
-            """コースバッファをフラッシュし、コミット・クローズする。"""
-            nonlocal courses_buf
-            if courses_buf is None:
-                return
-            try:
-                courses_buf.close()
-            except Exception:
-                pass
-            finally:
-                courses_buf = None
-
-        def _race_in_date_range(
-            race_data: Optional[Dict[str, Any]],
-            s: Optional[date],
-            e: Optional[date],
-        ) -> bool:
-            """指定期間内のレースなら True。s/e が None または race_data から日付が取れない場合は True（フィルタしない）。"""
-            if s is None or e is None or race_data is None:
-                return True
-            ctx = loaders_races.build_race_context(race_data)
-            if ctx is None:
-                return True
-            _, race_date_str, *_ = ctx
-            try:
-                race_date_obj = datetime.strptime(race_date_str, "%Y-%m-%d").date()
-                return s <= race_date_obj <= e
-            except (ValueError, TypeError):
-                return True
-
-        def _flush_race_entries(
-            race_data: Dict[str, Any], se_list: List[Dict[str, Any]]
-        ) -> None:
-            """phase=races 時はバッチトランザクション＋DB計測・スタブキャッシュを使う。"""
-            nonlocal \
-                races_conn_aux, \
-                races_trans_aux, \
-                races_flush_count_aux, \
-                db_elapsed_total
-            if phase != "races":
-                loaders_races.flush_race_and_entries(self.engine, race_data, se_list)
-                return
-            if races_conn_aux is None:
-                races_conn_aux = self.engine.connect()
-                races_trans_aux = races_conn_aux.begin()
-            t_db = time.monotonic()
-            loaders_races.flush_race_and_entries(
-                self.engine,
-                race_data,
-                se_list,
-                conn=races_conn_aux,
-            )
-            db_elapsed_total += time.monotonic() - t_db
-            races_flush_count_aux += 1
-            if races_flush_count_aux % _RACES_BATCH_COMMIT_SIZE == 0:
-                assert races_trans_aux is not None
-                assert races_conn_aux is not None
-                races_trans_aux.commit()
-                races_trans_aux = races_conn_aux.begin()
-
-        # phase=masters 時: MasterBuffer でバッチ管理（200件ごと UPSERT, 1000件ごとコミット）
-        master_buf: Optional[MasterBuffer] = None
-
         while True:
             try:
                 if record_iter is not None:
@@ -1071,7 +978,7 @@ class DataLoader:
                         and reading_count == 0
                     ):
                         while reading_count < resume_from_file_index - 1:
-                            rec = self.api.jv_gets(buffer_size)
+                            rec = self.api.jv_gets(JV_GETS_BUFFER_SIZE)
                             ret_skip, _, _ = rec
                             if ret_skip == -1:
                                 reading_count += 1
@@ -1095,7 +1002,7 @@ class DataLoader:
                         for _h in logger.handlers:
                             _h.flush()
                     t_before_get = time.monotonic()
-                    rec = self.api.jv_gets(buffer_size)
+                    rec = self.api.jv_gets(JV_GETS_BUFFER_SIZE)
                     t_after_get = time.monotonic()
                     jv_gets_elapsed_file += t_after_get - t_before_get
                 return_code, data, filename = rec
@@ -1138,7 +1045,7 @@ class DataLoader:
                             continue
                         record_spec = parsed.get("record_spec", "")
                         if phase == "masters" or phase == "races":
-                            parse_elapsed_total += t_parse_end - t_parse_start
+                            ctx.add_parse_elapsed(t_parse_end - t_parse_start)
                         # phase に応じて処理対象外のレコード種別をスキップ
                         if phase == "races" and record_spec in (
                             "O1",
@@ -1184,364 +1091,54 @@ class DataLoader:
                             "RC",
                         ):
                             continue
-                        # マスタ: UM, KS, CH, BN, BR, RC → MasterBuffer で管理
-                        if record_spec == "BR":
-                            if phase == "masters":
-                                if master_buf is None:
-                                    master_buf = MasterBuffer(self.engine)
-                                t_db_start = time.monotonic()
-                                master_buf.add("BR", parsed)
-                                db_elapsed_total += time.monotonic() - t_db_start
-                            else:
-                                loaders_masters.upsert_breeder(self.engine, parsed)
-                            record_count += 1
-                            record_count_by_spec["BR"] = (
-                                record_count_by_spec.get("BR", 0) + 1
-                            )
-                            if phase == "masters":
-                                record_count_in_file += 1
-                        elif record_spec == "BN":
-                            if phase == "masters":
-                                if master_buf is None:
-                                    master_buf = MasterBuffer(self.engine)
-                                t_db_start = time.monotonic()
-                                master_buf.add("BN", parsed)
-                                db_elapsed_total += time.monotonic() - t_db_start
-                            else:
-                                loaders_masters.upsert_owner(self.engine, parsed)
-                            record_count += 1
-                            record_count_by_spec["BN"] = (
-                                record_count_by_spec.get("BN", 0) + 1
-                            )
-                            if phase == "masters":
-                                record_count_in_file += 1
-                        elif record_spec == "KS":
-                            if phase == "masters":
-                                if master_buf is None:
-                                    master_buf = MasterBuffer(self.engine)
-                                t_db_start = time.monotonic()
-                                master_buf.add("KS", parsed)
-                                db_elapsed_total += time.monotonic() - t_db_start
-                            else:
-                                loaders_masters.upsert_jockey(self.engine, parsed)
-                            record_count += 1
-                            record_count_by_spec["KS"] = (
-                                record_count_by_spec.get("KS", 0) + 1
-                            )
-                            if phase == "masters":
-                                record_count_in_file += 1
-                        elif record_spec == "CH":
-                            if phase == "masters":
-                                if master_buf is None:
-                                    master_buf = MasterBuffer(self.engine)
-                                t_db_start = time.monotonic()
-                                master_buf.add("CH", parsed)
-                                db_elapsed_total += time.monotonic() - t_db_start
-                            else:
-                                loaders_masters.upsert_trainer(self.engine, parsed)
-                            record_count += 1
-                            record_count_by_spec["CH"] = (
-                                record_count_by_spec.get("CH", 0) + 1
-                            )
-                            if phase == "masters":
-                                record_count_in_file += 1
-                        elif record_spec == "UM":
-                            if phase == "masters":
-                                if master_buf is None:
-                                    master_buf = MasterBuffer(self.engine)
-                                t_db_start = time.monotonic()
-                                master_buf.add("UM", parsed)
-                                db_elapsed_total += time.monotonic() - t_db_start
-                            else:
-                                loaders_masters.upsert_horse(self.engine, parsed)
-                            record_count += 1
-                            record_count_by_spec["UM"] = (
-                                record_count_by_spec.get("UM", 0) + 1
-                            )
-                            if phase == "masters":
-                                record_count_in_file += 1
-                        elif record_spec == "RC":
-                            if phase == "masters":
-                                if master_buf is None:
-                                    master_buf = MasterBuffer(self.engine)
-                                t_db_start = time.monotonic()
-                                master_buf.add("RC", parsed)
-                                db_elapsed_total += time.monotonic() - t_db_start
-                            record_count += 1
-                            record_count_by_spec["RC"] = (
-                                record_count_by_spec.get("RC", 0) + 1
-                            )
-                            if phase == "masters":
-                                record_count_in_file += 1
+                        # ハンドラ関数でレコード種別ごとに処理
+                        # マスタ: UM, KS, CH, BN, BR, RC → handle_master_record
+                        if record_spec in ("BR", "BN", "KS", "CH", "UM", "RC"):
+                            handle_master_record(ctx, record_spec, parsed)
+                        # コース: CS → handle_courses_record
                         elif record_spec == "CS":
-                            if phase == "races":
-                                if courses_buf is None:
-                                    courses_buf = CoursesBuffer(self.engine)
-                                t_db_start = time.monotonic()
-                                courses_buf.add(parsed)
-                                db_elapsed_total += time.monotonic() - t_db_start
-                            else:
-                                self._upsert_course(parsed)
-                            record_count += 1
-                            record_count_by_spec["CS"] = (
-                                record_count_by_spec.get("CS", 0) + 1
+                            handle_courses_record(ctx, record_spec, parsed)
+                        # 調教: HC, WC → handle_training_record
+                        elif record_spec in ("HC", "WC"):
+                            handle_training_record(ctx, record_spec, parsed)
+                        # マイニング: DM, TM → handle_mining_record
+                        elif record_spec in ("DM", "TM"):
+                            handle_mining_record(ctx, record_spec, parsed)
+                        # オッズ: O1〜O4, HR, H1 → handle_odds_record
+                        elif record_spec in ("O1", "O2", "O3", "O4", "HR", "H1"):
+                            handle_odds_record(
+                                ctx,
+                                record_spec,
+                                parsed,
+                                _flush_odds_batch_parallel,
+                                _odds_after_batch,
+                                _odds_conn,
+                                loaders_odds.upsert_odds_batch,
+                                loaders_odds.upsert_odds_win_history_batch,
+                                loaders_odds.upsert_payout_batch,
+                                loaders_odds.upsert_ticket_count_batch,
+                                ODDS_BATCH_SIZE,
                             )
-                            if phase == "masters":
-                                record_count_in_file += 1
-                        elif record_spec == "HC":
-                            if phase == "races":
-                                if training_buf is None:
-                                    training_buf = TrainingBuffer(self.engine)
-                                t_db_start = time.monotonic()
-                                training_buf.add(parsed)
-                                db_elapsed_total += time.monotonic() - t_db_start
-                            record_count += 1
-                            record_count_by_spec["HC"] = (
-                                record_count_by_spec.get("HC", 0) + 1
-                            )
-                        elif record_spec == "WC":
-                            if phase == "races":
-                                if training_buf is None:
-                                    training_buf = TrainingBuffer(self.engine)
-                                t_db_start = time.monotonic()
-                                training_buf.add(parsed)
-                                db_elapsed_total += time.monotonic() - t_db_start
-                            record_count += 1
-                            record_count_by_spec["WC"] = (
-                                record_count_by_spec.get("WC", 0) + 1
-                            )
-                        elif record_spec == "DM":
-                            if phase == "races" or phase == "mining":
-                                entries = parsed.get("entries") or []
-                                if entries:
-                                    if mining_buf is None:
-                                        mining_buf = MiningBuffer(self.engine)
-                                    t_db_start = time.monotonic()
-                                    mining_buf.extend_dm(entries)
-                                    db_elapsed_total += time.monotonic() - t_db_start
-                                record_count += 1
-                                record_count_by_spec["DM"] = (
-                                    record_count_by_spec.get("DM", 0) + 1
-                                )
-                        elif record_spec == "TM":
-                            if phase == "races" or phase == "mining":
-                                entries = parsed.get("entries") or []
-                                if entries:
-                                    if mining_buf is None:
-                                        mining_buf = MiningBuffer(self.engine)
-                                    t_db_start = time.monotonic()
-                                    mining_buf.extend_tm(entries)
-                                    db_elapsed_total += time.monotonic() - t_db_start
-                                record_count += 1
-                                record_count_by_spec["TM"] = (
-                                    record_count_by_spec.get("TM", 0) + 1
-                                )
-                        elif record_spec == "O1":
-                            # O1: 単勝・複勝・枠連の確定値は odds に、単勝の履歴は odds_win_history に投入
-                            o1_rows = parsed.get("rows") or []
-                            for row in o1_rows:
-                                if (
-                                    row.get("odds_type") == "win"
-                                    and row.get("race_date")
-                                    and row.get("announcement_time")
-                                ):
-                                    odds_timeseries_buffer.append(row)
-                                    odds_win_history_rows_in_file += 1
-                                odds_buffer.append(
-                                    row
-                                )  # 単複枠の確定値（最後の値が UPSERT で残る）
-                                odds_rows_in_file += 1
-                            if len(odds_timeseries_buffer) >= BATCH_SIZE:
-                                _buf = odds_timeseries_buffer
-                                _n = len(_buf)
-                                _t0 = time.monotonic()
-                                _flush_odds_batch_parallel(
-                                    _buf,
-                                    loaders_odds.upsert_odds_win_history_batch,
-                                )
-                                _el = time.monotonic() - _t0
-                                if phase == "odds" and _el > 1.0:
-                                    logger.debug(
-                                        "odds_win_history batch %s rows in %s",
-                                        _n,
-                                        _format_elapsed(_el),
-                                    )
-                                odds_timeseries_buffer.clear()
-                                _odds_after_batch()
-                            if len(odds_buffer) >= BATCH_SIZE:
-                                _buf = odds_buffer
-                                _n = len(_buf)
-                                _t0 = time.monotonic()
-                                _flush_odds_batch_parallel(
-                                    _buf,
-                                    loaders_odds.upsert_odds_batch,
-                                )
-                                _el = time.monotonic() - _t0
-                                if phase == "odds" and _el > 1.0:
-                                    logger.debug(
-                                        "odds batch %s rows in %s",
-                                        _n,
-                                        _format_elapsed(_el),
-                                    )
-                                odds_buffer.clear()
-                                _odds_after_batch()
-                            record_count += 1
-                            record_count_by_spec["O1"] = (
-                                record_count_by_spec.get("O1", 0) + 1
-                            )
-                        elif record_spec in ("O2", "O3", "O4"):
-                            # O2〜O4: 馬連・ワイド・馬単の確定値（事後情報）を odds に保存（BATCH_SIZE 到達時のみフラッシュ）
-                            o2o4_rows = parsed.get("rows") or []
-                            odds_rows_in_file += len(o2o4_rows)
-                            for row in o2o4_rows:
-                                odds_buffer.append(row)
-                            if len(odds_buffer) >= BATCH_SIZE:
-                                _buf = odds_buffer
-                                _n = len(_buf)
-                                _t0 = time.monotonic()
-                                _flush_odds_batch_parallel(
-                                    _buf,
-                                    loaders_odds.upsert_odds_batch,
-                                )
-                                _el = time.monotonic() - _t0
-                                if phase == "odds" and _el > 1.0:
-                                    logger.debug(
-                                        "odds batch %s rows in %s",
-                                        _n,
-                                        _format_elapsed(_el),
-                                    )
-                                odds_buffer.clear()
-                                _odds_after_batch()
-                            record_count += 1
-                            record_count_by_spec[record_spec] = (
-                                record_count_by_spec.get(record_spec, 0) + 1
-                            )
-                        elif record_spec == "HR":
-                            # HR: 払戻フル保持 → payouts（的中・回収率シミュレーション）
-                            hr_rows = parsed.get("rows") or []
-                            payout_rows_in_file += len(hr_rows)
-                            for row in hr_rows:
-                                payout_buffer.append(row)
-                            if len(payout_buffer) >= BATCH_SIZE:
-                                loaders_odds.upsert_payout_batch(
-                                    self.engine,
-                                    payout_buffer,
-                                    self._race_exists_cached,
-                                    conn=_odds_conn(0),
-                                )
-                                payout_buffer.clear()
-                                _odds_after_batch()
-                            record_count += 1
-                            record_count_by_spec["HR"] = (
-                                record_count_by_spec.get("HR", 0) + 1
-                            )
-                        elif record_spec == "H1":
-                            # H1: 票数 → ticket_counts（大口検知の主役）
-                            h1_rows = parsed.get("rows") or []
-                            ticket_count_rows_in_file += len(h1_rows)
-                            for row in h1_rows:
-                                ticket_count_buffer.append(row)
-                            if len(ticket_count_buffer) >= BATCH_SIZE:
-                                loaders_odds.upsert_ticket_count_batch(
-                                    self.engine,
-                                    ticket_count_buffer,
-                                    self._race_exists_cached,
-                                    conn=_odds_conn(0),
-                                )
-                                ticket_count_buffer.clear()
-                                _odds_after_batch()
-                            record_count += 1
-                            record_count_by_spec["H1"] = (
-                                record_count_by_spec.get("H1", 0) + 1
-                            )
-                        elif record_spec == "RA":
-                            # RA バイト長の確認（985 未満だと distance, track_cd 等が null になる）
-                            if len(data) < 985:
-                                logger.warning(
-                                    "RA record length %d < 985, extended fields "
-                                    "(distance, track_cd, weather_cd, etc.) will be null",
-                                    len(data),
-                                )
-                            else:
-                                logger.debug("RA record length: %d", len(data))
-                            if courses:
-                                jyo_cd = parsed.get("race_id", {}).get("jyo_cd", "")
-                                if jyo_cd not in courses:
-                                    buffer_race_data = None
-                                    buffer_se_list.clear()
-                                    continue
-                            # 前のレースがあれば race + race_entries をフラッシュ（races は flush 時のみ書き込む）
-                            # 指定期間外のレースは保存しない（end_date を効かせる）
-                            if buffer_race_data is not None:
-                                if _race_in_date_range(
-                                    buffer_race_data, start_date, end_date
-                                ):
-                                    _flush_race_entries(
-                                        buffer_race_data, buffer_se_list
-                                    )
-                                    record_count += 1 + len(buffer_se_list)
-                            buffer_race_data = parsed
-                            buffer_se_list.clear()
-                            record_count_by_spec["RA"] = (
-                                record_count_by_spec.get("RA", 0) + 1
-                            )
-                        elif record_spec == "SE":
-                            se_race_id = loaders_common.race_id_string_from_dict(
-                                parsed.get("race_id")
-                            )
-                            if not se_race_id:
-                                continue
-                            if buffer_race_data is not None:
-                                buf_race_id = loaders_common.race_id_string_from_dict(
-                                    buffer_race_data.get("race_id")
-                                )
-                                if buf_race_id == se_race_id:
-                                    buffer_se_list.append(parsed)
-                                    record_count_by_spec["SE"] = (
-                                        record_count_by_spec.get("SE", 0) + 1
-                                    )
-                                else:
-                                    # 指定期間外のレースは保存しない（end_date を効かせる）
-                                    if _race_in_date_range(
-                                        buffer_race_data,
-                                        start_date,
-                                        end_date,
-                                    ):
-                                        _flush_race_entries(
-                                            buffer_race_data,
-                                            buffer_se_list,
-                                        )
-                                        record_count += 1 + len(buffer_se_list)
-                                    buffer_race_data = (
-                                        loaders_races.minimal_race_data_from_se(parsed)
-                                    )
-                                    buffer_se_list = [parsed]
-                            else:
-                                buffer_race_data = (
-                                    loaders_races.minimal_race_data_from_se(parsed)
-                                )
-                                buffer_se_list = [parsed]
+                        # レース: RA, SE → handle_race_record
+                        elif record_spec in ("RA", "SE"):
+                            handle_race_record(ctx, record_spec, parsed, data)
 
                 elif return_code == -1:
                     # ファイルの切替（phase=odds 時: 直前ファイルの投入行数をログ）
                     if phase == "odds" and (
-                        odds_rows_in_file > 0
-                        or odds_win_history_rows_in_file > 0
-                        or payout_rows_in_file > 0
-                        or ticket_count_rows_in_file > 0
+                        ctx.odds_rows_in_file > 0
+                        or ctx.odds_win_history_rows_in_file > 0
+                        or ctx.payout_rows_in_file > 0
+                        or ctx.ticket_count_rows_in_file > 0
                     ):
                         logger.debug(
                             "  1ファイル内 投入行数: odds=%s, odds_win_history=%s, payouts=%s, ticket_counts=%s",
-                            odds_rows_in_file,
-                            odds_win_history_rows_in_file,
-                            payout_rows_in_file,
-                            ticket_count_rows_in_file,
+                            ctx.odds_rows_in_file,
+                            ctx.odds_win_history_rows_in_file,
+                            ctx.payout_rows_in_file,
+                            ctx.ticket_count_rows_in_file,
                         )
-                    record_count_in_file = 0
-                    odds_rows_in_file = 0
-                    odds_win_history_rows_in_file = 0
-                    payout_rows_in_file = 0
-                    ticket_count_rows_in_file = 0
+                    ctx.reset_file_counters()
                     reading_count += 1
                     if progress_key and progress_run_info is not None:
                         file_index_key = progress_file_index_key or "last_file_index"
@@ -1584,13 +1181,13 @@ class DataLoader:
                     logger.debug(
                         "  累計 %s ファイル %s レコード",
                         reading_count,
-                        record_count,
+                        ctx.record_count,
                     )
                     last_file_at = time.monotonic()
                     jv_gets_elapsed_file = 0.0
                     elapsed_sec = time.monotonic() - phase_started_at
                     rate_per_sec = (
-                        record_count / elapsed_sec if elapsed_sec > 0 else 0.0
+                        ctx.record_count / elapsed_sec if elapsed_sec > 0 else 0.0
                     )
                     if total_record_count is not None:
                         logger.info(
@@ -1598,7 +1195,7 @@ class DataLoader:
                             phase,
                             reading_count,
                             readcount,
-                            record_count,
+                            ctx.record_count,
                             total_record_count,
                             rate_per_sec,
                         )
@@ -1608,7 +1205,7 @@ class DataLoader:
                             phase,
                             reading_count,
                             readcount,
-                            record_count,
+                            ctx.record_count,
                             rate_per_sec,
                         )
                     if filename:
@@ -1653,81 +1250,76 @@ class DataLoader:
                         _format_elapsed(parse_plus_db_elapsed),
                         pct_parse_db,
                     )
-                    logger.debug("  累計 %s レコード", record_count)
-                    if buffer_race_data is not None:
-                        if _race_in_date_range(buffer_race_data, start_date, end_date):
-                            _flush_race_entries(
-                                buffer_race_data,
-                                buffer_se_list,
+                    logger.debug("  累計 %s レコード", ctx.record_count)
+                    # RaceBuffer: 残りバッファをフラッシュしてコミット・クローズ
+                    if ctx.race_buf is not None:
+                        if ctx.race_buf.has_buffered_race:
+                            # 日付範囲チェック用ヘルパー
+                            from jvstable.orchestration.phases._handlers import (
+                                _race_in_date_range,
                             )
-                            record_count += 1 + len(buffer_se_list)
-                    # phase=races 時: バッチトランザクションをコミット・クローズ
-                    if phase == "races" and races_conn_aux is not None:
-                        try:
-                            if races_trans_aux is not None:
-                                races_trans_aux.commit()
-                        except Exception:
-                            if races_trans_aux is not None:
-                                races_trans_aux.rollback()
-                            raise
-                        finally:
-                            races_conn_aux.close()
-                            races_conn_aux = None
-                            races_trans_aux = None
+
+                            if _race_in_date_range(
+                                ctx, ctx.race_buf.buffered_race_data
+                            ):
+                                se_count = ctx.race_buf.buffered_se_count
+                                ctx.race_buf.flush()
+                                ctx.record_count += 1 + se_count
+                        ctx.close_race_stream()
                     # odds フェーズ: 残りバッファをフラッシュし、接続をコミット・クローズ
-                    odds_conn_final = _odds_conn(0) if odds_connections else None
-                    if odds_buffer:
+                    odds_conn_final = _odds_conn(0) if ctx.odds_connections else None
+                    if ctx.odds_buffer:
                         loaders_odds.upsert_odds_batch(
                             self.engine,
-                            odds_buffer,
+                            ctx.odds_buffer,
                             self._race_exists_cached,
                             conn=odds_conn_final,
                         )
-                        odds_buffer.clear()
-                    if odds_timeseries_buffer:
+                        ctx.odds_buffer.clear()
+                    if ctx.odds_timeseries_buffer:
                         loaders_odds.upsert_odds_win_history_batch(
                             self.engine,
-                            odds_timeseries_buffer,
+                            ctx.odds_timeseries_buffer,
                             self._race_exists_cached,
                             conn=odds_conn_final,
                         )
-                        odds_timeseries_buffer.clear()
-                    if payout_buffer:
+                        ctx.odds_timeseries_buffer.clear()
+                    if ctx.payout_buffer:
                         loaders_odds.upsert_payout_batch(
                             self.engine,
-                            payout_buffer,
+                            ctx.payout_buffer,
                             self._race_exists_cached,
                             conn=odds_conn_final,
                         )
-                        payout_buffer.clear()
-                    if ticket_count_buffer:
+                        ctx.payout_buffer.clear()
+                    if ctx.ticket_count_buffer:
                         loaders_odds.upsert_ticket_count_batch(
                             self.engine,
-                            ticket_count_buffer,
+                            ctx.ticket_count_buffer,
                             self._race_exists_cached,
                             conn=odds_conn_final,
                         )
-                        ticket_count_buffer.clear()
-                    if odds_connections:
+                        ctx.ticket_count_buffer.clear()
+                    if ctx.odds_connections:
                         try:
-                            for _c, _t in odds_connections:
+                            for _c, _t in ctx.odds_connections:
                                 _t.commit()
                         except Exception:
-                            for _c, _t in odds_connections:
+                            for _c, _t in ctx.odds_connections:
                                 try:
                                     _t.rollback()
                                 except Exception:
                                     pass
                             raise
                         finally:
-                            for _c, _t in odds_connections:
+                            for _c, _t in ctx.odds_connections:
                                 _c.close()
-                            odds_connections.clear()
+                            ctx.odds_connections.clear()
                     # phase=races 時: 調教・コース・マイニングをフラッシュしてからコミット・クローズ
                     if phase == "races":
-                        _close_training_stream()
-                        _close_courses_stream()
-                        _close_mining_stream()
+                        ctx.close_training_stream()
+                        ctx.close_courses_stream()
+                        ctx.close_mining_stream()
                         # interval_days（前走からの日数）を一括計算
                         self._update_interval_days()
                         # 派生カラム（4コーナー順位率・スピード指数）を一括計算
@@ -1735,29 +1327,29 @@ class DataLoader:
                         self._update_post_speed_figure()
                     # phase=mining 時: マイニングのみフラッシュしてからコミット・クローズ
                     elif phase == "mining":
-                        _close_mining_stream()
+                        ctx.close_mining_stream()
                     # キャッシュクリア
                     self._clear_race_id_cache()
                     self._log_bottleneck_summary(
                         phase,
                         phase_started_at,
                         jv_gets_total_phase,
-                        parse_elapsed=parse_elapsed_total
+                        parse_elapsed=ctx.parse_elapsed_total
                         if phase in ("masters", "races")
                         else None,
-                        db_elapsed=db_elapsed_total
+                        db_elapsed=ctx.db_elapsed_total
                         if phase in ("masters", "races")
                         else None,
                     )
                     # 処理・保存サマリ: レコード種別ごとの件数と保存先
-                    if record_count_by_spec:
+                    if ctx.record_count_by_spec:
                         logger.info(
                             "処理・保存サマリ（データ種別=%s, phase=%s）:",
                             dataspec_label,
                             phase,
                         )
-                        for spec in sorted(record_count_by_spec.keys()):
-                            n = record_count_by_spec[spec]
+                        for spec in sorted(ctx.record_count_by_spec.keys()):
+                            n = ctx.record_count_by_spec[spec]
                             target = _RECORD_SPEC_TO_SAVE_TARGET.get(spec, "（未対応）")
                             logger.info(
                                 "  %s → %s %s件",
@@ -1769,13 +1361,13 @@ class DataLoader:
                     if (
                         progress_key
                         and progress_run_info is not None
-                        and record_count_by_spec
+                        and ctx.record_count_by_spec
                     ):
                         _save_progress_run(
                             progress_key,
                             {
                                 **progress_run_info,
-                                "record_count_by_spec": record_count_by_spec,
+                                "record_count_by_spec": ctx.record_count_by_spec,
                                 "completed_at": datetime.now().isoformat(),
                             },
                         )
@@ -1786,7 +1378,7 @@ class DataLoader:
                             phase,
                             reading_count,
                             readcount,
-                            record_count,
+                            ctx.record_count,
                             total_record_count,
                             _format_elapsed(phase_elapsed),
                         )
@@ -1796,17 +1388,11 @@ class DataLoader:
                             phase,
                             reading_count,
                             readcount,
-                            record_count,
+                            ctx.record_count,
                             _format_elapsed(phase_elapsed),
                         )
                     # phase=masters: 残りバッファをフラッシュしてからコミット・クローズ
-                    if master_buf is not None:
-                        try:
-                            master_buf.close()
-                        except Exception:
-                            pass
-                        finally:
-                            master_buf = None
+                    ctx.close_master_stream()
                     break
 
                 else:
@@ -1814,13 +1400,7 @@ class DataLoader:
                     raise RuntimeError(f"JVGetsエラー: {return_code}")
 
             except Exception as e:
-                if master_buf is not None:
-                    try:
-                        master_buf.close()
-                    except Exception:
-                        pass
-                    finally:
-                        master_buf = None
+                ctx.close_all_streams()
                 logger.error(f"データ読み込みエラー: {e}")
                 raise
 
@@ -1952,113 +1532,3 @@ class DataLoader:
             )
             if result.rowcount and result.rowcount > 0:
                 logger.info("post_speed_figure を %s 件更新しました", result.rowcount)
-
-    def _upsert_training_record(self, data: Dict[str, Any]) -> None:
-        """training_records を UPSERT（キー: horse_cd, training_date, training_time, course_type）。馬が未登録の場合はゴーストで挿入する。"""
-        horse_cd = data.get("horse_cd")
-        training_date = data.get("training_date")
-        training_time = data.get("training_time")
-        course_type = data.get("course_type")
-        if not horse_cd or not training_date or not course_type:
-            return
-        lap_times_raw = data.get("lap_times")
-        lap_times_json: Optional[str] = None
-        if isinstance(lap_times_raw, list):
-            lap_times_json = json.dumps(lap_times_raw)
-        training_timestamp = None
-        if training_date and training_time and len(training_time) >= 4:
-            try:
-                h, m = int(training_time[:2]), int(training_time[2:4])
-                if 0 <= h <= 23 and 0 <= m <= 59:
-                    training_timestamp = datetime.strptime(
-                        f"{training_date} {h:02d}:{m:02d}:00", "%Y-%m-%d %H:%M:%S"
-                    )
-            except (ValueError, TypeError):
-                pass
-        with self.engine.begin() as conn:
-            row = conn.execute(
-                text("SELECT 1 FROM horses WHERE horse_cd = :cd"),
-                {"cd": horse_cd},
-            ).fetchone()
-            if not row:
-                conn.execute(
-                    text("""
-                        INSERT INTO horses (horse_cd, horse_name, is_stub)
-                        VALUES (:horse_cd, :horse_name, TRUE)
-                        ON CONFLICT (horse_cd) DO NOTHING
-                    """),
-                    {"horse_cd": horse_cd, "horse_name": horse_cd},
-                )
-            conn.execute(
-                text("""
-                    INSERT INTO training_records (
-                        horse_cd, training_date, training_time, training_timestamp,
-                        training_center_type, course_type, track_direction,
-                        lap_times, furlong_4_time, lap_1_time, source_type
-                    ) VALUES (
-                        :horse_cd, :training_date, :training_time, :training_timestamp,
-                        :training_center_type, :course_type, :track_direction,
-                        CAST(:lap_times AS JSONB), :furlong_4_time, :lap_1_time, :source_type
-                    )
-                    ON CONFLICT (horse_cd, training_date, training_time, course_type)
-                    DO UPDATE SET
-                        training_timestamp = EXCLUDED.training_timestamp,
-                        training_center_type = EXCLUDED.training_center_type,
-                        track_direction = EXCLUDED.track_direction,
-                        lap_times = EXCLUDED.lap_times,
-                        furlong_4_time = EXCLUDED.furlong_4_time,
-                        lap_1_time = EXCLUDED.lap_1_time,
-                        source_type = EXCLUDED.source_type,
-                        updated_at = CURRENT_TIMESTAMP
-                """),
-                {
-                    "horse_cd": horse_cd,
-                    "training_date": training_date,
-                    "training_time": training_time,
-                    "training_timestamp": training_timestamp,
-                    "training_center_type": data.get("training_center_type"),
-                    "course_type": course_type,
-                    "track_direction": data.get("track_direction"),
-                    "lap_times": lap_times_json,
-                    "furlong_4_time": data.get("furlong_4_time"),
-                    "lap_1_time": data.get("lap_1_time"),
-                    "source_type": data.get("source_type"),
-                },
-            )
-
-    def _upsert_course(self, data: Dict[str, Any]) -> None:
-        """courses を UPSERT（キー: course_cd, track_cd, distance）。"""
-        course_cd = data.get("course_cd")
-        track_cd = data.get("track_cd")
-        distance = data.get("distance")
-        if not course_cd or not track_cd or distance is None:
-            return
-        try:
-            distance_int = int(distance)
-        except (TypeError, ValueError):
-            return
-        modification_date = data.get("modification_date")
-        course_description = data.get("course_description")
-        with self.engine.begin() as conn:
-            conn.execute(
-                text("""
-                    INSERT INTO courses (
-                        course_cd, track_cd, distance,
-                        modification_date, course_description
-                    ) VALUES (
-                        :course_cd, :track_cd, :distance,
-                        :modification_date, :course_description
-                    )
-                    ON CONFLICT (course_cd, track_cd, distance) DO UPDATE SET
-                        modification_date = EXCLUDED.modification_date,
-                        course_description = EXCLUDED.course_description,
-                        updated_at = CURRENT_TIMESTAMP
-                """),
-                {
-                    "course_cd": course_cd,
-                    "track_cd": track_cd,
-                    "distance": distance_int,
-                    "modification_date": modification_date,
-                    "course_description": course_description,
-                },
-            )

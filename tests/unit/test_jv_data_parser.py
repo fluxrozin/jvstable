@@ -1,8 +1,8 @@
-"""jv_data_parser の単体テスト."""
+"""parsers パッケージの単体テスト."""
 
 from __future__ import annotations
 
-from jvstable.jv_data_parser import (
+from jvstable.parsers import (
     parse_bn,
     parse_br,
     parse_ch,

@@ -213,7 +213,7 @@ def test_races_table_required_fields() -> None:
 
 def test_race_entries_redundant_fields() -> None:
     """設計書 11: race_entries には race_date, jockey_name, trainer_name が冗長化される。"""
-    from jvstable.loaders.races import _RACE_ENTRY_BULK_COLUMNS
+    from jvstable.loaders.races.entries import _RACE_ENTRY_BULK_COLUMNS
 
     assert "race_date" in _RACE_ENTRY_BULK_COLUMNS, (
         "設計書: race_entries.race_date は冗長フィールド"
@@ -266,7 +266,7 @@ def test_master_tables_have_is_stub_field() -> None:
 
 def test_etl_watermark_functions_exist() -> None:
     """設計書: ETL 水準管理の関数が存在する。"""
-    from jvstable.database import get_etl_watermark, set_etl_watermark
+    from jvstable.core.database import get_etl_watermark, set_etl_watermark
 
     assert callable(get_etl_watermark)
     assert callable(set_etl_watermark)
@@ -291,7 +291,7 @@ def test_retry_default_delays() -> None:
     """設計書: リトライのデフォルト遅延は 1s, 2s, 4s である。"""
     import inspect
 
-    from jvstable.retry import with_retry
+    from jvstable.core.retry import with_retry
 
     sig = inspect.signature(with_retry)
     delays_param = sig.parameters.get("delays")

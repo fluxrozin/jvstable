@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from jvstable.database import get_db_connection_string
+from jvstable.core.database import get_db_connection_string
 
 
 def test_get_db_connection_string_constructs_url() -> None:

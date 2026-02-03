@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
-from jvstable.retry import with_retry
+from jvstable.core.retry import with_retry
 
 
 def test_with_retry_succeeds_first_time() -> None:
@@ -34,7 +34,7 @@ def test_with_retry_succeeds_after_failures() -> None:
             return (1, "err")
         return (0, "ok")
 
-    with patch("jvstable.retry.time.sleep"):
+    with patch("jvstable.core.retry.time.sleep"):
         result = with_retry(fn, should_retry=lambda r: r[0] != 0, delays=(0.01, 0.02))
     assert result == (0, "ok")
     assert call_count == 3
@@ -46,7 +46,7 @@ def test_with_retry_raises_after_exhausted() -> None:
     def fn() -> tuple[int, str]:
         return (1, "err")
 
-    with patch("jvstable.retry.time.sleep"):
+    with patch("jvstable.core.retry.time.sleep"):
         with pytest.raises(RuntimeError, match="リトライ上限"):
             with_retry(fn, should_retry=lambda r: r[0] != 0, delays=(0.01, 0.02))
     # 3回実行（2回の待機後も失敗）
@@ -64,7 +64,7 @@ def test_with_retry_waits_before_retry() -> None:
             return (1, "err")
         return (0, "ok")
 
-    with patch("jvstable.retry.time.sleep") as mock_sleep:
+    with patch("jvstable.core.retry.time.sleep") as mock_sleep:
         result = with_retry(fn, should_retry=lambda r: r[0] != 0, delays=(1.0, 2.0))
     assert result == (0, "ok")
     mock_sleep.assert_called_once_with(1.0)
@@ -76,7 +76,7 @@ def test_with_retry_default_delays() -> None:
     def fn() -> tuple[int, str]:
         return (1, "err")
 
-    with patch("jvstable.retry.time.sleep"):
+    with patch("jvstable.core.retry.time.sleep"):
         with pytest.raises(RuntimeError, match="リトライ上限"):
             with_retry(fn, should_retry=lambda r: r[0] != 0)
     # デフォルト delays は (1.0, 2.0, 4.0) → 最大 4 回試行
@@ -91,7 +91,7 @@ def test_with_retry_attempt_count_equals_len_delays_plus_one() -> None:
         call_count += 1
         return (1, "err")
 
-    with patch("jvstable.retry.time.sleep"):
+    with patch("jvstable.core.retry.time.sleep"):
         with pytest.raises(RuntimeError):
             with_retry(fn, should_retry=lambda r: r[0] != 0, delays=(0.01, 0.02))
     assert call_count == 3  # len((0.01, 0.02)) + 1
