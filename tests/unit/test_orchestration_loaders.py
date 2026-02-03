@@ -21,6 +21,7 @@ def test_load_masters_phase_no_data_returns_metrics() -> None:
         api=api,
         start_date=date(2024, 1, 1),
         end_date=date(2024, 1, 31),
+        phase="masters",
         fromtime="20231231000000",
         option=1,
     )
@@ -65,6 +66,7 @@ def test_load_masters_phase_with_diff_data_calls_read_and_save() -> None:
         api=api,
         start_date=date(2024, 1, 1),
         end_date=date(2024, 1, 31),
+        phase="masters",
         fromtime="20231231000000",
         option=1,
         read_and_save_data=read_and_save,

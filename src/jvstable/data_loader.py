@@ -24,6 +24,7 @@ from jvstable.orchestration.buffers import (
     CoursesBuffer,
     TrainingBuffer,
 )
+from jvstable.orchestration.loaders import LoadConfig
 from jvstable.orchestration.constants import (
     JV_GETS_BUFFER_SIZE,
 )
@@ -96,6 +97,86 @@ class DataLoader:
         self._race_id_cache: set[str] = set()
         self._race_id_cache_lock = threading.Lock()
 
+    def _prepare_load_config(
+        self,
+        start_date: date,
+        end_date: date,
+        phase: Literal["masters", "races", "odds", "mining"],
+        courses: Optional[List[str]],
+        use_setup_for_race: bool,
+        incremental: bool,
+    ) -> LoadConfig:
+        """ロード設定を準備する.
+
+        Args:
+            start_date: 開始日
+            end_date: 終了日
+            phase: 処理フェーズ
+            courses: 競馬場コードのリスト
+            use_setup_for_race: セットアップデータを使用するか
+            incremental: 増分取得か
+
+        Returns:
+            LoadConfig: ロード設定
+
+        Raises:
+            ValueError: incremental 指定時に DB にデータがない場合
+        """
+        _INCREMENTAL_ERROR_MSG = "初回は --incremental なしで実行してください。"
+        actual_start_date = start_date
+        fromtime_masters = ""
+
+        if incremental:
+            if phase == "masters":
+                with self.engine.connect() as conn:
+                    last_fetched = get_etl_watermark(conn, "masters")
+                if last_fetched is None:
+                    raise ValueError(_INCREMENTAL_ERROR_MSG)
+                # JV-Link の fromtime は YYYYMMDDhhmmss。JST で渡す。
+                jst = timezone(timedelta(hours=9))
+                fromtime_masters = last_fetched.astimezone(jst).strftime("%Y%m%d%H%M%S")
+            else:
+                # races / odds / mining: races.date の MAX を起点とする
+                with self.engine.connect() as conn:
+                    max_date = get_max_race_date(conn)
+                if max_date is None:
+                    raise ValueError(_INCREMENTAL_ERROR_MSG)
+                actual_start_date = max_date  # MAX の日を含めて再取得
+
+        # JV-Link の fromtime は「指定時刻より後」のデータのみ返す（指定日を含まない）解釈のため、
+        # 開始日を含めるには前日 00:00:00 を指定する。増分時 phase=masters は上で fromtime_masters を算出済み。
+        if incremental and phase == "masters":
+            fromtime = fromtime_masters
+        else:
+            fromtime = (actual_start_date - timedelta(days=1)).strftime(
+                "%Y%m%d"
+            ) + "000000"
+
+        # RACE 用: 終了日まで含めるため YYYYMMDDhhmmss-YYYYMMDDhhmmss の範囲形式を使う。
+        race_fromtime = fromtime + "-" + end_date.strftime("%Y%m%d") + "235959"
+
+        # 初回構築時は option=4（セットアップ）で全履歴を一括取得。通常更新は option=1 で指定期間のみ。
+        option = 4 if use_setup_for_race else 1
+
+        return LoadConfig(
+            engine=self.engine,
+            api=self.api,
+            start_date=actual_start_date,
+            end_date=end_date,
+            phase=phase,
+            courses=courses,
+            use_setup=use_setup_for_race,
+            incremental=incremental,
+            fromtime=fromtime,
+            fromtime_masters=fromtime_masters,
+            race_fromtime=race_fromtime,
+            option=option,
+            read_and_save_data=self._read_and_save_data,
+            wait_for_download=self._wait_for_download,
+            load_auxiliary_streams=self._load_auxiliary_streams,
+            race_exists_cached=self._race_exists_cached,
+        )
+
     def load_race_data(
         self,
         start_date: date,
@@ -127,23 +208,17 @@ class DataLoader:
             phase 完了時のメトリクス辞書（CLI の run サマリ用）。早期終了時も返す。
         """
         started_at = time.monotonic()
-        _INCREMENTAL_ERROR_MSG = "初回は --incremental なしで実行してください。"
-        if incremental:
-            if phase == "masters":
-                with self.engine.connect() as conn:
-                    last_fetched = get_etl_watermark(conn, "masters")
-                if last_fetched is None:
-                    raise ValueError(_INCREMENTAL_ERROR_MSG)
-                # JV-Link の fromtime は YYYYMMDDhhmmss。JST で渡す。
-                jst = timezone(timedelta(hours=9))
-                fromtime_masters = last_fetched.astimezone(jst).strftime("%Y%m%d%H%M%S")
-            else:
-                # races / odds / mining: races.date の MAX を起点とする
-                with self.engine.connect() as conn:
-                    max_date = get_max_race_date(conn)
-                if max_date is None:
-                    raise ValueError(_INCREMENTAL_ERROR_MSG)
-                start_date = max_date  # 以降は start_date を MAX の日として使用（MAX の日を含めて再取得）
+
+        # 設定の準備（incremental チェック、fromtime 計算など）
+        config = self._prepare_load_config(
+            start_date=start_date,
+            end_date=end_date,
+            phase=phase,
+            courses=courses,
+            use_setup_for_race=use_setup_for_race,
+            incremental=incremental,
+        )
+
         # 取得対象の説明（ログ用）
         if phase == "masters":
             target_desc = "データ種別 DIFF→DIFN, レコード種別 UM/KS/CH/BN/BR → horses/jockeys/trainers/owners/breeders"
@@ -153,8 +228,8 @@ class DataLoader:
             target_desc = "データ種別 RACE, レコード種別 O1～O4/HR/H1 等 → odds/payouts/ticket_counts"
         logger.info(
             "データ取得開始: %s ～ %s（phase=%s, option=%s%s）",
-            start_date,
-            end_date,
+            config.start_date,
+            config.end_date,
             phase,
             "4(セットアップ)" if use_setup_for_race else "1(通常)",
             "、増分" if incremental else "",
@@ -170,38 +245,24 @@ class DataLoader:
             target_desc = "データ種別 MING, レコード種別 DM/TM → dm_mining_predictions/tm_mining_predictions"
 
         try:
-            # JV-Link の fromtime は「指定時刻より後」のデータのみ返す（指定日を含まない）解釈のため、
-            # 開始日を含めるには前日 00:00:00 を指定する。増分時 phase=masters は上で fromtime_masters を算出済み。
-            if incremental and phase == "masters":
-                fromtime = fromtime_masters
-            else:
-                fromtime = (start_date - timedelta(days=1)).strftime(
-                    "%Y%m%d"
-                ) + "000000"
-            # RACE 用: 終了日まで含めるため YYYYMMDDhhmmss-YYYYMMDDhhmmss の範囲形式を使う。
-            race_fromtime = fromtime + "-" + end_date.strftime("%Y%m%d") + "235959"
-            dataspec = "RACE"
-            # 初回構築時は option=4（セットアップ）で全履歴を一括取得。通常更新は option=1 で指定期間のみ。
-            option_race = 4 if use_setup_for_race else 1
-
             if phase == "masters":
                 # マスタは DIFF（旧フォーマット）→ DIFN（新フォーマット）の順で取得。option=4 は全件／長期、option=1 は増分（前回提供分からの変更・追加）。
-                option_masters = (
-                    4 if use_setup_for_race else 1
-                )  # 4=ダイアログ無しセットアップ。環境・JV-Link によりダイアログが出る場合がある
                 # 第1段階: DIFF（旧フォーマット）で取得（option=4 なら 1986年以降の全履歴、option=1 なら増分）
                 return_code_diff, readcount_diff, downloadcount_diff, _ = with_retry(
                     lambda: self.api.jv_open(
                         dataspec="DIFF",
-                        fromtime=fromtime,
-                        option=option_masters,
+                        fromtime=config.fromtime,
+                        option=config.option_masters,
                     ),
                     should_retry=lambda r: r[0] != 0,
                     delays=(1.0, 2.0, 4.0),
                 )
                 if return_code_diff == 0 and readcount_diff > 0:
                     progress_key_masters = _get_progress_key(
-                        start_date, end_date, phase="masters", use_setup=False
+                        config.start_date,
+                        config.end_date,
+                        phase="masters",
+                        use_setup=False,
                     )
                     progress_runs = _load_progress()
                     resume_diff: Optional[int] = None
@@ -218,7 +279,7 @@ class DataLoader:
                             )
                     logger.info(
                         "取得・処理開始: データ種別=DIFF, option=%s, ファイル数=%s",
-                        option_masters,
+                        config.option_masters,
                         readcount_diff,
                     )
                     logger.info(
@@ -228,15 +289,15 @@ class DataLoader:
                         self._wait_for_download(downloadcount_diff)
                     self._read_and_save_data(
                         readcount_diff,
-                        courses,
+                        config.courses,
                         phase="masters",
                         masters_format="old",
                         current_dataspec="DIFF",
                         resume_from_file_index=resume_diff,
                         progress_key=progress_key_masters,
                         progress_run_info={
-                            "start_date": str(start_date),
-                            "end_date": str(end_date),
+                            "start_date": str(config.start_date),
+                            "end_date": str(config.end_date),
                             "phase": "masters",
                             "masters_stream": "DIFF",
                         },
@@ -260,15 +321,18 @@ class DataLoader:
                 return_code_difn, readcount_difn, downloadcount_difn, _ = with_retry(
                     lambda: self.api.jv_open(
                         dataspec="DIFN",
-                        fromtime=fromtime,
-                        option=option_masters,
+                        fromtime=config.fromtime,
+                        option=config.option_masters,
                     ),
                     should_retry=lambda r: r[0] != 0,
                     delays=(1.0, 2.0, 4.0),
                 )
                 if return_code_difn == 0 and readcount_difn > 0:
                     progress_key_masters = _get_progress_key(
-                        start_date, end_date, phase="masters", use_setup=False
+                        config.start_date,
+                        config.end_date,
+                        phase="masters",
+                        use_setup=False,
                     )
                     progress_runs = _load_progress()
                     resume_difn: Optional[int] = None
@@ -285,7 +349,7 @@ class DataLoader:
                             )
                     logger.info(
                         "取得・処理開始: データ種別=DIFN, option=%s, ファイル数=%s",
-                        option_masters,
+                        config.option_masters,
                         readcount_difn,
                     )
                     logger.info(
@@ -295,15 +359,15 @@ class DataLoader:
                         self._wait_for_download(downloadcount_difn)
                     self._read_and_save_data(
                         readcount_difn,
-                        courses,
+                        config.courses,
                         phase="masters",
                         masters_format="new",
                         current_dataspec="DIFN",
                         resume_from_file_index=resume_difn,
                         progress_key=progress_key_masters,
                         progress_run_info={
-                            "start_date": str(start_date),
-                            "end_date": str(end_date),
+                            "start_date": str(config.start_date),
+                            "end_date": str(config.end_date),
                             "phase": "masters",
                             "masters_stream": "DIFN",
                         },
@@ -327,7 +391,7 @@ class DataLoader:
                     logger.info("pedigree_closure を再構築しています...")
                     refresh_pedigree_closure(self.engine)
                     logger.info("pedigree_closure の再構築が完了しました")
-                    if incremental:
+                    if config.incremental:
                         with self.engine.begin() as conn:
                             set_etl_watermark(
                                 conn, "masters", datetime.now(timezone.utc)
@@ -335,7 +399,10 @@ class DataLoader:
                         logger.debug("etl_watermarks（phase=masters）を更新しました")
                     elapsed = time.monotonic() - started_at
                     progress_key_masters = _get_progress_key(
-                        start_date, end_date, phase="masters", use_setup=False
+                        config.start_date,
+                        config.end_date,
+                        phase="masters",
+                        use_setup=False,
                     )
                     runs = _load_progress()
                     rcs = (
@@ -343,14 +410,19 @@ class DataLoader:
                         or {}
                     )
                     return _emit_phase_metrics(
-                        "masters", elapsed, start_date, end_date, incremental, rcs
+                        "masters",
+                        elapsed,
+                        config.start_date,
+                        config.end_date,
+                        config.incremental,
+                        rcs,
                     )
 
             return_code, readcount, downloadcount, lastfiletimestamp = with_retry(
                 lambda: self.api.jv_open(
-                    dataspec=dataspec,
-                    fromtime=race_fromtime,
-                    option=option_race,
+                    dataspec="RACE",
+                    fromtime=config.race_fromtime,
+                    option=config.option,
                 ),
                 should_retry=lambda r: r[0] != 0,
                 delays=(1.0, 2.0, 4.0),
@@ -360,12 +432,20 @@ class DataLoader:
                 logger.warning("該当するデータがありません（データ種別=RACE）")
                 elapsed = time.monotonic() - started_at
                 progress_key = _get_progress_key(
-                    start_date, end_date, phase=phase, use_setup=use_setup_for_race
+                    config.start_date,
+                    config.end_date,
+                    phase=phase,
+                    use_setup=config.use_setup,
                 )
                 runs = _load_progress()
                 rcs = runs.get(progress_key, {}).get("record_count_by_spec") or {}
                 return _emit_phase_metrics(
-                    phase, elapsed, start_date, end_date, incremental, rcs
+                    phase,
+                    elapsed,
+                    config.start_date,
+                    config.end_date,
+                    config.incremental,
+                    rcs,
                 )
 
             if phase == "races":
@@ -376,7 +456,7 @@ class DataLoader:
                 )
             logger.info(
                 "取得・処理開始: データ種別=RACE, option=%s, ファイル数=%s（ダウンロード=%s）",
-                option_race,
+                config.option,
                 readcount,
                 downloadcount,
             )
@@ -387,7 +467,10 @@ class DataLoader:
 
             if phase == "races":
                 progress_key = _get_progress_key(
-                    start_date, end_date, phase="races", use_setup=use_setup_for_race
+                    config.start_date,
+                    config.end_date,
+                    phase="races",
+                    use_setup=config.use_setup,
                 )
                 progress_runs = _load_progress()
                 resume_from_file_index: Optional[int] = None
@@ -402,18 +485,18 @@ class DataLoader:
                         )
                 self._read_and_save_data(
                     readcount,
-                    courses,
+                    config.courses,
                     phase="races",
                     current_dataspec="RACE",
-                    start_date=start_date,
-                    end_date=end_date,
+                    start_date=config.start_date,
+                    end_date=config.end_date,
                     resume_from_file_index=resume_from_file_index,
                     progress_key=progress_key,
                     progress_run_info={
-                        "start_date": str(start_date),
-                        "end_date": str(end_date),
+                        "start_date": str(config.start_date),
+                        "end_date": str(config.end_date),
                         "phase": "races",
-                        "use_setup": use_setup_for_race,
+                        "use_setup": config.use_setup,
                     },
                 )
                 elapsed = time.monotonic() - started_at
@@ -429,7 +512,7 @@ class DataLoader:
                     "取得・処理開始: データ種別=COMM/SLOP/WOOD（レコード種別 CS→courses, HC/WC→training_records）"
                 )
                 self._load_auxiliary_streams(
-                    race_fromtime, option_race, start_date=start_date
+                    config.race_fromtime, config.option, start_date=config.start_date
                 )
                 elapsed = time.monotonic() - started_at
                 logger.info(
@@ -440,7 +523,12 @@ class DataLoader:
                 runs = _load_progress()
                 rcs = runs.get(progress_key, {}).get("record_count_by_spec") or {}
                 return _emit_phase_metrics(
-                    "races", elapsed, start_date, end_date, incremental, rcs
+                    "races",
+                    elapsed,
+                    config.start_date,
+                    config.end_date,
+                    config.incremental,
+                    rcs,
                 )
 
             if phase == "odds":
@@ -451,7 +539,7 @@ class DataLoader:
                         text(
                             "SELECT COUNT(*) FROM races WHERE date >= :start AND date <= :end"
                         ),
-                        {"start": start_date, "end": end_date},
+                        {"start": config.start_date, "end": config.end_date},
                     ).scalar()
                     total_races = conn.execute(
                         text("SELECT COUNT(*) FROM races"),
@@ -459,8 +547,8 @@ class DataLoader:
                 if race_count == 0:
                     logger.warning(
                         "指定期間（%s ～ %s）に races テーブルにレースが1件も登録されていません。",
-                        start_date,
-                        end_date,
+                        config.start_date,
+                        config.end_date,
                     )
                     logger.warning(
                         "  オッズは「該当 race_id が races に存在する場合のみ」保存されます。"
@@ -472,7 +560,7 @@ class DataLoader:
                             total_races,
                         )
                 progress_key = _get_progress_key(
-                    start_date, end_date, phase="odds", use_setup=False
+                    config.start_date, config.end_date, phase="odds", use_setup=False
                 )
                 progress_runs = _load_progress()
                 resume_from_file_index: Optional[int] = None
@@ -487,14 +575,14 @@ class DataLoader:
                         )
                 self._read_and_save_data(
                     readcount,
-                    courses,
+                    config.courses,
                     phase="odds",
                     current_dataspec="RACE",
                     resume_from_file_index=resume_from_file_index,
                     progress_key=progress_key,
                     progress_run_info={
-                        "start_date": str(start_date),
-                        "end_date": str(end_date),
+                        "start_date": str(config.start_date),
+                        "end_date": str(config.end_date),
                         "phase": "odds",
                     },
                 )
@@ -507,13 +595,21 @@ class DataLoader:
                 runs = _load_progress()
                 rcs = runs.get(progress_key, {}).get("record_count_by_spec") or {}
                 return _emit_phase_metrics(
-                    "odds", elapsed, start_date, end_date, incremental, rcs
+                    "odds",
+                    elapsed,
+                    config.start_date,
+                    config.end_date,
+                    config.incremental,
+                    rcs,
                 )
 
             if phase == "mining":
                 # マイニング予想（DM/TM）をデータ種別 MING で取得
                 progress_key = _get_progress_key(
-                    start_date, end_date, phase="mining", use_setup=use_setup_for_race
+                    config.start_date,
+                    config.end_date,
+                    phase="mining",
+                    use_setup=config.use_setup,
                 )
                 progress_runs = _load_progress()
                 resume_from_file_index: Optional[int] = None
@@ -533,8 +629,8 @@ class DataLoader:
                 return_code_ming, readcount_ming, downloadcount_ming, _ = with_retry(
                     lambda: self.api.jv_open(
                         dataspec="MING",
-                        fromtime=race_fromtime,
-                        option=option_race,
+                        fromtime=config.race_fromtime,
+                        option=config.option,
                     ),
                     should_retry=lambda r: r[0] != 0,
                     delays=(1.0, 2.0, 4.0),
@@ -544,23 +640,23 @@ class DataLoader:
                         self._wait_for_download(downloadcount_ming)
                     logger.info(
                         "取得・処理開始: データ種別=MING, option=%s, ファイル数=%s → dm_mining_predictions / tm_mining_predictions",
-                        option_race,
+                        config.option,
                         readcount_ming,
                     )
                     self._read_and_save_data(
                         readcount_ming,
-                        courses,
+                        config.courses,
                         phase="mining",
                         current_dataspec="MING",
-                        start_date=start_date,
-                        end_date=end_date,
+                        start_date=config.start_date,
+                        end_date=config.end_date,
                         resume_from_file_index=resume_from_file_index,
                         progress_key=progress_key,
                         progress_run_info={
-                            "start_date": str(start_date),
-                            "end_date": str(end_date),
+                            "start_date": str(config.start_date),
+                            "end_date": str(config.end_date),
                             "phase": "mining",
-                            "use_setup": use_setup_for_race,
+                            "use_setup": config.use_setup,
                         },
                     )
                     elapsed = time.monotonic() - started_at
@@ -580,7 +676,12 @@ class DataLoader:
                 runs = _load_progress()
                 rcs = runs.get(progress_key, {}).get("record_count_by_spec") or {}
                 return _emit_phase_metrics(
-                    "mining", elapsed, start_date, end_date, incremental, rcs
+                    "mining",
+                    elapsed,
+                    config.start_date,
+                    config.end_date,
+                    config.incremental,
+                    rcs,
                 )
 
             elapsed = time.monotonic() - started_at
