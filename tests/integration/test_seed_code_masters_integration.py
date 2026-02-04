@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text
 
-from jvstable.core.database import init_database_schema, seed_code_masters
+from jvstable.infra.database import init_database_schema, seed_code_masters
 
 
 @pytest.mark.integration

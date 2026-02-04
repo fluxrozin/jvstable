@@ -2,13 +2,17 @@
 
 import argparse
 
-# テスト互換性のため、以前 cli.py で使われていたシンボルを再エクスポート
-from jvstable.check_stubs import format_check_stubs_output, run_check_stubs
 from jvstable.data_loader import DataLoader
-from jvstable.core.database import (
+from jvstable.infra.database import (
     create_engine_from_env,
     init_database_schema,
     seed_code_masters,
+)
+
+# テスト互換性のため、以前 cli.py で使われていたシンボルを再エクスポート
+from jvstable.orchestration.check_stubs import (
+    format_check_stubs_output,
+    run_check_stubs,
 )
 
 from .audit import audit_load_cmd

@@ -3,7 +3,7 @@
 import logging
 
 from jvstable.cli._common import add_log_file_handler
-from jvstable.core.database import create_engine_from_env
+from jvstable.infra.database import create_engine_from_env
 from jvstable.orchestration.audit import audit_load
 
 logger = logging.getLogger(__name__)

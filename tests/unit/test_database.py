@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from unittest.mock import MagicMock, patch
 
-from jvstable.core.database import (
+from jvstable.infra.database import (
     get_db_connection_string,
     get_etl_watermark,
     get_max_race_date,
@@ -43,7 +43,7 @@ def test_get_test_database_name_from_env() -> None:
 
 
 def test_refresh_pedigree_closure_calls_procedure() -> None:
-    """refresh_pedigree_closure: ストアドプロシージャ refresh_pedigree_closure() を呼び出す."""
+    """refresh_pedigree_closure: プロシージャ定義を適用したうえで CALL する."""
     engine = MagicMock()
     conn = MagicMock()
     cm = MagicMock()
@@ -54,9 +54,11 @@ def test_refresh_pedigree_closure_calls_procedure() -> None:
     refresh_pedigree_closure(engine)
 
     engine.begin.assert_called_once()
-    conn.execute.assert_called_once()
-    call_args = conn.execute.call_args[0][0]
-    assert "CALL refresh_pedigree_closure()" in str(call_args)
+    assert conn.execute.call_count == 2
+    first_sql = str(conn.execute.call_args_list[0][0][0])
+    second_sql = str(conn.execute.call_args_list[1][0][0])
+    assert "CREATE OR REPLACE PROCEDURE refresh_pedigree_closure()" in first_sql
+    assert "CALL refresh_pedigree_closure()" in second_sql
 
 
 def test_get_max_race_date_empty() -> None:

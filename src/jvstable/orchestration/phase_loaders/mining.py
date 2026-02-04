@@ -6,9 +6,10 @@ import logging
 import time
 from typing import Any, Dict, Optional
 
+from jvstable.core.models import ReadAndSaveOptions
 from jvstable.core.retry import with_retry
-from jvstable.orchestration.loaders._config import LoadConfig
 from jvstable.orchestration.metrics import emit_phase_metrics, format_elapsed
+from jvstable.orchestration.phase_loaders._config import LoadConfig
 from jvstable.orchestration.progress import get_progress_key, load_progress
 
 logger = logging.getLogger(__name__)
@@ -17,7 +18,7 @@ logger = logging.getLogger(__name__)
 def load_mining_phase(
     config: LoadConfig,
     started_at: float,
-) -> Optional[Dict[str, Any]]:
+) -> Dict[str, Any]:
     """マイニングフェーズ（DM/TM）を実行する.
 
     Args:
@@ -67,20 +68,22 @@ def load_mining_phase(
         )
         if config.read_and_save_data:
             config.read_and_save_data(
-                readcount_ming,
-                config.courses,
-                phase="mining",
-                current_dataspec="MING",
-                start_date=config.start_date,
-                end_date=config.end_date,
-                resume_from_file_index=resume_from_file_index,
-                progress_key=progress_key,
-                progress_run_info={
-                    "start_date": str(config.start_date),
-                    "end_date": str(config.end_date),
-                    "phase": "mining",
-                    "use_setup": config.use_setup,
-                },
+                ReadAndSaveOptions(
+                    readcount=readcount_ming,
+                    courses=config.courses,
+                    phase="mining",
+                    current_dataspec="MING",
+                    start_date=config.start_date,
+                    end_date=config.end_date,
+                    resume_from_file_index=resume_from_file_index,
+                    progress_key=progress_key,
+                    progress_run_info={
+                        "start_date": str(config.start_date),
+                        "end_date": str(config.end_date),
+                        "phase": "mining",
+                        "use_setup": config.use_setup,
+                    },
+                )
             )
         elapsed = time.monotonic() - started_at
         logger.info(

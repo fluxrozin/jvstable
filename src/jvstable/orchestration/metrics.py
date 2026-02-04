@@ -6,12 +6,17 @@ JSON 形式でログに出力する。
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
+import time
 from datetime import date
-from typing import Any
+from typing import Any, Callable, ParamSpec, TypeVar
 
 logger = logging.getLogger(__name__)
+
+P = ParamSpec("P")
+R = TypeVar("R")
 
 # load-data メトリクス出力のプレフィックス（ログフィルタ用）。1 行 JSON。
 METRICS_PREFIX = "METRICS "
@@ -259,3 +264,133 @@ def log_phase_completion(
             record_count,
             format_elapsed(phase_elapsed),
         )
+
+
+def with_phase_metrics(
+    phase: str,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    incremental: bool = False,
+) -> Callable[[Callable[P, R]], Callable[P, R]]:
+    """フェーズ実行の経過時間とメトリクスを計測するデコレータ.
+
+    デコレート対象の関数が dict[str, int] を返す場合、それを record_count_by_spec として扱う。
+
+    Args:
+        phase: フェーズ名（masters, races, odds, mining）
+        start_date: 開始日（メトリクス出力用、オプション）
+        end_date: 終了日（メトリクス出力用、オプション）
+        incremental: 増分取得かどうか
+
+    Returns:
+        デコレータ関数
+
+    Example:
+        @with_phase_metrics("races", date(2024, 1, 1), date(2024, 1, 31))
+        def process_races(...) -> dict[str, int]:
+            ...
+            return {"RA": 100, "SE": 500}
+    """
+
+    def decorator(func: Callable[P, R]) -> Callable[P, R]:
+        @functools.wraps(func)
+        def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+            started_at = time.monotonic()
+            logger.info("フェーズ開始: %s", phase)
+            try:
+                result = func(*args, **kwargs)
+                elapsed = time.monotonic() - started_at
+                # 戻り値が dict[str, int] の場合は record_count_by_spec として扱う
+                record_counts: dict[str, int] = {}
+                if isinstance(result, dict):
+                    for k, v in result.items():
+                        if isinstance(k, str) and isinstance(v, int):
+                            record_counts[k] = v
+                emit_phase_metrics(
+                    phase=phase,
+                    elapsed_sec=elapsed,
+                    start_date=start_date or date.today(),
+                    end_date=end_date or date.today(),
+                    incremental=incremental,
+                    record_count_by_spec=record_counts if record_counts else None,
+                )
+                logger.info(
+                    "フェーズ完了: %s（%s）",
+                    phase,
+                    format_elapsed(elapsed),
+                )
+                return result
+            except Exception:
+                elapsed = time.monotonic() - started_at
+                logger.error(
+                    "フェーズ失敗: %s（%s）",
+                    phase,
+                    format_elapsed(elapsed),
+                )
+                raise
+
+        return wrapper
+
+    return decorator
+
+
+class PhaseMetricsContext:
+    """フェーズメトリクスを計測するコンテキストマネージャ.
+
+    with 文で使用し、フェーズの開始・終了時に自動でメトリクスを記録する。
+
+    Example:
+        with PhaseMetricsContext("races", start_date, end_date) as ctx:
+            # フェーズ処理
+            ctx.record_counts = {"RA": 100, "SE": 500}
+    """
+
+    def __init__(
+        self,
+        phase: str,
+        start_date: date,
+        end_date: date,
+        incremental: bool = False,
+    ) -> None:
+        """初期化."""
+        self.phase = phase
+        self.start_date = start_date
+        self.end_date = end_date
+        self.incremental = incremental
+        self.record_counts: dict[str, int] = {}
+        self._started_at: float = 0.0
+
+    def __enter__(self) -> "PhaseMetricsContext":
+        """コンテキスト開始."""
+        self._started_at = time.monotonic()
+        logger.info("フェーズ開始: %s", self.phase)
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: Any,
+    ) -> None:
+        """コンテキスト終了."""
+        elapsed = time.monotonic() - self._started_at
+        if exc_type is None:
+            emit_phase_metrics(
+                phase=self.phase,
+                elapsed_sec=elapsed,
+                start_date=self.start_date,
+                end_date=self.end_date,
+                incremental=self.incremental,
+                record_count_by_spec=self.record_counts if self.record_counts else None,
+            )
+            logger.info(
+                "フェーズ完了: %s（%s）",
+                self.phase,
+                format_elapsed(elapsed),
+            )
+        else:
+            logger.error(
+                "フェーズ失敗: %s（%s）",
+                self.phase,
+                format_elapsed(elapsed),
+            )

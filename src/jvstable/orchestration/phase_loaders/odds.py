@@ -8,8 +8,9 @@ from typing import Any, Dict, Optional
 
 from sqlalchemy import text
 
-from jvstable.orchestration.loaders._config import LoadConfig
+from jvstable.core.models import ReadAndSaveOptions
 from jvstable.orchestration.metrics import emit_phase_metrics, format_elapsed
+from jvstable.orchestration.phase_loaders._config import LoadConfig
 from jvstable.orchestration.progress import get_progress_key, load_progress
 
 logger = logging.getLogger(__name__)
@@ -21,7 +22,7 @@ def load_odds_phase(
     readcount: int,
     downloadcount: int,
     lastfiletimestamp: str,
-) -> Optional[Dict[str, Any]]:
+) -> Dict[str, Any]:
     """オッズフェーズ（O1〜O4, HR, H1）を実行する.
 
     Args:
@@ -89,17 +90,19 @@ def load_odds_phase(
 
     if config.read_and_save_data:
         config.read_and_save_data(
-            readcount,
-            config.courses,
-            phase="odds",
-            current_dataspec="RACE",
-            resume_from_file_index=resume_from_file_index,
-            progress_key=progress_key,
-            progress_run_info={
-                "start_date": str(config.start_date),
-                "end_date": str(config.end_date),
-                "phase": "odds",
-            },
+            ReadAndSaveOptions(
+                readcount=readcount,
+                courses=config.courses,
+                phase="odds",
+                current_dataspec="RACE",
+                resume_from_file_index=resume_from_file_index,
+                progress_key=progress_key,
+                progress_run_info={
+                    "start_date": str(config.start_date),
+                    "end_date": str(config.end_date),
+                    "phase": "odds",
+                },
+            )
         )
 
     elapsed = time.monotonic() - started_at

@@ -12,8 +12,8 @@ from pathlib import Path
 import pytest
 from sqlalchemy import text
 
-from jvstable.core.database import init_database_schema
 from jvstable.data_loader import DataLoader
+from jvstable.infra.database import init_database_schema
 
 from .test_data_loader_integration import (
     _build_ra_fixture,

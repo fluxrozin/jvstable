@@ -72,6 +72,10 @@ def test_post_margin_cd_to_length_standard() -> None:
     assert _post_margin_cd_to_length("112") == 1.5
     assert _post_margin_cd_to_length("114") == 1.25
     assert _post_margin_cd_to_length("134") == 1.75
+    # 1/2・3/4・1/4 は JV では " 12" " 34" " 14"。パーサーで strip され "12" "34" "14" で渡るときも正しく変換する
+    assert _post_margin_cd_to_length("12") == 0.5
+    assert _post_margin_cd_to_length("34") == 0.75
+    assert _post_margin_cd_to_length("14") == 0.25
 
 
 def test_post_margin_cd_to_length_special() -> None:

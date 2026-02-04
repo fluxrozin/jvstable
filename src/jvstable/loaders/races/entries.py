@@ -110,7 +110,11 @@ def _post_margin_cd_to_length(post_margin_cd: Optional[str]) -> Optional[float]:
     """着差コード post_margin_cd（JV 2102・3桁）を馬身（DECIMAL）に変換する。不正時は None。"""
     if not post_margin_cd:
         return None
-    key = post_margin_cd.strip().replace(" ", "_").ljust(3, "_")[:3]
+    key = post_margin_cd.replace(" ", "_").strip().ljust(3, "_")[:3]
+    # 1/2・3/4・1/4 は仕様上 " 12" " 34" " 14"（先頭スペース）。パーサーで strip され "12" "34" "14" になると
+    # key が "12_" "34_" "14_" となり辞書の "_12" "_34" "_14" と一致しないため正規化する。
+    if key in ("12_", "34_", "14_"):
+        key = "_" + key[:2]
     return _POST_MARGIN_CD_TO_LENGTH.get(key)
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from datetime import date
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -100,6 +101,32 @@ def test_data_loader_clear_race_id_cache() -> None:
     loader = DataLoader(db_engine=MagicMock())
     loader._race_id_cache.add("202501010101")
     loader._clear_race_id_cache()
+    assert len(loader._race_id_cache) == 0
+
+
+def test_data_loader_clear_race_id_cache_under_lock() -> None:
+    """DataLoader._clear_race_id_cache: ロックを取得してから clear する（並行呼び出しで例外が出ない）."""
+    engine = MagicMock()
+    conn = MagicMock()
+    engine.connect.return_value.__enter__.return_value = conn
+    engine.connect.return_value.__exit__.return_value = None
+    conn.execute.return_value.fetchone.return_value = None  # 存在しない
+    loader = DataLoader(db_engine=engine)
+    errors: list[Exception] = []
+
+    def clear_many() -> None:
+        for _ in range(50):
+            try:
+                loader._clear_race_id_cache()
+            except Exception as e:
+                errors.append(e)
+
+    threads = [threading.Thread(target=clear_many) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors
     assert len(loader._race_id_cache) == 0
 
 

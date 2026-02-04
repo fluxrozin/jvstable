@@ -2,9 +2,12 @@
 
 import logging
 
-from jvstable.check_stubs import format_check_stubs_output, run_check_stubs
 from jvstable.cli._common import add_log_file_handler
-from jvstable.core.database import create_engine_from_env
+from jvstable.infra.database import create_engine_from_env
+from jvstable.orchestration.check_stubs import (
+    format_check_stubs_output,
+    run_check_stubs,
+)
 
 logger = logging.getLogger(__name__)
 

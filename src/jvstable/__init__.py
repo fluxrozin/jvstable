@@ -1,7 +1,8 @@
 """jvstable パッケージ."""
 
-# 後方互換のため、core パッケージの主要シンボルを re-export
-from jvstable.core.database import (
+# 後方互換のため、infra パッケージの主要シンボルを re-export
+from jvstable.core.retry import with_retry
+from jvstable.infra.database import (
     create_engine_from_env,
     create_engine_from_env_for_test,
     create_test_database,
@@ -18,7 +19,6 @@ from jvstable.core.database import (
     seed_code_masters,
     set_etl_watermark,
 )
-from jvstable.core.retry import with_retry
 
 __all__ = [
     # database

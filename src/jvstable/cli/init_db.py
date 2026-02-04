@@ -3,7 +3,7 @@
 import logging
 
 from jvstable.cli._common import add_log_file_handler
-from jvstable.core.database import (
+from jvstable.infra.database import (
     create_engine_from_env,
     init_database_schema,
     seed_code_masters,

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 # _base の logger / Conn をカバーするため import
 import jvstable.orchestration.buffers._base as _  # noqa: F401
 from jvstable.orchestration.buffers import (
@@ -398,6 +400,40 @@ class TestOddsBuffer:
         mock_upsert.assert_called_once()
         mock_trans.commit.assert_called()
         mock_conn.close.assert_called()
+
+    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch")
+    def test_close_reraises_on_commit_failure(self, mock_upsert: MagicMock) -> None:
+        """close: 接続の commit が失敗したとき例外を再送出する."""
+        engine = MagicMock()
+        mock_conn = MagicMock()
+        mock_trans = MagicMock()
+        mock_trans.commit.side_effect = RuntimeError("commit failed")
+        mock_conn.begin.return_value = mock_trans
+        engine.connect.return_value = mock_conn
+        race_exists_fn = MagicMock(return_value=True)
+
+        buf = OddsBuffer(engine, race_exists_fn, batch_size=10)
+        buf.add_odds({"odds_type": "win"})
+        with pytest.raises(RuntimeError, match="commit failed"):
+            buf.close()
+
+    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch")
+    def test_close_reraises_on_connection_close_failure(
+        self, mock_upsert: MagicMock
+    ) -> None:
+        """close: 接続の close が失敗したとき例外を再送出する."""
+        engine = MagicMock()
+        mock_conn = MagicMock()
+        mock_trans = MagicMock()
+        mock_conn.close.side_effect = RuntimeError("connection close failed")
+        mock_conn.begin.return_value = mock_trans
+        engine.connect.return_value = mock_conn
+        race_exists_fn = MagicMock(return_value=True)
+
+        buf = OddsBuffer(engine, race_exists_fn, batch_size=10)
+        buf.add_odds({"odds_type": "win"})
+        with pytest.raises(RuntimeError, match="connection close failed"):
+            buf.close()
 
     @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch")
     def test_commit_cycle_after_n_batches(self, mock_upsert: MagicMock) -> None:

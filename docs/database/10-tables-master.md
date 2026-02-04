@@ -18,6 +18,7 @@
     - [血統データ整合性チェック・修正プロシージャ](#血統データ整合性チェック修正プロシージャ)
   - [4. jockeys（騎手情報）](#4-jockeys騎手情報)
   - [5. jockey\_transfers（騎手所属履歴）](#5-jockey_transfers騎手所属履歴)
+    - [手持ちデータからの派生構築（スクレイピングなし）](#手持ちデータからの派生構築スクレイピングなし)
   - [6. trainers（調教師情報）](#6-trainers調教師情報)
   - [7. breeders（生産者情報）](#7-breeders生産者情報)
   - [8. owners（馬主情報）](#8-owners馬主情報)
@@ -418,6 +419,27 @@ CREATE TABLE jockey_transfers (
 ```
 
 **インデックス定義**: `schemas/indexes.sql` を参照。
+
+### 手持ちデータからの派生構築（スクレイピングなし）
+
+JV-Data には騎手所属履歴のレコード種別がないため、**現行 ETL では投入しない**。一方で、手持ちの **race_entries** と **jockeys** から「騎手×期間ごとの所属」を推定し、`jockey_transfers` を派生構築する方法がある。
+
+**前提**: `race_entries` には出走ごとに `jockey_cd`, `trainer_cd`, `belonging_cd`, `race_date` が入っている。ここでの `trainer_cd` は**馬の調教師**であるが、中央競馬では騎手が所属厩舎の馬に乗ることが多いため、**騎手がその日どの調教師の馬に多く騎乗したか**を集計すると、その時点の騎手の所属厩舎の近似になる。
+
+**手順の例**:
+
+1. **騎手×日付で「主な trainer_cd」を決める**  
+   騎手ごとに `race_date` でソートし、日付ごとにその騎手が騎乗したレースの `trainer_cd` の最頻値（または騎乗数で加重）を求める。ノイズを減らすため、**連続 N 日以上同じ trainer_cd が続いた区間**を 1 つの所属期間とみなす方法が扱いやすい。
+2. **所属期間の切れ目を転属とする**  
+   上記で得た「騎手 × 連続期間」の `(trainer_cd, start_date, end_date)` を、`jockey_transfers` の 1 行に対応させる。`trainer_name` は `trainers` から、`belonging_cd` は `trainers.belonging_cd` を参照して埋める。
+3. **フリー転向の近似**  
+   ある期間に同一騎手の騎乗が多数の異なる `trainer_cd` に分散している場合は、`is_free = TRUE` とみなすヒューリスティックが考えられる（閾値は要検討）。未実装の場合は `is_free` は FALSE のままでもよい。
+
+**注意**:
+
+- あくまで**馬の調教師**ベースの推定である。他厩舎への騎乗が多い期間は誤検出やノイズが入る。
+- 公式の「所属変更発表日」とは一致しない場合がある。分析用の近似として扱うこと。
+- 実装する場合は、日次または週次のバッチで `race_entries` を再集計し、`jockey_transfers` を TRUNCATE のうえ再投入する形が運用しやすい。プロシージャ化する場合は `refresh_pedigree_closure` と同様に `schemas/init.sql` または `schemas/views.sql` に定義し、CLI から呼び出す構成を推奨する。
 
 ---
 

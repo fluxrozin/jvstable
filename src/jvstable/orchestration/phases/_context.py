@@ -147,7 +147,8 @@ class PhaseContext:
         try:
             self.training_buf.close()
         except Exception:
-            pass
+            logger.exception("調教バッファのクローズに失敗しました")
+            raise
         finally:
             self.training_buf = None
 
@@ -158,7 +159,8 @@ class PhaseContext:
         try:
             self.courses_buf.close()
         except Exception:
-            pass
+            logger.exception("コースバッファのクローズに失敗しました")
+            raise
         finally:
             self.courses_buf = None
 
@@ -169,7 +171,8 @@ class PhaseContext:
         try:
             self.mining_buf.close()
         except Exception:
-            pass
+            logger.exception("マイニングバッファのクローズに失敗しました")
+            raise
         finally:
             self.mining_buf = None
 
@@ -180,7 +183,8 @@ class PhaseContext:
         try:
             self.master_buf.close()
         except Exception:
-            pass
+            logger.exception("マスタバッファのクローズに失敗しました")
+            raise
         finally:
             self.master_buf = None
 
@@ -191,7 +195,8 @@ class PhaseContext:
         try:
             self.race_buf.close()
         except Exception:
-            pass
+            logger.exception("レースバッファのクローズに失敗しました")
+            raise
         finally:
             self.db_elapsed_total += (
                 self.race_buf.db_elapsed_total if self.race_buf else 0.0
@@ -205,7 +210,8 @@ class PhaseContext:
         try:
             self.odds_buf.close()
         except Exception:
-            pass
+            logger.exception("オッズバッファのクローズに失敗しました")
+            raise
         finally:
             self.odds_buf = None
 

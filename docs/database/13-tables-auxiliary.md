@@ -61,9 +61,15 @@ CREATE TABLE pedigree_closure (
 - **パフォーマンス特性**:
   - 全件再構築（`TRUNCATE` → `INSERT`）方式を採用
   - 10,000頭の馬データで約5-10秒で完了
-  - 100,000頭の馬データで約1-2分で完了
+  - 100,000頭の馬データで約1-2分で完了（21万頭規模では数百万〜千万行になる想定）
 - **更新方法**: `REFRESH MATERIALIZED VIEW CONCURRENTLY`と異なり、`TRUNCATE` → `INSERT`方式のため、更新中は一時的にデータが空になる
 - **推奨**: 更新は低負荷時間帯（夜間）に実行する
+
+**高速化の工夫**（プロシージャ内）:
+
+- **副次インデックスの一時削除**: INSERT 前に `idx_pedigree_closure_ancestor` / `idx_pedigree_closure_descendant` を DROP し、INSERT 完了後に再作成する。一括 INSERT 時のインデックス更新コストを避け、最後にまとめてインデックス構築する。
+- **work_mem の一時増加**: `SET LOCAL work_mem = '256MB'` で GROUP BY と再帰 JOIN のメモリを増やし、ディスク溢出を防ぐ。
+- **horses の関数インデックス**: `schemas/indexes.sql` に `idx_horses_horse_cd_norm`（正規化 horse_cd の式に対するインデックス）を定義する。再帰項で `LPAD(TRIM(LEADING '0' FROM ...), 10, '0')` で horses を検索する際にこのインデックスが使われ、21万行に対する繰り返し検索が高速化する。
 
 ```sql
 CREATE OR REPLACE PROCEDURE refresh_pedigree_closure()
@@ -74,60 +80,96 @@ DECLARE
     row_count INTEGER;
 BEGIN
     start_time := NOW();
-    
+    -- 一括 INSERT を高速化: 副次インデックスを落としてから TRUNCATE/INSERT、最後に再作成する。
+    DROP INDEX IF EXISTS idx_pedigree_closure_ancestor;
+    DROP INDEX IF EXISTS idx_pedigree_closure_descendant;
     TRUNCATE TABLE pedigree_closure;
-
+    -- GROUP BY と再帰 JOIN のメモリを増やし、ディスク溢出を防ぐ。
+    SET LOCAL work_mem = '256MB';
     INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
     WITH RECURSIVE ancestor_tree AS (
-        -- 非再帰項: 1代目（直接の父・母）のみ。CTE を参照しない。
+        -- 非再帰項: 1〜3代を子馬行の非正規化カラムから直接投入（親・祖父母が horses に無くても埋まる）。
         (
             SELECT h.horse_cd AS descendant_cd, h.sire_cd AS ancestor_cd, 1 AS generation,
-                   h.horse_name AS descendant_name, s.horse_name AS ancestor_name
-            FROM horses h
-            LEFT JOIN horses s ON h.sire_cd = s.horse_cd
-            WHERE h.sire_cd IS NOT NULL
+                   h.horse_name AS descendant_name, h.sire_name AS ancestor_name FROM horses h WHERE h.sire_cd IS NOT NULL
             UNION ALL
-            SELECT h.horse_cd AS descendant_cd, h.dam_cd AS ancestor_cd, 1 AS generation,
-                   h.horse_name AS descendant_name, d.horse_name AS ancestor_name
-            FROM horses h
-            LEFT JOIN horses d ON h.dam_cd = d.horse_cd
-            WHERE h.dam_cd IS NOT NULL
+            SELECT h.horse_cd, h.dam_cd, 1, h.horse_name, h.dam_name FROM horses h WHERE h.dam_cd IS NOT NULL
+            UNION ALL
+            SELECT h.horse_cd, h.sire_sire_cd, 2, h.horse_name, h.sire_sire_name FROM horses h WHERE h.sire_sire_cd IS NOT NULL
+            UNION ALL
+            SELECT h.horse_cd, h.sire_dam_cd, 2, h.horse_name, h.sire_dam_name FROM horses h WHERE h.sire_dam_cd IS NOT NULL
+            UNION ALL
+            SELECT h.horse_cd, h.dam_sire_cd, 2, h.horse_name, h.dam_sire_name FROM horses h WHERE h.dam_sire_cd IS NOT NULL
+            UNION ALL
+            SELECT h.horse_cd, h.dam_dam_cd, 2, h.horse_name, h.dam_dam_name FROM horses h WHERE h.dam_dam_cd IS NOT NULL
+            UNION ALL
+            SELECT h.horse_cd, h.sire_sire_sire_cd, 3, h.horse_name, h.sire_sire_sire_name FROM horses h WHERE h.sire_sire_sire_cd IS NOT NULL
+            UNION ALL
+            SELECT h.horse_cd, h.sire_sire_dam_cd, 3, h.horse_name, h.sire_sire_dam_name FROM horses h WHERE h.sire_sire_dam_cd IS NOT NULL
+            UNION ALL
+            SELECT h.horse_cd, h.sire_dam_sire_cd, 3, h.horse_name, h.sire_dam_sire_name FROM horses h WHERE h.sire_dam_sire_cd IS NOT NULL
+            UNION ALL
+            SELECT h.horse_cd, h.sire_dam_dam_cd, 3, h.horse_name, h.sire_dam_dam_name FROM horses h WHERE h.sire_dam_dam_cd IS NOT NULL
+            UNION ALL
+            SELECT h.horse_cd, h.dam_sire_sire_cd, 3, h.horse_name, h.dam_sire_sire_name FROM horses h WHERE h.dam_sire_sire_cd IS NOT NULL
+            UNION ALL
+            SELECT h.horse_cd, h.dam_sire_dam_cd, 3, h.horse_name, h.dam_sire_dam_name FROM horses h WHERE h.dam_sire_dam_cd IS NOT NULL
+            UNION ALL
+            SELECT h.horse_cd, h.dam_dam_sire_cd, 3, h.horse_name, h.dam_dam_sire_name FROM horses h WHERE h.dam_dam_sire_cd IS NOT NULL
+            UNION ALL
+            SELECT h.horse_cd, h.dam_dam_dam_cd, 3, h.horse_name, h.dam_dam_dam_name FROM horses h WHERE h.dam_dam_dam_cd IS NOT NULL
         )
         UNION ALL
-        -- 再帰項: 2代目以降。ancestor_tree は1回だけ参照する（PostgreSQL の制約）。
+        -- 再帰項: 1〜3代の祖先のうち horses に存在する行から 4・5 代目を拡張。horse_cd は先頭ゼロ正規化して比較。再帰項では CTE を1回だけ参照する。
         SELECT t.descendant_cd, parent.ancestor_cd, t.generation + 1, t.descendant_name, parent.ancestor_name
         FROM ancestor_tree t
         CROSS JOIN LATERAL (
-            SELECT h.sire_cd AS ancestor_cd, s.horse_name AS ancestor_name
+            SELECT h.sire_cd AS ancestor_cd, h.sire_name AS ancestor_name
             FROM horses h
-            LEFT JOIN horses s ON h.sire_cd = s.horse_cd
-            WHERE h.horse_cd = t.ancestor_cd AND h.sire_cd IS NOT NULL
+            WHERE LPAD(TRIM(LEADING '0' FROM COALESCE(h.horse_cd, '')), 10, '0') = LPAD(TRIM(LEADING '0' FROM COALESCE(t.ancestor_cd, '')), 10, '0') AND h.sire_cd IS NOT NULL
             UNION ALL
-            SELECT h.dam_cd, d.horse_name
+            SELECT h.dam_cd, h.dam_name
             FROM horses h
-            LEFT JOIN horses d ON h.dam_cd = d.horse_cd
-            WHERE h.horse_cd = t.ancestor_cd AND h.dam_cd IS NOT NULL
+            WHERE LPAD(TRIM(LEADING '0' FROM COALESCE(h.horse_cd, '')), 10, '0') = LPAD(TRIM(LEADING '0' FROM COALESCE(t.ancestor_cd, '')), 10, '0') AND h.dam_cd IS NOT NULL
         ) parent
         WHERE t.generation < 5
     )
-    SELECT DISTINCT ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name
-    FROM ancestor_tree;
+    SELECT ancestor_cd, descendant_cd, generation,
+           MAX(ancestor_name) AS ancestor_name,
+           MAX(descendant_name) AS descendant_name
+    FROM ancestor_tree
+    GROUP BY ancestor_cd, descendant_cd, generation;
     
     GET DIAGNOSTICS row_count = ROW_COUNT;
+    -- 副次インデックスを再作成（検索用）。
+    CREATE INDEX idx_pedigree_closure_ancestor ON pedigree_closure(ancestor_cd, generation);
+    CREATE INDEX idx_pedigree_closure_descendant ON pedigree_closure(descendant_cd, generation);
     ANALYZE pedigree_closure;
     
     end_time := NOW();
     RAISE NOTICE 'pedigree_closure refreshed: % rows inserted in %', row_count, end_time - start_time;
+    RAISE NOTICE 'by generation: %', COALESCE(
+        (SELECT string_agg(g::text || ':' || c::text, ', ' ORDER BY g) FROM (SELECT generation AS g, COUNT(*) AS c FROM pedigree_closure GROUP BY generation) t),
+        'none'
+    );
 END;
 $$;
 ```
 
+**ancestor_name の取得方針**: 親・祖父母が `horses` に行として存在しなくても名前を入れるため、`ancestor_name` は **horses の非正規化カラム**（子馬行の `sire_name`/`dam_name`、再帰では「今の祖先」行の `sire_name`/`dam_name`）から取得する。これにより外国産馬の父・母など `horses` に未登録の祖先も名前が入る。
+
+**重複の除去**: 同一の (ancestor_cd, descendant_cd, generation) が再帰経路の違いで複数行になることがある（父系・母系両方に現れる祖先など）。主キー制約違反を防ぐため、`GROUP BY ancestor_cd, descendant_cd, generation` で1行にまとめ、名前は `MAX(ancestor_name)` / `MAX(descendant_name)` で採用する（NULL でない値を優先）。
+
+**4・5代の拡張**: 再帰では「今の祖先の horse_cd」が horses に存在する行だけ 1 世代上に伸ばす。一致判定に `LPAD(TRIM(LEADING '0' FROM ...), 10, '0')` を使い、先頭ゼロの有無の差を吸収する。実行後は NOTICE で「by generation: 1:xxx, 2:xxx, ...」と件数が出る。4・5 が 0 のときは、3 代目の ancestor_cd が horses に 1 件も無い（曾祖父母がマスタ未登録）可能性が高い。確認例: `SELECT COUNT(*) FROM (SELECT DISTINCT ancestor_cd FROM pedigree_closure WHERE generation = 3) a WHERE EXISTS (SELECT 1 FROM horses h WHERE LPAD(TRIM(LEADING '0' FROM h.horse_cd), 10, '0') = LPAD(TRIM(LEADING '0' FROM a.ancestor_cd), 10, '0'));`
+
+**既存 DB での更新**: `uv run python -m jvstable.cli refresh-pedigree` を実行すると、**常に init.sql の最新プロシージャ定義を DB に適用してから** CALL する。手動で `CREATE OR REPLACE PROCEDURE` を流す必要はない。以前「generation が 1 のみ」「ancestor_name がすべて null」だった場合は、このコマンドを再実行すれば解消する。
+
 ### 現行の構築元（UM のみ）
 
-- **現行実装では** `pedigree_closure` は **horses テーブル（UM 由来の `sire_cd` / `dam_cd`）のみ**から上記プロシージャで構築する。HN・SK は取得・使用していない。
-- **5代まで UM だけで構築可能**である。プロシージャは horses の行を `(horse_cd, sire_cd, dam_cd)` で再帰し、最大 5 世代まで辿る。
-- **条件**: 各世代の祖先が horses に行として存在すること。UM の 1 件が持つ血統は **3 代まで**（父・母、祖父母 4 頭、曾祖父母 8 頭）のため、4 代・5 代を閉包に入れるには、その祖先馬の UM が horses に別行で存在している必要がある。
-- **データの現実**: `load-data --phase masters` では DIFF/DIFN で馬マスタを取得するため、血統で参照される父・母・祖父母等もマスタに含まれることが多く、多くの枝で 5 代まで埋まる。外国繁殖馬などマスタに存在しない祖先は、その枝は途中で止まる。
+- **現行実装では** `pedigree_closure` は **horses テーブル（UM 由来）** から上記プロシージャで構築する。HN・SK は取得・使用していない。
+- **1〜3代**: 各 horses 行の非正規化カラム（sire_cd/dam_cd, sire_sire_cd 等, sire_sire_sire_cd 等）から**直接**投入する。親・祖父母・曾祖父母が horses に行として存在しなくても、UM の 1 件に 3 代血統が含まれるため generation 1〜3 は必ず埋まる。
+- **4〜5代**: 非再帰項で得た 3 代目の祖先のうち、その馬が horses に存在する行についてのみ、再帰で sire_cd/dam_cd を辿って 4・5 代目を追加する。曾祖父母が horses に無い枝は 3 代までとなる。
+- **データの現実**: `load-data --phase masters` では DIFF/DIFN で馬マスタを取得するため、血統で参照される祖先もマスタに含まれることが多く、多くの枝で 5 代まで埋まる。外国繁殖馬などマスタに存在しない祖先は、その枝は 3 代で止まる。
 
 ### JV-Data からの構築（HN・SK）— 代替案
 

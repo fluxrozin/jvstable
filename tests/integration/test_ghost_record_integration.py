@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import text
 
 from jvstable.data_loader import DataLoader
-from jvstable.core.database import init_database_schema
+from jvstable.infra.database import init_database_schema
 
 
 def _sjis(s: str) -> bytes:

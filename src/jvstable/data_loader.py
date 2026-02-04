@@ -3,21 +3,20 @@
 import logging
 import threading
 import time
-from datetime import date, datetime, timedelta, timezone
-from typing import Any, Dict, Iterator, List, Literal, Optional, Tuple
+from datetime import date, timedelta, timezone
+from typing import Any, Dict, List, Literal, Optional
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-from jvstable.core.database import (
+from jvstable.core.models import ReadAndSaveOptions
+from jvstable.core.retry import with_retry
+from jvstable.infra import JRAVanAPI
+from jvstable.infra.database import (
     create_engine_from_env,
     get_etl_watermark,
     get_max_race_date,
 )
-from jvstable.core.retry import with_retry
-from jvstable.infra import JRAVanAPI
-from jvstable.loaders.courses import upsert_course
-from jvstable.loaders.training import upsert_training_record
 from jvstable.orchestration.buffers import (
     CoursesBuffer,
     TrainingBuffer,
@@ -25,53 +24,25 @@ from jvstable.orchestration.buffers import (
 from jvstable.orchestration.constants import (
     JV_GETS_BUFFER_SIZE,
 )
-from jvstable.orchestration.derived_columns import (
-    update_interval_days,
-    update_post_pace_position_4c_ratio,
-    update_post_speed_figure,
-)
-from jvstable.orchestration.loaders import (
-    LoadConfig,
-    load_masters_phase,
-    load_mining_phase,
-    load_odds_phase,
-    load_races_phase,
-)
 from jvstable.orchestration.metrics import (
     emit_phase_metrics as _emit_phase_metrics,
 )
 from jvstable.orchestration.metrics import (
     format_elapsed as _format_elapsed,
 )
-from jvstable.orchestration.metrics import (
-    log_bottleneck_summary as _log_bottleneck_summary,
-)
-from jvstable.orchestration.metrics import (
-    log_phase_completion as _log_phase_completion,
-)
-from jvstable.orchestration.metrics import (
-    log_processing_summary as _log_processing_summary,
-)
-from jvstable.orchestration.phases import (
-    PhaseContext,
-    handle_courses_record,
-    handle_master_record,
-    handle_mining_record,
-    handle_odds_record,
-    handle_race_record,
-    handle_training_record,
-)
-from jvstable.orchestration.progress import (
-    clear_progress_run as _clear_progress_run,
+from jvstable.orchestration.phase_loaders import (
+    ExecutionContext,
+    LoadConfig,
+    load_masters_phase,
+    load_mining_phase,
+    load_odds_phase,
+    load_races_phase,
 )
 from jvstable.orchestration.progress import (
     get_progress_key as _get_progress_key,
 )
 from jvstable.orchestration.progress import (
     load_progress as _load_progress,
-)
-from jvstable.orchestration.progress import (
-    save_progress_run as _save_progress_run,
 )
 from jvstable.parsers import parse_record
 
@@ -101,6 +72,41 @@ class DataLoader:
         self._race_id_cache: set[str] = set()
         self._race_id_cache_lock = threading.Lock()
 
+    def _compute_fromtime_masters(self) -> str:
+        """増分取得時に masters フェーズ用の fromtime を計算する.
+
+        Returns:
+            fromtime 文字列（YYYYMMDDhhmmss 形式）
+
+        Raises:
+            ValueError: DB に etl_watermark がない場合
+        """
+        with self.engine.connect() as conn:
+            last_fetched = get_etl_watermark(conn, "masters")
+        if last_fetched is None:
+            raise ValueError("初回は --incremental なしで実行してください。")
+        # JV-Link の fromtime は YYYYMMDDhhmmss。JST で渡す。
+        jst = timezone(timedelta(hours=9))
+        return last_fetched.astimezone(jst).strftime("%Y%m%d%H%M%S")
+
+    def _resolve_incremental_start_date(self, start_date: date) -> date:
+        """増分取得時に races/odds/mining フェーズの開始日を解決する.
+
+        Args:
+            start_date: 元の開始日（フォールバック用、実際には使われない）
+
+        Returns:
+            解決された開始日（races.date の MAX）
+
+        Raises:
+            ValueError: DB にレースデータがない場合
+        """
+        with self.engine.connect() as conn:
+            max_date = get_max_race_date(conn)
+        if max_date is None:
+            raise ValueError("初回は --incremental なしで実行してください。")
+        return max_date  # MAX の日を含めて再取得
+
     def _prepare_load_config(
         self,
         start_date: date,
@@ -126,26 +132,14 @@ class DataLoader:
         Raises:
             ValueError: incremental 指定時に DB にデータがない場合
         """
-        _INCREMENTAL_ERROR_MSG = "初回は --incremental なしで実行してください。"
         actual_start_date = start_date
         fromtime_masters = ""
 
         if incremental:
             if phase == "masters":
-                with self.engine.connect() as conn:
-                    last_fetched = get_etl_watermark(conn, "masters")
-                if last_fetched is None:
-                    raise ValueError(_INCREMENTAL_ERROR_MSG)
-                # JV-Link の fromtime は YYYYMMDDhhmmss。JST で渡す。
-                jst = timezone(timedelta(hours=9))
-                fromtime_masters = last_fetched.astimezone(jst).strftime("%Y%m%d%H%M%S")
+                fromtime_masters = self._compute_fromtime_masters()
             else:
-                # races / odds / mining: races.date の MAX を起点とする
-                with self.engine.connect() as conn:
-                    max_date = get_max_race_date(conn)
-                if max_date is None:
-                    raise ValueError(_INCREMENTAL_ERROR_MSG)
-                actual_start_date = max_date  # MAX の日を含めて再取得
+                actual_start_date = self._resolve_incremental_start_date(start_date)
 
         # JV-Link の fromtime は「指定時刻より後」のデータのみ返す（指定日を含まない）解釈のため、
         # 開始日を含めるには前日 00:00:00 を指定する。増分時 phase=masters は上で fromtime_masters を算出済み。
@@ -162,6 +156,14 @@ class DataLoader:
         # 初回構築時は option=4（セットアップ）で全履歴を一括取得。通常更新は option=1 で指定期間のみ。
         option = 4 if use_setup_for_race else 1
 
+        # 実行時コンテキスト（コールバック群）を作成
+        ctx = ExecutionContext(
+            read_and_save_data=self._read_and_save_data,
+            wait_for_download=self._wait_for_download,
+            load_auxiliary_streams=self._load_auxiliary_streams,
+            race_exists_cached=self._race_exists_cached,
+        )
+
         return LoadConfig(
             engine=self.engine,
             api=self.api,
@@ -175,10 +177,7 @@ class DataLoader:
             fromtime_masters=fromtime_masters,
             race_fromtime=race_fromtime,
             option=option,
-            read_and_save_data=self._read_and_save_data,
-            wait_for_download=self._wait_for_download,
-            load_auxiliary_streams=self._load_auxiliary_streams,
-            race_exists_cached=self._race_exists_cached,
+            ctx=ctx,
         )
 
     def load_race_data(
@@ -314,6 +313,126 @@ class DataLoader:
             except Exception as e:
                 logger.warning(f"JVCloseエラー: {e}")
 
+    def _process_auxiliary_stream(
+        self,
+        dataspec: str,
+        record_spec: str,
+        fromtime_aux: str,
+        option: int,
+    ) -> int:
+        """1 つの補助ストリーム（COMM/SLOP/WOOD）を処理する.
+
+        Args:
+            dataspec: データ種別（COMM, SLOP, WOOD）
+            record_spec: レコード種別（CS, HC, WC）
+            fromtime_aux: fromtime 文字列
+            option: JV-Link オプション
+
+        Returns:
+            処理件数。エラー時やデータなし時は 0。
+        """
+        save_target = "courses" if record_spec == "CS" else "training_records"
+        use_training_batch = record_spec in ("HC", "WC")
+        use_courses_batch = record_spec == "CS"
+        count = 0
+
+        try:
+            logger.info(
+                "取得開始: データ種別=%s, レコード種別=%s → 保存先=%s",
+                dataspec,
+                record_spec,
+                save_target,
+            )
+            return_code, readcount, downloadcount, _ = with_retry(
+                lambda d=dataspec, f=fromtime_aux, o=option: self.api.jv_open(
+                    dataspec=d, fromtime=f, option=o
+                ),
+                should_retry=lambda r: r[0] != 0 and r[1] != 0,
+                delays=(1.0, 2.0, 4.0),
+            )
+            if return_code != 0 or readcount == 0:
+                if return_code != 0:
+                    logger.warning(
+                        "データ種別=%s スキップ: return_code=%s, readcount=%s（データなしのため）",
+                        dataspec,
+                        return_code,
+                        readcount,
+                    )
+                else:
+                    logger.warning(
+                        "データ種別=%s スキップ: データなし (readcount=%s)",
+                        dataspec,
+                        readcount,
+                    )
+                return 0
+            logger.info(
+                "読み込み・処理開始: データ種別=%s, ファイル数=%s（ダウンロード=%s）",
+                dataspec,
+                readcount,
+                downloadcount,
+            )
+            if downloadcount > 0:
+                self._wait_for_download(downloadcount)
+            # バッファクラスを使用（TrainingBuffer / CoursesBuffer）
+            training_buf: Optional[TrainingBuffer] = None
+            courses_buf: Optional[CoursesBuffer] = None
+            if use_training_batch:
+                training_buf = TrainingBuffer(self.engine)
+            if use_courses_batch:
+                courses_buf = CoursesBuffer(self.engine)
+            try:
+                while True:
+                    rec = self.api.jv_gets(JV_GETS_BUFFER_SIZE)
+                    ret, data, _ = rec
+                    if ret == 0:
+                        break
+                    if ret == -1:
+                        continue
+                    if ret < 0:
+                        raise RuntimeError(f"JVGetsエラー: {ret}")
+                    if not data:
+                        continue
+                    parsed = parse_record(data)
+                    if parsed and parsed.get("record_spec") == record_spec:
+                        if use_training_batch and training_buf is not None:
+                            training_buf.add(parsed)
+                            count += 1
+                        elif use_courses_batch and courses_buf is not None:
+                            courses_buf.add(parsed)
+                            count += 1
+            finally:
+                if training_buf is not None:
+                    try:
+                        training_buf.close()
+                    except Exception:
+                        pass
+                if courses_buf is not None:
+                    try:
+                        courses_buf.close()
+                    except Exception:
+                        pass
+            logger.info(
+                "保存完了: データ種別=%s, レコード種別=%s → %s, %s件",
+                dataspec,
+                record_spec,
+                save_target,
+                count,
+            )
+        except Exception as e:
+            logger.warning(
+                "取得・保存エラー: データ種別=%s, レコード種別=%s → %s: %s",
+                dataspec,
+                record_spec,
+                save_target,
+                e,
+            )
+        finally:
+            try:
+                self.api.jv_close()
+            except Exception:
+                pass
+        return count
+
     def _load_auxiliary_streams(
         self,
         fromtime: str,
@@ -324,10 +443,6 @@ class DataLoader:
         """
         COMM（CS＝コース）・SLOP（HC＝坂路調教）・WOOD（WC＝ウッドチップ調教）を開き、
         courses および training_records に格納する。
-        JV-Data のデータ種別 COMM/SLOP/WOOD は RACE とは別ストリームのため、別途開く。
-        option=3/4（セットアップ）のときは fromtime に単一点を用いる。
-        start_date が指定されていればその日付 00:00:00、なければ 00000000000000。
-        範囲形式（YYYYMMDDhhmmss-YYYYMMDDhhmmss）は RACE 用であり、COMM 等では解釈されない場合がある。
         """
         # option 3 or 4: セットアップ＝コース情報全件／調教全件。単一点 fromtime を用いる。
         if option in (3, 4):
@@ -338,129 +453,11 @@ class DataLoader:
             )
         else:
             fromtime_aux = fromtime
-        streams = [
-            (
-                "COMM",
-                "CS",
-                "courses（コース）",
-                lambda d: upsert_course(self.engine, d),
-            ),
-            (
-                "SLOP",
-                "HC",
-                "坂路調教",
-                lambda d: upsert_training_record(self.engine, d),
-            ),
-            (
-                "WOOD",
-                "WC",
-                "ウッドチップ調教",
-                lambda d: upsert_training_record(self.engine, d),
-            ),
-        ]
-        for dataspec, record_spec, name, handler in streams:
-            save_target = "courses" if record_spec == "CS" else "training_records"
-            use_training_batch = record_spec in ("HC", "WC")
-            use_courses_batch = record_spec == "CS"
-            try:
-                logger.info(
-                    "取得開始: データ種別=%s, レコード種別=%s → 保存先=%s",
-                    dataspec,
-                    record_spec,
-                    save_target,
-                )
-                return_code, readcount, downloadcount, _ = with_retry(
-                    lambda d=dataspec, f=fromtime_aux, o=option: self.api.jv_open(
-                        dataspec=d, fromtime=f, option=o
-                    ),
-                    should_retry=lambda r: r[0] != 0 and r[1] != 0,
-                    delays=(1.0, 2.0, 4.0),
-                )
-                if return_code != 0 or readcount == 0:
-                    if return_code != 0:
-                        logger.warning(
-                            "データ種別=%s スキップ: return_code=%s, readcount=%s（データなしのため）",
-                            dataspec,
-                            return_code,
-                            readcount,
-                        )
-                    else:
-                        logger.warning(
-                            "データ種別=%s スキップ: データなし (readcount=%s)",
-                            dataspec,
-                            readcount,
-                        )
-                    try:
-                        self.api.jv_close()
-                    except Exception:
-                        pass
-                    continue
-                logger.info(
-                    "読み込み・処理開始: データ種別=%s, ファイル数=%s（ダウンロード=%s）",
-                    dataspec,
-                    readcount,
-                    downloadcount,
-                )
-                if downloadcount > 0:
-                    self._wait_for_download(downloadcount)
-                count = 0
-                # バッファクラスを使用（TrainingBuffer / CoursesBuffer）
-                training_buf: Optional[TrainingBuffer] = None
-                courses_buf: Optional[CoursesBuffer] = None
-                if use_training_batch:
-                    training_buf = TrainingBuffer(self.engine)
-                if use_courses_batch:
-                    courses_buf = CoursesBuffer(self.engine)
-                try:
-                    while True:
-                        rec = self.api.jv_gets(JV_GETS_BUFFER_SIZE)
-                        ret, data, _ = rec
-                        if ret <= 0:
-                            break
-                        if not data:
-                            continue
-                        parsed = parse_record(data)
-                        if parsed and parsed.get("record_spec") == record_spec:
-                            if use_training_batch and training_buf is not None:
-                                training_buf.add(parsed)
-                                count += 1
-                            elif use_courses_batch and courses_buf is not None:
-                                courses_buf.add(parsed)
-                                count += 1
-                            else:
-                                handler(parsed)
-                                count += 1
-                finally:
-                    if training_buf is not None:
-                        try:
-                            training_buf.close()
-                        except Exception:
-                            pass
-                    if courses_buf is not None:
-                        try:
-                            courses_buf.close()
-                        except Exception:
-                            pass
-                logger.info(
-                    "保存完了: データ種別=%s, レコード種別=%s → %s, %s件",
-                    dataspec,
-                    record_spec,
-                    save_target,
-                    count,
-                )
-            except Exception as e:
-                logger.warning(
-                    "取得・保存エラー: データ種別=%s, レコード種別=%s → %s: %s",
-                    dataspec,
-                    record_spec,
-                    save_target,
-                    e,
-                )
-            finally:
-                try:
-                    self.api.jv_close()
-                except Exception:
-                    pass
+
+        # COMM (CS), SLOP (HC), WOOD (WC) の順に処理
+        self._process_auxiliary_stream("COMM", "CS", fromtime_aux, option)
+        self._process_auxiliary_stream("SLOP", "HC", fromtime_aux, option)
+        self._process_auxiliary_stream("WOOD", "WC", fromtime_aux, option)
 
     def _wait_for_download(self, downloadcount: int) -> None:
         """
@@ -494,462 +491,25 @@ class DataLoader:
                 last_log_time = now
             time.sleep(0.1)  # 100ms待機
 
-    def _log_file_progress(
-        self,
-        phase: str,
-        reading_count: int,
-        readcount: int,
-        record_count: int,
-        elapsed_file: float,
-        jv_gets_elapsed_file: float,
-        phase_started_at: float,
-        total_record_count: Optional[int] = None,
-        filename: Optional[str] = None,
-        is_final: bool = False,
-    ) -> None:
-        """ファイル切替時または最終ファイルの進捗ログを出力する.
-
-        Args:
-            phase: 処理フェーズ
-            reading_count: 処理済みファイル数
-            readcount: 予定ファイル数
-            record_count: 処理済みレコード数
-            elapsed_file: 当該ファイルの処理時間
-            jv_gets_elapsed_file: JVGets呼び出し時間
-            phase_started_at: フェーズ開始時刻
-            total_record_count: 全体レコード数（指定時のみ）
-            filename: ファイル名（指定時のみ）
-            is_final: 最終ファイルかどうか
-        """
-        parse_plus_db_elapsed = max(0.0, elapsed_file - jv_gets_elapsed_file)
-        pct_jv = (
-            100.0 * jv_gets_elapsed_file / elapsed_file if elapsed_file > 0 else 0.0
-        )
-        pct_parse_db = (
-            100.0 * parse_plus_db_elapsed / elapsed_file if elapsed_file > 0 else 0.0
-        )
-
-        file_label = "最終ファイル分" if is_final else "1ファイル分"
-        logger.debug(
-            "（phase=%s）%s: 合計 %s",
-            phase,
-            file_label,
-            _format_elapsed(elapsed_file),
-        )
-        logger.debug(
-            "  JV-Link読取 %s (%.1f%%), パース+DB %s (%.1f%%)",
-            _format_elapsed(jv_gets_elapsed_file),
-            pct_jv,
-            _format_elapsed(parse_plus_db_elapsed),
-            pct_parse_db,
-        )
-        if is_final:
-            logger.debug("  累計 %s レコード", record_count)
-        else:
-            logger.debug(
-                "  累計 %s ファイル %s レコード",
-                reading_count,
-                record_count,
-            )
-            elapsed_sec = time.monotonic() - phase_started_at
-            rate_per_sec = record_count / elapsed_sec if elapsed_sec > 0 else 0.0
-            if total_record_count is not None:
-                logger.info(
-                    "（phase=%s）進捗: %s/%s ファイル, %s/%s レコード（%.1f 件/秒）",
-                    phase,
-                    reading_count,
-                    readcount,
-                    record_count,
-                    total_record_count,
-                    rate_per_sec,
-                )
-            else:
-                logger.info(
-                    "（phase=%s）進捗: %s/%s ファイル, %s レコード処理済み（%.1f 件/秒）",
-                    phase,
-                    reading_count,
-                    readcount,
-                    record_count,
-                    rate_per_sec,
-                )
-            if filename:
-                logger.debug("ファイル切替: %s", filename)
-
-    def _skip_to_resume_point(
-        self,
-        resume_from_file_index: Optional[int],
-    ) -> int:
-        """レジューム位置までスキップする.
-
-        Args:
-            resume_from_file_index: 再開ファイル番号（1-based）。None または 1 以下の場合はスキップしない。
-
-        Returns:
-            スキップ完了後のファイル数（0-based）。スキップしなかった場合は 0。
-        """
-        if resume_from_file_index is None or resume_from_file_index <= 1:
-            return 0
-
-        reading_count = 0
-        while reading_count < resume_from_file_index - 1:
-            rec = self.api.jv_gets(JV_GETS_BUFFER_SIZE)
-            ret_skip, _, _ = rec
-            if ret_skip == -1:
-                reading_count += 1
-            elif ret_skip == 0:
-                logger.warning(
-                    "レジューム: EOF に達したためスキップを打ち切り（%s ファイルまで）",
-                    reading_count,
-                )
-                break
-
-        logger.info(
-            "レジューム: ファイル %s までスキップ済み。ここから処理を開始します。",
-            reading_count + 1,
-        )
-        return reading_count
-
     def _read_and_save_data(
         self,
-        readcount: int,
-        courses: Optional[List[str]] = None,
-        *,
-        phase: Literal["races", "odds", "masters", "mining"] = "races",
-        masters_format: Optional[Literal["old", "new"]] = None,
-        current_dataspec: Optional[str] = None,
-        record_iter: Optional[
-            Iterator[Tuple[int, Optional[bytes], Optional[str]]]
-        ] = None,
-        total_record_count: Optional[int] = None,
-        start_date: Optional[date] = None,
-        end_date: Optional[date] = None,
-        resume_from_file_index: Optional[int] = None,
-        progress_key: Optional[str] = None,
-        progress_run_info: Optional[Dict[str, Any]] = None,
-        progress_file_index_key: Optional[str] = None,
+        options: "ReadAndSaveOptions",
     ) -> None:
         """
         データを読み込んで保存.
 
         Args:
-            readcount: 読み込み予定ファイル数
-            courses: 競馬場コードのリスト（Noneの場合は全競馬場）
-            phase: "races" = レース・出走馬のみ登録,
-                   "odds" = オッズ・払戻・票数のみ登録,
-                   "masters" = マスタ（UM, KS, CH, BN, BR）のみ登録（DIFF/DIFN 用）
-            masters_format: phase が "masters" のとき "old"（DIFF 用）または "new"（DIFN 用）で UM/BR のパース形式を指定する。
-            current_dataspec: 現在読み込んでいるデータ種別（DIFF/DIFN/RACE）。ログ出力用。
-            record_iter: 指定時は JVGets の代わりにこのイテレータから読む
-            total_record_count: 全体レコード数（指定時は進捗を「処理済み/全体」で表示）
-            start_date: 指定時は phase=races で、この日付以降のレースのみ保存する（日付フィルタ）。
-            end_date: 指定時は phase=races で、この日付以前のレースのみ保存する（日付フィルタ）。
-            resume_from_file_index: 指定時はこのファイル番号から処理を開始する（レジューム用）。1-based。
-            progress_key: 指定時はファイル切替ごとに進捗を保存するキー。
-            progress_run_info: 進捗保存時に一緒に書き込む run 情報（start_date, end_date 等）。
-            progress_file_index_key: 指定時は進捗のファイル番号をこのキーで保存する（masters の last_file_index_diff / last_file_index_difn 用）。省略時は "last_file_index"。
+            options: 読み込み・保存オプション（ReadAndSaveOptions dataclass）
         """
-        phase_started_at = time.monotonic()
-        last_file_at = phase_started_at
-        jv_gets_elapsed_file = 0.0
-        jv_gets_total_phase = 0.0
-        dataspec_label = current_dataspec or "（不明）"
-        logger.info(
-            "読み込み・処理開始: データ種別=%s, phase=%s, 予定ファイル数=%s",
-            dataspec_label,
-            phase,
-            readcount,
-        )
-        current_read_filename: Optional[str] = (
-            None  # jv_gets 直前ログ用（落ちたファイルの特定）
-        )
-        last_logged_read_filename: Optional[str] = (
-            None  # 読取開始ログをファイル切替時のみ出す用
-        )
+        from jvstable.orchestration.read_loop import run_read_loop
 
-        # PhaseContext でバッファと状態を管理
-        ctx = PhaseContext(
+        run_read_loop(
             engine=self.engine,
-            phase=phase,
-            start_date=start_date,
-            end_date=end_date,
-            courses=courses,
-            current_dataspec=current_dataspec,
-            masters_format=masters_format,
+            api=self.api,
+            options=options,
+            race_exists_cached=self._race_exists_cached,
+            post_eof_callback=self._clear_race_id_cache,
         )
-        ctx.race_exists_cached = self._race_exists_cached
-
-        # レジューム処理: 再開ファイル番号の手前まで読み飛ばす（record_iter 使用時はスキップしない）
-        if record_iter is None:
-            reading_count = self._skip_to_resume_point(resume_from_file_index)
-        else:
-            reading_count = 0
-
-        while True:
-            try:
-                if record_iter is not None:
-                    rec = next(record_iter, (0, None, None))
-                    t_after_get = time.monotonic()
-                else:
-                    # ネイティブクラッシュ時に「どのファイルを読もうとしたか」をログに残す（ファイル切替時のみ）
-                    _log_filename = current_read_filename or "（初回）"
-                    if _log_filename != last_logged_read_filename:
-                        logger.info("JV-Link読取開始: %s", _log_filename)
-                        last_logged_read_filename = _log_filename
-                        for _h in logger.handlers:
-                            _h.flush()
-                    t_before_get = time.monotonic()
-                    rec = self.api.jv_gets(JV_GETS_BUFFER_SIZE)
-                    t_after_get = time.monotonic()
-                    jv_gets_elapsed_file += t_after_get - t_before_get
-                return_code, data, filename = rec
-                current_read_filename = filename  # 次回ループの「読取開始」ログ用
-
-                if return_code > 0:
-                    # 正常にレコードを読み込み
-                    if data:
-                        # phase=odds では対象外レコードはパースせず読み飛ばし（O5/O6/H6, BR/BN/KS 等, WF/JG）
-                        if phase == "odds" and len(data) >= 2:
-                            head = data[:2]
-                            if head in (
-                                b"O5",
-                                b"O6",
-                                b"H6",
-                                b"BR",
-                                b"BN",
-                                b"KS",
-                                b"CH",
-                                b"UM",
-                                b"CS",
-                                b"HC",
-                                b"WC",
-                                b"RA",
-                                b"SE",
-                                b"WF",
-                                b"JG",
-                            ):
-                                continue
-                        # レコード種別でパース・ルーティング（マスタ時は DIFF/DIFN に応じてフォーマットを指定）
-                        t_parse_start = time.monotonic()
-                        parsed = parse_record(
-                            data,
-                            masters_format=masters_format
-                            if phase == "masters"
-                            else None,
-                        )
-                        t_parse_end = time.monotonic()
-                        if not parsed:
-                            continue
-                        record_spec = parsed.get("record_spec", "")
-                        if phase == "masters" or phase == "races":
-                            ctx.add_parse_elapsed(t_parse_end - t_parse_start)
-                        # phase に応じて処理対象外のレコード種別をスキップ
-                        if phase == "races" and record_spec in (
-                            "O1",
-                            "O2",
-                            "O3",
-                            "O4",
-                            "O5",
-                            "O6",
-                            "HR",
-                            "H1",
-                            "H6",
-                        ):
-                            continue
-                        if phase == "odds" and record_spec in (
-                            "BR",
-                            "BN",
-                            "KS",
-                            "CH",
-                            "UM",
-                            "CS",
-                            "HC",
-                            "WC",
-                            "RA",
-                            "SE",
-                            "WF",
-                            "JG",
-                        ):
-                            continue
-                        # phase=races かつ RACE ストリーム: CS/HC/WC は COMM/SLOP/WOOD で取り込むためここではスキップ
-                        if (
-                            phase == "races"
-                            and current_dataspec == "RACE"
-                            and record_spec in ("CS", "HC", "WC")
-                        ):
-                            continue
-                        # phase "masters": DIFN の UM, KS, CH, BN, BR, RC を処理（RA, SE 等はスキップ）
-                        if phase == "masters" and record_spec not in (
-                            "UM",
-                            "KS",
-                            "CH",
-                            "BN",
-                            "BR",
-                            "RC",
-                        ):
-                            continue
-                        # ハンドラ関数でレコード種別ごとに処理
-                        # マスタ: UM, KS, CH, BN, BR, RC → handle_master_record
-                        if record_spec in ("BR", "BN", "KS", "CH", "UM", "RC"):
-                            handle_master_record(ctx, record_spec, parsed)
-                        # コース: CS → handle_courses_record
-                        elif record_spec == "CS":
-                            handle_courses_record(ctx, record_spec, parsed)
-                        # 調教: HC, WC → handle_training_record
-                        elif record_spec in ("HC", "WC"):
-                            handle_training_record(ctx, record_spec, parsed)
-                        # マイニング: DM, TM → handle_mining_record
-                        elif record_spec in ("DM", "TM"):
-                            handle_mining_record(ctx, record_spec, parsed)
-                        # オッズ: O1〜O4, HR, H1 → handle_odds_record
-                        elif record_spec in ("O1", "O2", "O3", "O4", "HR", "H1"):
-                            handle_odds_record(ctx, record_spec, parsed)
-                        # レース: RA, SE → handle_race_record
-                        elif record_spec in ("RA", "SE"):
-                            handle_race_record(ctx, record_spec, parsed, data)
-
-                elif return_code == -1:
-                    # ファイルの切替（phase=odds 時: 直前ファイルの投入行数をログ）
-                    if phase == "odds" and (
-                        ctx.odds_rows_in_file > 0
-                        or ctx.odds_win_history_rows_in_file > 0
-                        or ctx.payout_rows_in_file > 0
-                        or ctx.ticket_count_rows_in_file > 0
-                    ):
-                        logger.debug(
-                            "  1ファイル内 投入行数: odds=%s, odds_win_history=%s, payouts=%s, ticket_counts=%s",
-                            ctx.odds_rows_in_file,
-                            ctx.odds_win_history_rows_in_file,
-                            ctx.payout_rows_in_file,
-                            ctx.ticket_count_rows_in_file,
-                        )
-                    ctx.reset_file_counters()
-                    reading_count += 1
-                    if progress_key and progress_run_info is not None:
-                        file_index_key = progress_file_index_key or "last_file_index"
-                        _save_progress_run(
-                            progress_key,
-                            {
-                                **progress_run_info,
-                                file_index_key: reading_count,
-                                "last_filename": filename or "",
-                                "updated_at": datetime.now().isoformat(),
-                            },
-                        )
-                    jv_gets_total_phase += jv_gets_elapsed_file
-                    elapsed_file = time.monotonic() - last_file_at
-                    self._log_file_progress(
-                        phase=phase,
-                        reading_count=reading_count,
-                        readcount=readcount,
-                        record_count=ctx.record_count,
-                        elapsed_file=elapsed_file,
-                        jv_gets_elapsed_file=jv_gets_elapsed_file,
-                        phase_started_at=phase_started_at,
-                        total_record_count=total_record_count,
-                        filename=filename,
-                        is_final=False,
-                    )
-                    last_file_at = time.monotonic()
-                    jv_gets_elapsed_file = 0.0
-
-                elif return_code == 0:
-                    # 全レコード読み込み終了（EOF）
-                    if progress_key:
-                        # masters は DIFN まで完了してからクリア（DIFF のみ完了のときは進捗を残す）
-                        if phase == "masters" and current_dataspec != "DIFN":
-                            pass
-                        elif phase == "races" and current_dataspec == "RACE":
-                            # RACE完了時は進捗をクリアしない（MINGの進捗を保持するため）
-                            pass
-                        else:
-                            _clear_progress_run(progress_key)
-                            logger.info("レジューム用進捗をクリアしました（正常完了）")
-                    jv_gets_total_phase += jv_gets_elapsed_file
-                    elapsed_file = time.monotonic() - last_file_at
-                    self._log_file_progress(
-                        phase=phase,
-                        reading_count=reading_count,
-                        readcount=readcount,
-                        record_count=ctx.record_count,
-                        elapsed_file=elapsed_file,
-                        jv_gets_elapsed_file=jv_gets_elapsed_file,
-                        phase_started_at=phase_started_at,
-                        is_final=True,
-                    )
-
-                    # RaceBuffer フラッシュ用コールバック（日付範囲チェック付き）
-                    def _flush_race_buffer() -> int:
-                        from jvstable.orchestration.phases._handlers import (
-                            _race_in_date_range,
-                        )
-
-                        if ctx.race_buf and _race_in_date_range(
-                            ctx, ctx.race_buf.buffered_race_data
-                        ):
-                            se_count = ctx.race_buf.buffered_se_count
-                            ctx.race_buf.flush()
-                            return 1 + se_count
-                        return 0
-
-                    # ストリームのクローズとフラッシュを PhaseContext.finalize() に委譲
-                    ctx.finalize(flush_race_buffer_callback=_flush_race_buffer)
-
-                    # phase=races 時: 派生カラム（前走からの日数・4コーナー順位率・スピード指数）を一括計算
-                    if phase == "races":
-                        update_interval_days(self.engine)
-                        update_post_pace_position_4c_ratio(self.engine)
-                        update_post_speed_figure(self.engine)
-
-                    # キャッシュクリア
-                    self._clear_race_id_cache()
-                    _log_bottleneck_summary(
-                        phase,
-                        time.monotonic() - phase_started_at,
-                        jv_gets_total_phase,
-                        parse_elapsed=ctx.parse_elapsed_total
-                        if phase in ("masters", "races")
-                        else None,
-                        db_elapsed=ctx.db_elapsed_total
-                        if phase in ("masters", "races")
-                        else None,
-                    )
-                    # 処理・保存サマリ
-                    _log_processing_summary(
-                        dataspec_label, phase, ctx.record_count_by_spec
-                    )
-                    # 監査用: ロード完了時の件数を進捗に保存（Run vs DB 照合に利用）
-                    if (
-                        progress_key
-                        and progress_run_info is not None
-                        and ctx.record_count_by_spec
-                    ):
-                        _save_progress_run(
-                            progress_key,
-                            {
-                                **progress_run_info,
-                                "record_count_by_spec": ctx.record_count_by_spec,
-                                "completed_at": datetime.now().isoformat(),
-                            },
-                        )
-                    phase_elapsed = time.monotonic() - phase_started_at
-                    _log_phase_completion(
-                        phase,
-                        reading_count,
-                        readcount,
-                        ctx.record_count,
-                        phase_elapsed,
-                        total_record_count,
-                    )
-                    break
-
-                else:
-                    # エラー
-                    raise RuntimeError(f"JVGetsエラー: {return_code}")
-
-            except Exception as e:
-                ctx.close_all_streams()
-                logger.error(f"データ読み込みエラー: {e}")
-                raise
 
     def _race_exists(self, conn: Any, race_id: str) -> bool:
         """races に race_id が存在するか."""
@@ -972,4 +532,5 @@ class DataLoader:
 
     def _clear_race_id_cache(self) -> None:
         """race_id キャッシュをクリア."""
-        self._race_id_cache.clear()
+        with self._race_id_cache_lock:
+            self._race_id_cache.clear()

@@ -5,8 +5,8 @@ from __future__ import annotations
 from datetime import date
 from unittest.mock import MagicMock, patch
 
-from jvstable.orchestration.loaders._config import LoadConfig
-from jvstable.orchestration.loaders.masters import load_masters_phase
+from jvstable.orchestration.phase_loaders._config import ExecutionContext, LoadConfig
+from jvstable.orchestration.phase_loaders.masters import load_masters_phase
 
 
 def test_load_masters_phase_no_data_returns_metrics() -> None:
@@ -27,9 +27,9 @@ def test_load_masters_phase_no_data_returns_metrics() -> None:
     )
     started_at = 0.0
 
-    with patch("jvstable.orchestration.loaders.masters.refresh_pedigree_closure"):
+    with patch("jvstable.orchestration.phase_loaders.masters.refresh_pedigree_closure"):
         with patch(
-            "jvstable.orchestration.loaders.masters.load_progress",
+            "jvstable.orchestration.phase_loaders.masters.load_progress",
             return_value={},
         ):
             result = load_masters_phase(config, started_at)
@@ -61,6 +61,7 @@ def test_load_masters_phase_with_diff_data_calls_read_and_save() -> None:
     api.jv_close.return_value = None
     read_and_save = MagicMock()
 
+    ctx = ExecutionContext(read_and_save_data=read_and_save)
     config = LoadConfig(
         engine=engine,
         api=api,
@@ -69,13 +70,13 @@ def test_load_masters_phase_with_diff_data_calls_read_and_save() -> None:
         phase="masters",
         fromtime="20231231000000",
         option=1,
-        read_and_save_data=read_and_save,
+        ctx=ctx,
     )
     started_at = 0.0
 
-    with patch("jvstable.orchestration.loaders.masters.refresh_pedigree_closure"):
+    with patch("jvstable.orchestration.phase_loaders.masters.refresh_pedigree_closure"):
         with patch(
-            "jvstable.orchestration.loaders.masters.load_progress",
+            "jvstable.orchestration.phase_loaders.masters.load_progress",
             return_value={},
         ):
             result = load_masters_phase(config, started_at)
@@ -83,7 +84,8 @@ def test_load_masters_phase_with_diff_data_calls_read_and_save() -> None:
     assert result is not None
     assert result["phase"] == "masters"
     read_and_save.assert_called_once()
-    call_kw = read_and_save.call_args[1]
-    assert call_kw["phase"] == "masters"
-    assert call_kw["masters_format"] == "old"
-    assert call_kw["current_dataspec"] == "DIFF"
+    # ReadAndSaveOptions が位置引数として渡される
+    options = read_and_save.call_args[0][0]
+    assert options.phase == "masters"
+    assert options.masters_format == "old"
+    assert options.current_dataspec == "DIFF"

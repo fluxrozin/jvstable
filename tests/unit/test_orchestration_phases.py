@@ -247,6 +247,29 @@ def test_phase_context_close_all_streams(ctx_races) -> None:
     assert ctx_races.race_buf is None
 
 
+def test_phase_context_close_training_stream_reraises_on_close_failure(
+    ctx_races,
+) -> None:
+    """close_training_stream: バッファ close が失敗したとき例外を再送出する."""
+    buf = MagicMock()
+    buf.close.side_effect = RuntimeError("close failed")
+    ctx_races.training_buf = buf
+    with pytest.raises(RuntimeError, match="close failed"):
+        ctx_races.close_training_stream()
+    assert ctx_races.training_buf is None
+
+
+def test_phase_context_close_odds_stream_reraises_on_close_failure(ctx_odds) -> None:
+    """close_odds_stream: バッファ close が失敗したとき例外を再送出する."""
+    buf = MagicMock()
+    buf.close.side_effect = RuntimeError("odds close failed")
+    buf.db_elapsed_total = 0.0
+    ctx_odds.odds_buf = buf
+    with pytest.raises(RuntimeError, match="odds close failed"):
+        ctx_odds.close_odds_stream()
+    assert ctx_odds.odds_buf is None
+
+
 # --- handle_master_record ---
 
 

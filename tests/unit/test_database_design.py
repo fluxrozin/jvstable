@@ -266,7 +266,7 @@ def test_master_tables_have_is_stub_field() -> None:
 
 def test_etl_watermark_functions_exist() -> None:
     """設計書: ETL 水準管理の関数が存在する。"""
-    from jvstable.core.database import get_etl_watermark, set_etl_watermark
+    from jvstable.infra.database import get_etl_watermark, set_etl_watermark
 
     assert callable(get_etl_watermark)
     assert callable(set_etl_watermark)
@@ -277,7 +277,7 @@ def test_etl_watermark_functions_exist() -> None:
 
 def test_check_stubs_threshold_is_7_days() -> None:
     """設計書: 残留ゴースト検知の閾値は 7 日である。"""
-    from jvstable.check_stubs import _STUB_DAYS_THRESHOLD
+    from jvstable.orchestration.check_stubs import _STUB_DAYS_THRESHOLD
 
     assert _STUB_DAYS_THRESHOLD == 7, (
         "設計書: 7 日以上 is_stub=TRUE を残留ゴーストとする"

@@ -848,46 +848,76 @@ DECLARE
     row_count INTEGER;
 BEGIN
     start_time := NOW();
+    -- 一括 INSERT を高速化: 副次インデックスを落としてから TRUNCATE/INSERT、最後に再作成する。
+    DROP INDEX IF EXISTS idx_pedigree_closure_ancestor;
+    DROP INDEX IF EXISTS idx_pedigree_closure_descendant;
     TRUNCATE TABLE pedigree_closure;
+    -- GROUP BY と再帰 JOIN のメモリを増やし、ディスク溢出を防ぐ。
+    SET LOCAL work_mem = '256MB';
     INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
     WITH RECURSIVE ancestor_tree AS (
-        -- 非再帰項: 1代目（直接の父・母）のみ。CTE を参照しない。
+        -- 非再帰項: 1〜3代を子馬行の非正規化カラムから直接投入（親・祖父母が horses に無くても埋まる）。
         (
             SELECT h.horse_cd AS descendant_cd, h.sire_cd AS ancestor_cd, 1 AS generation,
-                   h.horse_name AS descendant_name, s.horse_name AS ancestor_name
-            FROM horses h
-            LEFT JOIN horses s ON h.sire_cd = s.horse_cd
-            WHERE h.sire_cd IS NOT NULL
+                   h.horse_name AS descendant_name, h.sire_name AS ancestor_name FROM horses h WHERE h.sire_cd IS NOT NULL
             UNION ALL
-            SELECT h.horse_cd AS descendant_cd, h.dam_cd AS ancestor_cd, 1 AS generation,
-                   h.horse_name AS descendant_name, d.horse_name AS ancestor_name
-            FROM horses h
-            LEFT JOIN horses d ON h.dam_cd = d.horse_cd
-            WHERE h.dam_cd IS NOT NULL
+            SELECT h.horse_cd, h.dam_cd, 1, h.horse_name, h.dam_name FROM horses h WHERE h.dam_cd IS NOT NULL
+            UNION ALL
+            SELECT h.horse_cd, h.sire_sire_cd, 2, h.horse_name, h.sire_sire_name FROM horses h WHERE h.sire_sire_cd IS NOT NULL
+            UNION ALL
+            SELECT h.horse_cd, h.sire_dam_cd, 2, h.horse_name, h.sire_dam_name FROM horses h WHERE h.sire_dam_cd IS NOT NULL
+            UNION ALL
+            SELECT h.horse_cd, h.dam_sire_cd, 2, h.horse_name, h.dam_sire_name FROM horses h WHERE h.dam_sire_cd IS NOT NULL
+            UNION ALL
+            SELECT h.horse_cd, h.dam_dam_cd, 2, h.horse_name, h.dam_dam_name FROM horses h WHERE h.dam_dam_cd IS NOT NULL
+            UNION ALL
+            SELECT h.horse_cd, h.sire_sire_sire_cd, 3, h.horse_name, h.sire_sire_sire_name FROM horses h WHERE h.sire_sire_sire_cd IS NOT NULL
+            UNION ALL
+            SELECT h.horse_cd, h.sire_sire_dam_cd, 3, h.horse_name, h.sire_sire_dam_name FROM horses h WHERE h.sire_sire_dam_cd IS NOT NULL
+            UNION ALL
+            SELECT h.horse_cd, h.sire_dam_sire_cd, 3, h.horse_name, h.sire_dam_sire_name FROM horses h WHERE h.sire_dam_sire_cd IS NOT NULL
+            UNION ALL
+            SELECT h.horse_cd, h.sire_dam_dam_cd, 3, h.horse_name, h.sire_dam_dam_name FROM horses h WHERE h.sire_dam_dam_cd IS NOT NULL
+            UNION ALL
+            SELECT h.horse_cd, h.dam_sire_sire_cd, 3, h.horse_name, h.dam_sire_sire_name FROM horses h WHERE h.dam_sire_sire_cd IS NOT NULL
+            UNION ALL
+            SELECT h.horse_cd, h.dam_sire_dam_cd, 3, h.horse_name, h.dam_sire_dam_name FROM horses h WHERE h.dam_sire_dam_cd IS NOT NULL
+            UNION ALL
+            SELECT h.horse_cd, h.dam_dam_sire_cd, 3, h.horse_name, h.dam_dam_sire_name FROM horses h WHERE h.dam_dam_sire_cd IS NOT NULL
+            UNION ALL
+            SELECT h.horse_cd, h.dam_dam_dam_cd, 3, h.horse_name, h.dam_dam_dam_name FROM horses h WHERE h.dam_dam_dam_cd IS NOT NULL
         )
         UNION ALL
-        -- 再帰項: 2代目以降。ancestor_tree は1回だけ参照する（PostgreSQL の制約）。
+        -- 再帰項: 1〜3代の祖先のうち horses に存在する行から 4・5 代目を拡張。horse_cd は先頭ゼロ正規化して比較（書式差を吸収）。再帰項では CTE を1回だけ参照する。
         SELECT t.descendant_cd, parent.ancestor_cd, t.generation + 1, t.descendant_name, parent.ancestor_name
         FROM ancestor_tree t
         CROSS JOIN LATERAL (
-            SELECT h.sire_cd AS ancestor_cd, s.horse_name AS ancestor_name
+            SELECT h.sire_cd AS ancestor_cd, h.sire_name AS ancestor_name
             FROM horses h
-            LEFT JOIN horses s ON h.sire_cd = s.horse_cd
-            WHERE h.horse_cd = t.ancestor_cd AND h.sire_cd IS NOT NULL
+            WHERE LPAD(TRIM(LEADING '0' FROM COALESCE(h.horse_cd, '')), 10, '0') = LPAD(TRIM(LEADING '0' FROM COALESCE(t.ancestor_cd, '')), 10, '0') AND h.sire_cd IS NOT NULL
             UNION ALL
-            SELECT h.dam_cd, d.horse_name
+            SELECT h.dam_cd, h.dam_name
             FROM horses h
-            LEFT JOIN horses d ON h.dam_cd = d.horse_cd
-            WHERE h.horse_cd = t.ancestor_cd AND h.dam_cd IS NOT NULL
+            WHERE LPAD(TRIM(LEADING '0' FROM COALESCE(h.horse_cd, '')), 10, '0') = LPAD(TRIM(LEADING '0' FROM COALESCE(t.ancestor_cd, '')), 10, '0') AND h.dam_cd IS NOT NULL
         ) parent
         WHERE t.generation < 5
     )
-    SELECT DISTINCT ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name
-    FROM ancestor_tree;
+    SELECT ancestor_cd, descendant_cd, generation,
+           MAX(ancestor_name) AS ancestor_name,
+           MAX(descendant_name) AS descendant_name
+    FROM ancestor_tree
+    GROUP BY ancestor_cd, descendant_cd, generation;
     GET DIAGNOSTICS row_count = ROW_COUNT;
+    -- 副次インデックスを再作成（検索用）。
+    CREATE INDEX idx_pedigree_closure_ancestor ON pedigree_closure(ancestor_cd, generation);
+    CREATE INDEX idx_pedigree_closure_descendant ON pedigree_closure(descendant_cd, generation);
     ANALYZE pedigree_closure;
     end_time := NOW();
     RAISE NOTICE 'pedigree_closure refreshed: % rows inserted in %', row_count, end_time - start_time;
+    RAISE NOTICE 'by generation: %', COALESCE(
+        (SELECT string_agg(g::text || ':' || c::text, ', ' ORDER BY g) FROM (SELECT generation AS g, COUNT(*) AS c FROM pedigree_closure GROUP BY generation) t),
+        'none'
+    );
 END;
 $$;
 

@@ -20,24 +20,30 @@ cli/                  # エントリポイント（コマンド定義のみ）
 orchestration/        # 処理の流れ・状態管理
   ├── buffers/        # レコードのバッファリング
   ├── phases/         # フェーズ管理・ハンドラ
-  ├── loaders/        # ローダーの設定・組み合わせ（※永続化本体ではない）
+  ├── phase_loaders/  # フェーズ単位のロード制御（設定・組み合わせ）
+  ├── check_stubs.py  # スタブチェックのドメインロジック
+  ├── read_loop.py    # 読み込みループの制御
   ├── progress.py     # レジューム用の進捗管理
   ├── metrics.py      # メトリクス収集
   └── derived_columns.py  # 派生カラムの計算
 loaders/              # 永続化（DB への UPSERT）
 parsers/              # 純粋な変換（外部依存なし）
-core/                 # ドメインに近い共通基盤（database, retry, types）
+core/                 # ドメインに近い共通基盤
+  ├── database.py     # DB接続管理
+  ├── retry.py        # リトライユーティリティ
+  ├── types.py        # 共通の型定義（TypedDict, Protocol, type alias）
+  └── models.py       # 共通のデータモデル（dataclass, Pydantic）
 infra/                # 外部システムとの接続（API、COM、HTTP）
 ```
 
-**注意: `loaders/` と `orchestration/loaders/` の違い**
+**注意: `loaders/` と `orchestration/phase_loaders/` の違い**
 
 | パッケージ | 責務 |
 |-----------|------|
 | `loaders/` | 永続化の実装（UPSERT関数） |
-| `orchestration/loaders/` | 何をどうロードするかの設定・組み合わせ |
+| `orchestration/phase_loaders/` | フェーズ単位のロード制御（設定・組み合わせ） |
 
-紛らわしい場合は `orchestration/loader_configs/` などへのリネームを検討。
+`phase_loaders` は `phases/`（ハンドラ）と対になる命名で区別を明確化。
 
 ### 依存の方向（守るべきルール）
 
@@ -48,13 +54,15 @@ cli/
 data_loader
  ├──→ infra (jra_api)
  ├──→ parsers
- ├──→ orchestration (buffers, phases, progress, metrics)
+ ├──→ orchestration (buffers, phases, phase_loaders, read_loop, progress, metrics)
  └──→ loaders (一部直接利用)
 
 orchestration/
- ├── loaders/  ──→ loaders/（設定・呼び出し）
- ├── buffers/  ──→ loaders/（flush時にUPSERT）
- └── phases/   ──→ buffers/, orchestration内
+ ├── phase_loaders/  ──→ loaders/（設定・呼び出し）
+ ├── buffers/        ──→ loaders/（flush時にUPSERT）
+ ├── phases/         ──→ buffers/, orchestration内
+ ├── read_loop.py    ──→ phases/, parsers
+ └── check_stubs.py  ──→ core/
 
 loaders/
  └──→ core
@@ -80,8 +88,8 @@ infra/
 core/
 ├── types.py      # 共通の型定義（TypedDict, Protocol, type alias）
 ├── models.py     # 共通のデータモデル（dataclass, Pydantic）
-├── database.py
-└── retry.py
+├── database.py   # DB接続管理
+└── retry.py      # リトライユーティリティ
 ```
 
 ```python
@@ -108,7 +116,8 @@ from core.types import RaceRecord  # 同じく下位のみ参照
 - 「外部サービスを差し替えるとき、`infra/` の1ファイル変更で済むか？」
 - 「`parsers/` は外部に一切依存していないか？」
 - 「`core/` に外部API呼び出しが混入していないか？」
-- 「`loaders/` と `orchestration/loaders/` の責務は明確に分かれているか？」
+- 「`loaders/` と `orchestration/phase_loaders/` の責務は明確に分かれているか？」
+- 「共通の型は `core/types.py` や `core/models.py` に集約されているか？」
 
 ---
 
@@ -474,6 +483,8 @@ events.on("after_process", lambda d: save_progress(d["record"].id))
 ```
 orchestration/
 ├── derived_columns.py  # 派生カラムの計算（純粋関数）
+├── read_loop.py        # 読み込みループの制御
+├── check_stubs.py      # スタブチェックのドメインロジック
 ├── progress.py         # レジューム用の進捗管理
 └── metrics.py          # メトリクス収集
 ```
@@ -585,6 +596,8 @@ def test_parse_race_record_invalid_distance():
 - ログ/メトリクス → デコレータまたは `orchestration/metrics.py` に集約
 - レジューム/状態管理 → コンテキストマネージャまたは `orchestration/progress.py` に集約
 - 派生計算 → `orchestration/derived_columns.py` に純粋関数として分離
+- 読み込みループ → `orchestration/read_loop.py` に分離
+- ドメインロジック → `orchestration/check_stubs.py` のように cli/ から分離
 - 共通の依存 → ExecutionContext に集約
 - コア処理から付随機能を剥がす
 
@@ -614,10 +627,26 @@ graph TD
     DataLoader --> Loaders[loaders/]
     
     Orchestration --> Loaders
+    Orchestration --> Core
     Loaders --> Core
     Infra --> Core
     
     Parsers -.-> |依存なし| Parsers
+    
+    subgraph core/
+        Types[types.py]
+        Models[models.py]
+        Database[database.py]
+        Retry[retry.py]
+    end
+    
+    subgraph orchestration/
+        PhaseLoaders[phase_loaders/]
+        Buffers[buffers/]
+        Phases[phases/]
+        ReadLoop[read_loop.py]
+        CheckStubs[check_stubs.py]
+    end
 ```
 
 ### 出力項目
@@ -625,6 +654,6 @@ graph TD
 1. **Before**: 現状の依存関係図（Mermaid）と問題点（構造・内部設計・横断的関心事）
 2. **After**: 提案する構造と依存関係図（Mermaid）、主要な関数/クラスの設計
 3. **横断的関心事**: 分離すべき箇所と適用パターン
-4. **命名の整理**: 紛らわしい名前（例: `loaders/` vs `orchestration/loaders/`）の改善案
+4. **命名の整理**: 紛らわしい名前（例: `loaders/` vs `orchestration/phase_loaders/`）の改善案
 5. **移行計画**: どの順序で何を変更するか
 6. **削除対象**: 移動後に削除すべき旧ファイルのリスト

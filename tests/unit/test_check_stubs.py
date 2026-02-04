@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from jvstable.check_stubs import format_check_stubs_output
+from jvstable.orchestration.check_stubs import format_check_stubs_output
 
 
 def test_format_check_stubs_output_empty() -> None:

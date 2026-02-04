@@ -26,7 +26,7 @@ def db_engine():
     try:
         from sqlalchemy import text
 
-        from jvstable.core.database import (
+        from jvstable.infra.database import (
             create_engine_from_env_for_test,
             create_test_database,
             drop_test_database,
@@ -45,7 +45,7 @@ def db_engine():
         if engine is not None:
             engine.dispose()
         try:
-            from jvstable.core.database import drop_test_database
+            from jvstable.infra.database import drop_test_database
 
             drop_test_database()
         except Exception:

@@ -15,6 +15,10 @@ from jvstable.orchestration.buffers import (
     RaceBuffer,
     TrainingBuffer,
 )
+from jvstable.orchestration.check_stubs import (
+    format_check_stubs_output,
+    run_check_stubs,
+)
 from jvstable.orchestration.constants import (
     JV_GETS_BUFFER_SIZE,
     MASTER_BATCH_COMMIT_SIZE,
@@ -32,23 +36,26 @@ from jvstable.orchestration.derived_columns import (
     update_post_pace_position_4c_ratio,
     update_post_speed_figure,
 )
-
-# フェーズローダー（将来の data_loader.py 統合用）
-from jvstable.orchestration.loaders import (
-    LoadConfig,
-    load_masters_phase,
-    load_mining_phase,
-    load_odds_phase,
-    load_races_phase,
-)
 from jvstable.orchestration.metrics import (
     METRICS_PREFIX,
     MetricsCollector,
+    PhaseMetricsContext,
     emit_phase_metrics,
     format_elapsed,
     log_bottleneck_summary,
     log_phase_completion,
     log_processing_summary,
+    with_phase_metrics,
+)
+
+# フェーズローダー
+from jvstable.orchestration.phase_loaders import (
+    ExecutionContext,
+    LoadConfig,
+    load_masters_phase,
+    load_mining_phase,
+    load_odds_phase,
+    load_races_phase,
 )
 from jvstable.orchestration.phases import (
     PhaseContext,
@@ -66,6 +73,11 @@ from jvstable.orchestration.progress import (
     load_progress,
     save_progress_run,
 )
+from jvstable.orchestration.read_loop import (
+    log_file_progress,
+    run_read_loop,
+    skip_to_resume_point,
+)
 
 __all__ = [
     # progress
@@ -75,13 +87,18 @@ __all__ = [
     "save_progress_run",
     "clear_progress_run",
     "audit_load",
+    # check_stubs
+    "run_check_stubs",
+    "format_check_stubs_output",
     # metrics
     "MetricsCollector",
+    "PhaseMetricsContext",
     "emit_phase_metrics",
     "format_elapsed",
     "log_bottleneck_summary",
     "log_phase_completion",
     "log_processing_summary",
+    "with_phase_metrics",
     "METRICS_PREFIX",
     # derived_columns
     "update_interval_days",
@@ -114,9 +131,14 @@ __all__ = [
     "ODDS_BATCH_SIZE",
     "MINING_BATCH_UPSERT_SIZE",
     # loaders
+    "ExecutionContext",
     "LoadConfig",
     "load_masters_phase",
     "load_races_phase",
     "load_odds_phase",
     "load_mining_phase",
+    # read_loop
+    "run_read_loop",
+    "log_file_progress",
+    "skip_to_resume_point",
 ]

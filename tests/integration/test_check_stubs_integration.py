@@ -7,8 +7,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import text
 
-from jvstable.check_stubs import run_check_stubs
-from jvstable.core.database import init_database_schema
+from jvstable.infra.database import init_database_schema
+from jvstable.orchestration.check_stubs import run_check_stubs
 
 
 @pytest.mark.integration

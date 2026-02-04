@@ -7,10 +7,11 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
-from jvstable.core.database import refresh_pedigree_closure, set_etl_watermark
+from jvstable.core.models import ReadAndSaveOptions
 from jvstable.core.retry import with_retry
-from jvstable.orchestration.loaders._config import LoadConfig
+from jvstable.infra.database import refresh_pedigree_closure, set_etl_watermark
 from jvstable.orchestration.metrics import emit_phase_metrics, format_elapsed
+from jvstable.orchestration.phase_loaders._config import LoadConfig
 from jvstable.orchestration.progress import get_progress_key, load_progress
 
 logger = logging.getLogger(__name__)
@@ -19,7 +20,7 @@ logger = logging.getLogger(__name__)
 def load_masters_phase(
     config: LoadConfig,
     started_at: float,
-) -> Optional[Dict[str, Any]]:
+) -> Dict[str, Any]:
     """マスタフェーズ（DIFF → DIFN）を実行する.
 
     Args:
@@ -67,20 +68,22 @@ def load_masters_phase(
             config.wait_for_download(downloadcount_diff)
         if config.read_and_save_data:
             config.read_and_save_data(
-                readcount_diff,
-                config.courses,
-                phase="masters",
-                masters_format="old",
-                current_dataspec="DIFF",
-                resume_from_file_index=resume_diff,
-                progress_key=progress_key_masters,
-                progress_run_info={
-                    "start_date": str(config.start_date),
-                    "end_date": str(config.end_date),
-                    "phase": "masters",
-                    "masters_stream": "DIFF",
-                },
-                progress_file_index_key="last_file_index_diff",
+                ReadAndSaveOptions(
+                    readcount=readcount_diff,
+                    courses=config.courses,
+                    phase="masters",
+                    masters_format="old",
+                    current_dataspec="DIFF",
+                    resume_from_file_index=resume_diff,
+                    progress_key=progress_key_masters,
+                    progress_run_info={
+                        "start_date": str(config.start_date),
+                        "end_date": str(config.end_date),
+                        "phase": "masters",
+                        "masters_stream": "DIFF",
+                    },
+                    progress_file_index_key="last_file_index_diff",
+                )
             )
         elapsed = time.monotonic() - started_at
         logger.info("マスタ（DIFF・旧フォーマット）完了（%s）", format_elapsed(elapsed))
@@ -130,20 +133,22 @@ def load_masters_phase(
             config.wait_for_download(downloadcount_difn)
         if config.read_and_save_data:
             config.read_and_save_data(
-                readcount_difn,
-                config.courses,
-                phase="masters",
-                masters_format="new",
-                current_dataspec="DIFN",
-                resume_from_file_index=resume_difn,
-                progress_key=progress_key_masters,
-                progress_run_info={
-                    "start_date": str(config.start_date),
-                    "end_date": str(config.end_date),
-                    "phase": "masters",
-                    "masters_stream": "DIFN",
-                },
-                progress_file_index_key="last_file_index_difn",
+                ReadAndSaveOptions(
+                    readcount=readcount_difn,
+                    courses=config.courses,
+                    phase="masters",
+                    masters_format="new",
+                    current_dataspec="DIFN",
+                    resume_from_file_index=resume_difn,
+                    progress_key=progress_key_masters,
+                    progress_run_info={
+                        "start_date": str(config.start_date),
+                        "end_date": str(config.end_date),
+                        "phase": "masters",
+                        "masters_stream": "DIFN",
+                    },
+                    progress_file_index_key="last_file_index_difn",
+                )
             )
         elapsed = time.monotonic() - started_at
         logger.info("マスタ（DIFN・新フォーマット）完了（%s）", format_elapsed(elapsed))
@@ -156,9 +161,7 @@ def load_masters_phase(
         logger.debug("JVClose（RACE 取得前）: %s", e)
 
     # pedigree_closure 再構築
-    logger.info("pedigree_closure を再構築しています...")
     refresh_pedigree_closure(config.engine)
-    logger.info("pedigree_closure の再構築が完了しました")
 
     if config.incremental:
         with config.engine.begin() as conn:

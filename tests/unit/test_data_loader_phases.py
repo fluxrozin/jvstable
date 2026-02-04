@@ -45,9 +45,10 @@ def mock_api_no_data():
 
 def test_load_race_data_masters_phase(mock_api_no_data, mock_engine) -> None:
     """masters フェーズの正常系（データなしで早期 return）."""
-    with patch("jvstable.orchestration.loaders.masters.refresh_pedigree_closure"):
+    with patch("jvstable.orchestration.phase_loaders.masters.refresh_pedigree_closure"):
         with patch(
-            "jvstable.orchestration.loaders.masters.load_progress", return_value={}
+            "jvstable.orchestration.phase_loaders.masters.load_progress",
+            return_value={},
         ):
             loader = DataLoader(db_engine=mock_engine, jra_api=mock_api_no_data)
             result = loader.load_race_data(
@@ -106,8 +107,11 @@ def test_load_race_data_phase_return_structure(mock_api_no_data, mock_engine) ->
     """各フェーズの戻り値に event, phase, start_date, end_date, incremental, record_count_by_spec が含まれる."""
     with (
         patch("jvstable.data_loader._load_progress", return_value={}),
-        patch("jvstable.orchestration.loaders.masters.refresh_pedigree_closure"),
-        patch("jvstable.orchestration.loaders.masters.load_progress", return_value={}),
+        patch("jvstable.orchestration.phase_loaders.masters.refresh_pedigree_closure"),
+        patch(
+            "jvstable.orchestration.phase_loaders.masters.load_progress",
+            return_value={},
+        ),
     ):
         loader = DataLoader(db_engine=mock_engine, jra_api=mock_api_no_data)
         for phase in ("masters", "races", "odds", "mining"):
@@ -169,10 +173,14 @@ def test_resume_from_saved_progress(mock_engine) -> None:
     api.jv_gets.side_effect = jv_gets
 
     with patch("jvstable.data_loader._load_progress", side_effect=load_progress):
-        with patch("jvstable.data_loader._save_progress_run"):
-            with patch("jvstable.data_loader.update_interval_days"):
-                with patch("jvstable.data_loader.update_post_pace_position_4c_ratio"):
-                    with patch("jvstable.data_loader.update_post_speed_figure"):
+        with patch("jvstable.orchestration.read_loop.save_progress_run"):
+            with patch("jvstable.orchestration.read_loop.update_interval_days"):
+                with patch(
+                    "jvstable.orchestration.read_loop.update_post_pace_position_4c_ratio"
+                ):
+                    with patch(
+                        "jvstable.orchestration.read_loop.update_post_speed_figure"
+                    ):
                         loader = DataLoader(db_engine=mock_engine, jra_api=api)
                         loader.load_race_data(
                             start_date=date(2024, 1, 1),
@@ -217,10 +225,14 @@ def test_resume_from_saved_progress_with_real_file(mock_engine, tmp_path: Path) 
     api.jv_gets.side_effect = jv_gets
 
     with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
-        with patch("jvstable.data_loader._save_progress_run"):
-            with patch("jvstable.data_loader.update_interval_days"):
-                with patch("jvstable.data_loader.update_post_pace_position_4c_ratio"):
-                    with patch("jvstable.data_loader.update_post_speed_figure"):
+        with patch("jvstable.orchestration.read_loop.save_progress_run"):
+            with patch("jvstable.orchestration.read_loop.update_interval_days"):
+                with patch(
+                    "jvstable.orchestration.read_loop.update_post_pace_position_4c_ratio"
+                ):
+                    with patch(
+                        "jvstable.orchestration.read_loop.update_post_speed_figure"
+                    ):
                         loader = DataLoader(db_engine=mock_engine, jra_api=api)
                         loader.load_race_data(
                             start_date=date(2024, 1, 1),
@@ -243,13 +255,15 @@ def test_eof_processing_flushes_buffers(mock_engine) -> None:
     api.jv_gets.side_effect = [(0, None, "")]  # 即 EOF
 
     with patch("jvstable.data_loader._load_progress", return_value={}):
-        with patch("jvstable.data_loader._save_progress_run"):
-            with patch("jvstable.data_loader._clear_progress_run"):
-                with patch("jvstable.data_loader.update_interval_days"):
+        with patch("jvstable.orchestration.read_loop.save_progress_run"):
+            with patch("jvstable.orchestration.read_loop.clear_progress_run"):
+                with patch("jvstable.orchestration.read_loop.update_interval_days"):
                     with patch(
-                        "jvstable.data_loader.update_post_pace_position_4c_ratio"
+                        "jvstable.orchestration.read_loop.update_post_pace_position_4c_ratio"
                     ):
-                        with patch("jvstable.data_loader.update_post_speed_figure"):
+                        with patch(
+                            "jvstable.orchestration.read_loop.update_post_speed_figure"
+                        ):
                             loader = DataLoader(db_engine=mock_engine, jra_api=api)
                             loader.load_race_data(
                                 start_date=date(2024, 1, 1),
@@ -272,14 +286,16 @@ def test_eof_processing_updates_derived_columns(mock_engine) -> None:
     api.jv_gets.side_effect = [(0, None, "")]
 
     with patch("jvstable.data_loader._load_progress", return_value={}):
-        with patch("jvstable.data_loader._save_progress_run"):
-            with patch("jvstable.data_loader._clear_progress_run"):
-                with patch("jvstable.data_loader.update_interval_days") as m_interval:
+        with patch("jvstable.orchestration.read_loop.save_progress_run"):
+            with patch("jvstable.orchestration.read_loop.clear_progress_run"):
+                with patch(
+                    "jvstable.orchestration.read_loop.update_interval_days"
+                ) as m_interval:
                     with patch(
-                        "jvstable.data_loader.update_post_pace_position_4c_ratio"
+                        "jvstable.orchestration.read_loop.update_post_pace_position_4c_ratio"
                     ) as m_4c:
                         with patch(
-                            "jvstable.data_loader.update_post_speed_figure"
+                            "jvstable.orchestration.read_loop.update_post_speed_figure"
                         ) as m_speed:
                             loader = DataLoader(db_engine=mock_engine, jra_api=api)
                             loader.load_race_data(
@@ -300,8 +316,8 @@ def test_eof_processing_odds_phase_closes_streams(mock_engine) -> None:
     api.jv_gets.side_effect = [(0, None, "")]
 
     with patch("jvstable.data_loader._load_progress", return_value={}):
-        with patch("jvstable.data_loader._save_progress_run"):
-            with patch("jvstable.data_loader._clear_progress_run"):
+        with patch("jvstable.orchestration.read_loop.save_progress_run"):
+            with patch("jvstable.orchestration.read_loop.clear_progress_run"):
                 loader = DataLoader(db_engine=mock_engine, jra_api=api)
                 loader.load_race_data(
                     start_date=date(2024, 1, 1),
@@ -362,3 +378,75 @@ def test_error_during_jv_open_failure_still_closes(mock_engine) -> None:
                 phase="races",
             )
     api.jv_close.assert_called()
+
+
+def test_invalid_record_in_stream_skipped_then_eof(mock_engine) -> None:
+    """ストリーム中に不正レコード（パース失敗）が含まれてもスキップして EOF まで続行する（Fail-Soft）."""
+    api = MagicMock()
+    api.jv_open.side_effect = [
+        (0, 1, 0, "20240101000000"),
+        (0, 0, 0, ""),
+        (0, 0, 0, ""),
+        (0, 0, 0, ""),
+    ]
+    api.jv_close.return_value = None
+    # 1件目: 不正バイト列（parse_record が None を返す想定）→ スキップ
+    # 2件目: EOF
+    api.jv_gets.side_effect = [
+        (1, b"X", "file.dat"),  # 不正・短すぎでパースされずスキップ
+        (0, None, ""),  # EOF
+    ]
+
+    with patch("jvstable.data_loader._load_progress", return_value={}):
+        with patch("jvstable.orchestration.read_loop.save_progress_run"):
+            with patch("jvstable.orchestration.read_loop.clear_progress_run"):
+                with patch("jvstable.orchestration.read_loop.update_interval_days"):
+                    with patch(
+                        "jvstable.orchestration.read_loop.update_post_pace_position_4c_ratio"
+                    ):
+                        with patch(
+                            "jvstable.orchestration.read_loop.update_post_speed_figure"
+                        ):
+                            loader = DataLoader(db_engine=mock_engine, jra_api=api)
+                            result = loader.load_race_data(
+                                start_date=date(2024, 1, 1),
+                                end_date=date(2024, 1, 31),
+                                phase="races",
+                            )
+    assert result is not None
+    assert result["phase"] == "races"
+    assert result["event"] == "phase_metrics"
+    api.jv_close.assert_called()
+
+
+def test_process_auxiliary_stream_ret_minus1_continues_then_eof(mock_engine) -> None:
+    """_process_auxiliary_stream: ret==-1 はファイル切替として continue、ret==0 で break する."""
+    api = MagicMock()
+    api.jv_open.return_value = (0, 2, 0, "20240101000000")
+    api.jv_close.return_value = None
+    # -1 が2回（ファイル切替）、1件有効レコード、0 で EOF
+    api.jv_gets.side_effect = [
+        (-1, None, "f1.dat"),
+        (-1, None, "f2.dat"),
+        (1, b"CS\x01", "f2.dat"),  # parse_record が CS を返す最小
+        (0, None, ""),
+    ]
+    loader = DataLoader(db_engine=mock_engine, jra_api=api)
+    with patch("jvstable.data_loader.parse_record") as m_parse:
+        m_parse.return_value = {"record_spec": "CS", "course_cd": "01"}
+        count = loader._process_auxiliary_stream("COMM", "CS", "20240101000000", 4)
+    assert count == 1
+    assert api.jv_gets.call_count == 4
+    api.jv_close.assert_called_once()
+
+
+def test_process_auxiliary_stream_jv_close_once_on_early_return(mock_engine) -> None:
+    """_process_auxiliary_stream: データなし早期 return 時も jv_close は finally で1回だけ呼ばれる."""
+    api = MagicMock()
+    api.jv_open.return_value = (0, 0, 0, "")
+    api.jv_close.return_value = None
+    loader = DataLoader(db_engine=mock_engine, jra_api=api)
+    count = loader._process_auxiliary_stream("COMM", "CS", "20240101000000", 4)
+    assert count == 0
+    api.jv_gets.assert_not_called()
+    api.jv_close.assert_called_once()

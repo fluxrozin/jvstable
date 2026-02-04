@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 import os
+import time
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -21,6 +23,8 @@ _DEFAULT_SCHEMA_PATH = _project_root / "schemas" / "init.sql"
 
 # code_masters シード（ON CONFLICT で冪等）
 _CODE_MASTERS_SEED_PATH = _project_root / "schemas" / "seeds" / "code_masters.sql"
+
+logger = logging.getLogger(__name__)
 
 
 def get_db_connection_string(
@@ -170,14 +174,16 @@ def _get_public_relations_by_kind(conn: Connection, relkind: str) -> list[str]:
         else ""
     )
     result = conn.execute(
-        text(f"""
+        text(
+            f"""
         SELECT c.relname
         FROM pg_class c
         JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = 'public' AND c.relkind = :relkind
         {kind_filter}
         ORDER BY c.relname
-        """),
+        """
+        ),
         {"relkind": relkind},
     )
     return [row[0] for row in result]
@@ -295,13 +301,15 @@ def set_etl_watermark(
 ) -> None:
     """etl_watermarks の指定 phase の last_fetched_at を UPSERT する。"""
     conn.execute(
-        text("""
+        text(
+            """
             INSERT INTO etl_watermarks (phase, last_fetched_at, updated_at)
             VALUES (:phase, :last_fetched_at, CURRENT_TIMESTAMP)
             ON CONFLICT (phase) DO UPDATE SET
                 last_fetched_at = EXCLUDED.last_fetched_at,
                 updated_at = CURRENT_TIMESTAMP
-            """),
+            """
+        ),
         {"phase": phase, "last_fetched_at": last_fetched_at},
     )
 
@@ -330,18 +338,59 @@ def run_sql_file(
         conn.execute(text(sql))
 
 
+# refresh_pedigree_closure プロシージャを init.sql から抽出するためのマーカー
+_PEDIGREE_PROC_START = "CREATE OR REPLACE PROCEDURE refresh_pedigree_closure()"
+_PEDIGREE_PROC_END = "$$;"
+
+
+def _apply_pedigree_closure_procedure(conn: Connection) -> None:
+    """init.sql に定義された refresh_pedigree_closure プロシージャを DB に適用する。
+
+    既存 DB でプロシージャが古い場合に、CALL の前に最新定義で上書きする。
+    """
+    init_sql = _DEFAULT_SCHEMA_PATH.read_text(encoding="utf-8")
+    start = init_sql.find(_PEDIGREE_PROC_START)
+    if start == -1:
+        raise ValueError(
+            "init.sql に refresh_pedigree_closure プロシージャが見つかりません"
+        )
+    as_dollar = init_sql.find("AS $$", start)
+    if as_dollar == -1:
+        raise ValueError(
+            "init.sql の refresh_pedigree_closure プロシージャ内に AS $$ が見つかりません"
+        )
+    end = init_sql.find(_PEDIGREE_PROC_END, as_dollar)
+    if end == -1:
+        raise ValueError(
+            "init.sql の refresh_pedigree_closure プロシージャの終端 $$; が見つかりません"
+        )
+    procedure_sql = init_sql[start : end + len(_PEDIGREE_PROC_END)]
+    conn.execute(text(procedure_sql))
+
+
 def refresh_pedigree_closure(engine: Engine) -> None:
     """pedigree_closure テーブルを再構築する。
 
-    horses テーブルの sire_cd / dam_cd を元に、ストアドプロシージャ
-    refresh_pedigree_closure() を呼び出し、5代までの祖先-子孫関係を
-    TRUNCATE → INSERT で一括投入する。日次夜間バッチや馬マスタ投入後に実行する。
+    まず init.sql に定義された refresh_pedigree_closure() プロシージャを
+    DB に適用（CREATE OR REPLACE）し、続けて CALL で 5 代までの祖先-子孫関係を
+    TRUNCATE → INSERT で一括投入する。既存 DB でプロシージャが古い場合も
+    常に最新定義で上書きしてから実行する。
 
     Args:
         engine: SQLAlchemy エンジン
     """
+    logger.info("pedigree_closure を再構築しています...")
+    started = time.monotonic()
     with engine.begin() as conn:
+        _apply_pedigree_closure_procedure(conn)
         conn.execute(text("CALL refresh_pedigree_closure()"))
+    elapsed = time.monotonic() - started
+    from jvstable.orchestration.metrics import format_elapsed
+
+    logger.info(
+        "pedigree_closure の再構築が完了しました（所要時間: %s）",
+        format_elapsed(elapsed),
+    )
 
 
 def refresh_all_statistics(engine: Engine) -> None:

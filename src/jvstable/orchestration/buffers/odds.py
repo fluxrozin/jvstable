@@ -6,6 +6,7 @@ O1〜O4（オッズ）、HR/H1（単勝時系列）、払戻、票数をバッ�
 
 from __future__ import annotations
 
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
@@ -18,6 +19,8 @@ from jvstable.orchestration.constants import (
     ODDS_PARALLEL_MAX_WORKERS,
     ODDS_PARALLEL_THRESHOLD,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class OddsBuffer:
@@ -170,21 +173,31 @@ class OddsBuffer:
 
     def close(self) -> None:
         """残りのバッファを flush し、接続をクローズする。"""
+        first_error: Exception | None = None
         self.flush_all()
         for c, t in self._connections:
             try:
                 t.commit()
-            except Exception:
+            except Exception as e:
+                if first_error is None:
+                    first_error = e
+                logger.exception("オッズ接続のコミットに失敗しました")
                 try:
                     t.rollback()
-                except Exception:
-                    pass
+                except Exception as rollback_err:
+                    logger.exception(
+                        "オッズ接続のロールバックに失敗しました: %s", rollback_err
+                    )
             finally:
                 try:
                     c.close()
-                except Exception:
-                    pass
+                except Exception as e:
+                    if first_error is None:
+                        first_error = e
+                    logger.exception("オッズ接続のクローズに失敗しました")
         self._connections.clear()
+        if first_error is not None:
+            raise first_error
 
     @property
     def odds_count(self) -> int:

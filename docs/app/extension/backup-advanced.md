@@ -2,17 +2,22 @@
 
 より高度なバックアップ戦略（PITR、WAL アーカイブ、リテンション、自動化）の設計を定義する。
 
+**現状の実装**: リポジトリルートの [`docker-compose.yml`](../../../docker-compose.yml) の `backups` サービス。
+
 ---
 
 ## 1. 現状
 
-現在のバックアップ方針:
+現在のバックアップ実装は **`docker-compose.yml`** の `backups` サービスで行っている。
 
-- 日次 pg_dump
-- docker-compose 利用時は `./pgdata` のコピー
-- 手動または cron/タスクスケジューラでの実行
+- **イメージ**: `prodrigestivill/postgres-backup-local:18`
+- **方式**: pg_dump による SQL ダンプを gzip 圧縮（`BACKUP_SUFFIX=.sql.gz`）
+- **出力先**: `./pgdumps`（コンテナ内 `/backups` にマウント）
+- **スケジュール**: 環境変数 `BACKUP_SCHEDULE`（既定: `@weekly`）
+- **保持期間**: 環境変数 `BACKUP_KEEP_DAYS`（既定: 60 日）
+- **接続先**: 同一 compose 内の `db` サービス（POSTGRES_HOST=db）
 
-詳細は [../operations/05-backup-recovery.md](../operations/05-backup-recovery.md) を参照する。
+手動運用や `./pgdata` のコピー、および詳細な手順は [../operations/05-backup-recovery.md](../operations/05-backup-recovery.md) を参照する。
 
 ---
 

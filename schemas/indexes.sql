@@ -27,6 +27,8 @@ CREATE INDEX IF NOT EXISTS idx_horses_dam_sire_cd ON horses(dam_sire_cd);
 CREATE INDEX IF NOT EXISTS idx_horses_breeder_cd ON horses(breeder_cd);
 CREATE INDEX IF NOT EXISTS idx_horses_breeding_num ON horses(breeding_num);
 CREATE INDEX IF NOT EXISTS idx_horses_stub ON horses(is_stub) WHERE is_stub = TRUE;
+-- pedigree_closure 再構築時の再帰 JOIN 用（正規化 horse_cd で検索）
+CREATE INDEX IF NOT EXISTS idx_horses_horse_cd_norm ON horses ((LPAD(TRIM(LEADING '0' FROM COALESCE(horse_cd, '')), 10, '0')));
 
 -- 2. races
 CREATE INDEX IF NOT EXISTS idx_races_date ON races(date);

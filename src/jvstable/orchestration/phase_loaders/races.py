@@ -6,8 +6,9 @@ import logging
 import time
 from typing import Any, Dict, Optional
 
-from jvstable.orchestration.loaders._config import LoadConfig
+from jvstable.core.models import ReadAndSaveOptions
 from jvstable.orchestration.metrics import emit_phase_metrics, format_elapsed
+from jvstable.orchestration.phase_loaders._config import LoadConfig
 from jvstable.orchestration.progress import get_progress_key, load_progress
 
 logger = logging.getLogger(__name__)
@@ -19,7 +20,7 @@ def load_races_phase(
     readcount: int,
     downloadcount: int,
     lastfiletimestamp: str,
-) -> Optional[Dict[str, Any]]:
+) -> Dict[str, Any]:
     """レースフェーズ（RA/SE）を実行する.
 
     Args:
@@ -62,20 +63,22 @@ def load_races_phase(
 
     if config.read_and_save_data:
         config.read_and_save_data(
-            readcount,
-            config.courses,
-            phase="races",
-            current_dataspec="RACE",
-            start_date=config.start_date,
-            end_date=config.end_date,
-            resume_from_file_index=resume_from_file_index,
-            progress_key=progress_key,
-            progress_run_info={
-                "start_date": str(config.start_date),
-                "end_date": str(config.end_date),
-                "phase": "races",
-                "use_setup": config.use_setup,
-            },
+            ReadAndSaveOptions(
+                readcount=readcount,
+                courses=config.courses,
+                phase="races",
+                current_dataspec="RACE",
+                start_date=config.start_date,
+                end_date=config.end_date,
+                resume_from_file_index=resume_from_file_index,
+                progress_key=progress_key,
+                progress_run_info={
+                    "start_date": str(config.start_date),
+                    "end_date": str(config.end_date),
+                    "phase": "races",
+                    "use_setup": config.use_setup,
+                },
+            )
         )
 
     elapsed = time.monotonic() - started_at

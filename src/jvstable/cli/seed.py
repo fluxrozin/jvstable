@@ -4,7 +4,7 @@ import logging
 from pathlib import Path
 
 from jvstable.cli._common import PROJECT_ROOT, add_log_file_handler
-from jvstable.core.database import (
+from jvstable.infra.database import (
     create_engine_from_env,
     refresh_all_statistics,
     refresh_pedigree_closure,
@@ -27,10 +27,8 @@ def seed_code_masters_cmd(log_file: str | None = None) -> None:
 def refresh_pedigree_cmd(log_file: str | None = None) -> None:
     """pedigree_closure テーブルを再構築する（horses の sire_cd / dam_cd から5代まで閉包を生成）。"""
     add_log_file_handler(log_file)
-    logger.info("pedigree_closure を再構築しています...")
     engine = create_engine_from_env()
     refresh_pedigree_closure(engine)
-    logger.info("pedigree_closure の再構築が完了しました")
 
 
 def apply_views_cmd(
