@@ -199,7 +199,7 @@ class DataLoader:
             1: "1(通常)",
         }.get(config.option, str(config.option))
         logger.info(
-            "データ取得開始: %s ～ %s（phase=%s, option=%s）",
+            "データ取得開始: %s ～ %s (phase=%s, option=%s)",
             config.start_date,
             config.end_date,
             phase,
@@ -234,13 +234,13 @@ class DataLoader:
             if return_code != 0 or readcount == 0:
                 if return_code != 0:
                     logger.warning(
-                        "JVOpenエラー: return_code=%s, readcount=%s（phase=%s）",
+                        "JVOpenエラー: return_code=%s, readcount=%s (phase=%s)",
                         return_code,
                         readcount,
                         phase,
                     )
                 else:
-                    logger.info("該当するデータがありません（phase=%s）", phase)
+                    logger.info("該当するデータがありません(phase=%s)", phase)
                 elapsed = time.monotonic() - started_at
                 # データなしまたはエラーの場合は空の record_count_by_spec を返す
                 return _emit_phase_metrics(
@@ -267,7 +267,7 @@ class DataLoader:
             # 未知のフェーズ（到達しないはず）
             elapsed = time.monotonic() - started_at
             logger.info(
-                "データ取得完了: 最終タイムスタンプ=%s（合計 %s）",
+                "データ取得完了: 最終タイムスタンプ=%s (合計 %s)",
                 lastfiletimestamp,
                 _format_elapsed(elapsed),
             )
@@ -322,22 +322,15 @@ class DataLoader:
                 delays=(1.0, 2.0, 4.0),
             )
             if return_code != 0 or readcount == 0:
-                if return_code != 0:
-                    logger.warning(
-                        "データ種別=%s スキップ: return_code=%s, readcount=%s（データなしのため）",
-                        dataspec,
-                        return_code,
-                        readcount,
-                    )
-                else:
-                    logger.warning(
-                        "データ種別=%s スキップ: データなし (readcount=%s)",
-                        dataspec,
-                        readcount,
-                    )
+                # データなしは正常動作のためINFOレベル（return_code=-1はJV-Link仕様で「該当なし」を意味）
+                logger.info(
+                    "該当するデータがありません(データ種別=%s, return_code=%s)",
+                    dataspec,
+                    return_code,
+                )
                 return 0
             logger.info(
-                "読み込み・処理開始: データ種別=%s, ファイル数=%s（ダウンロード=%s）",
+                "読み込み・処理開始: データ種別=%s, ファイル数=%s (ダウンロード=%s)",
                 dataspec,
                 readcount,
                 downloadcount,
@@ -418,7 +411,7 @@ class DataLoader:
         # option=2（速報）では COMM/SLOP/WOOD は JVOpen に指定できない（指定可能なのは RACE, TOKU 等のみ）
         if option == 2:
             logger.debug(
-                "option=2（速報）のため COMM/SLOP/WOOD はスキップします（RACE ストリーム内の CS/HC/WC で取得済み）"
+                "option=2(速報)のため COMM/SLOP/WOOD はスキップします(RACE ストリーム内の CS/HC/WC で取得済み)"
             )
             return
 

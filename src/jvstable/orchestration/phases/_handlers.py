@@ -131,8 +131,6 @@ def handle_race_record(
                 "(distance, track_cd, weather_cd, etc.) will be null",
                 len(data),
             )
-        else:
-            logger.debug("RA record length: %d", len(data))
 
         # 競馬場フィルタ
         if ctx.courses:
@@ -213,6 +211,89 @@ def handle_race_record(
         return True
 
     return False
+
+
+# ShussoKubun（出走区分）から exception_cd へのマッピング
+# 2: 締切除外馬 → '2'（発走除外）
+# 5: 再投票除外馬 → '2'（発走除外）
+# 6: 馬番なし出走取消馬 → '1'（出走取消）
+# 9: 取消馬 → '1'（出走取消）
+_SHUSSO_TO_EXCEPTION: Dict[str, str] = {
+    "2": "2",
+    "5": "2",
+    "6": "1",
+    "9": "1",
+}
+
+
+def handle_jg_record(
+    ctx: PhaseContext,
+    record_spec: str,
+    parsed: Dict[str, Any],
+) -> bool:
+    """競走馬除外情報（JG）を処理する.
+
+    JGレコードは出馬確定時に配信され、除外馬の情報を含む。
+    ShussoKubun（出走区分）が除外を示す値（2, 5, 6, 9）の場合、
+    race_entries の exception_cd と is_cancelled を更新する。
+
+    Args:
+        ctx: フェーズコンテキスト
+        record_spec: レコード種別（JG）
+        parsed: パース済みレコード
+
+    Returns:
+        処理した場合 True、スキップした場合 False
+    """
+    if record_spec != "JG":
+        return False
+
+    race_id = parsed.get("race_id")
+    horse_cd = parsed.get("horse_cd")
+    entry_status = parsed.get("entry_status")  # ShussoKubun
+
+    if not race_id or not horse_cd:
+        return False
+
+    # entry_status が None または文字列でない場合はスキップ
+    if not isinstance(entry_status, str):
+        ctx.increment_record_count("JG")
+        return True
+
+    # 除外を示す値でない場合はスキップ
+    exception_cd = _SHUSSO_TO_EXCEPTION.get(entry_status)
+    if not exception_cd:
+        ctx.increment_record_count("JG")
+        return True
+
+    # race_entries を更新
+    from sqlalchemy import text
+
+    t_db_start = time.monotonic()
+    try:
+        with ctx.engine.begin() as conn:
+            conn.execute(
+                text("""
+                    UPDATE race_entries
+                    SET exception_cd = :exception_cd,
+                        is_cancelled = TRUE,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE race_id = :race_id AND horse_cd = :horse_cd
+                """),
+                {
+                    "race_id": race_id,
+                    "horse_cd": horse_cd,
+                    "exception_cd": exception_cd,
+                },
+            )
+    except Exception as e:
+        logger.warning(
+            "JG: 除外情報の更新に失敗 race_id=%s, horse_cd=%s: %s", race_id, horse_cd, e
+        )
+
+    ctx.add_db_elapsed(time.monotonic() - t_db_start)
+    ctx.increment_record_count("JG")
+    return True
 
 
 def handle_training_record(

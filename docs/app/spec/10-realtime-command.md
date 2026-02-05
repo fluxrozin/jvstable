@@ -89,9 +89,12 @@ uv run python -m jvstable.cli realtime [オプション]
 | `--date` | × | 取得対象日（YYYY-MM-DD）。省略時は当日 | 当日 |
 | `--courses` | × | 競馬場コードをカンマ区切り（例: `05,06,09`） | 当日開催の全場 |
 | `--races` | × | レース番号をカンマ区切り（例: `1,11,12`） | 全レース（1〜12） |
+| `--race-id` | × | netkeiba形式のレースID（例: `202605010211`）。オンデマンド用 | - |
 | `--dataspec` | × | 取得する dataspec（複数指定可、カンマ区切り） | 全対象（2.1参照） |
 | `--once` | × | 1回実行して終了（スケジューリングしない） | false |
 | `--log-file PATH` | × | ログ出力先ファイル | `logs/jvstable.log` |
+
+**`--race-id` オプション**: netkeiba形式のレースID（YYYYJJKKDDRR）を指定して、特定レースの速報データを取得する。オンデマンド取得用であり、`--once` と併用することを前提とする。DBの `races` テーブルから日付を取得してJVRTOpenのkey形式に変換する。
 
 #### dataspec の取得単位
 
@@ -116,6 +119,12 @@ uv run python -m jvstable.cli realtime --dataspec 0B11 --once
 
 # 開催情報のみ取得（天候・馬場確認用）
 uv run python -m jvstable.cli realtime --dataspec 0B14 --once
+
+# 特定レースの速報データを取得（オンデマンド、netkeiba形式ID）
+uv run python -m jvstable.cli realtime --race-id 202605010211 --once
+
+# 複数レースを指定（オンデマンド）
+uv run python -m jvstable.cli realtime --race-id 202605010211,202605010212 --once
 ```
 
 ### 3.4 動作フロー
@@ -552,12 +561,46 @@ import requests
 REALTIME_API_URL = "http://localhost:8032"
 
 def refresh_realtime(race_id: str | None = None) -> dict:
+    """特定レースの速報データを取得（netkeiba形式IDを使用）."""
     url = f"{REALTIME_API_URL}/api/realtime/refresh"
     if race_id:
         url = f"{url}/{race_id}"
     response = requests.post(url, timeout=60)
     response.raise_for_status()
     return response.json()
+```
+
+### 8.4 netkeiba形式からJVRTOpen key形式への変換
+
+`--race-id` オプションで指定されたnetkeiba形式のIDを、JVRTOpenのkey形式に変換する。
+
+```
+netkeiba形式: YYYYJJKKDDRR（年+競馬場+回次+日次+レース番号）
+JVRTOpen key: YYYYMMDDJJRR（年月日+競馬場+レース番号）
+```
+
+```python
+def netkeiba_to_jvlink_key(conn, netkeiba_id: str) -> str | None:
+    """netkeiba形式のrace_idをJVRTOpenのkey形式に変換.
+    
+    Args:
+        conn: DBコネクション
+        netkeiba_id: netkeiba形式のrace_id（例: 202605010211）
+    
+    Returns:
+        JVRTOpenのkey形式（例: 202602010511）、見つからない場合はNone
+    """
+    result = conn.execute(text("""
+        SELECT date, course_cd, race_number FROM races
+        WHERE race_id = :race_id
+    """), {"race_id": netkeiba_id})
+    row = result.fetchone()
+    if row:
+        date_str = row[0].strftime("%Y%m%d")
+        course_cd = row[1]
+        race_num = f"{row[2]:02d}"
+        return f"{date_str}{course_cd}{race_num}"
+    return None
 ```
 
 ---

@@ -128,6 +128,52 @@ def build_race_context(
     )
 
 
+# course_records キャッシュ（セッション中にメモリ上で保持）
+_course_records_cache: Dict[Tuple[str, str, int], Tuple[str, str]] = {}
+_course_records_cache_loaded: bool = False
+
+
+def load_course_records_cache(conn: Conn) -> None:
+    """course_records テーブルを一括読み込みしてキャッシュに格納する。
+
+    record_type='2'（コースレコード）のみを対象とする。
+    """
+    global _course_records_cache, _course_records_cache_loaded
+    if _course_records_cache_loaded:
+        return
+    rows = conn.execute(
+        text("""
+            SELECT course_cd, track_cd, distance, record_type, record_time
+            FROM course_records
+            WHERE record_type = '2'
+        """)
+    ).fetchall()
+    _course_records_cache.clear()
+    for row in rows:
+        course_cd = (str(row[0]).strip() if row[0] else "").zfill(2)
+        track_cd = (str(row[1]).strip() if row[1] else "").zfill(2)
+        distance = row[2]
+        record_type = row[3]
+        record_time = row[4]
+        if distance is not None:
+            # (course_cd, track_cd, distance) でキャッシュ
+            key = (course_cd, track_cd, int(distance))
+            _course_records_cache[key] = (record_type, record_time)
+            # track_cd なしのフォールバック用キーも追加
+            fallback_key = (course_cd, "", int(distance))
+            if fallback_key not in _course_records_cache:
+                _course_records_cache[fallback_key] = (record_type, record_time)
+    _course_records_cache_loaded = True
+    logger.debug("course_records キャッシュをロード: %d 件", len(_course_records_cache))
+
+
+def clear_course_records_cache() -> None:
+    """course_records キャッシュをクリアする。"""
+    global _course_records_cache, _course_records_cache_loaded
+    _course_records_cache.clear()
+    _course_records_cache_loaded = False
+
+
 def _lookup_course_record_for_race(
     conn: Conn,
     course_cd: str,
@@ -137,12 +183,9 @@ def _lookup_course_record_for_race(
     """
     course_records からそのコースの現在のコースレコード（参照用）を取得する。
 
+    キャッシュがロード済みの場合はキャッシュから取得する（高速）。
     post_record_type / post_record_time は「そのコースの現在のレコード」として
     全レースで投入する。record_type = '2'（コースレコード）の行を参照する。
-    1) (course_cd, track_cd, distance, record_type='2') の行を取得する。
-    2) 見つからなければ course_cd のゼロパディング違いで再検索する。
-    3) まだ見つからなければ (course_cd, distance, record_type='2') のみで検索する
-       （track_cd が RA と RC で食い違う場合のフォールバック）。
     """
     if not course_cd or distance is None:
         return (None, None)
@@ -151,6 +194,26 @@ def _lookup_course_record_for_race(
     track_cd_norm = (str(track_cd).strip() if track_cd is not None else "").zfill(2)
     if not course_cd_norm:
         return (None, None)
+
+    # キャッシュがロード済みならキャッシュからルックアップ
+    if _course_records_cache_loaded:
+        # 1) (course_cd, track_cd, distance) で検索
+        key = (course_cd_norm, track_cd_norm, int(distance))
+        if key in _course_records_cache:
+            return _course_records_cache[key]
+        # 2) course_cd のゼロなしバージョンで検索
+        course_cd_alt = course_cd_norm.lstrip("0") or "0"
+        if course_cd_alt != course_cd_norm:
+            key_alt = (course_cd_alt.zfill(2), track_cd_norm, int(distance))
+            if key_alt in _course_records_cache:
+                return _course_records_cache[key_alt]
+        # 3) track_cd なしのフォールバック
+        fallback_key = (course_cd_norm, "", int(distance))
+        if fallback_key in _course_records_cache:
+            return _course_records_cache[fallback_key]
+        return (None, None)
+
+    # キャッシュ未ロード時は従来の DB クエリ（フォールバック）
     params = {
         "course_cd": course_cd_norm,
         "track_cd": track_cd_norm,
@@ -535,17 +598,24 @@ def flush_race_and_entries(
     se_list: List[Dict[str, Any]],
     *,
     conn: Optional[Conn] = None,
-) -> None:
+    skip_redundant_sync: bool = False,
+) -> Optional[str]:
     """
     1 race_id につき races と当該 race_entries を保存する。
 
     conn が None のときは engine.begin() で新規トランザクションを張り、処理後にコミットする。
     conn が渡されたときは既存トランザクション内で実行し、コミットは呼び出し側が行う（複数レースのバッチ用）。
+
+    Args:
+        skip_redundant_sync: True の場合、sync_race_entries_redundant をスキップする（バッチ化用）
+
+    Returns:
+        処理された race_id（バッチ用）。処理されなかった場合は None。
     """
     ctx = build_race_context(race_data)
     if ctx is None:
         logger.warning("レースコンテキストが組み立てられませんでした（RA スキップ）")
-        return
+        return None
     (
         race_id,
         race_date,
@@ -643,7 +713,8 @@ def flush_race_and_entries(
             jockey_name_map=jockey_name_map,
             trainer_name_map=trainer_name_map,
         )
-        sync_race_entries_redundant(c, race_id)
+        if not skip_redundant_sync:
+            sync_race_entries_redundant(c, race_id)
 
     try:
         if conn is not None:
@@ -651,7 +722,7 @@ def flush_race_and_entries(
         else:
             with engine.begin() as c:
                 _do_flush(c)
-        logger.debug("レース+出走馬を保存: %s (%s 頭)", race_id, len(se_list))
     except Exception as e:
         logger.error("レース+出走馬の保存に失敗: %s - %s", race_id, e)
         raise
+    return race_id

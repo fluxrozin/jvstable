@@ -26,6 +26,7 @@ from jvstable.orchestration.phases import PhaseContext
 from jvstable.orchestration.phases._handlers import (
     handle_breeding_record,
     handle_courses_record,
+    handle_jg_record,
     handle_master_record,
     handle_mining_record,
     handle_odds_record,
@@ -81,7 +82,7 @@ def log_file_progress(
 
     file_label = "最終ファイル分" if is_final else "1ファイル分"
     logger.debug(
-        "（phase=%s）%s: 合計 %s",
+        "(phase=%s) %s: 合計 %s",
         phase,
         file_label,
         format_elapsed(elapsed_file),
@@ -105,7 +106,7 @@ def log_file_progress(
         rate_per_sec = record_count / elapsed_sec if elapsed_sec > 0 else 0.0
         if total_record_count is not None:
             logger.info(
-                "（phase=%s）進捗: %s/%s ファイル, %s/%s レコード（%.1f 件/秒）",
+                "(phase=%s) 進捗: %s/%s ファイル, %s/%s レコード (%.1f 件/秒)",
                 phase,
                 reading_count,
                 readcount,
@@ -115,7 +116,7 @@ def log_file_progress(
             )
         else:
             logger.info(
-                "（phase=%s）進捗: %s/%s ファイル, %s レコード処理済み（%.1f 件/秒）",
+                "(phase=%s) 進捗: %s/%s ファイル, %s レコード処理済み (%.1f 件/秒)",
                 phase,
                 reading_count,
                 readcount,
@@ -150,7 +151,7 @@ def skip_to_resume_point(
             reading_count += 1
         elif ret_skip == 0:
             logger.warning(
-                "レジューム: EOF に達したためスキップを打ち切り（%s ファイルまで）",
+                "レジューム: EOF に達したためスキップを打ち切り(%s ファイルまで)",
                 reading_count,
             )
             break
@@ -198,7 +199,7 @@ def run_read_loop(
     last_file_at = phase_started_at
     jv_gets_elapsed_file = 0.0
     jv_gets_total_phase = 0.0
-    dataspec_label = current_dataspec or "（不明）"
+    dataspec_label = current_dataspec or "(不明)"
     logger.info(
         "読み込み・処理開始: データ種別=%s, phase=%s, 予定ファイル数=%s",
         dataspec_label,
@@ -239,7 +240,7 @@ def run_read_loop(
                 t_after_get = time.monotonic()
             else:
                 # ネイティブクラッシュ時に「どのファイルを読もうとしたか」をログに残す（ファイル切替時のみ）
-                _log_filename = current_read_filename or "（初回）"
+                _log_filename = current_read_filename or "(初回)"
                 if _log_filename != last_logged_read_filename:
                     logger.info("JV-Link読取開始: %s", _log_filename)
                     last_logged_read_filename = _log_filename
@@ -264,10 +265,26 @@ def run_read_loop(
                         raw_record_count_by_head[head_key] = (
                             raw_record_count_by_head.get(head_key, 0) + 1
                         )
-                    # phase=odds では対象外レコードはパースせず読み飛ばし
-                    # option=2（速報）のときは H6 もパースして ticket_sales_history に投入する
-                    if phase == "odds" and len(data) >= 2:
+                    # phase に応じて対象外レコードは JVSkip で効率的にスキップ
+                    # JVSkip は現在のファイル内の残りレコードを全てスキップし、
+                    # 次のファイルの先頭にポインタを進める
+                    # （蓄積系データは1ファイルに1レコード種別のみ収容されているため有効）
+                    if len(data) >= 2:
                         head = data[:2]
+                        # phase=races でスキップ対象のレコード種別
+                        races_skip = (
+                            b"O1",
+                            b"O2",
+                            b"O3",
+                            b"O4",
+                            b"O5",
+                            b"O6",
+                            b"HR",
+                            b"H1",
+                            b"H6",
+                            b"WF",
+                        )
+                        # phase=odds でスキップ対象のレコード種別
                         odds_skip = (
                             b"O5",
                             b"O6",
@@ -284,11 +301,26 @@ def run_read_loop(
                             b"WF",
                             b"JG",
                         )
-                        if option == 2:
-                            odds_skip = odds_skip  # H6 は含めない → パースする
-                        else:
+                        if option != 2:
                             odds_skip = odds_skip + (b"H6",)
-                        if head in odds_skip:
+
+                        should_skip = False
+                        if phase == "races" and head in races_skip:
+                            should_skip = True
+                        elif phase == "odds" and head in odds_skip:
+                            should_skip = True
+
+                        if should_skip:
+                            # JVSkip で残りのレコードをスキップ（record_iter 使用時は不可）
+                            if record_iter is None:
+                                api.jv_skip()
+                                reading_count += 1
+                                logger.debug(
+                                    "JVSkip: レコード種別 %s をファイル単位でスキップ（%s/%s）",
+                                    head.decode("shift_jis", errors="replace"),
+                                    reading_count,
+                                    readcount,
+                                )
                             continue
                     # レコード種別でパース・ルーティング
                     t_parse_start = time.monotonic()
@@ -306,6 +338,7 @@ def run_read_loop(
                     if phase == "masters" or phase == "races":
                         ctx.add_parse_elapsed(t_parse_end - t_parse_start)
                     # phase に応じて処理対象外のレコード種別をスキップ
+                    # （record_iter 使用時のフォールバック。通常は JVSkip で先にスキップ済み）
                     if phase == "races" and record_spec in (
                         "O1",
                         "O2",
@@ -316,6 +349,7 @@ def run_read_loop(
                         "HR",
                         "H1",
                         "H6",
+                        "WF",
                     ):
                         continue
                     if phase == "odds" and record_spec in (
@@ -374,6 +408,8 @@ def run_read_loop(
                         handle_speed_report_record(ctx, record_spec, parsed)
                     elif record_spec in ("RA", "SE"):
                         handle_race_record(ctx, record_spec, parsed, data)
+                    elif record_spec == "JG":
+                        handle_jg_record(ctx, record_spec, parsed)
 
             elif return_code == -1:
                 # ファイルの切替
@@ -433,7 +469,10 @@ def run_read_loop(
                         pass
                     else:
                         clear_progress_run(progress_key)
-                        logger.info("レジューム用進捗をクリアしました（正常完了）")
+                        logger.info(
+                            "レジューム用進捗をクリアしました(正常完了): %s",
+                            progress_key,
+                        )
                 jv_gets_total_phase += jv_gets_elapsed_file
                 elapsed_file = time.monotonic() - last_file_at
                 log_file_progress(
@@ -495,8 +534,8 @@ def run_read_loop(
                 ):
                     if raw_records_from_stream == 0:
                         logger.warning(
-                            "ストリームからレコードが1件も返っていません（JV-Link が空のファイルを返した可能性）。"
-                            "指定期間: %s ～ %s。option=2 の場合は「今週」の定義（曜日区切り等）を JV-Link 仕様で確認してください。",
+                            "ストリームからレコードが1件も返っていません(JV-Link が空のファイルを返した可能性)。"
+                            "指定期間: %s ～ %s。option=2 の場合は「今週」の定義(曜日区切り等)を JV-Link 仕様で確認してください。",
                             start_date,
                             end_date,
                         )
@@ -506,11 +545,11 @@ def run_read_loop(
                             detail = "ストリーム内のレコード種別: %s" % (spec_summary,)
                         else:
                             detail = (
-                                "ストリーム内の先頭2バイト別（パース未実施/失敗）: %s"
+                                "ストリーム内の先頭2バイト別(パース未実施/失敗): %s"
                                 % (dict(sorted(raw_record_count_by_head.items())),)
                             )
                         logger.warning(
-                            "ストリームから %s 件のレコードを受信しましたが、対象期間（%s ～ %s）に含まれるレースが0件でした。"
+                            "ストリームから %s 件のレコードを受信しましたが、対象期間(%s ～ %s)に含まれるレースが0件でした。"
                             "レース日が指定範囲外か、レコード種別が対象外の可能性があります。%s",
                             raw_records_from_stream,
                             start_date,
@@ -518,6 +557,7 @@ def run_read_loop(
                             detail,
                         )
                 # 監査用: ロード完了時の件数を進捗に保存（Run vs DB 照合に利用）
+                # replace=True で途中経過フィールド(last_file_index等)をクリア
                 if (
                     progress_key
                     and progress_run_info is not None
@@ -530,6 +570,7 @@ def run_read_loop(
                             "record_count_by_spec": ctx.record_count_by_spec,
                             "completed_at": datetime.now().isoformat(),
                         },
+                        replace=True,
                     )
                 phase_elapsed = time.monotonic() - phase_started_at
                 log_phase_completion(

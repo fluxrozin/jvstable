@@ -1,14 +1,59 @@
-"""馬主（owners）UPSERT."""
+"""馬主（owners）UPSERT - insertmanyvalues 最適化版."""
+
+from __future__ import annotations
 
 import json
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import text
+from sqlalchemy import Boolean, Column, MetaData, String, Table
+from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
 from sqlalchemy.engine import Engine
 
 from jvstable.loaders.masters._common import dedupe_rows_by_key
 
 Conn = Any
+
+# テーブル定義（insertmanyvalues 用）
+_metadata = MetaData()
+_owners_table = Table(
+    "owners",
+    _metadata,
+    Column("owner_cd", String(6), primary_key=True),
+    Column("owner_name", String(64)),
+    Column("owner_name_co", String(64)),
+    Column("owner_name_phonetic", String(50)),
+    Column("owner_name_eng", String(80)),
+    Column("racing_colors", String(60)),
+    Column("current_season_record", JSONB),
+    Column("career_record", JSONB),
+    Column("is_stub", Boolean),
+)
+
+
+def _prepare_owner_row(
+    data: Dict[str, Any], is_stub: bool = False
+) -> Optional[Dict[str, Any]]:
+    """owners 用のパラメータを準備する。owner_cd がなければ None."""
+    owner_cd = data.get("owner_cd")
+    if not owner_cd:
+        return None
+    owner_name = (data.get("owner_name") or "").strip() or str(owner_cd)
+
+    def _json_val(col: str) -> Optional[str]:
+        val = data.get(col)
+        return json.dumps(val, ensure_ascii=False) if val is not None else None
+
+    return {
+        "owner_cd": owner_cd,
+        "owner_name": owner_name,
+        "owner_name_co": (data.get("owner_name_co") or "").strip() or None,
+        "owner_name_phonetic": (data.get("owner_name_phonetic") or "").strip() or None,
+        "owner_name_eng": (data.get("owner_name_eng") or "").strip() or None,
+        "racing_colors": (data.get("racing_colors") or "").strip() or None,
+        "current_season_record": _json_val("current_season_record"),
+        "career_record": _json_val("career_record"),
+        "is_stub": is_stub,
+    }
 
 
 def upsert_owner(
@@ -19,64 +64,57 @@ def upsert_owner(
     is_stub: bool = False,
 ) -> None:
     """owners を UPSERT（馬主マスタ477バイトフル対応）。"""
-    owner_cd = data.get("owner_cd")
-    if not owner_cd:
+    row = _prepare_owner_row(data, is_stub=is_stub)
+    if not row:
         return
-    owner_name = (data.get("owner_name") or "").strip() or str(owner_cd)
-    owner_name_co = (data.get("owner_name_co") or "").strip() or None
-    owner_name_phonetic = (data.get("owner_name_phonetic") or "").strip() or None
-    owner_name_eng = (data.get("owner_name_eng") or "").strip() or None
-    racing_colors = (data.get("racing_colors") or "").strip() or None
-    current_season_record_raw = data.get("current_season_record")
-    current_season_record = (
-        json.dumps(current_season_record_raw, ensure_ascii=False)
-        if current_season_record_raw is not None
-        else None
+    stmt = pg_insert(_owners_table).values([row])
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["owner_cd"],
+        set_={
+            col.name: stmt.excluded[col.name]
+            for col in _owners_table.columns
+            if col.name != "owner_cd"
+        },
     )
-    career_record_raw = data.get("career_record")
-    career_record = (
-        json.dumps(career_record_raw, ensure_ascii=False)
-        if career_record_raw is not None
-        else None
-    )
-    stmt = text("""
-                INSERT INTO owners (
-                    owner_cd, owner_name, owner_name_co, owner_name_phonetic,
-                    owner_name_eng, racing_colors, current_season_record, career_record, is_stub
-                )
-                VALUES (
-                    :owner_cd, :owner_name, :owner_name_co, :owner_name_phonetic,
-                    :owner_name_eng, :racing_colors, CAST(:current_season_record AS jsonb), CAST(:career_record AS jsonb), :is_stub
-                )
-                ON CONFLICT (owner_cd) DO UPDATE SET
-                    owner_name = EXCLUDED.owner_name,
-                    owner_name_co = EXCLUDED.owner_name_co,
-                    owner_name_phonetic = EXCLUDED.owner_name_phonetic,
-                    owner_name_eng = EXCLUDED.owner_name_eng,
-                    racing_colors = EXCLUDED.racing_colors,
-                    current_season_record = EXCLUDED.current_season_record,
-                    career_record = EXCLUDED.career_record,
-                    is_stub = EXCLUDED.is_stub,
-                    updated_at = CURRENT_TIMESTAMP
-            """)
-    params = {
-        "owner_cd": owner_cd,
-        "owner_name": owner_name,
-        "owner_name_co": owner_name_co,
-        "owner_name_phonetic": owner_name_phonetic,
-        "owner_name_eng": owner_name_eng,
-        "racing_colors": racing_colors,
-        "current_season_record": current_season_record,
-        "career_record": career_record,
-        "is_stub": is_stub,
-    }
     if conn is not None:
-        conn.execute(stmt, params)
+        conn.execute(stmt)
     else:
         with engine.begin() as c:
-            c.execute(stmt, params)
+            c.execute(stmt)
 
 
+def upsert_owners_batch(
+    conn: Conn,
+    rows: List[Dict[str, Any]],
+    *,
+    is_stub: bool = False,
+) -> None:
+    """owners を複数行で insertmanyvalues で UPSERT する。conn 必須."""
+    if not rows:
+        return
+    rows = dedupe_rows_by_key(rows, "owner_cd")
+    if not rows:
+        return
+    valid_rows: List[Dict[str, Any]] = []
+    for data in rows:
+        row = _prepare_owner_row(data, is_stub=is_stub)
+        if row:
+            valid_rows.append(row)
+    if not valid_rows:
+        return
+    stmt = pg_insert(_owners_table).values(valid_rows)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["owner_cd"],
+        set_={
+            col.name: stmt.excluded[col.name]
+            for col in _owners_table.columns
+            if col.name != "owner_cd"
+        },
+    )
+    conn.execute(stmt)
+
+
+# 後方互換性のため残す
 def _owner_row_params(
     data: Dict[str, Any], i: int, is_stub: bool = False
 ) -> Optional[Dict[str, Any]]:
@@ -101,53 +139,3 @@ def _owner_row_params(
         f"career_record_{i}": _j(data.get("career_record")),
         f"is_stub_{i}": is_stub,
     }
-
-
-def upsert_owners_batch(
-    conn: Conn,
-    rows: List[Dict[str, Any]],
-    *,
-    is_stub: bool = False,
-) -> None:
-    """owners を複数行で 1 回の INSERT ON CONFLICT で UPSERT する。conn 必須."""
-    if not rows:
-        return
-    rows = dedupe_rows_by_key(rows, "owner_cd")
-    if not rows:
-        return
-    params_list: List[Dict[str, Any]] = []
-    idx = 0
-    for data in rows:
-        p = _owner_row_params(data, idx, is_stub=is_stub)
-        if p:
-            params_list.append(p)
-            idx += 1
-    if not params_list:
-        return
-    n = len(params_list)
-    flat: Dict[str, Any] = {}
-    for p in params_list:
-        flat.update(p)
-    placeholders = [
-        f"(:owner_cd_{i}, :owner_name_{i}, :owner_name_co_{i}, :owner_name_phonetic_{i},"
-        f" :owner_name_eng_{i}, :racing_colors_{i}, CAST(:current_season_record_{i} AS jsonb), CAST(:career_record_{i} AS jsonb), :is_stub_{i})"
-        for i in range(n)
-    ]
-    stmt = text(
-        "INSERT INTO owners (owner_cd, owner_name, owner_name_co, owner_name_phonetic,"
-        " owner_name_eng, racing_colors, current_season_record, career_record, is_stub) VALUES "
-        + ", ".join(placeholders)
-        + """
-        ON CONFLICT (owner_cd) DO UPDATE SET
-            owner_name = EXCLUDED.owner_name,
-            owner_name_co = EXCLUDED.owner_name_co,
-            owner_name_phonetic = EXCLUDED.owner_name_phonetic,
-            owner_name_eng = EXCLUDED.owner_name_eng,
-            racing_colors = EXCLUDED.racing_colors,
-            current_season_record = EXCLUDED.current_season_record,
-            career_record = EXCLUDED.career_record,
-            is_stub = EXCLUDED.is_stub,
-            updated_at = CURRENT_TIMESTAMP
-        """
-    )
-    conn.execute(stmt, flat)

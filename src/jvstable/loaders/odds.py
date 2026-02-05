@@ -1,63 +1,139 @@
-"""オッズ・払戻・票数の UPSERT（バッチ版）。"""
+"""オッズ・払戻・票数の UPSERT（バッチ版・高速化対応）.
 
+SQLAlchemy insertmanyvalues（デフォルト）または COPY 戦略（オプション）で高速化。
+"""
+
+from __future__ import annotations
+
+import io
 import json
 import logging
 from typing import Any, Callable, Dict, List, Optional, Set
 
-from sqlalchemy import text
+from sqlalchemy import (
+    Column,
+    Integer,
+    MetaData,
+    Numeric,
+    String,
+    Table,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
 from sqlalchemy.engine import Engine
 
 from jvstable.loaders import _common as loaders_common
+from jvstable.orchestration.constants import ODDS_USE_COPY_STRATEGY
 
 logger = logging.getLogger(__name__)
 
 # (conn, race_id) -> bool（レース存在チェック、キャッシュ付き可）
 RaceExistsCb = Callable[[Any, str], bool]
 
+# ------------------------------------------------------------------
+# テーブル定義（SQLAlchemy Core用、insertmanyvalues対応）
+# ------------------------------------------------------------------
+_metadata = MetaData()
 
+_odds_table = Table(
+    "odds",
+    _metadata,
+    Column("id", Integer, primary_key=True),
+    Column("race_id", String(12), nullable=False),
+    Column("odds_type", String(20), nullable=False),
+    Column("horse_number_1", Integer),
+    Column("horse_number_2", Integer),
+    Column("horse_number_3", Integer),
+    Column("horse_numbers", JSONB),
+    Column("odds_value", Numeric(12, 2)),
+    Column("odds_low", Numeric(12, 2)),
+    Column("odds_high", Numeric(12, 2)),
+    Column("popularity", Integer),
+    Column("announcement_time", String(8)),
+)
+
+_odds_win_history_table = Table(
+    "odds_win_history",
+    _metadata,
+    Column("id", Integer, primary_key=True),
+    Column("race_id", String(12), nullable=False),
+    Column("horse_numbers", JSONB, nullable=False),
+    Column("odds_value", Numeric(12, 2), nullable=False),
+    Column("popularity", Integer),
+    Column("announcement_time", String(8)),
+    Column("announcement_timestamp", String),  # timestamptz は String で扱う
+    Column("race_date", String),  # date は String で扱う
+)
+
+_payouts_table = Table(
+    "payouts",
+    _metadata,
+    Column("id", Integer, primary_key=True),
+    Column("race_id", String(12), nullable=False),
+    Column("payout_type", String(20), nullable=False),
+    Column("horse_numbers", JSONB, nullable=False),
+    Column("payout_amount", Integer),  # BIGINT
+    Column("popularity", Integer),
+)
+
+_ticket_counts_table = Table(
+    "ticket_counts",
+    _metadata,
+    Column("id", Integer, primary_key=True),
+    Column("race_id", String(12), nullable=False),
+    Column("ticket_type", String(20), nullable=False),
+    Column("horse_numbers", JSONB, nullable=False),
+    Column("ticket_count", Integer),
+)
+
+
+# ------------------------------------------------------------------
+# 共通ユーティリティ
+# ------------------------------------------------------------------
 def _collect_race_ids(rows: List[Dict[str, Any]]) -> Set[str]:
     """行リストから race_id の集合を返す（str のみ）。"""
-    out: Set[str] = set()
-    for r in rows:
-        rid = r.get("race_id")
-        if isinstance(rid, str):
-            out.add(rid)
-    return out
+    return {r["race_id"] for r in rows if isinstance(r.get("race_id"), str)}
 
 
 def _existing_race_ids(conn: Any, race_ids: Set[str]) -> Set[str]:
     """races に存在する race_id の集合を1クエリで返す（バッチ用）。"""
     if not race_ids:
         return set()
-    r = conn.execute(
+    result = conn.execute(
         text("SELECT race_id FROM races WHERE race_id = ANY(:ids)"),
         {"ids": list(race_ids)},
     ).fetchall()
-    return {row[0] for row in r}
+    return {row[0] for row in result}
 
 
 def _existing_race_ids_via_cb(
     conn: Any, race_ids: Set[str], race_exists_cb: RaceExistsCb
 ) -> Set[str]:
-    """race_exists_cb で存在する race_id の集合を返す（キャッシュ利用で SELECT 削減）。"""
+    """race_exists_cb で存在する race_id の集合を返す（キャッシュ利用）。"""
     return {rid for rid in race_ids if race_exists_cb(conn, rid)}
 
 
-def _upsert_odds_impl(
+def _get_existing_race_ids(
     conn: Any,
     rows: List[Dict[str, Any]],
-    race_exists_cb: Optional[RaceExistsCb] = None,
-) -> None:
-    """odds への投入実装（conn は呼び出し元が管理）。race_exists_cb があればそれで存在チェック（SELECT 削減）。"""
-    if not rows:
-        return
-    valid_rows: List[Dict[str, Any]] = []
+    race_exists_cb: Optional[RaceExistsCb],
+) -> Set[str]:
+    """存在する race_id の集合を取得（キャッシュまたはクエリ）。"""
     race_ids = _collect_race_ids(rows)
-    existing = (
-        _existing_race_ids_via_cb(conn, race_ids, race_exists_cb)
-        if race_exists_cb is not None
-        else _existing_race_ids(conn, race_ids)
-    )
+    if race_exists_cb is not None:
+        return _existing_race_ids_via_cb(conn, race_ids, race_exists_cb)
+    return _existing_race_ids(conn, race_ids)
+
+
+# ------------------------------------------------------------------
+# odds テーブル
+# ------------------------------------------------------------------
+def _prepare_odds_rows(
+    rows: List[Dict[str, Any]],
+    existing: Set[str],
+) -> List[Dict[str, Any]]:
+    """odds 用の有効な行を準備する（フィルタ＋変換）。"""
+    valid_rows: List[Dict[str, Any]] = []
     for row in rows:
         race_id = row.get("race_id")
         odds_type = row.get("odds_type")
@@ -66,49 +142,162 @@ def _upsert_odds_impl(
             continue
         if race_id not in existing:
             continue
+        # exacta は順序を保持、それ以外はソート
         if odds_type == "exacta":
-            horse_numbers_json = json.dumps(horse_numbers)
+            hn_sorted = horse_numbers
         else:
-            horse_numbers_json = json.dumps(sorted(horse_numbers))
-        n1 = horse_numbers[0] if len(horse_numbers) > 0 else None
-        n2 = horse_numbers[1] if len(horse_numbers) > 1 else None
-        n3 = horse_numbers[2] if len(horse_numbers) > 2 else None
+            hn_sorted = sorted(horse_numbers)
         valid_rows.append(
             {
                 "race_id": race_id,
                 "odds_type": odds_type,
-                "horse_number_1": n1,
-                "horse_number_2": n2,
-                "horse_number_3": n3,
-                "horse_numbers": horse_numbers_json,
+                "horse_number_1": hn_sorted[0] if len(hn_sorted) > 0 else None,
+                "horse_number_2": hn_sorted[1] if len(hn_sorted) > 1 else None,
+                "horse_number_3": hn_sorted[2] if len(hn_sorted) > 2 else None,
+                "horse_numbers": hn_sorted,  # JSONB として自動変換
                 "odds_value": row.get("odds_value"),
                 "odds_low": row.get("odds_low"),
                 "odds_high": row.get("odds_high"),
                 "popularity": row.get("popularity"),
+                "announcement_time": row.get("announcement_time"),
             }
         )
-    if valid_rows:
-        conn.execute(
-            text("""
-                INSERT INTO odds (
-                    race_id, odds_type,
-                    horse_number_1, horse_number_2, horse_number_3, horse_numbers,
-                    odds_value, odds_low, odds_high, popularity
-                ) VALUES (
-                    :race_id, :odds_type,
-                    :horse_number_1, :horse_number_2, :horse_number_3,
-                    CAST(:horse_numbers AS jsonb),
-                    :odds_value, :odds_low, :odds_high, :popularity
-                )
-                ON CONFLICT (race_id, odds_type, horse_numbers) DO UPDATE SET
-                    odds_value = EXCLUDED.odds_value,
-                    odds_low = EXCLUDED.odds_low,
-                    odds_high = EXCLUDED.odds_high,
-                    popularity = EXCLUDED.popularity,
-                    updated_at = CURRENT_TIMESTAMP
-            """),
-            valid_rows,
+    return valid_rows
+
+
+def _upsert_odds_insertmanyvalues(
+    conn: Any,
+    valid_rows: List[Dict[str, Any]],
+) -> None:
+    """insertmanyvalues を使用した odds UPSERT。"""
+    if not valid_rows:
+        return
+    stmt = pg_insert(_odds_table).values(valid_rows)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["race_id", "odds_type", "horse_numbers"],
+        set_={
+            "horse_number_1": stmt.excluded.horse_number_1,
+            "horse_number_2": stmt.excluded.horse_number_2,
+            "horse_number_3": stmt.excluded.horse_number_3,
+            "odds_value": stmt.excluded.odds_value,
+            "odds_low": stmt.excluded.odds_low,
+            "odds_high": stmt.excluded.odds_high,
+            "popularity": stmt.excluded.popularity,
+            "announcement_time": stmt.excluded.announcement_time,
+        },
+    )
+    conn.execute(stmt)
+
+
+def _upsert_odds_copy(
+    conn: Any,
+    valid_rows: List[Dict[str, Any]],
+) -> None:
+    """COPY + UPSERT 戦略での odds 投入。"""
+    if not valid_rows:
+        return
+    # 一時テーブル作成
+    conn.execute(
+        text("""
+        CREATE TEMP TABLE IF NOT EXISTS _odds_staging (
+            race_id VARCHAR(12),
+            odds_type VARCHAR(20),
+            horse_number_1 INTEGER,
+            horse_number_2 INTEGER,
+            horse_number_3 INTEGER,
+            horse_numbers JSONB,
+            odds_value DECIMAL(12, 2),
+            odds_low DECIMAL(12, 2),
+            odds_high DECIMAL(12, 2),
+            popularity INTEGER,
+            announcement_time VARCHAR(8)
+        ) ON COMMIT DROP
+    """)
+    )
+    conn.execute(text("TRUNCATE _odds_staging"))
+
+    # COPY用 CSV データ作成
+    buf = io.StringIO()
+    for r in valid_rows:
+        # CSV 形式でエスケープ
+        hn_json = json.dumps(r["horse_numbers"])
+        line = "\t".join(
+            [
+                r["race_id"],
+                r["odds_type"],
+                str(r["horse_number_1"]) if r["horse_number_1"] is not None else "\\N",
+                str(r["horse_number_2"]) if r["horse_number_2"] is not None else "\\N",
+                str(r["horse_number_3"]) if r["horse_number_3"] is not None else "\\N",
+                hn_json,
+                str(r["odds_value"]) if r["odds_value"] is not None else "\\N",
+                str(r["odds_low"]) if r["odds_low"] is not None else "\\N",
+                str(r["odds_high"]) if r["odds_high"] is not None else "\\N",
+                str(r["popularity"]) if r["popularity"] is not None else "\\N",
+                r["announcement_time"] if r["announcement_time"] else "\\N",
+            ]
         )
+        buf.write(line + "\n")
+    buf.seek(0)
+
+    # pg8000 の場合は COPY FROM STDIN が使えないため、通常の INSERT を使用
+    # psycopg2 の場合は copy_expert を使用可能
+    raw_conn = conn.connection.dbapi_connection
+    if hasattr(raw_conn, "cursor") and hasattr(
+        getattr(raw_conn, "cursor", lambda: None)(), "copy_expert"
+    ):
+        # psycopg2
+        with raw_conn.cursor() as cur:
+            cur.copy_expert(
+                "COPY _odds_staging FROM STDIN WITH (FORMAT text, NULL '\\N')",
+                buf,
+            )
+    else:
+        # pg8000 などは COPY 非対応のため insertmanyvalues にフォールバック
+        logger.debug("COPY 非対応ドライバのため insertmanyvalues にフォールバック")
+        _upsert_odds_insertmanyvalues(conn, valid_rows)
+        return
+
+    # UPSERT 実行
+    conn.execute(
+        text("""
+        INSERT INTO odds (
+            race_id, odds_type, horse_number_1, horse_number_2, horse_number_3,
+            horse_numbers, odds_value, odds_low, odds_high, popularity, announcement_time
+        )
+        SELECT race_id, odds_type, horse_number_1, horse_number_2, horse_number_3,
+               horse_numbers, odds_value, odds_low, odds_high, popularity, announcement_time
+        FROM _odds_staging
+        ON CONFLICT (race_id, odds_type, horse_numbers) DO UPDATE SET
+            horse_number_1 = EXCLUDED.horse_number_1,
+            horse_number_2 = EXCLUDED.horse_number_2,
+            horse_number_3 = EXCLUDED.horse_number_3,
+            odds_value = EXCLUDED.odds_value,
+            odds_low = EXCLUDED.odds_low,
+            odds_high = EXCLUDED.odds_high,
+            popularity = EXCLUDED.popularity,
+            announcement_time = EXCLUDED.announcement_time,
+            updated_at = CURRENT_TIMESTAMP
+    """)
+    )
+
+
+def _upsert_odds_impl(
+    conn: Any,
+    rows: List[Dict[str, Any]],
+    race_exists_cb: Optional[RaceExistsCb] = None,
+    use_copy: bool = False,
+) -> None:
+    """odds への投入実装（conn は呼び出し元が管理）。"""
+    if not rows:
+        return
+    existing = _get_existing_race_ids(conn, rows, race_exists_cb)
+    valid_rows = _prepare_odds_rows(rows, existing)
+    if not valid_rows:
+        return
+    if use_copy:
+        _upsert_odds_copy(conn, valid_rows)
+    else:
+        _upsert_odds_insertmanyvalues(conn, valid_rows)
 
 
 def upsert_odds_batch(
@@ -117,31 +306,26 @@ def upsert_odds_batch(
     race_exists_cb: RaceExistsCb,
     conn: Optional[Any] = None,
 ) -> None:
-    """odds テーブルにバッチ UPSERT。conn を渡すと同一トランザクションで投入（コミットは呼び出し元）。"""
+    """odds テーブルにバッチ UPSERT。"""
     if not rows:
         return
+    use_copy = ODDS_USE_COPY_STRATEGY
     if conn is not None:
-        _upsert_odds_impl(conn, rows, race_exists_cb=race_exists_cb)
+        _upsert_odds_impl(conn, rows, race_exists_cb=race_exists_cb, use_copy=use_copy)
         return
     with engine.begin() as c:
-        _upsert_odds_impl(c, rows, race_exists_cb=race_exists_cb)
+        _upsert_odds_impl(c, rows, race_exists_cb=race_exists_cb, use_copy=use_copy)
 
 
-def _upsert_odds_win_history_impl(
-    conn: Any,
+# ------------------------------------------------------------------
+# odds_win_history テーブル
+# ------------------------------------------------------------------
+def _prepare_odds_win_history_rows(
     rows: List[Dict[str, Any]],
-    race_exists_cb: Optional[RaceExistsCb] = None,
-) -> None:
-    """odds_win_history への投入実装（conn は呼び出し元が管理）。race_exists_cb があればそれで存在チェック。"""
-    if not rows:
-        return
+    existing: Set[str],
+) -> List[Dict[str, Any]]:
+    """odds_win_history 用の有効な行を準備する。"""
     valid_rows: List[Dict[str, Any]] = []
-    race_ids = _collect_race_ids(rows)
-    existing = (
-        _existing_race_ids_via_cb(conn, race_ids, race_exists_cb)
-        if race_exists_cb is not None
-        else _existing_race_ids(conn, race_ids)
-    )
     for row in rows:
         race_id = row.get("race_id")
         race_date = row.get("race_date")
@@ -156,18 +340,17 @@ def _upsert_odds_win_history_impl(
             or odds_value is None
         ):
             continue
+        if race_id not in existing:
+            continue
         announcement_ts = loaders_common.announcement_timestamp_from_race_date_and_time(
             race_date, announcement_time
         )
         if announcement_ts is None:
             continue
-        if race_id not in existing:
-            continue
-        horse_numbers_json = json.dumps(sorted(horse_numbers))
         valid_rows.append(
             {
                 "race_id": race_id,
-                "horse_numbers": horse_numbers_json,
+                "horse_numbers": sorted(horse_numbers),
                 "odds_value": float(odds_value),
                 "popularity": row.get("popularity"),
                 "announcement_time": announcement_time,
@@ -175,24 +358,35 @@ def _upsert_odds_win_history_impl(
                 "race_date": race_date,
             }
         )
-    if valid_rows:
-        conn.execute(
-            text("""
-                INSERT INTO odds_win_history (
-                    race_id, horse_numbers, odds_value, popularity,
-                    announcement_time, announcement_timestamp, race_date
-                ) VALUES (
-                    :race_id, CAST(:horse_numbers AS jsonb), :odds_value, :popularity,
-                    :announcement_time, :announcement_timestamp, CAST(:race_date AS date)
-                )
-                ON CONFLICT (race_id, horse_numbers, announcement_timestamp, race_date)
-                DO UPDATE SET
-                    odds_value = EXCLUDED.odds_value,
-                    popularity = EXCLUDED.popularity,
-                    updated_at = CURRENT_TIMESTAMP
-            """),
-            valid_rows,
-        )
+    return valid_rows
+
+
+def _upsert_odds_win_history_impl(
+    conn: Any,
+    rows: List[Dict[str, Any]],
+    race_exists_cb: Optional[RaceExistsCb] = None,
+) -> None:
+    """odds_win_history への投入実装。"""
+    if not rows:
+        return
+    existing = _get_existing_race_ids(conn, rows, race_exists_cb)
+    valid_rows = _prepare_odds_win_history_rows(rows, existing)
+    if not valid_rows:
+        return
+    stmt = pg_insert(_odds_win_history_table).values(valid_rows)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[
+            "race_id",
+            "horse_numbers",
+            "announcement_timestamp",
+            "race_date",
+        ],
+        set_={
+            "odds_value": stmt.excluded.odds_value,
+            "popularity": stmt.excluded.popularity,
+        },
+    )
+    conn.execute(stmt)
 
 
 def upsert_odds_win_history_batch(
@@ -201,7 +395,7 @@ def upsert_odds_win_history_batch(
     race_exists_cb: RaceExistsCb,
     conn: Optional[Any] = None,
 ) -> None:
-    """odds_win_history にバッチ UPSERT。conn を渡すと同一トランザクションで投入。"""
+    """odds_win_history にバッチ UPSERT。"""
     if not rows:
         return
     if conn is not None:
@@ -211,21 +405,15 @@ def upsert_odds_win_history_batch(
         _upsert_odds_win_history_impl(c, rows, race_exists_cb=race_exists_cb)
 
 
-def _upsert_payout_impl(
-    conn: Any,
+# ------------------------------------------------------------------
+# payouts テーブル
+# ------------------------------------------------------------------
+def _prepare_payout_rows(
     rows: List[Dict[str, Any]],
-    race_exists_cb: Optional[RaceExistsCb] = None,
-) -> None:
-    """payouts への投入実装（conn は呼び出し元が管理）。race_exists_cb があればそれで存在チェック。"""
-    if not rows:
-        return
+    existing: Set[str],
+) -> List[Dict[str, Any]]:
+    """payouts 用の有効な行を準備する。"""
     valid_rows: List[Dict[str, Any]] = []
-    race_ids = _collect_race_ids(rows)
-    existing = (
-        _existing_race_ids_via_cb(conn, race_ids, race_exists_cb)
-        if race_exists_cb is not None
-        else _existing_race_ids(conn, race_ids)
-    )
     for row in rows:
         race_id = row.get("race_id")
         payout_type = row.get("payout_type")
@@ -234,36 +422,44 @@ def _upsert_payout_impl(
             continue
         if race_id not in existing:
             continue
+        # exacta, trifecta は順序を保持、それ以外はソート
         if payout_type in ("exacta", "trifecta"):
-            horse_numbers_json = json.dumps(horse_numbers)
+            hn_sorted = horse_numbers
         else:
-            horse_numbers_json = json.dumps(sorted(horse_numbers))
+            hn_sorted = sorted(horse_numbers)
         valid_rows.append(
             {
                 "race_id": race_id,
                 "payout_type": payout_type,
-                "horse_numbers": horse_numbers_json,
+                "horse_numbers": hn_sorted,
                 "payout_amount": row.get("payout_amount"),
                 "popularity": row.get("popularity"),
             }
         )
-    if valid_rows:
-        conn.execute(
-            text("""
-                INSERT INTO payouts (
-                    race_id, payout_type, horse_numbers,
-                    payout_amount, popularity
-                ) VALUES (
-                    :race_id, :payout_type, CAST(:horse_numbers AS jsonb),
-                    :payout_amount, :popularity
-                )
-                ON CONFLICT (race_id, payout_type, horse_numbers) DO UPDATE SET
-                    payout_amount = EXCLUDED.payout_amount,
-                    popularity = EXCLUDED.popularity,
-                    updated_at = CURRENT_TIMESTAMP
-            """),
-            valid_rows,
-        )
+    return valid_rows
+
+
+def _upsert_payout_impl(
+    conn: Any,
+    rows: List[Dict[str, Any]],
+    race_exists_cb: Optional[RaceExistsCb] = None,
+) -> None:
+    """payouts への投入実装。"""
+    if not rows:
+        return
+    existing = _get_existing_race_ids(conn, rows, race_exists_cb)
+    valid_rows = _prepare_payout_rows(rows, existing)
+    if not valid_rows:
+        return
+    stmt = pg_insert(_payouts_table).values(valid_rows)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["race_id", "payout_type", "horse_numbers"],
+        set_={
+            "payout_amount": stmt.excluded.payout_amount,
+            "popularity": stmt.excluded.popularity,
+        },
+    )
+    conn.execute(stmt)
 
 
 def upsert_payout_batch(
@@ -272,7 +468,7 @@ def upsert_payout_batch(
     race_exists_cb: RaceExistsCb,
     conn: Optional[Any] = None,
 ) -> None:
-    """payouts にバッチ UPSERT。conn を渡すと同一トランザクションで投入。"""
+    """payouts にバッチ UPSERT。"""
     if not rows:
         return
     if conn is not None:
@@ -282,21 +478,15 @@ def upsert_payout_batch(
         _upsert_payout_impl(c, rows, race_exists_cb=race_exists_cb)
 
 
-def _upsert_ticket_count_impl(
-    conn: Any,
+# ------------------------------------------------------------------
+# ticket_counts テーブル
+# ------------------------------------------------------------------
+def _prepare_ticket_count_rows(
     rows: List[Dict[str, Any]],
-    race_exists_cb: Optional[RaceExistsCb] = None,
-) -> None:
-    """ticket_counts への投入実装（conn は呼び出し元が管理）。race_exists_cb があればそれで存在チェック。"""
-    if not rows:
-        return
+    existing: Set[str],
+) -> List[Dict[str, Any]]:
+    """ticket_counts 用の有効な行を準備する。"""
     valid_rows: List[Dict[str, Any]] = []
-    race_ids = _collect_race_ids(rows)
-    existing = (
-        _existing_race_ids_via_cb(conn, race_ids, race_exists_cb)
-        if race_exists_cb is not None
-        else _existing_race_ids(conn, race_ids)
-    )
     for row in rows:
         race_id = row.get("race_id")
         ticket_type = row.get("ticket_type")
@@ -308,29 +498,37 @@ def _upsert_ticket_count_impl(
             continue
         if race_id not in existing:
             continue
-        horse_numbers_json = json.dumps(sorted(horse_numbers))
         valid_rows.append(
             {
                 "race_id": race_id,
                 "ticket_type": ticket_type,
-                "horse_numbers": horse_numbers_json,
+                "horse_numbers": sorted(horse_numbers),
                 "ticket_count": int(ticket_count),
             }
         )
-    if valid_rows:
-        conn.execute(
-            text("""
-                INSERT INTO ticket_counts (
-                    race_id, ticket_type, horse_numbers, ticket_count
-                ) VALUES (
-                    :race_id, :ticket_type, CAST(:horse_numbers AS jsonb), :ticket_count
-                )
-                ON CONFLICT (race_id, ticket_type, horse_numbers) DO UPDATE SET
-                    ticket_count = EXCLUDED.ticket_count,
-                    updated_at = CURRENT_TIMESTAMP
-            """),
-            valid_rows,
-        )
+    return valid_rows
+
+
+def _upsert_ticket_count_impl(
+    conn: Any,
+    rows: List[Dict[str, Any]],
+    race_exists_cb: Optional[RaceExistsCb] = None,
+) -> None:
+    """ticket_counts への投入実装。"""
+    if not rows:
+        return
+    existing = _get_existing_race_ids(conn, rows, race_exists_cb)
+    valid_rows = _prepare_ticket_count_rows(rows, existing)
+    if not valid_rows:
+        return
+    stmt = pg_insert(_ticket_counts_table).values(valid_rows)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["race_id", "ticket_type", "horse_numbers"],
+        set_={
+            "ticket_count": stmt.excluded.ticket_count,
+        },
+    )
+    conn.execute(stmt)
 
 
 def upsert_ticket_count_batch(
@@ -339,7 +537,7 @@ def upsert_ticket_count_batch(
     race_exists_cb: RaceExistsCb,
     conn: Optional[Any] = None,
 ) -> None:
-    """ticket_counts にバッチ UPSERT。conn を渡すと同一トランザクションで投入。"""
+    """ticket_counts にバッチ UPSERT。"""
     if not rows:
         return
     if conn is not None:

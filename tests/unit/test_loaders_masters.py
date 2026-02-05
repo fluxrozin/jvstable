@@ -174,9 +174,10 @@ def test_upsert_breeder_calls_engine_begin_when_no_conn() -> None:
     )
     engine.begin.assert_called_once()
     conn.execute.assert_called_once()
+    # SQLAlchemy Insert オブジェクトが渡される（insertmanyvalues 最適化）
     call_args = conn.execute.call_args
-    assert "breeder_cd" in str(call_args)
-    assert "B001" in str(call_args)
+    stmt = call_args[0][0]
+    assert hasattr(stmt, "compile")
 
 
 def test_upsert_breeder_uses_conn_when_given() -> None:
@@ -206,8 +207,8 @@ def test_upsert_breeders_batch_all_missing_cd_no_op() -> None:
     conn.execute.assert_not_called()
 
 
-def test_upsert_breeders_batch_calls_execute_with_flat_params() -> None:
-    """upsert_breeders_batch: 有効な行があるとき 1 回 execute し flat な params を渡す."""
+def test_upsert_breeders_batch_calls_execute_with_insert_stmt() -> None:
+    """upsert_breeders_batch: 有効な行があるとき 1 回 execute し Insert オブジェクトを渡す."""
     conn = MagicMock()
     rows = [
         {"breeder_cd": "B1", "breeder_name": "Breeder 1"},
@@ -215,8 +216,10 @@ def test_upsert_breeders_batch_calls_execute_with_flat_params() -> None:
     ]
     upsert_breeders_batch(conn, rows)
     conn.execute.assert_called_once()
+    # SQLAlchemy Insert オブジェクトが渡される（insertmanyvalues 最適化）
     call_args = conn.execute.call_args
-    assert "breeder_cd_0" in str(call_args) and "breeder_cd_1" in str(call_args)
+    stmt = call_args[0][0]
+    assert hasattr(stmt, "compile")
 
 
 # --- owners: _owner_row_params, upsert_owner, upsert_owners_batch ---

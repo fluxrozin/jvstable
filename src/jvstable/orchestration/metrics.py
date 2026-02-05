@@ -35,6 +35,7 @@ RECORD_SPEC_TO_SAVE_TARGET: dict[str, str] = {
     "WC": "training_records",
     "RA": "races",
     "SE": "race_entries",
+    "JG": "race_entries(除外)",
     "O1": "odds/odds_win_history",
     "O2": "odds",
     "O3": "odds",
@@ -214,13 +215,13 @@ def log_processing_summary(
     if not record_count_by_spec:
         return
     logger.info(
-        "処理・保存サマリ（データ種別=%s, phase=%s）:",
+        "処理・保存サマリ(データ種別=%s, phase=%s):",
         dataspec_label,
         phase,
     )
     for spec in sorted(record_count_by_spec.keys()):
         n = record_count_by_spec[spec]
-        target = RECORD_SPEC_TO_SAVE_TARGET.get(spec, "（未対応）")
+        target = RECORD_SPEC_TO_SAVE_TARGET.get(spec, "(未対応)")
         logger.info("  %s → %s %s件", spec, target, n)
 
 
@@ -242,23 +243,26 @@ def log_phase_completion(
         phase_elapsed: フェーズ経過時間（秒）
         total_record_count: 全体レコード数（指定時のみ表示）
     """
+    rate_per_sec = record_count / phase_elapsed if phase_elapsed > 0 else 0.0
     if total_record_count is not None:
         logger.info(
-            "データ読み込み完了（phase=%s）: %s/%s ファイル, %s/%s レコード（%s）",
+            "(phase=%s) 完了: %s/%s ファイル, %s/%s レコード (%.1f 件/秒, %s)",
             phase,
             reading_count,
             readcount,
             record_count,
             total_record_count,
+            rate_per_sec,
             format_elapsed(phase_elapsed),
         )
     else:
         logger.info(
-            "データ読み込み完了（phase=%s）: %s/%s ファイル, %s レコード（%s）",
+            "(phase=%s) 完了: %s/%s ファイル, %s レコード (%.1f 件/秒, %s)",
             phase,
             reading_count,
             readcount,
             record_count,
+            rate_per_sec,
             format_elapsed(phase_elapsed),
         )
 
@@ -309,7 +313,7 @@ def with_phase_metrics(
                     record_count_by_spec=record_counts if record_counts else None,
                 )
                 logger.info(
-                    "フェーズ完了: %s（%s）",
+                    "フェーズ完了: %s (%s)",
                     phase,
                     format_elapsed(elapsed),
                 )
@@ -317,7 +321,7 @@ def with_phase_metrics(
             except Exception:
                 elapsed = time.monotonic() - started_at
                 logger.error(
-                    "フェーズ失敗: %s（%s）",
+                    "フェーズ失敗: %s (%s)",
                     phase,
                     format_elapsed(elapsed),
                 )
@@ -375,13 +379,13 @@ class PhaseMetricsContext:
                 record_count_by_spec=self.record_counts if self.record_counts else None,
             )
             logger.info(
-                "フェーズ完了: %s（%s）",
+                "フェーズ完了: %s (%s)",
                 self.phase,
                 format_elapsed(elapsed),
             )
         else:
             logger.error(
-                "フェーズ失敗: %s（%s）",
+                "フェーズ失敗: %s (%s)",
                 self.phase,
                 format_elapsed(elapsed),
             )

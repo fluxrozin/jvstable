@@ -9,6 +9,7 @@ from jvstable.loaders.races.core import (
 )
 from jvstable.loaders.races.entries import (
     sync_race_entries_redundant,
+    sync_race_entries_redundant_batch,
     upsert_race_entries_batch,
     upsert_race_entry,
 )
@@ -20,6 +21,7 @@ __all__ = [
     "upsert_race_from_ra",
     "flush_race_and_entries",
     "sync_race_entries_redundant",
+    "sync_race_entries_redundant_batch",
     "upsert_race_entry",
     "upsert_race_entries_batch",
 ]

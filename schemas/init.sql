@@ -308,7 +308,7 @@ CREATE TABLE IF NOT EXISTS race_entries (
     running_style_type VARCHAR(1),
     odds DECIMAL(10, 2),                 -- 単勝オッズ（倍率）。JV-Data は10倍の値を ETL で ÷10
     popularity INTEGER,
-    odds_anomaly VARCHAR(10),            -- オッズ異常検知結果（'drop':急落, 'surge':急騰, NULL:正常）
+    odds_anomaly VARCHAR(10),            -- オッズ異常検知結果（'drop'→急落, 'surge'→急騰, NULL→正常）
     post_finish_order INTEGER,
     post_final_position INTEGER,
     post_is_dead_heat BOOLEAN DEFAULT FALSE,
@@ -463,6 +463,7 @@ CREATE TABLE IF NOT EXISTS odds (
     odds_low DECIMAL(12, 2),
     odds_high DECIMAL(12, 2),
     popularity INTEGER,
+    announcement_time VARCHAR(8),  -- 発表月日時分 MMDDHHMM
     jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
@@ -940,32 +941,19 @@ BEGIN
     UNION ALL
     SELECT h.dam_dam_dam_cd, h.horse_cd, 3, h.dam_dam_dam_name, h.horse_name FROM horses h WHERE h.dam_dam_dam_cd IS NOT NULL
     ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
-    -- 4 代: 3 代の祖先 × horses（正規化 horse_cd あたり代表1行に限定し、同一 descendant の 4 代前が最大16件になるよう抑える）
+    -- 4 代: 3 代の祖先を horses と JOIN して親（sire/dam）を取得
+    -- 最適化: 単純な等値比較で horses.horse_cd インデックスを使用
     RAISE NOTICE 'pedigree_closure: 4 代を投入します（horses）...';
     INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
     SELECT h.sire_cd, t.descendant_cd, 4, h.sire_name, t.descendant_name
     FROM pedigree_closure t
-    CROSS JOIN LATERAL (
-        SELECT h2.sire_cd, h2.sire_name
-        FROM horses h2
-        WHERE LPAD(TRIM(LEADING '0' FROM COALESCE(h2.horse_cd, '')), 10, '0') = LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(t.ancestor_cd, ''))), 10, '0')
-          AND h2.sire_cd IS NOT NULL
-        ORDER BY h2.horse_cd
-        LIMIT 1
-    ) h
+    JOIN horses h ON h.horse_cd = t.ancestor_cd AND h.sire_cd IS NOT NULL
     WHERE t.generation = 3
     ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
     INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
     SELECT h.dam_cd, t.descendant_cd, 4, h.dam_name, t.descendant_name
     FROM pedigree_closure t
-    CROSS JOIN LATERAL (
-        SELECT h2.dam_cd, h2.dam_name
-        FROM horses h2
-        WHERE LPAD(TRIM(LEADING '0' FROM COALESCE(h2.horse_cd, '')), 10, '0') = LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(t.ancestor_cd, ''))), 10, '0')
-          AND h2.dam_cd IS NOT NULL
-        ORDER BY h2.horse_cd
-        LIMIT 1
-    ) h
+    JOIN horses h ON h.horse_cd = t.ancestor_cd AND h.dam_cd IS NOT NULL
     WHERE t.generation = 3
     ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
     IF p_max_generation >= 5 THEN
@@ -973,87 +961,50 @@ BEGIN
         INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
         SELECT h.sire_cd, t.descendant_cd, 5, h.sire_name, t.descendant_name
         FROM pedigree_closure t
-        CROSS JOIN LATERAL (
-            SELECT h2.sire_cd, h2.sire_name
-            FROM horses h2
-            WHERE LPAD(TRIM(LEADING '0' FROM COALESCE(h2.horse_cd, '')), 10, '0') = LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(t.ancestor_cd, ''))), 10, '0')
-              AND h2.sire_cd IS NOT NULL
-            ORDER BY h2.horse_cd
-            LIMIT 1
-        ) h
+        JOIN horses h ON h.horse_cd = t.ancestor_cd AND h.sire_cd IS NOT NULL
         WHERE t.generation = 4
         ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
         INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
         SELECT h.dam_cd, t.descendant_cd, 5, h.dam_name, t.descendant_name
         FROM pedigree_closure t
-        CROSS JOIN LATERAL (
-            SELECT h2.dam_cd, h2.dam_name
-            FROM horses h2
-            WHERE LPAD(TRIM(LEADING '0' FROM COALESCE(h2.horse_cd, '')), 10, '0') = LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(t.ancestor_cd, ''))), 10, '0')
-              AND h2.dam_cd IS NOT NULL
-            ORDER BY h2.horse_cd
-            LIMIT 1
-        ) h
+        JOIN horses h ON h.horse_cd = t.ancestor_cd AND h.dam_cd IS NOT NULL
         WHERE t.generation = 4
         ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
     END IF;
     SELECT COUNT(*) INTO row_count FROM pedigree_closure;
     RAISE NOTICE 'pedigree_closure: 1〜% 代（horses）INSERT 完了（% 行）。breeding_horses から 4・5 代を拡張します...', p_max_generation, row_count;
-    -- breeding_horses から 4 代目を追加（正規化 horse_cd あたり代表1行に限定）
+    -- breeding_horses から 4 代目を追加
+    -- 最適化: 単純な等値比較で breeding_horses.horse_cd インデックスを使用
     INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
-    SELECT bh_parent.horse_cd, t.descendant_cd, 4, bh_parent.horse_name, t.descendant_name
+    SELECT DISTINCT ON (bh_parent.horse_cd, t.descendant_cd)
+           bh_parent.horse_cd, t.descendant_cd, 4, bh_parent.horse_name, t.descendant_name
     FROM pedigree_closure t
-    CROSS JOIN LATERAL (
-        SELECT bh_one.sire_breeding_reg_no
-        FROM breeding_horses bh_one
-        WHERE LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(bh_one.horse_cd, ''))), 10, '0') = LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(t.ancestor_cd, ''))), 10, '0')
-          AND bh_one.sire_breeding_reg_no IS NOT NULL
-        ORDER BY bh_one.breeding_reg_no
-        LIMIT 1
-    ) bh_one
+    JOIN breeding_horses bh_one ON bh_one.horse_cd = t.ancestor_cd AND bh_one.sire_breeding_reg_no IS NOT NULL
     JOIN breeding_horses bh_parent ON bh_parent.breeding_reg_no = bh_one.sire_breeding_reg_no AND bh_parent.horse_cd IS NOT NULL
     WHERE t.generation = 3
     ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
     INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
-    SELECT bh_parent.horse_cd, t.descendant_cd, 4, bh_parent.horse_name, t.descendant_name
+    SELECT DISTINCT ON (bh_parent.horse_cd, t.descendant_cd)
+           bh_parent.horse_cd, t.descendant_cd, 4, bh_parent.horse_name, t.descendant_name
     FROM pedigree_closure t
-    CROSS JOIN LATERAL (
-        SELECT bh_one.dam_breeding_reg_no
-        FROM breeding_horses bh_one
-        WHERE LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(bh_one.horse_cd, ''))), 10, '0') = LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(t.ancestor_cd, ''))), 10, '0')
-          AND bh_one.dam_breeding_reg_no IS NOT NULL
-        ORDER BY bh_one.breeding_reg_no
-        LIMIT 1
-    ) bh_one
+    JOIN breeding_horses bh_one ON bh_one.horse_cd = t.ancestor_cd AND bh_one.dam_breeding_reg_no IS NOT NULL
     JOIN breeding_horses bh_parent ON bh_parent.breeding_reg_no = bh_one.dam_breeding_reg_no AND bh_parent.horse_cd IS NOT NULL
     WHERE t.generation = 3
     ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
     IF p_max_generation >= 5 THEN
         INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
-        SELECT bh_parent.horse_cd, t.descendant_cd, 5, bh_parent.horse_name, t.descendant_name
+        SELECT DISTINCT ON (bh_parent.horse_cd, t.descendant_cd)
+               bh_parent.horse_cd, t.descendant_cd, 5, bh_parent.horse_name, t.descendant_name
         FROM pedigree_closure t
-        CROSS JOIN LATERAL (
-            SELECT bh_one.sire_breeding_reg_no
-            FROM breeding_horses bh_one
-            WHERE LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(bh_one.horse_cd, ''))), 10, '0') = LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(t.ancestor_cd, ''))), 10, '0')
-              AND bh_one.sire_breeding_reg_no IS NOT NULL
-            ORDER BY bh_one.breeding_reg_no
-            LIMIT 1
-        ) bh_one
+        JOIN breeding_horses bh_one ON bh_one.horse_cd = t.ancestor_cd AND bh_one.sire_breeding_reg_no IS NOT NULL
         JOIN breeding_horses bh_parent ON bh_parent.breeding_reg_no = bh_one.sire_breeding_reg_no AND bh_parent.horse_cd IS NOT NULL
         WHERE t.generation = 4
         ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
         INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
-        SELECT bh_parent.horse_cd, t.descendant_cd, 5, bh_parent.horse_name, t.descendant_name
+        SELECT DISTINCT ON (bh_parent.horse_cd, t.descendant_cd)
+               bh_parent.horse_cd, t.descendant_cd, 5, bh_parent.horse_name, t.descendant_name
         FROM pedigree_closure t
-        CROSS JOIN LATERAL (
-            SELECT bh_one.dam_breeding_reg_no
-            FROM breeding_horses bh_one
-            WHERE LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(bh_one.horse_cd, ''))), 10, '0') = LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(t.ancestor_cd, ''))), 10, '0')
-              AND bh_one.dam_breeding_reg_no IS NOT NULL
-            ORDER BY bh_one.breeding_reg_no
-            LIMIT 1
-        ) bh_one
+        JOIN breeding_horses bh_one ON bh_one.horse_cd = t.ancestor_cd AND bh_one.dam_breeding_reg_no IS NOT NULL
         JOIN breeding_horses bh_parent ON bh_parent.breeding_reg_no = bh_one.dam_breeding_reg_no AND bh_parent.horse_cd IS NOT NULL
         WHERE t.generation = 4
         ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;

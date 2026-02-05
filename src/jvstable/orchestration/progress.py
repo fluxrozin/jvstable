@@ -45,13 +45,25 @@ def load_progress() -> dict[str, Any]:
 def save_progress_run(
     key: str,
     run_info: dict[str, Any],
+    *,
+    replace: bool = False,
 ) -> None:
-    """指定キーの進捗を1件だけ保存する（runs を key で上書きせずマージ）. 他キーは維持する."""
+    """指定キーの進捗を1件だけ保存する. 他キーは維持する.
+
+    Args:
+        key: 進捗キー
+        run_info: 保存する進捗情報
+        replace: True の場合はマージせず置き換える（完了時に途中経過フィールドをクリア）
+    """
     path = _PROGRESS_DIR / "load_progress.json"
     _PROGRESS_DIR.mkdir(parents=True, exist_ok=True)
     runs = load_progress()
-    # 同一 key 内はマージする（masters の DIFF/DIFN で last_file_index_diff と last_file_index_difn を両方保持するため）
-    runs[key] = {**runs.get(key, {}), **run_info}
+    if replace:
+        # 置き換え: 途中経過フィールドをクリアして最終結果のみ保持
+        runs[key] = run_info
+    else:
+        # マージ: masters の DIFF/DIFN で last_file_index_diff と last_file_index_difn を両方保持
+        runs[key] = {**runs.get(key, {}), **run_info}
     try:
         with open(path, "w", encoding="utf-8") as f:
             json.dump({"runs": runs}, f, ensure_ascii=False, indent=2)
@@ -72,6 +84,33 @@ def clear_progress_run(key: str) -> None:
                 json.dump({"runs": runs}, f, ensure_ascii=False, indent=2)
     except (json.JSONDecodeError, OSError) as e:
         logger.debug("進捗クリアスキップ: %s", e)
+
+
+def is_phase_completed(
+    start_date: date,
+    end_date: date,
+    phase: str,
+    use_setup: bool,
+) -> bool:
+    """指定フェーズが完了済みかどうかを返す.
+
+    completed_at と record_count_by_spec の両方が存在すれば完了済みと判定する。
+    これにより、DBリセット後に load_progress.json が残っている場合でも、
+    record_count_by_spec がなければ再実行される。
+
+    Args:
+        start_date: 開始日
+        end_date: 終了日
+        phase: フェーズ名
+        use_setup: セットアップモードか
+
+    Returns:
+        完了済みなら True
+    """
+    key = get_progress_key(start_date, end_date, phase, use_setup)
+    runs = load_progress()
+    run_info = runs.get(key, {})
+    return bool(run_info.get("completed_at") and run_info.get("record_count_by_spec"))
 
 
 class ProgressManager:
@@ -142,16 +181,34 @@ class ProgressManager:
         self,
         record_count_by_spec: dict[str, int] | None = None,
     ) -> None:
-        """完了をマークする."""
+        """完了をマークする.
+
+        完了時は途中経過フィールド(last_file_index, last_filename, updated_at 等)を
+        削除し、最終結果のみを保持する。
+        """
+        # 完了時は新しい辞書で置き換え（途中経過フィールドを削除）
         info: dict[str, Any] = {
-            "phase": self.phase,
             "start_date": str(self.start_date),
             "end_date": str(self.end_date),
-            "completed_at": datetime.now().isoformat(),
+            "phase": self.phase,
         }
         if record_count_by_spec:
             info["record_count_by_spec"] = record_count_by_spec
-        self.save(info)
+        info["completed_at"] = datetime.now().isoformat()
+        # マージではなく置き換え
+        self._replace(info)
+
+    def _replace(self, run_info: dict[str, Any]) -> None:
+        """進捗情報を置き換える（マージではなく上書き）."""
+        path = _PROGRESS_DIR / "load_progress.json"
+        _PROGRESS_DIR.mkdir(parents=True, exist_ok=True)
+        runs = load_progress()
+        runs[self._key] = run_info
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"runs": runs}, f, ensure_ascii=False, indent=2)
+        except OSError as e:
+            logger.warning("進捗ファイルの保存に失敗: %s", e)
 
     # コンテキストマネージャサポート
     _should_clear_on_exit: bool = False
@@ -163,7 +220,7 @@ class ProgressManager:
             resume_index = info.get("last_file_index")
             if resume_index:
                 logger.info(
-                    "レジューム: ファイル %s から再開します（前回 %s ファイルまで処理済み）",
+                    "レジューム: ファイル %s から再開します(前回 %s ファイルまで処理済み)",
                     resume_index,
                     resume_index,
                 )
@@ -178,7 +235,7 @@ class ProgressManager:
         """コンテキスト終了. 正常終了時はフラグに応じて進捗をクリア."""
         if exc_type is None and self._should_clear_on_exit:
             self.clear()
-            logger.info("レジューム用進捗をクリアしました（正常完了）")
+            logger.info("レジューム用進捗をクリアしました(正常完了): %s", self._key)
 
     def set_clear_on_success(self, clear: bool = True) -> None:
         """正常終了時に進捗をクリアするかを設定する."""

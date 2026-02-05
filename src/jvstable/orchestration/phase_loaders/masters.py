@@ -31,7 +31,7 @@ def load_masters_phase(
     # 今回処理したレコード数を追跡（データなしの場合は空）
     record_count_by_spec: Dict[str, int] = {}
     progress_key_masters = get_progress_key(
-        config.start_date, config.end_date, phase="masters", use_setup=False
+        config.start_date, config.end_date, phase="masters", use_setup=config.use_setup
     )
 
     # 第1段階: DIFF（旧フォーマット）で取得
@@ -55,7 +55,7 @@ def load_masters_phase(
             if isinstance(last, int) and last > 0:
                 resume_diff = last
                 logger.info(
-                    "レジューム: DIFF ファイル %s から再開します（前回 %s ファイルまで処理済み）",
+                    "レジューム: DIFF ファイル %s から再開します(前回 %s ファイルまで処理済み)",
                     last,
                     last,
                 )
@@ -83,6 +83,7 @@ def load_masters_phase(
                         "start_date": str(config.start_date),
                         "end_date": str(config.end_date),
                         "phase": "masters",
+                        "use_setup": config.use_setup,
                         "masters_stream": "DIFF",
                     },
                     progress_file_index_key="last_file_index_diff",
@@ -95,14 +96,17 @@ def load_masters_phase(
             or {}
         )
         elapsed = time.monotonic() - started_at
-        logger.info("マスタ（DIFF・旧フォーマット）完了（%s）", format_elapsed(elapsed))
+        logger.info(
+            "データ取得完了(phase=masters, データ種別=DIFF): 処理時間 %s",
+            format_elapsed(elapsed),
+        )
     else:
-        logger.info("該当するデータがありません（データ種別=DIFF）")
+        logger.info("該当するデータがありません(データ種別=DIFF)")
 
     try:
         config.api.jv_close()
     except Exception as e:
-        logger.debug("JVClose（DIFN 取得前）: %s", e)
+        logger.debug("JVClose(DIFN 取得前): %s", e)
 
     # 第2段階: DIFN（新フォーマット）で 2023年8月以降を取得
     # JVOpen の戻り値: 0=正常, -1=該当データなし(正常), -2=キャンセル, それ以外=エラー
@@ -124,7 +128,7 @@ def load_masters_phase(
             if isinstance(last, int) and last > 0:
                 resume_difn = last
                 logger.info(
-                    "レジューム: DIFN ファイル %s から再開します（前回 %s ファイルまで処理済み）",
+                    "レジューム: DIFN ファイル %s から再開します(前回 %s ファイルまで処理済み)",
                     last,
                     last,
                 )
@@ -152,6 +156,7 @@ def load_masters_phase(
                         "start_date": str(config.start_date),
                         "end_date": str(config.end_date),
                         "phase": "masters",
+                        "use_setup": config.use_setup,
                         "masters_stream": "DIFN",
                     },
                     progress_file_index_key="last_file_index_difn",
@@ -164,14 +169,17 @@ def load_masters_phase(
             or {}
         )
         elapsed = time.monotonic() - started_at
-        logger.info("マスタ（DIFN・新フォーマット）完了（%s）", format_elapsed(elapsed))
+        logger.info(
+            "データ取得完了(phase=masters, データ種別=DIFN): 処理時間 %s",
+            format_elapsed(elapsed),
+        )
     else:
-        logger.info("該当するデータがありません（データ種別=DIFN）")
+        logger.info("該当するデータがありません(データ種別=DIFN)")
 
     try:
         config.api.jv_close()
     except Exception as e:
-        logger.debug("JVClose（RACE 取得前）: %s", e)
+        logger.debug("JVClose(RACE 取得前): %s", e)
 
     elapsed = time.monotonic() - started_at
     return emit_phase_metrics(

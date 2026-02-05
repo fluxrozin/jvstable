@@ -9,6 +9,7 @@ from typing import Literal
 from jvstable.cli._common import DAYS_5_YEARS, add_log_file_handler
 from jvstable.data_loader import DataLoader
 from jvstable.orchestration.metrics import METRICS_PREFIX
+from jvstable.orchestration.progress import is_phase_completed
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +22,7 @@ def load_data(
     *,
     phase: Literal["masters", "races", "odds", "mining", "pedigree"] | None = None,
     setup: bool = False,
+    force: bool = False,
 ) -> None:
     """
     データを取得して保存.
@@ -39,6 +41,7 @@ def load_data(
                "mining"=マイニング予想のみ（MING）
         setup: True の場合、RACE およびマスタ（DIFF/DIFN）をセットアップデータ（option=4）で取得する。
                初回構築時に推奨。全履歴を一括ストリームし、保持期間制限を避けつつ整合性を確保できる。
+        force: True の場合、完了済みフェーズもスキップせず再実行する。
     """
     add_log_file_handler(log_file)
 
@@ -82,6 +85,14 @@ def load_data(
             else:
                 phases_to_run = ("masters", "pedigree", "races", "odds", "mining")
             for ph in phases_to_run:
+                if not force and is_phase_completed(start, end, ph, setup):
+                    logger.info(
+                        "フェーズ %s は完了済みのためスキップ（期間: %s ～ %s）",
+                        ph,
+                        start,
+                        end,
+                    )
+                    continue
                 r = loader.load_race_data(
                     start,
                     end,

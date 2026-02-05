@@ -8,26 +8,29 @@ from __future__ import annotations
 # マスタフェーズ: この件数ごとにトランザクションをコミットする
 MASTER_BATCH_COMMIT_SIZE = 1000
 
-# マスタフェーズ: バッチ UPSERT の1回あたり件数
-MASTER_BATCH_UPSERT_SIZE = 200
+# マスタフェーズ: バッチ UPSERT の1回あたり件数（insertmanyvalues 最適化）
+MASTER_BATCH_UPSERT_SIZE = 500
 
 # レースフェーズ: この件数ごとにトランザクションをコミットする
 RACES_BATCH_COMMIT_SIZE = 20
 
-# オッズフェーズ: このバッチ回数ごとにコミットする
-ODDS_COMMIT_EVERY_BATCHES = 25
+# オッズフェーズ: このバッチ回数ごとにコミットする（WAL負荷を分散するため小さめに）
+ODDS_COMMIT_EVERY_BATCHES = 10
 
 # オッズフェーズ: この行数以上で並列分割
-ODDS_PARALLEL_THRESHOLD = 2000
+ODDS_PARALLEL_THRESHOLD = 5000
 
 # オッズフェーズ: 並列ワーカー数の上限
-ODDS_PARALLEL_MAX_WORKERS = 8
+ODDS_PARALLEL_MAX_WORKERS = 4
 
 # JVGets のバッファサイズ
 JV_GETS_BUFFER_SIZE = 60000
 
-# オッズフェーズ: 一括投入のバッチサイズ
-ODDS_BATCH_SIZE = 5000
+# オッズフェーズ: 一括投入のバッチサイズ（insertmanyvalues で効率化）
+ODDS_BATCH_SIZE = 10000
+
+# オッズフェーズ: COPY戦略を使用するかどうか（True: COPY, False: insertmanyvalues）
+ODDS_USE_COPY_STRATEGY = False
 
 # マイニングフェーズ: バッチ UPSERT の1回あたり件数
 MINING_BATCH_UPSERT_SIZE = 200

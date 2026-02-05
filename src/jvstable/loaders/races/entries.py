@@ -29,6 +29,24 @@ def sync_race_entries_redundant(conn: Conn, race_id: str) -> None:
     )
 
 
+def sync_race_entries_redundant_batch(conn: Conn, race_ids: List[str]) -> None:
+    """複数レースの race_entries を一括で冗長同期する（バッチ最適化）。"""
+    if not race_ids:
+        return
+    conn.execute(
+        text("""
+            UPDATE race_entries e SET
+                track_cd = r.track_cd,
+                distance = r.distance,
+                track_condition_cd = r.track_condition_cd,
+                updated_at = CURRENT_TIMESTAMP
+            FROM races r
+            WHERE r.race_id = e.race_id AND e.race_id = ANY(:race_ids)
+        """),
+        {"race_ids": race_ids},
+    )
+
+
 def _fetch_jockey_trainer_names_batch(
     conn: Conn,
     se_list: List[Dict[str, Any]],

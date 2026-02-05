@@ -51,6 +51,20 @@ module.exports = {
       log_date_format: "YYYY-MM-DD HH:mm:ss",
     },
     {
+      // リアルタイム速報: 土日祝 9:00 に起動し、最終レース後まで常駐
+      // 落ちても autorestart: true で即再起動
+      name: "jvstable-realtime",
+      script: "uv",
+      args: "run jvstable realtime --log-file logs/realtime.log",
+      cwd: "C:/path/to/jvstable",
+      cron_restart: "0 9 * * 0,6",  // 土日 9:00 に起動
+      autorestart: true,             // 落ちたら即再起動
+      watch: false,
+      out_file: "logs/realtime-out.log",
+      error_file: "logs/realtime-error.log",
+      log_date_format: "YYYY-MM-DD HH:mm:ss",
+    },
+    {
       // 日中: 7-16時に10分間隔で実行（出馬表・オッズのリアルタイム取得）
       name: "jvstable-daytime",
       script: "uv",
@@ -81,6 +95,7 @@ module.exports = {
 ```
 
 - **jvstable-dashboard**: Streamlit を常駐。落ちたら `autorestart: true` で即再起動。
+- **jvstable-realtime**: 土日 9:00 に起動し、リアルタイム速報（オッズ・馬体重・変更情報）を取得。落ちても `autorestart: true` で即再起動。最終レース後に自動終了し、翌週まで待機。
 - **jvstable-daytime**: 日中（7:00〜16:50）に 10 分間隔で実行。出馬表・オッズをリアルタイムで取得する。
 - **jvstable-night**: 毎日 20:25 に 1 回実行。最終レース終了後に当日結果を確定取り込みする。
 
@@ -148,9 +163,16 @@ ecosystem の例では **2 つのジョブ**を分離している。
 
 ### 3.3 発走前オッズの取得
 
-- **日中 10 分間隔**（`*/10 7-16 * * *`）で実行することで、各レースの発走前後に複数回オッズが取得される。30 分前〜1 時間前のオッズはこの範囲でカバーできる。
-- より短い間隔（例: 5 分ごと）にしたい場合は `*/5 7-16 * * *` に変更する。
-- 厳密に「発走 30 分前」をレース単位で揃える場合は、発走時刻を参照するスケジューラやスクリプトを別途用意する（現行 CLI の外の拡張）。
+**`jvstable realtime` コマンド**（jvstable-realtime ジョブ）を使用することで、発走時刻を基準とした精密なオッズ取得が可能になる。
+
+| 方式 | 取得タイミング | 特徴 |
+|------|--------------|------|
+| **realtime コマンド** | 発走60分前・30分前 | 発走時刻基準、異常検知付き |
+| load-data（daytime） | 10分間隔 | 固定間隔、シンプル |
+
+- `realtime` は 20 分間隔でポーリングし、各レースの発走 60 分前（±10 分）と 30 分前（±10 分）にオッズを取得する。
+- 2 時点のオッズを比較して異常変動（急落・急騰）を検知し、`race_entries.odds_anomaly` に保存する。
+- 馬体重・騎手変更・出走取消などの速報情報もリアルタイムで DB に反映される。
 
 ### 3.4 日次ジョブの失敗時リトライ
 

@@ -290,6 +290,50 @@ class JRAVanAPI:
         except Exception as e:
             raise RuntimeError(f"JVCloseエラー: {e}")
 
+    def jv_rt_open(self, dataspec: str, key: str) -> int:
+        """
+        リアルタイム系データの取得要求.
+
+        Args:
+            dataspec: データ種別ID（4桁固定、1つのみ指定可能）
+                     例: 0B30=速報オッズ、0B11=馬体重、0B14=開催情報
+            key: 要求キー
+                 - レース単位: YYYYMMDDJJRR（例: 202602010511 = 2026/2/1 東京11R）
+                 - 開催日単位: YYYYMMDD（0B14のみ）
+
+        Returns:
+            return_code:
+                >= 0: 成功（読み取りファイル数）
+                -1: 該当データなし
+                -111: dataspecパラメータ不正
+                -114: keyパラメータ不正
+                -201: JVInit未実行
+                -202: 前回のJVClose未実行
+                -301〜-303: 認証エラー
+                -401〜-431: サーバーエラー
+                -504: サーバーメンテナンス中
+        """
+        try:
+            return self.api.JVRTOpen(dataspec, key)
+        except Exception as e:
+            raise RuntimeError(f"JVRTOpenエラー: {e}")
+
+    def jv_skip(self) -> None:
+        """
+        JV-Dataの読みとばし.
+
+        現在読み込み中のファイルにレコードが残っていても
+        次のファイルの先頭までファイルポインタを進める。
+
+        蓄積系データは1つのファイルにレコード種別は1種類しか収容されていないため、
+        不要なレコード種別を検出した場合にJVSkipを呼び出すことで
+        そのファイル内の残りのレコードを効率的にスキップできる。
+        """
+        try:
+            self.api.JVSkip()
+        except Exception as e:
+            raise RuntimeError(f"JVSkipエラー: {e}")
+
     def jv_cancel(self) -> None:
         """ダウンロードスレッドの停止."""
         try:

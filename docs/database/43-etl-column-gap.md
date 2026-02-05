@@ -166,7 +166,7 @@
 | カラム | 状態 | 備考 |
 |--------|------|------|
 | race_id (VARCHAR(12) FK), odds_type (VARCHAR(20)), horse_number_1〜3 (INTEGER), horse_numbers (JSONB) | ✅ | _upsert_odds で投入（単勝・複勝・枠連・馬連・ワイド・馬単の確定値（事後情報）。O1 単複枠＋O2〜O4。O5/O6 は投入しない） |
-| odds_value, odds_low, odds_high (DECIMAL(12,2)), popularity (INTEGER), created_at, updated_at | ✅ | 同上 |
+| odds_value, odds_low, odds_high (DECIMAL(12,2)), popularity (INTEGER), announcement_time (VARCHAR(8)), created_at, updated_at | ✅ | 同上。announcement_time は発表月日時分（MMDDHHMM形式） |
 
 ---
 

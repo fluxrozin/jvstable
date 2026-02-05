@@ -19,6 +19,7 @@ from .audit import audit_load_cmd
 from .check_stubs import check_stubs_cmd
 from .init_db import init_db
 from .load_data import load_data
+from .realtime import realtime
 from .seed import (
     apply_indexes_cmd,
     apply_views_cmd,
@@ -35,6 +36,7 @@ __all__ = [
     # コマンド関数
     "init_db",
     "load_data",
+    "realtime",
     "seed_code_masters_cmd",
     "refresh_pedigree_cmd",
     "refresh_jockey_transfers_cmd",
@@ -118,6 +120,11 @@ def main() -> None:
         action="store_true",
         help="RACE およびマスタ（DIFF/DIFN）をセットアップデータ（option=4）で取得する。初回構築時に推奨。全履歴を一括取得し、保持期間制限を避けつつ整合性を確保する",
     )
+    load_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="完了済みフェーズもスキップせず再実行する",
+    )
     load_parser.set_defaults(
         func=lambda args: load_data(
             args.start_date,
@@ -126,6 +133,7 @@ def main() -> None:
             log_file=getattr(args, "log_file", None),
             phase=getattr(args, "phase", None),
             setup=getattr(args, "setup", False),
+            force=getattr(args, "force", False),
         )
     )
 
@@ -291,6 +299,53 @@ def main() -> None:
             log_file=getattr(args, "log_file", None),
             progress_key=getattr(args, "progress_key", None),
             phase=getattr(args, "phase", "races"),
+        ),
+    )
+
+    # realtimeコマンド
+    realtime_parser = subparsers.add_parser(
+        "realtime",
+        help="リアルタイムデータを取得する（速報オッズ・馬体重等）",
+    )
+    realtime_parser.add_argument(
+        "--target-date",
+        help="対象日（YYYY-MM-DD形式）。省略時は実行日当日",
+    )
+    realtime_parser.add_argument(
+        "--courses",
+        help="競馬場コード（カンマ区切り）。省略時は当日開催の全競馬場",
+    )
+    realtime_parser.add_argument(
+        "--races",
+        help="レース番号（カンマ区切り）。省略時は全レース",
+    )
+    realtime_parser.add_argument(
+        "--race-id",
+        dest="race_id",
+        help="netkeiba形式のレースID（YYYYJJKKDDRR）を指定してオンデマンド取得",
+    )
+    realtime_parser.add_argument(
+        "--dataspec",
+        help="データ種別（カンマ区切り）。省略時はレース単位系全種別",
+    )
+    realtime_parser.add_argument(
+        "--log-file",
+        help="ログ出力先ファイルパス",
+    )
+    realtime_parser.add_argument(
+        "--once",
+        action="store_true",
+        help="ポーリングせず1回だけ実行して終了",
+    )
+    realtime_parser.set_defaults(
+        func=lambda args: realtime(
+            target_date=getattr(args, "target_date", None),
+            courses=getattr(args, "courses", None),
+            races=getattr(args, "races", None),
+            race_id=getattr(args, "race_id", None),
+            dataspec=getattr(args, "dataspec", None),
+            log_file=getattr(args, "log_file", None),
+            once=getattr(args, "once", False),
         ),
     )
 

@@ -11,6 +11,7 @@ import pytest
 from jvstable.orchestration.progress import (
     ProgressManager,
     get_progress_key,
+    is_phase_completed,
     load_progress,
     save_progress_run,
 )
@@ -219,3 +220,64 @@ def test_save_progress_run_os_error(tmp_path: Path) -> None:
         with patch("jvstable.orchestration.progress.open", open_raise_on_write):
             save_progress_run(key, {"last_file_index": 1})
         assert load_progress().get(key, {}).get("last_file_index") != 1
+
+
+def test_is_phase_completed_true(tmp_path: Path) -> None:
+    """is_phase_completed: completed_at と record_count_by_spec があれば True."""
+    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+        key = get_progress_key(
+            date(2024, 1, 1), date(2024, 1, 31), phase="races", use_setup=False
+        )
+        save_progress_run(
+            key,
+            {
+                "completed_at": "2024-01-31T12:00:00",
+                "record_count_by_spec": {"RA": 100, "SE": 500},
+            },
+        )
+        assert is_phase_completed(
+            date(2024, 1, 1), date(2024, 1, 31), "races", use_setup=False
+        )
+
+
+def test_is_phase_completed_false_no_completed_at(tmp_path: Path) -> None:
+    """is_phase_completed: completed_at がなければ False."""
+    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+        key = get_progress_key(
+            date(2024, 1, 1), date(2024, 1, 31), phase="races", use_setup=False
+        )
+        save_progress_run(
+            key,
+            {
+                "last_file_index": 5,
+                "record_count_by_spec": {"RA": 100, "SE": 500},
+            },
+        )
+        assert not is_phase_completed(
+            date(2024, 1, 1), date(2024, 1, 31), "races", use_setup=False
+        )
+
+
+def test_is_phase_completed_false_no_record_count(tmp_path: Path) -> None:
+    """is_phase_completed: record_count_by_spec がなければ False."""
+    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+        key = get_progress_key(
+            date(2024, 1, 1), date(2024, 1, 31), phase="races", use_setup=False
+        )
+        save_progress_run(
+            key,
+            {
+                "completed_at": "2024-01-31T12:00:00",
+            },
+        )
+        assert not is_phase_completed(
+            date(2024, 1, 1), date(2024, 1, 31), "races", use_setup=False
+        )
+
+
+def test_is_phase_completed_false_no_entry(tmp_path: Path) -> None:
+    """is_phase_completed: 進捗がなければ False."""
+    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+        assert not is_phase_completed(
+            date(2024, 1, 1), date(2024, 1, 31), "races", use_setup=False
+        )

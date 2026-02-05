@@ -28,6 +28,7 @@ from jvstable.orchestration.constants import (
     ODDS_COMMIT_EVERY_BATCHES,
     ODDS_PARALLEL_MAX_WORKERS,
     ODDS_PARALLEL_THRESHOLD,
+    ODDS_USE_COPY_STRATEGY,
     RACES_BATCH_COMMIT_SIZE,
 )
 from jvstable.orchestration.derived_columns import (
@@ -130,6 +131,7 @@ __all__ = [
     "ODDS_PARALLEL_MAX_WORKERS",
     "JV_GETS_BUFFER_SIZE",
     "ODDS_BATCH_SIZE",
+    "ODDS_USE_COPY_STRATEGY",
     "MINING_BATCH_UPSERT_SIZE",
     # loaders
     "ExecutionContext",

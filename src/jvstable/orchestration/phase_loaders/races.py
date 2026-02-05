@@ -34,7 +34,7 @@ def load_races_phase(
         フェーズ完了時のメトリクス辞書
     """
     logger.info(
-        "取得・処理開始: データ種別=RACE, option=%s, ファイル数=%s（ダウンロード=%s）",
+        "取得・処理開始: データ種別=RACE, option=%s, ファイル数=%s (ダウンロード=%s)",
         config.option,
         readcount,
         downloadcount,
@@ -56,7 +56,7 @@ def load_races_phase(
         if isinstance(last, int) and last > 0:
             resume_from_file_index = last
             logger.info(
-                "レジューム: ファイル %s から再開します（前回 %s ファイルまで処理済み）",
+                "レジューム: ファイル %s から再開します(前回 %s ファイルまで処理済み)",
                 last,
                 last,
             )
@@ -82,18 +82,16 @@ def load_races_phase(
         )
 
     elapsed = time.monotonic() - started_at
-    logger.info(
-        "レース・出走馬（データ種別=RACE）処理完了（%s）", format_elapsed(elapsed)
-    )
+    logger.info("レース・出走馬(データ種別=RACE)処理完了(%s)", format_elapsed(elapsed))
 
     try:
         config.api.jv_close()
     except Exception as e:
-        logger.debug("JVClose（COMM/SLOP/WOOD 取得前）: %s", e)
+        logger.debug("JVClose(COMM/SLOP/WOOD 取得前): %s", e)
 
     # 補助ストリーム（COMM/SLOP/WOOD）の取得
     logger.info(
-        "取得・処理開始: データ種別=COMM/SLOP/WOOD（レコード種別 CS→courses, HC/WC→training_records）"
+        "取得・処理開始: データ種別=COMM/SLOP/WOOD (レコード種別 CS→courses, HC/WC→training_records)"
     )
     if config.load_auxiliary_streams:
         config.load_auxiliary_streams(
@@ -102,7 +100,7 @@ def load_races_phase(
 
     elapsed = time.monotonic() - started_at
     logger.info(
-        "データ取得完了: 最終タイムスタンプ=%s（合計 %s）",
+        "データ取得完了(phase=races, データ種別=RACE): 最終タイムスタンプ=%s (合計 %s)",
         lastfiletimestamp,
         format_elapsed(elapsed),
     )

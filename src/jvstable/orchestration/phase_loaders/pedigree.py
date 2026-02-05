@@ -39,7 +39,7 @@ def load_pedigree_phase(
     try:
         config.api.jv_close()
     except Exception as e:
-        logger.debug("JVClose（BLDN 取得前）: %s", e)
+        logger.debug("JVClose(BLDN 取得前): %s", e)
 
     option_pedigree = 4 if config.use_setup else 1
     # watermark があれば差分取得、なければ 1986 年からの全件取得
@@ -71,7 +71,7 @@ def load_pedigree_phase(
             if isinstance(last, int) and last > 0:
                 resume_from = last
                 logger.info(
-                    "レジューム: BLDN ファイル %s から再開します（前回 %s ファイルまで処理済み）",
+                    "レジューム: BLDN ファイル %s から再開します(前回 %s ファイルまで処理済み)",
                     last,
                     last,
                 )
@@ -95,6 +95,7 @@ def load_pedigree_phase(
                         "start_date": str(config.start_date),
                         "end_date": str(config.end_date),
                         "phase": "pedigree",
+                        "use_setup": False,
                         "pedigree_stream": "BLDN",
                     },
                     progress_file_index_key="last_file_index",
@@ -106,19 +107,22 @@ def load_pedigree_phase(
             progress_runs.get(progress_key, {}).get("record_count_by_spec") or {}
         )
         elapsed = time.monotonic() - started_at
-        logger.info("血統（BLDN・HN）完了（%s）", format_elapsed(elapsed))
+        logger.info(
+            "データ取得完了(phase=pedigree, データ種別=BLDN): 処理時間 %s",
+            format_elapsed(elapsed),
+        )
     else:
-        logger.info("該当するデータがありません（phase=pedigree）")
+        logger.info("該当するデータがありません(phase=pedigree)")
 
     try:
         config.api.jv_close()
     except Exception as e:
-        logger.debug("JVClose（BLDN 完了後）: %s", e)
+        logger.debug("JVClose(BLDN 完了後): %s", e)
 
     # pedigree は常に etl_watermarks を更新（次回以降の差分取得用）
     with config.engine.begin() as conn:
         set_etl_watermark(conn, "pedigree", datetime.now(timezone.utc))
-    logger.debug("etl_watermarks（phase=pedigree）を更新しました")
+    logger.debug("etl_watermarks(phase=pedigree)を更新しました")
 
     elapsed = time.monotonic() - started_at
     return emit_phase_metrics(

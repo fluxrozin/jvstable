@@ -18,6 +18,7 @@
   - [1. odds（オッズ情報）](#1-oddsオッズ情報)
     - [馬番・枠番フィールドの設計](#馬番枠番フィールドの設計)
   - [2. odds\_win\_history（単勝オッズ履歴）](#2-odds_win_history単勝オッズ履歴)
+    - [0B41（時系列オッズ）で odds\_win\_history を補完する場合](#0b41時系列オッズで-odds_win_history-を補完する場合)
   - [3. payouts（払戻金情報）](#3-payouts払戻金情報)
   - [4. ticket\_counts（票数情報）](#4-ticket_counts票数情報)
   - [5. ticket\_sales\_history（券種別売上履歴）](#5-ticket_sales_history券種別売上履歴)
@@ -99,6 +100,7 @@ CREATE TABLE odds (
     odds_low DECIMAL(12, 2),             -- 最低オッズ（複勝・ワイド用）
     odds_high DECIMAL(12, 2),            -- 最高オッズ（複勝・ワイド用）
     popularity INTEGER,                  -- 人気順
+    announcement_time VARCHAR(8),        -- 発表月日時分 MMDDHHMM（announcement time）
     
     jv_created_date DATE,                -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,

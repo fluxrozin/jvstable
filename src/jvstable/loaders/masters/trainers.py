@@ -1,14 +1,91 @@
-"""調教師（trainers）UPSERT."""
+"""調教師（trainers）UPSERT - insertmanyvalues 最適化版."""
+
+from __future__ import annotations
 
 import json
+from datetime import date as date_type
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import text
+from sqlalchemy import Boolean, Column, Date, MetaData, String, Table
+from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
 from sqlalchemy.engine import Engine
 
 from jvstable.loaders.masters._common import dedupe_rows_by_key
 
 Conn = Any
+
+
+def _parse_date(val: str | None) -> date_type | None:
+    """YYYY-MM-DD 形式の文字列を datetime.date に変換する。"""
+    if not val or val.strip() == "":
+        return None
+    try:
+        return date_type.fromisoformat(val)
+    except ValueError:
+        return None
+
+
+# テーブル定義（insertmanyvalues 用）
+_metadata = MetaData()
+_trainers_table = Table(
+    "trainers",
+    _metadata,
+    Column("trainer_cd", String(5), primary_key=True),
+    Column("trainer_name", String(34)),
+    Column("trainer_name_phonetic", String(30)),
+    Column("trainer_name_eng", String(80)),
+    Column("trainer_short_name", String(8)),
+    Column("birth_date", Date),
+    Column("gender_cd", String(1)),
+    Column("region_cd", String(1)),
+    Column("belonging_cd", String(1)),
+    Column("invitation_area", String(20)),
+    Column("issue_date", Date),
+    Column("deletion_date", Date),
+    Column("deletion_type", String(1)),
+    Column("record_type", String(1)),
+    Column("recent_results", JSONB),
+    Column("current_season_record", JSONB),
+    Column("prior_season_record", JSONB),
+    Column("career_record", JSONB),
+    Column("is_stub", Boolean),
+)
+
+
+def _prepare_trainer_row(
+    data: Dict[str, Any], is_stub: bool = False
+) -> Optional[Dict[str, Any]]:
+    """trainers 用のパラメータを準備する。trainer_cd がなければ None."""
+    trainer_cd = data.get("trainer_cd")
+    if not trainer_cd:
+        return None
+    trainer_name = (data.get("trainer_name") or "").strip() or str(trainer_cd)
+
+    def _json_val(col: str) -> Optional[str]:
+        val = data.get(col)
+        return json.dumps(val, ensure_ascii=False) if val is not None else None
+
+    return {
+        "trainer_cd": trainer_cd,
+        "trainer_name": trainer_name,
+        "trainer_name_phonetic": data.get("trainer_name_phonetic"),
+        "trainer_name_eng": data.get("trainer_name_eng"),
+        "trainer_short_name": data.get("trainer_short_name"),
+        "birth_date": _parse_date(data.get("birth_date")),
+        "gender_cd": data.get("gender_cd"),
+        "region_cd": data.get("region_cd"),
+        "belonging_cd": data.get("belonging_cd"),
+        "invitation_area": data.get("invitation_area"),
+        "issue_date": _parse_date(data.get("issue_date")),
+        "deletion_date": _parse_date(data.get("deletion_date")),
+        "deletion_type": data.get("deletion_type"),
+        "record_type": data.get("record_type"),
+        "recent_results": _json_val("recent_results"),
+        "current_season_record": _json_val("current_season_record"),
+        "prior_season_record": _json_val("prior_season_record"),
+        "career_record": _json_val("career_record"),
+        "is_stub": is_stub,
+    }
 
 
 def upsert_trainer(
@@ -19,78 +96,57 @@ def upsert_trainer(
     is_stub: bool = False,
 ) -> None:
     """trainers を UPSERT（調教師マスタ3862バイトフル対応）。"""
-    trainer_cd = data.get("trainer_cd")
-    if not trainer_cd:
+    row = _prepare_trainer_row(data, is_stub=is_stub)
+    if not row:
         return
-    trainer_name = (data.get("trainer_name") or "").strip() or str(trainer_cd)
-
-    def _json(col: str) -> Optional[str]:
-        val = data.get(col)
-        return json.dumps(val, ensure_ascii=False) if val is not None else None
-
-    params = {
-        "trainer_cd": trainer_cd,
-        "trainer_name": trainer_name,
-        "trainer_name_phonetic": data.get("trainer_name_phonetic"),
-        "trainer_name_eng": data.get("trainer_name_eng"),
-        "trainer_short_name": data.get("trainer_short_name"),
-        "birth_date": data.get("birth_date"),
-        "gender_cd": data.get("gender_cd"),
-        "region_cd": data.get("region_cd"),
-        "belonging_cd": data.get("belonging_cd"),
-        "invitation_area": data.get("invitation_area"),
-        "issue_date": data.get("issue_date"),
-        "deletion_date": data.get("deletion_date"),
-        "deletion_type": data.get("deletion_type"),
-        "record_type": data.get("record_type"),
-        "recent_results": _json("recent_results"),
-        "current_season_record": _json("current_season_record"),
-        "prior_season_record": _json("prior_season_record"),
-        "career_record": _json("career_record"),
-        "is_stub": is_stub,
-    }
-    stmt = text("""
-                INSERT INTO trainers (
-                    trainer_cd, trainer_name, trainer_name_phonetic, trainer_name_eng,
-                    trainer_short_name, birth_date, gender_cd, region_cd, belonging_cd,
-                    invitation_area, issue_date, deletion_date, deletion_type,
-                    record_type, recent_results, current_season_record, prior_season_record, career_record, is_stub
-                ) VALUES (
-                    :trainer_cd, :trainer_name, :trainer_name_phonetic, :trainer_name_eng,
-                    :trainer_short_name, :birth_date, :gender_cd, :region_cd, :belonging_cd,
-                    :invitation_area, :issue_date, :deletion_date, :deletion_type,
-                    :record_type,
-                    CAST(:recent_results AS jsonb), CAST(:current_season_record AS jsonb),
-                    CAST(:prior_season_record AS jsonb), CAST(:career_record AS jsonb), :is_stub
-                )
-                ON CONFLICT (trainer_cd) DO UPDATE SET
-                    trainer_name = EXCLUDED.trainer_name,
-                    trainer_name_phonetic = EXCLUDED.trainer_name_phonetic,
-                    trainer_name_eng = EXCLUDED.trainer_name_eng,
-                    trainer_short_name = EXCLUDED.trainer_short_name,
-                    birth_date = EXCLUDED.birth_date,
-                    gender_cd = EXCLUDED.gender_cd,
-                    region_cd = EXCLUDED.region_cd,
-                    belonging_cd = EXCLUDED.belonging_cd,
-                    invitation_area = EXCLUDED.invitation_area,
-                    issue_date = EXCLUDED.issue_date,
-                    deletion_date = EXCLUDED.deletion_date,
-                    deletion_type = EXCLUDED.deletion_type,
-                    record_type = EXCLUDED.record_type,
-                    recent_results = EXCLUDED.recent_results,
-                    current_season_record = EXCLUDED.current_season_record,
-                    prior_season_record = EXCLUDED.prior_season_record,
-                    career_record = EXCLUDED.career_record,
-                    is_stub = EXCLUDED.is_stub,
-                    updated_at = CURRENT_TIMESTAMP
-            """)
+    stmt = pg_insert(_trainers_table).values([row])
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["trainer_cd"],
+        set_={
+            col.name: stmt.excluded[col.name]
+            for col in _trainers_table.columns
+            if col.name != "trainer_cd"
+        },
+    )
     if conn is not None:
-        conn.execute(stmt, params)
+        conn.execute(stmt)
     else:
         with engine.begin() as c:
-            c.execute(stmt, params)
+            c.execute(stmt)
 
 
+def upsert_trainers_batch(
+    conn: Conn,
+    rows: List[Dict[str, Any]],
+    *,
+    is_stub: bool = False,
+) -> None:
+    """trainers を複数行で insertmanyvalues で UPSERT する。conn 必須."""
+    if not rows:
+        return
+    rows = dedupe_rows_by_key(rows, "trainer_cd")
+    if not rows:
+        return
+    valid_rows: List[Dict[str, Any]] = []
+    for data in rows:
+        row = _prepare_trainer_row(data, is_stub=is_stub)
+        if row:
+            valid_rows.append(row)
+    if not valid_rows:
+        return
+    stmt = pg_insert(_trainers_table).values(valid_rows)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["trainer_cd"],
+        set_={
+            col.name: stmt.excluded[col.name]
+            for col in _trainers_table.columns
+            if col.name != "trainer_cd"
+        },
+    )
+    conn.execute(stmt)
+
+
+# 後方互換性のため残す
 def _trainer_row_params(
     data: Dict[str, Any], i: int, is_stub: bool = False
 ) -> Optional[Dict[str, Any]]:
@@ -125,68 +181,3 @@ def _trainer_row_params(
         f"career_record_{i}": _j("career_record"),
         f"is_stub_{i}": is_stub,
     }
-
-
-def upsert_trainers_batch(
-    conn: Conn,
-    rows: List[Dict[str, Any]],
-    *,
-    is_stub: bool = False,
-) -> None:
-    """trainers を複数行で 1 回の INSERT ON CONFLICT で UPSERT する。conn 必須."""
-    if not rows:
-        return
-    rows = dedupe_rows_by_key(rows, "trainer_cd")
-    if not rows:
-        return
-    params_list: List[Dict[str, Any]] = []
-    idx = 0
-    for data in rows:
-        p = _trainer_row_params(data, idx, is_stub=is_stub)
-        if p:
-            params_list.append(p)
-            idx += 1
-    if not params_list:
-        return
-    n = len(params_list)
-    flat: Dict[str, Any] = {}
-    for p in params_list:
-        flat.update(p)
-    placeholders = [
-        f"(:trainer_cd_{i}, :trainer_name_{i}, :trainer_name_phonetic_{i}, :trainer_name_eng_{i},"
-        f" :trainer_short_name_{i}, :birth_date_{i}, :gender_cd_{i}, :region_cd_{i}, :belonging_cd_{i},"
-        f" :invitation_area_{i}, :issue_date_{i}, :deletion_date_{i}, :deletion_type_{i}, :record_type_{i},"
-        f" CAST(:recent_results_{i} AS jsonb), CAST(:current_season_record_{i} AS jsonb),"
-        f" CAST(:prior_season_record_{i} AS jsonb), CAST(:career_record_{i} AS jsonb), :is_stub_{i})"
-        for i in range(n)
-    ]
-    stmt = text(
-        "INSERT INTO trainers (trainer_cd, trainer_name, trainer_name_phonetic, trainer_name_eng,"
-        " trainer_short_name, birth_date, gender_cd, region_cd, belonging_cd, invitation_area,"
-        " issue_date, deletion_date, deletion_type, record_type, recent_results, current_season_record, prior_season_record, career_record, is_stub)"
-        " VALUES "
-        + ", ".join(placeholders)
-        + """
-        ON CONFLICT (trainer_cd) DO UPDATE SET
-            trainer_name = EXCLUDED.trainer_name,
-            trainer_name_phonetic = EXCLUDED.trainer_name_phonetic,
-            trainer_name_eng = EXCLUDED.trainer_name_eng,
-            trainer_short_name = EXCLUDED.trainer_short_name,
-            birth_date = EXCLUDED.birth_date,
-            gender_cd = EXCLUDED.gender_cd,
-            region_cd = EXCLUDED.region_cd,
-            belonging_cd = EXCLUDED.belonging_cd,
-            invitation_area = EXCLUDED.invitation_area,
-            issue_date = EXCLUDED.issue_date,
-            deletion_date = EXCLUDED.deletion_date,
-            deletion_type = EXCLUDED.deletion_type,
-            record_type = EXCLUDED.record_type,
-            recent_results = EXCLUDED.recent_results,
-            current_season_record = EXCLUDED.current_season_record,
-            prior_season_record = EXCLUDED.prior_season_record,
-            career_record = EXCLUDED.career_record,
-            is_stub = EXCLUDED.is_stub,
-            updated_at = CURRENT_TIMESTAMP
-        """
-    )
-    conn.execute(stmt, flat)

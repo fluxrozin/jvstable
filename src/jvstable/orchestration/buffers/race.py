@@ -45,6 +45,8 @@ class RaceBuffer:
         self._flush_count = 0
         self._total_flush_count = 0
         self._db_elapsed_total = 0.0
+        # バッチ内で処理したrace_idを蓄積（sync_race_entries_redundant_batch用）
+        self._pending_race_ids: list[str] = []
 
     @property
     def has_buffered_race(self) -> bool:
@@ -132,12 +134,16 @@ class RaceBuffer:
                 self._trans = self._conn.begin()
 
             try:
-                loaders_races.flush_race_and_entries(
+                # skip_redundant_sync=True でフラッシュし、コミット時にバッチ同期
+                flushed_race_id = loaders_races.flush_race_and_entries(
                     self.engine,
                     self._race_data,
                     self._se_list,
                     conn=self._conn,
+                    skip_redundant_sync=True,
                 )
+                if flushed_race_id:
+                    self._pending_race_ids.append(flushed_race_id)
                 self._flush_count += 1
                 self._total_flush_count += 1
 
@@ -151,7 +157,7 @@ class RaceBuffer:
                 self._race_data = None
                 self._se_list = []
         else:
-            # 非バッチモード: 毎回新しいトランザクション
+            # 非バッチモード: 毎回新しいトランザクション（skip不要）
             try:
                 loaders_races.flush_race_and_entries(
                     self.engine,
@@ -168,6 +174,12 @@ class RaceBuffer:
     def _commit(self) -> None:
         """トランザクションをコミットし、新しいトランザクションを開始する."""
         if self._trans is not None and self._conn is not None:
+            # コミット前にバッチで sync_race_entries_redundant を実行
+            if self._pending_race_ids:
+                loaders_races.sync_race_entries_redundant_batch(
+                    self._conn, self._pending_race_ids
+                )
+                self._pending_race_ids = []
             self._trans.commit()
             self._trans = self._conn.begin()
             self._flush_count = 0
@@ -178,6 +190,12 @@ class RaceBuffer:
             self.flush()
         if self._trans is not None:
             try:
+                # 残りのrace_idsをバッチ同期
+                if self._pending_race_ids and self._conn is not None:
+                    loaders_races.sync_race_entries_redundant_batch(
+                        self._conn, self._pending_race_ids
+                    )
+                    self._pending_race_ids = []
                 self._trans.commit()
             except Exception:
                 if self._trans is not None:
@@ -188,3 +206,4 @@ class RaceBuffer:
             self._conn = None
             self._trans = None
             self._flush_count = 0
+            self._pending_race_ids = []

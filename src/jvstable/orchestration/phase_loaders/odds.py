@@ -36,7 +36,7 @@ def load_odds_phase(
         フェーズ完了時のメトリクス辞書
     """
     logger.info(
-        "取得・処理開始: データ種別=RACE, option=%s, ファイル数=%s（ダウンロード=%s）",
+        "取得・処理開始: データ種別=RACE, option=%s, ファイル数=%s (ダウンロード=%s)",
         config.option,
         readcount,
         downloadcount,
@@ -59,7 +59,7 @@ def load_odds_phase(
 
     if race_count == 0:
         logger.warning(
-            "指定期間（%s ～ %s）に races テーブルにレースが1件も登録されていません。",
+            "指定期間(%s ～ %s)に races テーブルにレースが1件も登録されていません。",
             config.start_date,
             config.end_date,
         )
@@ -74,7 +74,7 @@ def load_odds_phase(
             )
 
     progress_key = get_progress_key(
-        config.start_date, config.end_date, phase="odds", use_setup=False
+        config.start_date, config.end_date, phase="odds", use_setup=config.use_setup
     )
     progress_runs = load_progress()
     resume_from_file_index: Optional[int] = None
@@ -83,7 +83,7 @@ def load_odds_phase(
         if isinstance(last, int) and last > 0:
             resume_from_file_index = last
             logger.info(
-                "レジューム: ファイル %s から再開します（前回 %s ファイルまで処理済み）",
+                "レジューム: ファイル %s から再開します(前回 %s ファイルまで処理済み)",
                 last,
                 last,
             )
@@ -101,6 +101,7 @@ def load_odds_phase(
                     "start_date": str(config.start_date),
                     "end_date": str(config.end_date),
                     "phase": "odds",
+                    "use_setup": False,
                 },
                 option=config.option,
             )
@@ -108,7 +109,7 @@ def load_odds_phase(
 
     elapsed = time.monotonic() - started_at
     logger.info(
-        "データ取得完了（phase=odds, データ種別=RACE）: 最終タイムスタンプ=%s（合計 %s）",
+        "データ取得完了(phase=odds, データ種別=RACE): 最終タイムスタンプ=%s (合計 %s)",
         lastfiletimestamp,
         format_elapsed(elapsed),
     )

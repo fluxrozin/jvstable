@@ -41,7 +41,7 @@ def load_mining_phase(
         if isinstance(last, int) and last > 0:
             resume_from_file_index = last
             logger.info(
-                "レジューム: ファイル %s から再開します（前回 %s ファイルまで処理済み）",
+                "レジューム: ファイル %s から再開します(前回 %s ファイルまで処理済み)",
                 last,
                 last,
             )
@@ -49,7 +49,7 @@ def load_mining_phase(
     try:
         config.api.jv_close()
     except Exception as e:
-        logger.debug("JVClose（MING 取得前）: %s", e)
+        logger.debug("JVClose(MING 取得前): %s", e)
 
     return_code_ming, readcount_ming, downloadcount_ming, _ = with_retry(
         lambda: config.api.jv_open(
@@ -95,15 +95,16 @@ def load_mining_phase(
         )
         elapsed = time.monotonic() - started_at
         logger.info(
-            "マイニング予想（データ種別=MING）処理完了（%s）", format_elapsed(elapsed)
+            "データ取得完了(phase=mining, データ種別=MING): 処理時間 %s",
+            format_elapsed(elapsed),
         )
     else:
-        logger.info("該当するデータがありません（phase=mining）")
+        logger.info("該当するデータがありません(phase=mining)")
 
     try:
         config.api.jv_close()
     except Exception as e:
-        logger.debug("JVClose（MING 完了後）: %s", e)
+        logger.debug("JVClose(MING 完了後): %s", e)
 
     elapsed = time.monotonic() - started_at
     return emit_phase_metrics(
