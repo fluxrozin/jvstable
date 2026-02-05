@@ -48,7 +48,6 @@ def test_init_db_creates_required_base_tables(db_engine) -> None:
         "race_entries_extra",
         "race_events",
         "race_entry_snapshots",
-        "ticket_counts_history",
         "ticket_sales_history",
         # ログ
         "error_logs",

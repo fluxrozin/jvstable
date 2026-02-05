@@ -7,6 +7,7 @@ from jvstable.orchestration.phase_loaders._config import ExecutionContext, LoadC
 from jvstable.orchestration.phase_loaders.masters import load_masters_phase
 from jvstable.orchestration.phase_loaders.mining import load_mining_phase
 from jvstable.orchestration.phase_loaders.odds import load_odds_phase
+from jvstable.orchestration.phase_loaders.pedigree import load_pedigree_phase
 from jvstable.orchestration.phase_loaders.races import load_races_phase
 
 __all__ = [
@@ -16,4 +17,5 @@ __all__ = [
     "load_races_phase",
     "load_odds_phase",
     "load_mining_phase",
+    "load_pedigree_phase",
 ]

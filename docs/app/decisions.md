@@ -22,7 +22,6 @@ JVStable の設計・実装における重要な決定事項の要約である�
 | C06 | パーサは `parsers` パッケージでサブモジュール化済み | `races`, `masters`, `training`, `courses`, `odds`, `mining` に分割。`jv_data_parser` は `parse_record` ディスパッチャのみ |
 | C07 | 並列取得は不可 | JV-Link（COM）が並列非対応のため |
 | C08 | スキーマは新規作成のみ | データ移行は行わず、初回フルロードで取り直す |
-| C10 | 増分は DB の水準以降のデータのみ取得 | `--incremental` で有効化 |
 
 ---
 

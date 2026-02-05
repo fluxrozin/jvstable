@@ -15,15 +15,12 @@ from jvstable.infra import JRAVanAPI
 from jvstable.infra.database import (
     create_engine_from_env,
     get_etl_watermark,
-    get_max_race_date,
 )
 from jvstable.orchestration.buffers import (
     CoursesBuffer,
     TrainingBuffer,
 )
-from jvstable.orchestration.constants import (
-    JV_GETS_BUFFER_SIZE,
-)
+from jvstable.orchestration.constants import JV_GETS_BUFFER_SIZE
 from jvstable.orchestration.metrics import (
     emit_phase_metrics as _emit_phase_metrics,
 )
@@ -36,13 +33,8 @@ from jvstable.orchestration.phase_loaders import (
     load_masters_phase,
     load_mining_phase,
     load_odds_phase,
+    load_pedigree_phase,
     load_races_phase,
-)
-from jvstable.orchestration.progress import (
-    get_progress_key as _get_progress_key,
-)
-from jvstable.orchestration.progress import (
-    load_progress as _load_progress,
 )
 from jvstable.parsers import parse_record
 
@@ -72,49 +64,30 @@ class DataLoader:
         self._race_id_cache: set[str] = set()
         self._race_id_cache_lock = threading.Lock()
 
-    def _compute_fromtime_masters(self) -> str:
-        """増分取得時に masters フェーズ用の fromtime を計算する.
+    def _compute_fromtime_pedigree(self) -> str:
+        """pedigree フェーズ用の fromtime を計算する.
+
+        watermark が存在すれば差分取得用の fromtime を返し、
+        存在しなければ空文字を返す（初回は 1986 年からの全件取得となる）。
 
         Returns:
-            fromtime 文字列（YYYYMMDDhhmmss 形式）
-
-        Raises:
-            ValueError: DB に etl_watermark がない場合
+            fromtime 文字列（YYYYMMDDhhmmss 形式）、または空文字（初回時）
         """
         with self.engine.connect() as conn:
-            last_fetched = get_etl_watermark(conn, "masters")
+            last_fetched = get_etl_watermark(conn, "pedigree")
         if last_fetched is None:
-            raise ValueError("初回は --incremental なしで実行してください。")
+            return ""  # 初回は空文字を返し、PEDIGREE_FROMTIME（1986年）を使用
         # JV-Link の fromtime は YYYYMMDDhhmmss。JST で渡す。
         jst = timezone(timedelta(hours=9))
         return last_fetched.astimezone(jst).strftime("%Y%m%d%H%M%S")
-
-    def _resolve_incremental_start_date(self, start_date: date) -> date:
-        """増分取得時に races/odds/mining フェーズの開始日を解決する.
-
-        Args:
-            start_date: 元の開始日（フォールバック用、実際には使われない）
-
-        Returns:
-            解決された開始日（races.date の MAX）
-
-        Raises:
-            ValueError: DB にレースデータがない場合
-        """
-        with self.engine.connect() as conn:
-            max_date = get_max_race_date(conn)
-        if max_date is None:
-            raise ValueError("初回は --incremental なしで実行してください。")
-        return max_date  # MAX の日を含めて再取得
 
     def _prepare_load_config(
         self,
         start_date: date,
         end_date: date,
-        phase: Literal["masters", "races", "odds", "mining"],
+        phase: Literal["masters", "races", "odds", "mining", "pedigree"],
         courses: Optional[List[str]],
         use_setup_for_race: bool,
-        incremental: bool,
     ) -> LoadConfig:
         """ロード設定を準備する.
 
@@ -124,37 +97,28 @@ class DataLoader:
             phase: 処理フェーズ
             courses: 競馬場コードのリスト
             use_setup_for_race: セットアップデータを使用するか
-            incremental: 増分取得か
 
         Returns:
             LoadConfig: ロード設定
-
-        Raises:
-            ValueError: incremental 指定時に DB にデータがない場合
         """
-        actual_start_date = start_date
-        fromtime_masters = ""
+        fromtime_pedigree = ""
 
-        if incremental:
-            if phase == "masters":
-                fromtime_masters = self._compute_fromtime_masters()
-            else:
-                actual_start_date = self._resolve_incremental_start_date(start_date)
+        # pedigree は常に差分取得を試みる（watermark があれば使用、なければ全件）
+        if phase == "pedigree":
+            fromtime_pedigree = self._compute_fromtime_pedigree()
 
         # JV-Link の fromtime は「指定時刻より後」のデータのみ返す（指定日を含まない）解釈のため、
-        # 開始日を含めるには前日 00:00:00 を指定する。増分時 phase=masters は上で fromtime_masters を算出済み。
-        if incremental and phase == "masters":
-            fromtime = fromtime_masters
-        else:
-            fromtime = (actual_start_date - timedelta(days=1)).strftime(
-                "%Y%m%d"
-            ) + "000000"
+        # 開始日を含めるには前日 00:00:00 を指定する。
+        fromtime = (start_date - timedelta(days=1)).strftime("%Y%m%d") + "000000"
 
         # RACE 用: 終了日まで含めるため YYYYMMDDhhmmss-YYYYMMDDhhmmss の範囲形式を使う。
         race_fromtime = fromtime + "-" + end_date.strftime("%Y%m%d") + "235959"
 
-        # 初回構築時は option=4（セットアップ）で全履歴を一括取得。通常更新は option=1 で指定期間のみ。
-        option = 4 if use_setup_for_race else 1
+        # 初回構築時は option=4（セットアップ）。通常更新は option=1。
+        if use_setup_for_race:
+            option = 4
+        else:
+            option = 1
 
         # 実行時コンテキスト（コールバック群）を作成
         ctx = ExecutionContext(
@@ -167,14 +131,13 @@ class DataLoader:
         return LoadConfig(
             engine=self.engine,
             api=self.api,
-            start_date=actual_start_date,
+            start_date=start_date,
             end_date=end_date,
             phase=phase,
             courses=courses,
             use_setup=use_setup_for_race,
-            incremental=incremental,
             fromtime=fromtime,
-            fromtime_masters=fromtime_masters,
+            fromtime_pedigree=fromtime_pedigree,
             race_fromtime=race_fromtime,
             option=option,
             ctx=ctx,
@@ -186,16 +149,15 @@ class DataLoader:
         end_date: date,
         courses: Optional[List[str]] = None,
         *,
-        phase: Literal["masters", "races", "odds", "mining"] = "races",
+        phase: Literal["masters", "races", "odds", "mining", "pedigree"] = "races",
         use_setup_for_race: bool = False,
-        incremental: bool = False,
     ) -> Optional[Dict[str, Any]]:
         """
         指定期間のレースデータを取得して保存.
 
         Args:
-            start_date: 開始日（incremental 時は RACE 系で無視し、DB の MAX(date) を使用）
-            end_date: 終了日（incremental 時も必須）
+            start_date: 開始日
+            end_date: 終了日
             courses: 競馬場コードのリスト（Noneの場合は全競馬場）
             phase: "masters"=マスタのみ（DIFF→DIFN）,
                    "races"=レース・出走馬のみ（RACE。既定）,
@@ -205,21 +167,19 @@ class DataLoader:
                                初回構築時に推奨。1986年以降の中央・地方・海外の全履歴を一括ストリームし、
                                保持期間制限を避けつつ races/race_entries とマスタの整合性を確保できる。
                                False のときは RACE および DIFF/DIFN を option=1（通常データ・増分）で取得する。
-            incremental: True の場合、DB の水準（etl_watermarks または races.date MAX）以降のみ取得する。空 DB の場合はエラー。
 
         Returns:
             phase 完了時のメトリクス辞書（CLI の run サマリ用）。早期終了時も返す。
         """
         started_at = time.monotonic()
 
-        # 設定の準備（incremental チェック、fromtime 計算など）
+        # 設定の準備（fromtime 計算など）
         config = self._prepare_load_config(
             start_date=start_date,
             end_date=end_date,
             phase=phase,
             courses=courses,
             use_setup_for_race=use_setup_for_race,
-            incremental=incremental,
         )
 
         # 取得対象の説明（ログ用）
@@ -227,58 +187,68 @@ class DataLoader:
             target_desc = "データ種別 DIFF→DIFN, レコード種別 UM/KS/CH/BN/BR → horses/jockeys/trainers/owners/breeders"
         elif phase == "races":
             target_desc = None  # 取得対象は2行で出力する
+        elif phase == "mining":
+            target_desc = "データ種別 MING, レコード種別 DM/TM → dm_mining_predictions/tm_mining_predictions"
+        elif phase == "pedigree":
+            target_desc = "データ種別 BLDN, レコード種別 HN → breeding_horses"
         else:
             target_desc = "データ種別 RACE, レコード種別 O1～O4/HR/H1 等 → odds/payouts/ticket_counts"
+        option_label = {
+            4: "4(セットアップ)",
+            2: "2(速報)",
+            1: "1(通常)",
+        }.get(config.option, str(config.option))
         logger.info(
-            "データ取得開始: %s ～ %s（phase=%s, option=%s%s）",
+            "データ取得開始: %s ～ %s（phase=%s, option=%s）",
             config.start_date,
             config.end_date,
             phase,
-            "4(セットアップ)" if use_setup_for_race else "1(通常)",
-            "、増分" if incremental else "",
+            option_label,
         )
-        if phase == "masters" or phase == "odds" or phase == "mining":
+        if phase in ("masters", "odds", "mining", "pedigree"):
             logger.info("取得対象: %s", target_desc)
         elif phase == "races":
             logger.info(
                 "取得対象: データ種別 RACE（RA/SE/CS/HC/WC）→ races/race_entries/courses/training_records"
             )
             logger.info("  続けて COMM/SLOP/WOOD → courses/training_records")
-        if phase == "mining":
-            target_desc = "データ種別 MING, レコード種別 DM/TM → dm_mining_predictions/tm_mining_predictions"
 
         try:
             if phase == "masters":
                 return load_masters_phase(config, started_at)
+            if phase == "pedigree":
+                return load_pedigree_phase(config, started_at)
 
+            # JVOpen の戻り値: 0=正常, -1=該当データなし(正常), -2=キャンセル, それ以外=エラー
+            # -1 と -2 はリトライ不要なので、-3 以下の場合のみリトライする
             return_code, readcount, downloadcount, lastfiletimestamp = with_retry(
                 lambda: self.api.jv_open(
                     dataspec="RACE",
                     fromtime=config.race_fromtime,
                     option=config.option,
                 ),
-                should_retry=lambda r: r[0] != 0,
+                should_retry=lambda r: r[0] < -2,
                 delays=(1.0, 2.0, 4.0),
             )
 
-            if readcount == 0:
-                logger.warning("該当するデータがありません（データ種別=RACE）")
+            if return_code != 0 or readcount == 0:
+                if return_code != 0:
+                    logger.warning(
+                        "JVOpenエラー: return_code=%s, readcount=%s（phase=%s）",
+                        return_code,
+                        readcount,
+                        phase,
+                    )
+                else:
+                    logger.info("該当するデータがありません（phase=%s）", phase)
                 elapsed = time.monotonic() - started_at
-                progress_key = _get_progress_key(
-                    config.start_date,
-                    config.end_date,
-                    phase=phase,
-                    use_setup=config.use_setup,
-                )
-                runs = _load_progress()
-                rcs = runs.get(progress_key, {}).get("record_count_by_spec") or {}
+                # データなしまたはエラーの場合は空の record_count_by_spec を返す
                 return _emit_phase_metrics(
                     phase,
                     elapsed,
                     config.start_date,
                     config.end_date,
-                    config.incremental,
-                    rcs,
+                    {},
                 )
 
             if phase == "races":
@@ -343,11 +313,12 @@ class DataLoader:
                 record_spec,
                 save_target,
             )
+            # JVOpen: 0=正常, -1=データなし, -2=キャンセル, それ以外=エラー
             return_code, readcount, downloadcount, _ = with_retry(
                 lambda d=dataspec, f=fromtime_aux, o=option: self.api.jv_open(
                     dataspec=d, fromtime=f, option=o
                 ),
-                should_retry=lambda r: r[0] != 0 and r[1] != 0,
+                should_retry=lambda r: r[0] < -2 and r[1] != 0,
                 delays=(1.0, 2.0, 4.0),
             )
             if return_code != 0 or readcount == 0:
@@ -444,6 +415,13 @@ class DataLoader:
         COMM（CS＝コース）・SLOP（HC＝坂路調教）・WOOD（WC＝ウッドチップ調教）を開き、
         courses および training_records に格納する。
         """
+        # option=2（速報）では COMM/SLOP/WOOD は JVOpen に指定できない（指定可能なのは RACE, TOKU 等のみ）
+        if option == 2:
+            logger.debug(
+                "option=2（速報）のため COMM/SLOP/WOOD はスキップします（RACE ストリーム内の CS/HC/WC で取得済み）"
+            )
+            return
+
         # option 3 or 4: セットアップ＝コース情報全件／調教全件。単一点 fromtime を用いる。
         if option in (3, 4):
             fromtime_aux = (

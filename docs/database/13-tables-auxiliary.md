@@ -49,14 +49,13 @@ CREATE TABLE pedigree_closure (
 
 **更新タイミング**:
 
-- **自動実行**: `load-data --phase masters` 実行時にマスタ（UM/KS/CH/BN/BR）投入完了後、自動で `refresh_pedigree_closure()` が呼ばれ再構築される。
-- **手動実行**: 閉包だけ再構築したいときは `uv run python -m jvstable.cli refresh-pedigree` を実行する。日次夜間バッチでマスタを流さずに閉包だけ更新する場合などに使用する。
+- **手動実行**: 閉包を再構築するときは `uv run python -m jvstable.cli refresh-pedigree [GENERATIONS]` を実行する。世代数は 4 または 5（省略時は 4）。マスタ投入後に閉包を更新したいときや、日次夜間バッチでマスタを流さずに閉包だけ更新する場合などに使用する。
 
 **リフレッシュ頻度とパフォーマンス**:
 
-- **更新頻度**: マスタ投入時（phase=masters）に自動実行。必要に応じて日次夜間バッチで `refresh-pedigree` を手動実行可能。
+- **更新頻度**: 必要に応じて手動で `refresh-pedigree` を実行する（masters フェーズには同梱していない）。
 - **更新タイミング**:
-  - 新規馬登録（JV_UM_UMA）が大量に取り込まれた後（phase=masters で自動）
+  - 新規馬登録（JV_UM_UMA）が大量に取り込まれた後（load-data --phase masters 実行後に手動で refresh-pedigree）
   - 血統データの修正が行われた後（手動で refresh-pedigree）
 - **パフォーマンス特性**:
   - 全件再構築（`TRUNCATE` → `INSERT`）方式を採用
@@ -71,14 +70,28 @@ CREATE TABLE pedigree_closure (
 - **work_mem の一時増加**: `SET LOCAL work_mem = '256MB'` で GROUP BY と再帰 JOIN のメモリを増やし、ディスク溢出を防ぐ。
 - **horses の関数インデックス**: `schemas/indexes.sql` に `idx_horses_horse_cd_norm`（正規化 horse_cd の式に対するインデックス）を定義する。再帰項で `LPAD(TRIM(LEADING '0' FROM ...), 10, '0')` で horses を検索する際にこのインデックスが使われ、21万行に対する繰り返し検索が高速化する。
 
+**再構築の劇的高速化方策**（実装済みまたは検討案）:
+
+| 方策 | 効果 | 備考 |
+|------|------|------|
+| **再帰 CTE 廃止・世代別 INSERT** | 大 | 再帰 CTE をやめ、1〜3 代は horses の非正規化カラムから直接 INSERT、4・5 代は「前世代 × horses」の単純 JOIN で INSERT。プランナがインデックスを効かせやすく、メモリも抑えられる。 |
+| **work_mem の増加** | 中 | `SET LOCAL work_mem = '512MB'` などで GROUP BY / ハッシュ結合のディスク溢出を抑制。 |
+| **breeding_horses の正規化インデックス** | 小〜中 | `idx_breeding_horses_horse_cd_norm` を追加し、4・5 代拡張時の JOIN をインデックス検索にできるようにする。 |
+| **UNLOGGED 化（手順内のみ）** | 大（I/O 削減） | 再構築中だけ `pedigree_closure` を UNLOGGED にし、完了後に LOGGED に戻す。クラッシュ時は閉包を再構築する前提で WAL と I/O を削減。 |
+
+上記のうち「再帰 CTE 廃止・世代別 INSERT」を採用した実装が `schemas/init.sql` の `refresh_pedigree_closure` である。
+
 ```sql
-CREATE OR REPLACE PROCEDURE refresh_pedigree_closure()
+CREATE OR REPLACE PROCEDURE refresh_pedigree_closure(p_max_generation INTEGER DEFAULT 4)
 LANGUAGE plpgsql AS $$
 DECLARE
     start_time TIMESTAMP WITH TIME ZONE;
     end_time TIMESTAMP WITH TIME ZONE;
     row_count INTEGER;
 BEGIN
+    IF p_max_generation NOT IN (4, 5) THEN
+        RAISE EXCEPTION 'p_max_generation must be 4 or 5, got %', p_max_generation;
+    END IF;
     start_time := NOW();
     -- 一括 INSERT を高速化: 副次インデックスを落としてから TRUNCATE/INSERT、最後に再作成する。
     DROP INDEX IF EXISTS idx_pedigree_closure_ancestor;
@@ -126,13 +139,13 @@ BEGIN
         CROSS JOIN LATERAL (
             SELECT h.sire_cd AS ancestor_cd, h.sire_name AS ancestor_name
             FROM horses h
-            WHERE LPAD(TRIM(LEADING '0' FROM COALESCE(h.horse_cd, '')), 10, '0') = LPAD(TRIM(LEADING '0' FROM COALESCE(t.ancestor_cd, '')), 10, '0') AND h.sire_cd IS NOT NULL
+            WHERE LPAD(TRIM(LEADING '0' FROM COALESCE(h.horse_cd, '')), 10, '0') = LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(t.ancestor_cd, ''))), 10, '0') AND h.sire_cd IS NOT NULL
             UNION ALL
             SELECT h.dam_cd, h.dam_name
             FROM horses h
-            WHERE LPAD(TRIM(LEADING '0' FROM COALESCE(h.horse_cd, '')), 10, '0') = LPAD(TRIM(LEADING '0' FROM COALESCE(t.ancestor_cd, '')), 10, '0') AND h.dam_cd IS NOT NULL
+            WHERE LPAD(TRIM(LEADING '0' FROM COALESCE(h.horse_cd, '')), 10, '0') = LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(t.ancestor_cd, ''))), 10, '0') AND h.dam_cd IS NOT NULL
         ) parent
-        WHERE t.generation < 5
+        WHERE t.generation < p_max_generation
     )
     SELECT ancestor_cd, descendant_cd, generation,
            MAX(ancestor_name) AS ancestor_name,
@@ -160,9 +173,17 @@ $$;
 
 **重複の除去**: 同一の (ancestor_cd, descendant_cd, generation) が再帰経路の違いで複数行になることがある（父系・母系両方に現れる祖先など）。主キー制約違反を防ぐため、`GROUP BY ancestor_cd, descendant_cd, generation` で1行にまとめ、名前は `MAX(ancestor_name)` / `MAX(descendant_name)` で採用する（NULL でない値を優先）。
 
-**4・5代の拡張**: 再帰では「今の祖先の horse_cd」が horses に存在する行だけ 1 世代上に伸ばす。一致判定に `LPAD(TRIM(LEADING '0' FROM ...), 10, '0')` を使い、先頭ゼロの有無の差を吸収する。実行後は NOTICE で「by generation: 1:xxx, 2:xxx, ...」と件数が出る。4・5 が 0 のときは、3 代目の ancestor_cd が horses に 1 件も無い（曾祖父母がマスタ未登録）可能性が高い。確認例: `SELECT COUNT(*) FROM (SELECT DISTINCT ancestor_cd FROM pedigree_closure WHERE generation = 3) a WHERE EXISTS (SELECT 1 FROM horses h WHERE LPAD(TRIM(LEADING '0' FROM h.horse_cd), 10, '0') = LPAD(TRIM(LEADING '0' FROM a.ancestor_cd), 10, '0'));`
+**4・5代の拡張**: 再帰では「今の祖先の horse_cd」が horses に存在する行だけ 1 世代上に伸ばす。一致判定に `LPAD(TRIM(LEADING '0' FROM TRIM(...)), 10, '0')` を使い、先頭ゼロの有無・前後空白を吸収する。実行後は NOTICE で「by generation: 1:xxx, 2:xxx, ...」と件数が出る。4・5 が 0 のときは、3 代目の ancestor_cd が horses に 1 件も無い（曾祖父母がマスタ未登録）可能性が高い。確認例: `SELECT COUNT(*) FROM (SELECT DISTINCT ancestor_cd FROM pedigree_closure WHERE generation = 3) a WHERE EXISTS (SELECT 1 FROM horses h WHERE LPAD(TRIM(LEADING '0' FROM h.horse_cd), 10, '0') = LPAD(TRIM(LEADING '0' FROM TRIM(a.ancestor_cd)), 10, '0'));` この件数が 0 なら、曾祖父母が horses に行として存在していない。`load-data --phase masters` で馬マスタを広めに取得したうえで `refresh-pedigree 5` を再実行すると 4・5 代が埋まることが多い。
 
-**既存 DB での更新**: `uv run python -m jvstable.cli refresh-pedigree` を実行すると、**常に init.sql の最新プロシージャ定義を DB に適用してから** CALL する。手動で `CREATE OR REPLACE PROCEDURE` を流す必要はない。以前「generation が 1 のみ」「ancestor_name がすべて null」だった場合は、このコマンドを再実行すれば解消する。
+**既存 DB での更新**: `uv run python -m jvstable.cli refresh-pedigree`（4 代まで）または `refresh-pedigree 5`（5 代まで）を実行すると、**常に init.sql の最新プロシージャ定義を DB に適用してから** CALL する。手動で `CREATE OR REPLACE PROCEDURE` を流す必要はない。以前「generation が 1 のみ」「ancestor_name がすべて null」だった場合は、このコマンドを再実行すれば解消する。
+
+**4・5 代投入時の重複抑止**: 理論上、1 頭（descendant_cd）あたり 4 代前は**最大 16 件**（5 代前は最大 32 件）である。しかし `horses` または `breeding_horses` に**正規化 horse_cd が同一の行が複数**あると、3 代目祖先との JOIN で 1 組の (ancestor, descendant, 3) が複数行にマッチし、各行の異なる sire_cd/dam_cd がそのまま 4 代前として挿入され、同一 descendant の generation=4 が数百〜千件単位で膨らむ不具合が起きる。このためプロシージャでは 4・5 代の投入時に **LATERAL (SELECT ... ORDER BY horse_cd / breeding_reg_no LIMIT 1)** で正規化 horse_cd（または繁殖登録番号）あたり**代表 1 行だけ**を使うようにしており、同一 descendant の 4 代前は最大 16 件に収まる。
+
+**所要時間と 4 時間かかる場合の確認**: 再帰 CTE と GROUP BY のため、**horses の行数・環境によっては 1〜4 時間以上**かかることがある。特に次の点を確認する。
+
+- **`idx_horses_horse_cd_norm` の有無**: 再帰項で正規化 horse_cd による horses の検索に使う。このインデックスがないと、中間結果の各行ごとに horses のフルスキャンが発生し、極端に遅くなる。`schemas/indexes.sql` を適用しているか、`\di idx_horses_horse_cd_norm`（psql）や `SELECT indexname FROM pg_indexes WHERE indexname = 'idx_horses_horse_cd_norm';` で確認する。無ければ `CREATE INDEX CONCURRENTLY idx_horses_horse_cd_norm ON horses ((LPAD(TRIM(LEADING '0' FROM COALESCE(horse_cd, '')), 10, '0')));` で作成する（既存 DB では CONCURRENTLY 推奨）。
+- **horses の行数**: `SELECT COUNT(*) FROM horses;` で確認する。20 万行超で数十分〜1 時間、30 万行以上で 2〜4 時間程度になる環境もある。
+- **メモリ**: プロシージャ内で `SET LOCAL work_mem = '256MB'` を指定している。サーバに余裕があれば、PostgreSQL の `work_mem` をさらに増やすと GROUP BY やハッシュが速くなる場合がある（セッションやサーバ設定で調整）。
 
 ### 現行の構築元（UM のみ）
 
@@ -171,9 +192,38 @@ $$;
 - **4〜5代**: 非再帰項で得た 3 代目の祖先のうち、その馬が horses に存在する行についてのみ、再帰で sire_cd/dam_cd を辿って 4・5 代目を追加する。曾祖父母が horses に無い枝は 3 代までとなる。
 - **データの現実**: `load-data --phase masters` では DIFF/DIFN で馬マスタを取得するため、血統で参照される祖先もマスタに含まれることが多く、多くの枝で 5 代まで埋まる。外国繁殖馬などマスタに存在しない祖先は、その枝は 3 代で止まる。
 
-### JV-Data からの構築（HN・SK）— 代替案
+### breeding_horses（繁殖馬マスタ・HN）と pedigree フェーズ
 
-HN・SK は**現行では使用していない**。以下の記述は、UM に依存しない**代替 ETL** を用意する場合の参照用である。**JV-Data の繁殖馬マスタ（HN）と産駒マスタ（SK）** から直接閉包を構築することも可能である。
+**HN は DIFF/DIFN ではなく BLDN ストリーム**で提供されるため、`load-data --phase pedigree` として**別フェーズ**で取得する。
+
+```sql
+CREATE TABLE IF NOT EXISTS breeding_horses (
+    breeding_reg_no VARCHAR(10) NOT NULL,   -- 繁殖登録番号（主キー。HN 項番4）
+    horse_cd VARCHAR(10),                   -- 血統登録番号（horses.horse_cd に対応。外国繁殖馬等は NULL）
+    horse_name VARCHAR(100),                -- 馬名
+    sire_breeding_reg_no VARCHAR(10),       -- 父馬繁殖登録番号（HN 項番18）
+    dam_breeding_reg_no VARCHAR(10),        -- 母馬繁殖登録番号（HN 項番19）
+    jv_created_date DATE,                   -- JV-Dataデータ作成年月日（yyyymmdd形式）
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (breeding_reg_no)
+);
+-- horse_cd: pedigree_closure の ancestor_cd との突合・4・5 代拡張用
+CREATE INDEX IF NOT EXISTS idx_breeding_horses_horse_cd ON breeding_horses(horse_cd) WHERE horse_cd IS NOT NULL;
+-- sire/dam: 親の breeding_horses 行を辿るための検索用
+CREATE INDEX IF NOT EXISTS idx_breeding_horses_sire_reg ON breeding_horses(sire_breeding_reg_no) WHERE sire_breeding_reg_no IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_breeding_horses_dam_reg ON breeding_horses(dam_breeding_reg_no) WHERE dam_breeding_reg_no IS NOT NULL;
+```
+
+**血統登録番号が `0000000000` の馬について**: JV-Data 仕様（HN 項番6）では、血統登録番号の**初期値**は `0`（10 桁で `0000000000`）であり、「外国の繁殖馬等の理由で血統登録番号が初期値の場合がある」とある。つまり日本で血統登録番号が付与されていない馬（主に**外国繁殖馬**）は、JV-Data 上で血統登録番号が初期値として扱われる。このような行は `horse_cd` が NULL または `0000000000` となり、`pedigree_closure` の `ancestor_cd` としては使わない（閉包に登録しないか NULL 扱いとする）。
+
+- **取得**: `uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 2099-12-31 --phase pedigree [--setup]`。BLDN を 1986 年起点で開き、HN レコードをパースして `breeding_horses` に UPSERT する。
+- **閉包の 4・5 代**: `refresh_pedigree_closure(p_max_generation)` は、1〜3 代を horses（UM）から構築したあと、**breeding_horses が存在する場合**に 3 代目の祖先の繁殖登録番号で父・母を辿り、4 代目・5 代目を INSERT（ON CONFLICT DO NOTHING）する。曾祖父母が horses に無くても breeding_horses にいれば 4・5 代が埋まる。
+- **運用順**: masters（DIFF/DIFN）→ **pedigree（BLDN）** → refresh-pedigree 5。
+
+### JV-Data からの構築（HN・SK）— 詳細
+
+SK は**現行では未実装**。HN は上記のとおり pedigree フェーズで BLDN から取得し `breeding_horses` に投入している。以下は SK や UM に依存しない構成を検討する場合の参照用である。
 
 | 仕様 | レコード種別 | 主な項目 | 閉包への使われ方 |
 |------|-------------|----------|------------------|
@@ -188,8 +238,8 @@ HN・SK は**現行では使用していない**。以下の記述は、UM に�
 
 **運用上の選択**
 
-- **現行**: horses を UM で運用しており、horses ベースの `refresh_pedigree_closure()` のみで 5 代まで閉包を構築している。HN/SK は不要である。
-- **代替案**: HN/SK を先行してロードする構成（繁殖系統のみ・血統分析専用など）では、HN+SK から閉包を構築する**代替 ETL** を用意すれば、UM に依存せずに `pedigree_closure` を維持できる。
+- **現行**: horses を UM で運用し、1〜3 代は horses から構築。4・5 代は horses に曾祖父母が存在する枝では再帰で埋まり、**breeding_horses（BLDN/HN）をロードした場合は**曾祖父母が horses に無い枝も breeding_horses から 4・5 代を拡張する。CLI で `refresh-pedigree 5` と指定すると 5 代まで構築する。
+- **pedigree フェーズ**: 4・5 代を埋めるには `load-data --phase pedigree` で BLDN から HN を取得し、続けて `refresh-pedigree 5` を実行する。
 
 ---
 
@@ -221,10 +271,11 @@ CREATE TABLE training_records (
     evaluation_rank VARCHAR(2),
     training_comment TEXT,
     
-    -- 出走レースID（推定）
+    -- 出走レースID（推定。JV にないため refresh_training_record_race_ids で race_entries から対応付け）
     race_id VARCHAR(12),
     
     -- メタデータ
+    jv_created_date DATE,                -- JV-Dataデータ作成年月日（yyyymmdd形式）
     source_type VARCHAR(10),
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
@@ -234,6 +285,8 @@ CREATE TABLE training_records (
 ```
 
 **インデックス定義**: `schemas/indexes.sql` を参照。
+
+**race_id の投入**: JV-Data の HC/WC には出走レース ID がない。load-data の後に `refresh-training-race-ids` を実行すると、`race_id` が NULL の行について、調教日以降のその馬の最初の出走（race_entries）の race_id で更新される。詳細は [46-columns-requiring-scraping.md §12 training_records](46-columns-requiring-scraping.md#12-training_records調教記録) を参照。
 
 ### ラップタイム（`lap_times` JSONB）の内容
 
@@ -582,6 +635,7 @@ CREATE TABLE dm_mining_predictions (
 ### データ更新方針
 
 - **ETL**: DM レコード受信時に `(race_id, horse_number, record_type)` で UPSERT（INSERT ON CONFLICT UPDATE）。更新時は `updated_at` を自動更新する。
+- **速報マイニング（0B13）の扱い**: 速報系データ種別 0B13（速報タイム型データマイニング予想）で取得する場合も、本テーブルに速報値を逐次 UPSERT で上書きする。最終的に確定値で上書きされた結果が残る（オッズと同様の運用。詳細は [12-tables-odds.md](12-tables-odds.md) の「速報オッズの扱い」を参照）。**確定値を速報値で上書きしてはならない**。上書きルールは [01-design-principles.md](01-design-principles.md) の「確定値と速報値の上書きルール」を参照する。
 - **race_entries との同期**: 必要に応じて `race_entries.dm_time` / `dm_error_plus` / `dm_error_minus` を本テーブルから冗長コピーする（同一レース・馬番・データ区分の最新を参照）
 
 ---
@@ -627,24 +681,23 @@ CREATE TABLE tm_mining_predictions (
 ### データ更新方針
 
 - **ETL**: TM レコード受信時に `(race_id, horse_number, record_type)` で UPSERT（INSERT ON CONFLICT UPDATE）。更新時は `updated_at` を自動更新する。
+- **速報マイニング（0B17）の扱い**: 速報系データ種別 0B17（速報対戦型データマイニング予想）で取得する場合も、本テーブルに速報値を逐次 UPSERT で上書きする。最終的に確定値で上書きされた結果が残る（オッズ・dm_mining_predictions と同様の運用）。**確定値を速報値で上書きしてはならない**。上書きルールは [01-design-principles.md](01-design-principles.md) の「確定値と速報値の上書きルール」を参照する。
 - **出馬表での利用**: TMスコアが必要な場合は本テーブルを `race_id`, `horse_number` で JOIN して取得する（同一レース・馬番・データ区分の最新を参照）
 
 ---
 
-## 8. etl_watermarks（増分取得用水準）
+## 8. etl_watermarks（水準管理用）
 
-`load-data --incremental` 実行時に、次回増分の起点とする「最終取得日時」を保持するためのメタデータテーブルである。Phase 3 M3-2（増分更新）で利用する。
+pedigree フェーズなどで、次回差分取得の起点とする「最終取得日時」を保持するためのメタデータテーブルである。
 
 ### 用途
 
-- **phase=masters**: DIFF/DIFN の増分取得の起点。JV-Link の fromtime に渡す「マスタ最終取得日時」を格納する。
-- **phase=races / odds / mining**: 増分起点は `races.date` の MAX で共通とするため、本テーブルには phase=masters 用の行のみを格納する（RACE 系は DB の MAX を都度取得する）。
+- **phase=pedigree**: BLDN/HN の差分取得の起点。JV-Link の fromtime に渡す「繁殖馬マスタ最終取得日時」を格納する。
 
-### 設計方針（M3-2 設計決定）
+### 設計方針
 
 - 水準の保存先: DB の新規テーブル `etl_watermarks` に保持する（進捗 JSON には持たない）。
-- マスタ用: `phase = 'masters'` の行の `last_fetched_at` を、`load-data --phase masters`（および --incremental）の正常終了時に更新する。
-- RACE 系: `races.date` の MAX を都度 SELECT し、fromtime を組み立てる。本テーブルに RACE 系の行を挿入する必要はない（任意で「最終実行日時」を記録する用途には使えるが、fromtime の計算には使わない）。
+- pedigree 用: `phase = 'pedigree'` の行の `last_fetched_at` を、`load-data --phase pedigree` の正常終了時に更新する。
 
 ### テーブル定義
 

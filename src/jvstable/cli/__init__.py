@@ -22,8 +22,10 @@ from .load_data import load_data
 from .seed import (
     apply_indexes_cmd,
     apply_views_cmd,
+    refresh_jockey_transfers_cmd,
     refresh_pedigree_cmd,
     refresh_statistics_cmd,
+    refresh_training_record_race_ids_cmd,
     seed_code_masters_cmd,
 )
 
@@ -35,6 +37,8 @@ __all__ = [
     "load_data",
     "seed_code_masters_cmd",
     "refresh_pedigree_cmd",
+    "refresh_jockey_transfers_cmd",
+    "refresh_training_record_race_ids_cmd",
     "apply_views_cmd",
     "apply_indexes_cmd",
     "refresh_statistics_cmd",
@@ -62,6 +66,13 @@ def main() -> None:
         help="ログ出力先ファイルパス",
     )
     init_parser.add_argument(
+        "--no-recreate-database",
+        action="store_false",
+        dest="recreate_database",
+        default=True,
+        help="DB を再作成せず、既存 DB 内の MV/VIEW/TABLE を DROP してから init.sql を実行する（DROP DATABASE 権限が無い場合など）",
+    )
+    init_parser.add_argument(
         "--no-seed-code-masters",
         action="store_false",
         dest="seed_code_masters",
@@ -72,6 +83,7 @@ def main() -> None:
         func=lambda args: init_db(
             log_file=getattr(args, "log_file", None),
             seed_code_masters_flag=getattr(args, "seed_code_masters", True),
+            recreate_database_flag=getattr(args, "recreate_database", True),
         )
     )
 
@@ -79,13 +91,13 @@ def main() -> None:
     load_parser = subparsers.add_parser("load-data", help="データを取得して保存")
     load_parser.add_argument(
         "--start-date",
-        required=True,
-        help="開始日（YYYY-MM-DD形式）",
+        default=None,
+        help="開始日（YYYY-MM-DD形式）。省略時は実行日当日",
     )
     load_parser.add_argument(
         "--end-date",
-        required=True,
-        help="終了日（YYYY-MM-DD形式）",
+        default=None,
+        help="終了日（YYYY-MM-DD形式）。省略時は実行日当日",
     )
     load_parser.add_argument(
         "--courses",
@@ -97,19 +109,14 @@ def main() -> None:
     )
     load_parser.add_argument(
         "--phase",
-        choices=["masters", "races", "odds", "mining"],
+        choices=["masters", "races", "odds", "mining", "pedigree"],
         default=None,
-        help="実行する段階: 省略時はレース・出走馬→オッズ→マイニングを一連で実行, masters=マスタのみ, races=レース・出走馬のみ, odds=オッズ・払戻・票数のみ, mining=マイニング予想のみ",
+        help="実行する段階: 省略時は一連実行（--setup でないときはマスタ増分→レース→オッズ→マイニング。--setup 時はレース→オッズ→マイニングのみ）, masters=マスタのみ, races=レース・出走馬のみ, odds=オッズ・払戻・票数のみ, mining=マイニング予想のみ, pedigree=血統（BLDN/HN→breeding_horses）",
     )
     load_parser.add_argument(
         "--setup",
         action="store_true",
         help="RACE およびマスタ（DIFF/DIFN）をセットアップデータ（option=4）で取得する。初回構築時に推奨。全履歴を一括取得し、保持期間制限を避けつつ整合性を確保する",
-    )
-    load_parser.add_argument(
-        "--incremental",
-        action="store_true",
-        help="DB の水準（etl_watermarks または races.date の最大日付）以降のみ取得する。空 DB の場合はエラー。--end-date は必須。",
     )
     load_parser.set_defaults(
         func=lambda args: load_data(
@@ -119,7 +126,6 @@ def main() -> None:
             log_file=getattr(args, "log_file", None),
             phase=getattr(args, "phase", None),
             setup=getattr(args, "setup", False),
-            incremental=getattr(args, "incremental", False),
         )
     )
 
@@ -138,10 +144,19 @@ def main() -> None:
         ),
     )
 
-    # refresh-pedigreeコマンド（手動実行用。load-data --phase masters のときは自動実行される）
+    # refresh-pedigreeコマンド（手動実行用）
     refresh_pedigree_parser = subparsers.add_parser(
         "refresh-pedigree",
-        help="pedigree_closure を再構築する（手動用）。load-data --phase masters 実行時は自動で実行される。閉包だけ再構築したいときに使用",
+        help="pedigree_closure を再構築する。マスタ投入後に閉包を更新したいときや、閉包だけ再構築したいときに手動で使用する",
+    )
+    refresh_pedigree_parser.add_argument(
+        "generations",
+        nargs="?",
+        type=int,
+        default=4,
+        choices=[4, 5],
+        metavar="GENERATIONS",
+        help="閉包を構築する最大世代（4 または 5。デフォルト 4）",
     )
     refresh_pedigree_parser.add_argument(
         "--log-file",
@@ -149,6 +164,37 @@ def main() -> None:
     )
     refresh_pedigree_parser.set_defaults(
         func=lambda args: refresh_pedigree_cmd(
+            log_file=getattr(args, "log_file", None),
+            generations=getattr(args, "generations", 4),
+        ),
+    )
+
+    # refresh-jockey-transfersコマンド
+    refresh_jockey_transfers_parser = subparsers.add_parser(
+        "refresh-jockey-transfers",
+        help="jockey_transfers を再構築する（race_entries から騎手所属期間を推定）。手動または日次バッチで実行",
+    )
+    refresh_jockey_transfers_parser.add_argument(
+        "--log-file",
+        help="ログ出力先ファイルパス",
+    )
+    refresh_jockey_transfers_parser.set_defaults(
+        func=lambda args: refresh_jockey_transfers_cmd(
+            log_file=getattr(args, "log_file", None)
+        ),
+    )
+
+    # refresh-training-race-idsコマンド
+    refresh_training_race_ids_parser = subparsers.add_parser(
+        "refresh-training-race-ids",
+        help="training_records.race_id を推定で更新する（調教日以降のその馬の最初の出走を対応付け）。load-data 後に実行",
+    )
+    refresh_training_race_ids_parser.add_argument(
+        "--log-file",
+        help="ログ出力先ファイルパス",
+    )
+    refresh_training_race_ids_parser.set_defaults(
+        func=lambda args: refresh_training_record_race_ids_cmd(
             log_file=getattr(args, "log_file", None)
         ),
     )

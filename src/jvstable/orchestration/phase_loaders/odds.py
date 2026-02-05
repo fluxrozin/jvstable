@@ -102,6 +102,7 @@ def load_odds_phase(
                     "end_date": str(config.end_date),
                     "phase": "odds",
                 },
+                option=config.option,
             )
         )
 
@@ -112,8 +113,15 @@ def load_odds_phase(
         format_elapsed(elapsed),
     )
 
-    runs = load_progress()
-    rcs = runs.get(progress_key, {}).get("record_count_by_spec") or {}
+    # 処理完了後に progress から今回のレコード数を取得
+    progress_runs = load_progress()
+    record_count_by_spec: Dict[str, int] = (
+        progress_runs.get(progress_key, {}).get("record_count_by_spec") or {}
+    )
     return emit_phase_metrics(
-        "odds", elapsed, config.start_date, config.end_date, config.incremental, rcs
+        "odds",
+        elapsed,
+        config.start_date,
+        config.end_date,
+        record_count_by_spec,
     )

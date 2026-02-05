@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS breeders (
     current_season_record JSONB,   -- 本年成績 SEI_RUIKEI_INFO 1件目（JV: 424, 60B）
     career_record JSONB,           -- 累計成績 SEI_RUIKEI_INFO 2件目（JV: 484, 60B）
     is_stub BOOLEAN DEFAULT FALSE,
+    jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
@@ -40,6 +41,7 @@ CREATE TABLE IF NOT EXISTS owners (
     current_season_record JSONB,
     career_record JSONB,
     is_stub BOOLEAN DEFAULT FALSE,
+    jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
@@ -71,6 +73,7 @@ CREATE TABLE IF NOT EXISTS jockeys (
     prior_season_record JSONB,
     career_record JSONB,
     is_stub BOOLEAN DEFAULT FALSE,
+    jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
@@ -96,6 +99,7 @@ CREATE TABLE IF NOT EXISTS trainers (
     prior_season_record JSONB,
     career_record JSONB,
     is_stub BOOLEAN DEFAULT FALSE,
+    jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
@@ -173,6 +177,7 @@ CREATE TABLE IF NOT EXISTS horses (
     dam_dam_dam_cd VARCHAR(10),
     dam_dam_dam_name VARCHAR(100),
     is_stub BOOLEAN DEFAULT FALSE,
+    jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT chk_horses_status CHECK (status IS NULL OR status IN ('active', 'retired', 'deceased', 'deleted'))
@@ -242,6 +247,7 @@ CREATE TABLE IF NOT EXISTS races (
     post_record_update_type VARCHAR(1),
     post_record_type VARCHAR(1),
     post_record_time VARCHAR(4),
+    jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT uk_races_unique UNIQUE (year, month_day, course_cd, round_number, day_number, race_number),
@@ -302,6 +308,7 @@ CREATE TABLE IF NOT EXISTS race_entries (
     running_style_type VARCHAR(1),
     odds DECIMAL(10, 2),                 -- 単勝オッズ（倍率）。JV-Data は10倍の値を ETL で ÷10
     popularity INTEGER,
+    odds_anomaly VARCHAR(10),            -- オッズ異常検知結果（'drop':急落, 'surge':急騰, NULL:正常）
     post_finish_order INTEGER,
     post_final_position INTEGER,
     post_is_dead_heat BOOLEAN DEFAULT FALSE,
@@ -327,6 +334,7 @@ CREATE TABLE IF NOT EXISTS race_entries (
     post_record_update_type VARCHAR(1),
     post_speed_figure DECIMAL(5, 1),
     post_pace_position_4c_ratio DECIMAL(4, 3),
+    jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id, race_date),
@@ -420,6 +428,7 @@ CREATE TABLE IF NOT EXISTS courses (
     slope_max DECIMAL(3, 1),
     rotation_direction VARCHAR(10),
     full_gate INTEGER,
+    jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (course_cd, track_cd, distance)
@@ -454,6 +463,7 @@ CREATE TABLE IF NOT EXISTS odds (
     odds_low DECIMAL(12, 2),
     odds_high DECIMAL(12, 2),
     popularity INTEGER,
+    jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(race_id, odds_type, horse_numbers)
@@ -469,6 +479,7 @@ CREATE TABLE IF NOT EXISTS odds_win_history (
     announcement_time VARCHAR(8),
     announcement_timestamp TIMESTAMP WITH TIME ZONE NOT NULL,
     race_date DATE NOT NULL,
+    jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id, race_date),
@@ -508,6 +519,7 @@ CREATE TABLE IF NOT EXISTS payouts (
     horse_numbers JSONB NOT NULL,
     payout_amount BIGINT,
     popularity INTEGER,
+    jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(race_id, payout_type, horse_numbers)
@@ -529,6 +541,7 @@ CREATE TABLE IF NOT EXISTS ticket_counts (
     ticket_type VARCHAR(10) NOT NULL,
     horse_numbers JSONB NOT NULL,
     ticket_count BIGINT NOT NULL,
+    jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(race_id, ticket_type, horse_numbers)
@@ -553,6 +566,7 @@ CREATE TABLE IF NOT EXISTS training_records (
     training_comment TEXT,
     race_id VARCHAR(12),
     source_type VARCHAR(10),
+    jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(horse_cd, training_date, training_time, course_type, training_course_cd)
@@ -602,6 +616,23 @@ CREATE TABLE IF NOT EXISTS pedigree_closure (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (ancestor_cd, descendant_cd, generation)
 );
+
+-- 4.4 breeding_horses（繁殖馬マスタ・HN）
+-- BLDN ストリームで取得。pedigree_closure の 4・5 代拡張に使用する。
+CREATE TABLE IF NOT EXISTS breeding_horses (
+    breeding_reg_no VARCHAR(10) NOT NULL,
+    horse_cd VARCHAR(10),
+    horse_name VARCHAR(100),
+    sire_breeding_reg_no VARCHAR(10),
+    dam_breeding_reg_no VARCHAR(10),
+    jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (breeding_reg_no)
+);
+CREATE INDEX IF NOT EXISTS idx_breeding_horses_horse_cd ON breeding_horses(horse_cd) WHERE horse_cd IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_breeding_horses_sire_reg ON breeding_horses(sire_breeding_reg_no) WHERE sire_breeding_reg_no IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_breeding_horses_dam_reg ON breeding_horses(dam_breeding_reg_no) WHERE dam_breeding_reg_no IS NOT NULL;
 
 -- 4.5 race_entries_extra（出走馬追加情報）
 CREATE TABLE IF NOT EXISTS race_entries_extra (
@@ -691,45 +722,7 @@ BEGIN
     END IF;
 END $$;
 
--- 4.9 ticket_counts_history（票数履歴）
-CREATE TABLE IF NOT EXISTS ticket_counts_history (
-    id SERIAL,
-    race_id VARCHAR(12) NOT NULL,
-    announcement_time TIMESTAMP WITH TIME ZONE NOT NULL,
-    ticket_type VARCHAR(10) NOT NULL,
-    horse_numbers JSONB NOT NULL,
-    ticket_count BIGINT NOT NULL,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (id, announcement_time),
-    UNIQUE (race_id, ticket_type, horse_numbers, announcement_time)
-) PARTITION BY RANGE (announcement_time);
-DO $$
-BEGIN
-    DROP TABLE IF EXISTS ticket_counts_history_default;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_counts_history_2022') THEN
-        CREATE TABLE ticket_counts_history_2022 PARTITION OF ticket_counts_history FOR VALUES FROM ('2022-01-01') TO ('2023-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_counts_history_2023') THEN
-        CREATE TABLE ticket_counts_history_2023 PARTITION OF ticket_counts_history FOR VALUES FROM ('2023-01-01') TO ('2024-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_counts_history_2024') THEN
-        CREATE TABLE ticket_counts_history_2024 PARTITION OF ticket_counts_history FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_counts_history_2025') THEN
-        CREATE TABLE ticket_counts_history_2025 PARTITION OF ticket_counts_history FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_counts_history_2026') THEN
-        CREATE TABLE ticket_counts_history_2026 PARTITION OF ticket_counts_history FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_counts_history_2027') THEN
-        CREATE TABLE ticket_counts_history_2027 PARTITION OF ticket_counts_history FOR VALUES FROM ('2027-01-01') TO ('2028-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_counts_history_default') THEN
-        CREATE TABLE ticket_counts_history_default PARTITION OF ticket_counts_history DEFAULT;
-    END IF;
-END $$;
-
--- 4.10 ticket_sales_history（券種別売上履歴）
+-- 4.9 ticket_sales_history（券種別売上履歴）
 CREATE TABLE IF NOT EXISTS ticket_sales_history (
     id SERIAL,
     race_id VARCHAR(12) NOT NULL,
@@ -839,78 +832,239 @@ CREATE TABLE IF NOT EXISTS etl_watermarks (
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- 4.16 pedigree_closure 再構築プロシージャ
-CREATE OR REPLACE PROCEDURE refresh_pedigree_closure()
+-- 4.15a jockey_transfers 再構築プロシージャ（race_entries から騎手×所属期間を推定）
+CREATE OR REPLACE PROCEDURE refresh_jockey_transfers()
+LANGUAGE sql AS $$
+  TRUNCATE TABLE jockey_transfers;
+
+  INSERT INTO jockey_transfers (jockey_cd, belonging_cd, is_free, trainer_cd, trainer_name, start_date, end_date)
+  WITH daily AS (
+    SELECT jockey_cd, race_date,
+           mode() WITHIN GROUP (ORDER BY trainer_cd) AS trainer_cd
+    FROM race_entries
+    WHERE jockey_cd IS NOT NULL AND trainer_cd IS NOT NULL AND TRIM(trainer_cd) <> ''
+    GROUP BY jockey_cd, race_date
+  ),
+  with_prev AS (
+    SELECT jockey_cd, trainer_cd, race_date,
+           LAG(trainer_cd) OVER (PARTITION BY jockey_cd ORDER BY race_date) AS prev_trainer
+    FROM daily
+  ),
+  period_starts AS (
+    SELECT jockey_cd, trainer_cd, race_date AS start_date,
+           LEAD(race_date) OVER (PARTITION BY jockey_cd ORDER BY race_date) AS next_start
+    FROM with_prev
+    WHERE prev_trainer IS NULL OR prev_trainer <> trainer_cd
+  ),
+  periods AS (
+    SELECT jockey_cd, trainer_cd, start_date, (next_start - 1)::DATE AS end_date
+    FROM period_starts
+    WHERE next_start IS NOT NULL
+    UNION ALL
+    SELECT jockey_cd, trainer_cd, start_date, NULL::DATE
+    FROM period_starts
+    WHERE next_start IS NULL
+  )
+  SELECT p.jockey_cd, t.belonging_cd, FALSE, p.trainer_cd, t.trainer_name, p.start_date, p.end_date
+  FROM periods p
+  INNER JOIN jockeys j ON j.jockey_cd = p.jockey_cd
+  LEFT JOIN trainers t ON t.trainer_cd = p.trainer_cd;
+$$;
+
+-- 4.15b training_records.race_id 推定更新（調教日以降のその馬の最初の出走を対応付け）
+CREATE OR REPLACE PROCEDURE refresh_training_record_race_ids()
+LANGUAGE sql AS $$
+  UPDATE training_records tr
+  SET
+    race_id = (
+      SELECT re.race_id
+      FROM race_entries re
+      WHERE re.horse_cd = tr.horse_cd
+        AND re.race_date > tr.training_date
+      ORDER BY re.race_date
+      LIMIT 1
+    ),
+    updated_at = CURRENT_TIMESTAMP
+  WHERE tr.race_id IS NULL;
+$$;
+
+-- 4.16 pedigree_closure 再構築プロシージャ（世代別 INSERT で再帰 CTE を廃止し高速化）
+CREATE OR REPLACE PROCEDURE refresh_pedigree_closure(p_max_generation INTEGER DEFAULT 4)
 LANGUAGE plpgsql AS $$
 DECLARE
     start_time TIMESTAMP WITH TIME ZONE;
     end_time TIMESTAMP WITH TIME ZONE;
     row_count INTEGER;
 BEGIN
+    IF p_max_generation NOT IN (4, 5) THEN
+        RAISE EXCEPTION 'p_max_generation must be 4 or 5, got %', p_max_generation;
+    END IF;
     start_time := NOW();
-    -- 一括 INSERT を高速化: 副次インデックスを落としてから TRUNCATE/INSERT、最後に再作成する。
+    RAISE NOTICE 'pedigree_closure: インデックス削除・TRUNCATE を実行します...';
     DROP INDEX IF EXISTS idx_pedigree_closure_ancestor;
     DROP INDEX IF EXISTS idx_pedigree_closure_descendant;
     TRUNCATE TABLE pedigree_closure;
-    -- GROUP BY と再帰 JOIN のメモリを増やし、ディスク溢出を防ぐ。
-    SET LOCAL work_mem = '256MB';
+    SET LOCAL work_mem = '512MB';
+    -- 1〜3 代: horses の非正規化カラムから直接 INSERT（再帰なし、インデックス不要）
+    RAISE NOTICE 'pedigree_closure: 1 代を投入します...';
     INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
-    WITH RECURSIVE ancestor_tree AS (
-        -- 非再帰項: 1〜3代を子馬行の非正規化カラムから直接投入（親・祖父母が horses に無くても埋まる）。
-        (
-            SELECT h.horse_cd AS descendant_cd, h.sire_cd AS ancestor_cd, 1 AS generation,
-                   h.horse_name AS descendant_name, h.sire_name AS ancestor_name FROM horses h WHERE h.sire_cd IS NOT NULL
-            UNION ALL
-            SELECT h.horse_cd, h.dam_cd, 1, h.horse_name, h.dam_name FROM horses h WHERE h.dam_cd IS NOT NULL
-            UNION ALL
-            SELECT h.horse_cd, h.sire_sire_cd, 2, h.horse_name, h.sire_sire_name FROM horses h WHERE h.sire_sire_cd IS NOT NULL
-            UNION ALL
-            SELECT h.horse_cd, h.sire_dam_cd, 2, h.horse_name, h.sire_dam_name FROM horses h WHERE h.sire_dam_cd IS NOT NULL
-            UNION ALL
-            SELECT h.horse_cd, h.dam_sire_cd, 2, h.horse_name, h.dam_sire_name FROM horses h WHERE h.dam_sire_cd IS NOT NULL
-            UNION ALL
-            SELECT h.horse_cd, h.dam_dam_cd, 2, h.horse_name, h.dam_dam_name FROM horses h WHERE h.dam_dam_cd IS NOT NULL
-            UNION ALL
-            SELECT h.horse_cd, h.sire_sire_sire_cd, 3, h.horse_name, h.sire_sire_sire_name FROM horses h WHERE h.sire_sire_sire_cd IS NOT NULL
-            UNION ALL
-            SELECT h.horse_cd, h.sire_sire_dam_cd, 3, h.horse_name, h.sire_sire_dam_name FROM horses h WHERE h.sire_sire_dam_cd IS NOT NULL
-            UNION ALL
-            SELECT h.horse_cd, h.sire_dam_sire_cd, 3, h.horse_name, h.sire_dam_sire_name FROM horses h WHERE h.sire_dam_sire_cd IS NOT NULL
-            UNION ALL
-            SELECT h.horse_cd, h.sire_dam_dam_cd, 3, h.horse_name, h.sire_dam_dam_name FROM horses h WHERE h.sire_dam_dam_cd IS NOT NULL
-            UNION ALL
-            SELECT h.horse_cd, h.dam_sire_sire_cd, 3, h.horse_name, h.dam_sire_sire_name FROM horses h WHERE h.dam_sire_sire_cd IS NOT NULL
-            UNION ALL
-            SELECT h.horse_cd, h.dam_sire_dam_cd, 3, h.horse_name, h.dam_sire_dam_name FROM horses h WHERE h.dam_sire_dam_cd IS NOT NULL
-            UNION ALL
-            SELECT h.horse_cd, h.dam_dam_sire_cd, 3, h.horse_name, h.dam_dam_sire_name FROM horses h WHERE h.dam_dam_sire_cd IS NOT NULL
-            UNION ALL
-            SELECT h.horse_cd, h.dam_dam_dam_cd, 3, h.horse_name, h.dam_dam_dam_name FROM horses h WHERE h.dam_dam_dam_cd IS NOT NULL
-        )
-        UNION ALL
-        -- 再帰項: 1〜3代の祖先のうち horses に存在する行から 4・5 代目を拡張。horse_cd は先頭ゼロ正規化して比較（書式差を吸収）。再帰項では CTE を1回だけ参照する。
-        SELECT t.descendant_cd, parent.ancestor_cd, t.generation + 1, t.descendant_name, parent.ancestor_name
-        FROM ancestor_tree t
+    SELECT h.sire_cd, h.horse_cd, 1, h.sire_name, h.horse_name FROM horses h WHERE h.sire_cd IS NOT NULL
+    UNION ALL
+    SELECT h.dam_cd, h.horse_cd, 1, h.dam_name, h.horse_name FROM horses h WHERE h.dam_cd IS NOT NULL
+    ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
+    RAISE NOTICE 'pedigree_closure: 2 代を投入します...';
+    INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
+    SELECT h.sire_sire_cd, h.horse_cd, 2, h.sire_sire_name, h.horse_name FROM horses h WHERE h.sire_sire_cd IS NOT NULL
+    UNION ALL
+    SELECT h.sire_dam_cd, h.horse_cd, 2, h.sire_dam_name, h.horse_name FROM horses h WHERE h.sire_dam_cd IS NOT NULL
+    UNION ALL
+    SELECT h.dam_sire_cd, h.horse_cd, 2, h.dam_sire_name, h.horse_name FROM horses h WHERE h.dam_sire_cd IS NOT NULL
+    UNION ALL
+    SELECT h.dam_dam_cd, h.horse_cd, 2, h.dam_dam_name, h.horse_name FROM horses h WHERE h.dam_dam_cd IS NOT NULL
+    ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
+    RAISE NOTICE 'pedigree_closure: 3 代を投入します...';
+    INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
+    SELECT h.sire_sire_sire_cd, h.horse_cd, 3, h.sire_sire_sire_name, h.horse_name FROM horses h WHERE h.sire_sire_sire_cd IS NOT NULL
+    UNION ALL
+    SELECT h.sire_sire_dam_cd, h.horse_cd, 3, h.sire_sire_dam_name, h.horse_name FROM horses h WHERE h.sire_sire_dam_cd IS NOT NULL
+    UNION ALL
+    SELECT h.sire_dam_sire_cd, h.horse_cd, 3, h.sire_dam_sire_name, h.horse_name FROM horses h WHERE h.sire_dam_sire_cd IS NOT NULL
+    UNION ALL
+    SELECT h.sire_dam_dam_cd, h.horse_cd, 3, h.sire_dam_dam_name, h.horse_name FROM horses h WHERE h.sire_dam_dam_cd IS NOT NULL
+    UNION ALL
+    SELECT h.dam_sire_sire_cd, h.horse_cd, 3, h.dam_sire_sire_name, h.horse_name FROM horses h WHERE h.dam_sire_sire_cd IS NOT NULL
+    UNION ALL
+    SELECT h.dam_sire_dam_cd, h.horse_cd, 3, h.dam_sire_dam_name, h.horse_name FROM horses h WHERE h.dam_sire_dam_cd IS NOT NULL
+    UNION ALL
+    SELECT h.dam_dam_sire_cd, h.horse_cd, 3, h.dam_dam_sire_name, h.horse_name FROM horses h WHERE h.dam_dam_sire_cd IS NOT NULL
+    UNION ALL
+    SELECT h.dam_dam_dam_cd, h.horse_cd, 3, h.dam_dam_dam_name, h.horse_name FROM horses h WHERE h.dam_dam_dam_cd IS NOT NULL
+    ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
+    -- 4 代: 3 代の祖先 × horses（正規化 horse_cd あたり代表1行に限定し、同一 descendant の 4 代前が最大16件になるよう抑える）
+    RAISE NOTICE 'pedigree_closure: 4 代を投入します（horses）...';
+    INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
+    SELECT h.sire_cd, t.descendant_cd, 4, h.sire_name, t.descendant_name
+    FROM pedigree_closure t
+    CROSS JOIN LATERAL (
+        SELECT h2.sire_cd, h2.sire_name
+        FROM horses h2
+        WHERE LPAD(TRIM(LEADING '0' FROM COALESCE(h2.horse_cd, '')), 10, '0') = LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(t.ancestor_cd, ''))), 10, '0')
+          AND h2.sire_cd IS NOT NULL
+        ORDER BY h2.horse_cd
+        LIMIT 1
+    ) h
+    WHERE t.generation = 3
+    ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
+    INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
+    SELECT h.dam_cd, t.descendant_cd, 4, h.dam_name, t.descendant_name
+    FROM pedigree_closure t
+    CROSS JOIN LATERAL (
+        SELECT h2.dam_cd, h2.dam_name
+        FROM horses h2
+        WHERE LPAD(TRIM(LEADING '0' FROM COALESCE(h2.horse_cd, '')), 10, '0') = LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(t.ancestor_cd, ''))), 10, '0')
+          AND h2.dam_cd IS NOT NULL
+        ORDER BY h2.horse_cd
+        LIMIT 1
+    ) h
+    WHERE t.generation = 3
+    ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
+    IF p_max_generation >= 5 THEN
+        RAISE NOTICE 'pedigree_closure: 5 代を投入します（horses）...';
+        INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
+        SELECT h.sire_cd, t.descendant_cd, 5, h.sire_name, t.descendant_name
+        FROM pedigree_closure t
         CROSS JOIN LATERAL (
-            SELECT h.sire_cd AS ancestor_cd, h.sire_name AS ancestor_name
-            FROM horses h
-            WHERE LPAD(TRIM(LEADING '0' FROM COALESCE(h.horse_cd, '')), 10, '0') = LPAD(TRIM(LEADING '0' FROM COALESCE(t.ancestor_cd, '')), 10, '0') AND h.sire_cd IS NOT NULL
-            UNION ALL
-            SELECT h.dam_cd, h.dam_name
-            FROM horses h
-            WHERE LPAD(TRIM(LEADING '0' FROM COALESCE(h.horse_cd, '')), 10, '0') = LPAD(TRIM(LEADING '0' FROM COALESCE(t.ancestor_cd, '')), 10, '0') AND h.dam_cd IS NOT NULL
-        ) parent
-        WHERE t.generation < 5
-    )
-    SELECT ancestor_cd, descendant_cd, generation,
-           MAX(ancestor_name) AS ancestor_name,
-           MAX(descendant_name) AS descendant_name
-    FROM ancestor_tree
-    GROUP BY ancestor_cd, descendant_cd, generation;
-    GET DIAGNOSTICS row_count = ROW_COUNT;
+            SELECT h2.sire_cd, h2.sire_name
+            FROM horses h2
+            WHERE LPAD(TRIM(LEADING '0' FROM COALESCE(h2.horse_cd, '')), 10, '0') = LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(t.ancestor_cd, ''))), 10, '0')
+              AND h2.sire_cd IS NOT NULL
+            ORDER BY h2.horse_cd
+            LIMIT 1
+        ) h
+        WHERE t.generation = 4
+        ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
+        INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
+        SELECT h.dam_cd, t.descendant_cd, 5, h.dam_name, t.descendant_name
+        FROM pedigree_closure t
+        CROSS JOIN LATERAL (
+            SELECT h2.dam_cd, h2.dam_name
+            FROM horses h2
+            WHERE LPAD(TRIM(LEADING '0' FROM COALESCE(h2.horse_cd, '')), 10, '0') = LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(t.ancestor_cd, ''))), 10, '0')
+              AND h2.dam_cd IS NOT NULL
+            ORDER BY h2.horse_cd
+            LIMIT 1
+        ) h
+        WHERE t.generation = 4
+        ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
+    END IF;
+    SELECT COUNT(*) INTO row_count FROM pedigree_closure;
+    RAISE NOTICE 'pedigree_closure: 1〜% 代（horses）INSERT 完了（% 行）。breeding_horses から 4・5 代を拡張します...', p_max_generation, row_count;
+    -- breeding_horses から 4 代目を追加（正規化 horse_cd あたり代表1行に限定）
+    INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
+    SELECT bh_parent.horse_cd, t.descendant_cd, 4, bh_parent.horse_name, t.descendant_name
+    FROM pedigree_closure t
+    CROSS JOIN LATERAL (
+        SELECT bh_one.sire_breeding_reg_no
+        FROM breeding_horses bh_one
+        WHERE LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(bh_one.horse_cd, ''))), 10, '0') = LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(t.ancestor_cd, ''))), 10, '0')
+          AND bh_one.sire_breeding_reg_no IS NOT NULL
+        ORDER BY bh_one.breeding_reg_no
+        LIMIT 1
+    ) bh_one
+    JOIN breeding_horses bh_parent ON bh_parent.breeding_reg_no = bh_one.sire_breeding_reg_no AND bh_parent.horse_cd IS NOT NULL
+    WHERE t.generation = 3
+    ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
+    INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
+    SELECT bh_parent.horse_cd, t.descendant_cd, 4, bh_parent.horse_name, t.descendant_name
+    FROM pedigree_closure t
+    CROSS JOIN LATERAL (
+        SELECT bh_one.dam_breeding_reg_no
+        FROM breeding_horses bh_one
+        WHERE LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(bh_one.horse_cd, ''))), 10, '0') = LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(t.ancestor_cd, ''))), 10, '0')
+          AND bh_one.dam_breeding_reg_no IS NOT NULL
+        ORDER BY bh_one.breeding_reg_no
+        LIMIT 1
+    ) bh_one
+    JOIN breeding_horses bh_parent ON bh_parent.breeding_reg_no = bh_one.dam_breeding_reg_no AND bh_parent.horse_cd IS NOT NULL
+    WHERE t.generation = 3
+    ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
+    IF p_max_generation >= 5 THEN
+        INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
+        SELECT bh_parent.horse_cd, t.descendant_cd, 5, bh_parent.horse_name, t.descendant_name
+        FROM pedigree_closure t
+        CROSS JOIN LATERAL (
+            SELECT bh_one.sire_breeding_reg_no
+            FROM breeding_horses bh_one
+            WHERE LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(bh_one.horse_cd, ''))), 10, '0') = LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(t.ancestor_cd, ''))), 10, '0')
+              AND bh_one.sire_breeding_reg_no IS NOT NULL
+            ORDER BY bh_one.breeding_reg_no
+            LIMIT 1
+        ) bh_one
+        JOIN breeding_horses bh_parent ON bh_parent.breeding_reg_no = bh_one.sire_breeding_reg_no AND bh_parent.horse_cd IS NOT NULL
+        WHERE t.generation = 4
+        ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
+        INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
+        SELECT bh_parent.horse_cd, t.descendant_cd, 5, bh_parent.horse_name, t.descendant_name
+        FROM pedigree_closure t
+        CROSS JOIN LATERAL (
+            SELECT bh_one.dam_breeding_reg_no
+            FROM breeding_horses bh_one
+            WHERE LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(bh_one.horse_cd, ''))), 10, '0') = LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(t.ancestor_cd, ''))), 10, '0')
+              AND bh_one.dam_breeding_reg_no IS NOT NULL
+            ORDER BY bh_one.breeding_reg_no
+            LIMIT 1
+        ) bh_one
+        JOIN breeding_horses bh_parent ON bh_parent.breeding_reg_no = bh_one.dam_breeding_reg_no AND bh_parent.horse_cd IS NOT NULL
+        WHERE t.generation = 4
+        ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
+    END IF;
+    SELECT COUNT(*) INTO row_count FROM pedigree_closure;
+    RAISE NOTICE 'pedigree_closure: 全世代 INSERT 完了（合計 % 行）。インデックス idx_pedigree_closure_ancestor を作成しています...', row_count;
     -- 副次インデックスを再作成（検索用）。
     CREATE INDEX idx_pedigree_closure_ancestor ON pedigree_closure(ancestor_cd, generation);
+    RAISE NOTICE 'pedigree_closure: idx_pedigree_closure_ancestor 作成完了。idx_pedigree_closure_descendant を作成しています...';
     CREATE INDEX idx_pedigree_closure_descendant ON pedigree_closure(descendant_cd, generation);
+    RAISE NOTICE 'pedigree_closure: インデックス作成完了。ANALYZE を実行しています...';
     ANALYZE pedigree_closure;
     end_time := NOW();
     RAISE NOTICE 'pedigree_closure refreshed: % rows inserted in %', row_count, end_time - start_time;
@@ -1054,7 +1208,7 @@ CREATE TRIGGER trg_ensure_horse_exists_before_insert
 
 -- =============================================================================
 -- 6. code_masters 初期データ
--- 正本: docs/database/code-reference.md, docs/database/materials/JVData_Specifications_code.csv
+-- 正本: docs/database/code-reference.md, docs/references/JVData_Specifications_code.csv
 -- 投入する場合: psql -f schemas/seeds/code_masters.sql または README の手順を参照
 -- （\ir は psql 専用のため、init-db では実行しない）
 -- =============================================================================

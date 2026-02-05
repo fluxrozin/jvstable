@@ -7,7 +7,7 @@
 
 - **code_masters**: シード（`schemas/seeds/code_masters.sql`）で投入  
 - **pedigree_closure**: プロシージャ `refresh_pedigree_closure()` で再構築  
-- **jockey_transfers**, **race_entries_extra**, **race_events**, **race_entry_snapshots**, **ticket_counts_history**, **ticket_sales_history**, **error_logs**, **audit_logs**: 現行 ETL では投入しない（設計上の将来拡張・手動投入用）
+- **jockey_transfers**, **race_entries_extra**, **race_events**, **race_entry_snapshots**, **ticket_sales_history**, **error_logs**, **audit_logs**: 現行 ETL では投入しない（設計上の将来拡張・手動投入用）
 
 ---
 

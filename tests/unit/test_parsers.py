@@ -11,7 +11,9 @@ from jvstable.parsers import (
     parse_h1,
     parse_h6,
     parse_hc,
+    parse_hn,
     parse_hr,
+    parse_jg,
     parse_ks,
     parse_o1,
     parse_o2,
@@ -275,6 +277,33 @@ def test_parse_bn_full() -> None:
     assert isinstance(career, dict)
     assert career.get("set_year") == "0000"
     assert career.get("main_prize_total") == "9999999999"
+
+
+def test_parse_hn_minimal() -> None:
+    """parse_hn: 最小限の HN で breeding_reg_no / horse_cd / sire_breeding_reg_no / dam_breeding_reg_no が取れる."""
+    base = bytearray(251)
+    base[0:2] = b"HN"
+    base[11:21] = b"1234567890"  # 繁殖登録番号 (12/10 → 0-based 11)
+    base[29:39] = b"0000123456"  # 血統登録番号 (30/10 → 0-based 29)
+    base[40:76] = _sjis("サンプル馬").ljust(36)  # 馬名 (41/36 → 0-based 40)
+    base[229:239] = b"1111111111"  # 父馬繁殖登録番号 (230/10 → 0-based 229)
+    base[239:249] = b"2222222222"  # 母馬繁殖登録番号 (240/10 → 0-based 239)
+    data = bytes(base)
+    result = parse_hn(data)
+    assert result is not None
+    assert result.get("record_spec") == "HN"
+    assert result.get("breeding_reg_no") == "1234567890"
+    assert result.get("horse_cd") == "0000123456"
+    assert "サンプル馬" in (result.get("horse_name") or "")
+    assert result.get("sire_breeding_reg_no") == "1111111111"
+    assert result.get("dam_breeding_reg_no") == "2222222222"
+
+
+def test_parse_hn_too_short_returns_none() -> None:
+    """parse_hn: 250バイト未満は None を返す."""
+    short_data = b"HN" + _pad(248)
+    assert len(short_data) == 250
+    assert parse_hn(short_data) is None
 
 
 def test_parse_br_minimal() -> None:
@@ -671,6 +700,71 @@ def test_parse_se_minimal() -> None:
     assert out is not None
     assert out.get("record_spec") == "SE"
     assert out.get("horse_cd") == "1234567890"
+
+
+def test_parse_jg_minimal() -> None:
+    """parse_jg: 最小限の JG で race_id / horse_cd / entry_status が取れる."""
+    base = bytearray(80)
+    base[0:2] = b"JG"
+    base[2:3] = b"1"
+    base[3:11] = b"20240101"
+    base[11:15] = b"2025"
+    base[15:19] = b"0129"
+    base[19:21] = b"05"
+    base[21:23] = b"01"
+    base[23:25] = b"02"
+    base[25:27] = b"11"
+    base[27:37] = b"1234567890"
+    base[37:73] = _sjis("サンプル馬").ljust(36)
+    base[73:76] = b"001"
+    base[76:77] = b"2"  # 出走区分: 締切での除外馬
+    base[77:78] = b"1"  # 除外状態区分: 非抽選馬
+    base[78:80] = b"\r\n"
+    data = bytes(base)
+    result = parse_jg(data)
+    assert result is not None
+    assert result.get("record_spec") == "JG"
+    assert result.get("race_id") == "202505010211"
+    assert result.get("horse_cd") == "1234567890"
+    assert result.get("horse_name") == "サンプル馬"
+    assert result.get("entry_status") == "2"
+    assert result.get("exclusion_status") == "1"
+    assert result.get("entry_reception_order") == "001"
+
+
+def test_parse_jg_wrong_spec_returns_none() -> None:
+    """parse_jg: 先頭が JG でない場合は None."""
+    data = b"RA" + b"1" + b"20240101" + _pad(80 - 11)
+    assert parse_jg(data) is None
+
+
+def test_parse_jg_too_short() -> None:
+    """parse_jg: 80バイト未満は None."""
+    assert parse_jg(b"JG" + b"1" + b"20240101") is None
+
+
+def test_parse_record_routes_jg() -> None:
+    """parse_record: JG は parse_jg にルーティングされ record_spec JG を返す."""
+    base = bytearray(80)
+    base[0:2] = b"JG"
+    base[2:3] = b"1"
+    base[3:11] = b"20240101"
+    base[11:15] = b"2025"
+    base[15:19] = b"0131"
+    base[19:21] = b"06"
+    base[21:23] = b"01"
+    base[23:25] = b"01"
+    base[25:27] = b"01"
+    base[27:37] = b"0000111111"
+    base[37:73] = _pad(36)
+    base[76:77] = b"1"
+    base[77:78] = b"0"
+    base[78:80] = b"\r\n"
+    data = bytes(base)
+    result = parse_record(data)
+    assert result is not None
+    assert result.get("record_spec") == "JG"
+    assert result.get("race_id") == "202506010101"
 
 
 def test_parse_record_ra_and_race_id_format_yyykkjjrrnn() -> None:

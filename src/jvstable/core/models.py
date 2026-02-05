@@ -34,6 +34,7 @@ class ReadAndSaveOptions:
     progress_key: Optional[str] = None
     progress_run_info: Optional[Dict[str, Any]] = None
     progress_file_index_key: Optional[str] = None
+    option: Optional[int] = None
 
 
 __all__ = [

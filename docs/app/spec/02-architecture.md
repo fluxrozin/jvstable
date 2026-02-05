@@ -48,8 +48,8 @@
 
 | phase | 動作 |
 |-------|------|
-| **省略時** | races → odds → mining を順に実行（masters は含めない） |
-| **masters** | DIFF → DIFN の順でマスタを取得。完了後に pedigree_closure を自動再構築 |
+| **省略時** | 一連実行（--setup でないときは masters → races → odds → mining。--setup 時は races → odds → mining のみ） |
+| **masters** | DIFF → DIFN の順でマスタを取得 |
 | **races** | RACE ストリームから RA/SE/CS/HC/WC を取得し、races / race_entries / courses / training_records に保存 |
 | **odds** | RACE ストリームから O1〜O4/HR/H1 を取得し、odds / odds_win_history / payouts / ticket_counts に保存 |
 | **mining** | MING ストリームから DM/TM を取得し、dm_mining_predictions / tm_mining_predictions に保存 |
@@ -119,7 +119,7 @@ DataLoader から抽出された責務別モジュール群。
 | DB ドライバ | pg8000 | 純粋 Python のため 32bit 環境でもビルド不要 |
 | ORM / 実行 | SQLAlchemy（Core） | DDL 実行・パラメータバインド・トランザクションを明示的に制御 |
 | 設定 | 環境変数 + python-dotenv | DB 接続情報を .env で管理 |
-| JV-Data 参照 | docs/database/materials | JVData_IF_Specifications.pdf, JVData_Struct.cs を正本とする |
+| JV-Data 参照 | docs/references | JVData_IF_Specifications.pdf, JVData_Struct.cs を正本とする |
 
 ---
 

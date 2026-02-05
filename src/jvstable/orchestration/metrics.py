@@ -28,6 +28,7 @@ RECORD_SPEC_TO_SAVE_TARGET: dict[str, str] = {
     "KS": "jockeys",
     "CH": "trainers",
     "UM": "horses",
+    "HN": "breeding_horses",
     "RC": "course_records",
     "CS": "courses",
     "HC": "training_records",
@@ -78,7 +79,6 @@ def emit_phase_metrics(
     elapsed_sec: float,
     start_date: date,
     end_date: date,
-    incremental: bool,
     record_count_by_spec: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """phase 完了時のメトリクスを JSON 1 行でログに出力し、同じ内容の辞書を返す.
@@ -92,7 +92,6 @@ def emit_phase_metrics(
         "elapsed_sec": round(elapsed_sec, 2),
         "start_date": str(start_date),
         "end_date": str(end_date),
-        "incremental": incremental,
         "record_count_by_spec": dict(rcs),
     }
     logger.info("%s%s", METRICS_PREFIX, json.dumps(metrics, ensure_ascii=False))
@@ -132,7 +131,6 @@ class MetricsCollector:
         elapsed_sec: float,
         start_date: date,
         end_date: date,
-        incremental: bool,
     ) -> dict[str, Any]:
         """メトリクスを出力し、辞書を返す."""
         return emit_phase_metrics(
@@ -140,7 +138,6 @@ class MetricsCollector:
             elapsed_sec=elapsed_sec,
             start_date=start_date,
             end_date=end_date,
-            incremental=incremental,
             record_count_by_spec=self._counts,
         )
 
@@ -270,7 +267,6 @@ def with_phase_metrics(
     phase: str,
     start_date: date | None = None,
     end_date: date | None = None,
-    incremental: bool = False,
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
     """フェーズ実行の経過時間とメトリクスを計測するデコレータ.
 
@@ -280,7 +276,6 @@ def with_phase_metrics(
         phase: フェーズ名（masters, races, odds, mining）
         start_date: 開始日（メトリクス出力用、オプション）
         end_date: 終了日（メトリクス出力用、オプション）
-        incremental: 増分取得かどうか
 
     Returns:
         デコレータ関数
@@ -311,7 +306,6 @@ def with_phase_metrics(
                     elapsed_sec=elapsed,
                     start_date=start_date or date.today(),
                     end_date=end_date or date.today(),
-                    incremental=incremental,
                     record_count_by_spec=record_counts if record_counts else None,
                 )
                 logger.info(
@@ -350,13 +344,11 @@ class PhaseMetricsContext:
         phase: str,
         start_date: date,
         end_date: date,
-        incremental: bool = False,
     ) -> None:
         """初期化."""
         self.phase = phase
         self.start_date = start_date
         self.end_date = end_date
-        self.incremental = incremental
         self.record_counts: dict[str, int] = {}
         self._started_at: float = 0.0
 
@@ -380,7 +372,6 @@ class PhaseMetricsContext:
                 elapsed_sec=elapsed,
                 start_date=self.start_date,
                 end_date=self.end_date,
-                incremental=self.incremental,
                 record_count_by_spec=self.record_counts if self.record_counts else None,
             )
             logger.info(

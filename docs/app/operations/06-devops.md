@@ -104,7 +104,12 @@ grep "ERROR" logs/jvstable.log
 
 ---
 
-## 7. スケジュール実行
+## 7. スケジュール実行・起動方式
+
+| 方式 | 説明 |
+|------|------|
+| **Windows タスクスケジューラ** | 毎日 1 回だけ実行する場合は、下記の例で登録する。 |
+| **常駐方式（PM2 + schedule）** | 日次・複数時刻・ダッシュボード常駐・落ちても復帰・PC 再起動後も自動復帰が必要な場合は [07-startup-automation.md](07-startup-automation.md) を参照する。 |
 
 Windows タスクスケジューラで定期実行する例:
 
@@ -121,5 +126,6 @@ Windows タスクスケジューラで定期実行する例:
 
 - 初回セットアップ: [01-setup.md](01-setup.md)
 - コマンド一覧: [02-commands.md](02-commands.md)
+- 起動方式・自動化: [07-startup-automation.md](07-startup-automation.md)
 - バックアップ・リカバリ: [05-backup-recovery.md](05-backup-recovery.md)
 - 品質・テスト: [../spec/04-quality-testing.md](../spec/04-quality-testing.md)

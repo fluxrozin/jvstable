@@ -54,6 +54,7 @@ CREATE TABLE courses (
     full_gate INTEGER,                   -- フルゲート頭数
     
     -- メタデータ
+    jv_created_date DATE,                     -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     
@@ -231,6 +232,7 @@ CREATE TABLE horses (
     dam_dam_dam_name VARCHAR(100),
     
     -- メタデータ
+    jv_created_date DATE,                -- JV-Dataデータ作成年月日（yyyymmdd形式）
     is_stub BOOLEAN DEFAULT FALSE,       -- ゴーストレコードフラグ
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
@@ -378,6 +380,7 @@ CREATE TABLE jockeys (
     career_record JSONB,                        -- 累計成績（HON_ZEN_RUIKEISEI_INFO 3件目）
     
     -- メタデータ
+    jv_created_date DATE,                -- JV-Dataデータ作成年月日（yyyymmdd形式）
     is_stub BOOLEAN DEFAULT FALSE,       -- ゴーストレコードフラグ
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
@@ -483,6 +486,7 @@ CREATE TABLE trainers (
     career_record JSONB,                         -- 累計成績 HON_ZEN_RUIKEISEI_INFO（位置2809、1052B）
     
     -- メタデータ
+    jv_created_date DATE,                 -- JV-Dataデータ作成年月日（yyyymmdd形式）
     is_stub BOOLEAN DEFAULT FALSE,        -- ゴーストレコードフラグ
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
@@ -517,6 +521,7 @@ CREATE TABLE breeders (
     career_record JSONB,                          -- 累計成績 SEI_RUIKEI_INFO 2件目（JV: 484, 60B）
     
     -- メタデータ
+    jv_created_date DATE,                 -- JV-Dataデータ作成年月日（yyyymmdd形式）
     is_stub BOOLEAN DEFAULT FALSE,        -- ゴーストレコードフラグ
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
@@ -547,6 +552,7 @@ CREATE TABLE owners (
     career_record JSONB,                        -- 累計成績 SEI_RUIKEI_INFO 2件目（JV: 416, 60B）
     
     -- メタデータ
+    jv_created_date DATE,                 -- JV-Dataデータ作成年月日（yyyymmdd形式）
     is_stub BOOLEAN DEFAULT FALSE,        -- ゴーストレコードフラグ
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
@@ -594,7 +600,7 @@ CREATE TABLE code_masters (
 **投入手順**:
 
 1. **コードリファレンスの確認**: [90-code-reference.md](90-code-reference.md) で code_type と JV コード表番号の対応を確認
-2. **CSV の確認**: `docs/database/materials/JVData_Specifications_code.csv` で該当コード表の値を確認
+2. **CSV の確認**: `docs/references/JVData_Specifications_code.csv` で該当コード表の値を確認
 3. **SQLスクリプトの生成**: CSV から INSERT 文を生成（手動またはスクリプト）。推奨: スクリプトで一括生成
 4. **データ投入**: 生成したSQLスクリプトを実行
 

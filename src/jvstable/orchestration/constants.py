@@ -31,3 +31,9 @@ ODDS_BATCH_SIZE = 5000
 
 # マイニングフェーズ: バッチ UPSERT の1回あたり件数
 MINING_BATCH_UPSERT_SIZE = 200
+
+# 血統フェーズ（HN）: この件数ごとにトランザクションをコミットする
+BREEDING_BATCH_COMMIT_SIZE = 1000
+
+# 血統フェーズ（HN）: バッチ UPSERT の1回あたり件数
+BREEDING_BATCH_UPSERT_SIZE = 200

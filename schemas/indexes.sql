@@ -112,9 +112,6 @@ CREATE INDEX IF NOT EXISTS idx_race_events_search ON race_events(race_id, event_
 
 CREATE INDEX IF NOT EXISTS idx_race_entry_snapshots_key ON race_entry_snapshots(race_id, horse_number, snapshot_timing);
 
-CREATE INDEX IF NOT EXISTS idx_ticket_counts_history_search ON ticket_counts_history(race_id, ticket_type, announcement_time);
-CREATE INDEX IF NOT EXISTS idx_ticket_counts_history_horse ON ticket_counts_history USING GIN (horse_numbers);
-
 CREATE INDEX IF NOT EXISTS idx_ticket_sales_history_search ON ticket_sales_history(race_id, announcement_time);
 
 CREATE INDEX IF NOT EXISTS idx_error_logs_occurred_at ON error_logs(occurred_at DESC);

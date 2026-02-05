@@ -55,6 +55,7 @@ from jvstable.orchestration.phase_loaders import (
     load_masters_phase,
     load_mining_phase,
     load_odds_phase,
+    load_pedigree_phase,
     load_races_phase,
 )
 from jvstable.orchestration.phases import (
@@ -137,6 +138,7 @@ __all__ = [
     "load_races_phase",
     "load_odds_phase",
     "load_mining_phase",
+    "load_pedigree_phase",
     # read_loop
     "run_read_loop",
     "log_file_progress",

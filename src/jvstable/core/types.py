@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Literal
 
 # フェーズ種別（load_race_data, LoadConfig, PhaseContext, 各フェーズローダーで共通）
-PhaseLiteral = Literal["masters", "races", "odds", "mining"]
+PhaseLiteral = Literal["masters", "races", "odds", "mining", "pedigree"]
 
 # マスタフォーマット（DIFF=old / DIFN=new）。PhaseContext, _read_and_save_data で使用
 MastersFormatLiteral = Literal["old", "new"]

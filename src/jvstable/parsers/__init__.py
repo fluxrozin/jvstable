@@ -35,6 +35,7 @@ from jvstable.parsers._common import (
     race_id_from_data,
     ymd_to_date,
 )
+from jvstable.parsers.breeding import parse_hn
 from jvstable.parsers.courses import parse_cs, parse_rc
 from jvstable.parsers.masters import (
     parse_bn,
@@ -55,7 +56,15 @@ from jvstable.parsers.odds import (
     parse_o5,
     parse_o6,
 )
-from jvstable.parsers.races import parse_race_record, parse_se
+from jvstable.parsers.races import parse_jg, parse_race_record, parse_se
+from jvstable.parsers.speed_report import (
+    parse_av,
+    parse_cc,
+    parse_jc,
+    parse_tc,
+    parse_we,
+    parse_wh,
+)
 from jvstable.parsers.training import parse_hc, parse_wc
 
 __all__ = [
@@ -82,12 +91,15 @@ __all__ = [
     # Parsers - Races
     "parse_race_record",
     "parse_se",
+    "parse_jg",
     # Parsers - Masters
     "parse_um",
     "parse_ks",
     "parse_ch",
     "parse_bn",
     "parse_br",
+    # Parsers - Breeding (HN)
+    "parse_hn",
     # Parsers - Training
     "parse_hc",
     "parse_wc",
@@ -107,6 +119,13 @@ __all__ = [
     # Parsers - Mining
     "parse_dm",
     "parse_tm",
+    # Parsers - Speed report (option=2 RACE stream)
+    "parse_wh",
+    "parse_we",
+    "parse_av",
+    "parse_jc",
+    "parse_tc",
+    "parse_cc",
 ]
 
 
@@ -117,7 +136,7 @@ def parse_record(
 ) -> Optional[dict[str, Any]]:
     """レコード種別（record_spec）に応じて適切なパーサを呼び、辞書を返す.
 
-    RA/SE/UM/KS/CH/BN/BR/CS/RC/HC/WC/O1-O6/HR/H1/H6/DM/TM を判別し、対応するパーサを実行する。
+    RA/SE/UM/KS/CH/BN/BR/CS/RC/HC/WC/O1-O6/HR/H1/H6/DM/TM/JG を判別し、対応するパーサを実行する。
     未対応の record_spec の場合は None を返す。
     masters_format が "old" のとき、UM/BR は DIFF 用の旧フォーマットでパースする。
 
@@ -204,4 +223,21 @@ def parse_record(
         return parse_dm(data)
     if record_spec == "TM":
         return parse_tm(data)
+    if record_spec == "WH":
+        return parse_wh(data)
+    if record_spec == "WE":
+        return parse_we(data)
+    if record_spec == "AV":
+        return parse_av(data)
+    if record_spec == "JC":
+        return parse_jc(data)
+    if record_spec == "TC":
+        return parse_tc(data)
+    if record_spec == "CC":
+        return parse_cc(data)
+    if record_spec == "JG":
+        out = parse_jg(data)
+        return out
+    if record_spec == "HN":
+        return parse_hn(data)
     return None

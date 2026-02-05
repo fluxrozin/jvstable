@@ -14,14 +14,18 @@ uv run python -m jvstable.cli init-db [オプション]
 
 | オプション | 説明 |
 |------------|------|
+| `--no-recreate-database` | DB を再作成せず、既存 DB 内の MV/VIEW/TABLE を DROP してから init.sql を実行する（DROP DATABASE 権限が無い場合や他接続を切らずに済ませたい場合） |
 | `--no-seed-code-masters` | code_masters シードを投入しない |
 | `--log-file PATH` | ログ出力先ファイル（既定: `logs/jvstable.log`） |
 
 **動作**:
 
-- `schemas/init.sql` を読み込んで DDL を実行
-- 常に**完全初期化**（既存データは削除される）
-- 既定で `schemas/seeds/code_masters.sql` を投入
+- **デフォルト**: `DROP DATABASE` + `CREATE DATABASE` で DB を再作成してから `schemas/init.sql` を実行する（既存データは消え、所要時間はデータ量にほぼ依存しない）。
+- **注意**: DROP/CREATE には DB 作成権限（CREATEDB またはスーパーユーザ）が必要。対象 DB に接続中の他セッション（pgAdmin 等）は `pg_terminate_backend` で切断される。
+- **`--no-recreate-database`** 指定時: DB はそのままで、public 内の MV/VIEW/TABLE を DROP してから init.sql を実行する。データ量が多いと DROP に時間がかかることがある（従来の挙動）。
+- 既定で `schemas/seeds/code_masters.sql` を投入する。
+
+**所要時間**: デフォルト（DB 再作成）では数十秒で完了する。`--no-recreate-database` を使う場合は、既存データが多いと DROP に時間がかかることがある。
 
 ---
 
@@ -44,11 +48,17 @@ uv run python -m jvstable.cli load-data --start-date YYYY-MM-DD --end-date YYYY-
 
 | オプション | 説明 |
 |------------|------|
-| `--phase` | 取得対象（masters / races / odds / mining）。省略時は races → odds → mining を順に実行 |
+| `--phase` | 取得対象（masters / races / odds / mining / **pedigree**）。省略時は一連実行（--setup でないときは masters → races → odds → mining。--setup 時は races → odds → mining のみ）。**pedigree** は BLDN ストリームで繁殖馬マスタ（HN）を取得し breeding_horses に投入する（4・5 代閉包用）。 |
 | `--setup` | option=4（セットアップ）で取得。初回構築時に使用 |
-| `--incremental` | DB の水準以降のデータのみ取得（増分モード） |
 | `--courses` | 競馬場コードをカンマ区切りで指定（例: `01,05`） |
 | `--log-file PATH` | ログ出力先ファイル |
+
+**option について**: `--setup` を指定すると option=4（セットアップ）、省略時は option=1（通常データ）で取得する。詳細は [03-data-sources.md](../spec/03-data-sources.md) を参照。
+
+**start と end に同一日を指定した場合**: 有効である。その1日分を取得対象とする。内部では「開始日の前日 00:00:00 ～ 終了日 23:59:59」を JV-Link の fromtime 範囲として渡しており、同一日指定でもその日は含まれる。それでもレコードが 0 件になる主な要因は次のとおりである。
+
+- **その日に開催・データがない**: 指定日にレースがなかった、または配信にまだ含まれていない。
+- **ファイルが空**: 該当するファイルが存在しても中身が空の場合がある。
 
 ### 2.3 実行例
 
@@ -62,8 +72,8 @@ uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 2025-
 # 通常更新
 uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-12-31
 
-# 増分取得
-uv run python -m jvstable.cli load-data --start-date 2020-01-01 --end-date 2025-02-03 --incremental
+# 血統（BLDN/HN → breeding_horses）。4・5 代閉包を埋める前に実行する。
+uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 2099-12-31 --phase pedigree --setup
 ```
 
 ### 2.4 メトリクス出力
@@ -126,10 +136,44 @@ uv run python -m jvstable.cli apply-indexes [オプション]
 
 ## 6. refresh-pedigree
 
-`pedigree_closure` テーブルを再構築する（horses の sire_cd / dam_cd から 5 代まで閉包を生成）。実行時に **schemas/init.sql の最新プロシージャ定義を DB に適用してから** 閉包を再構築するため、既存 DB でも generation 2〜5 および ancestor_name が正しく入る。load-data --phase masters 実行時は自動で実行される。閉包だけを再構築したいときに手動で使用する。
+`pedigree_closure` テーブルを再構築する（horses の sire_cd / dam_cd から指定世代まで閉包を生成）。実行時に **schemas/init.sql の最新プロシージャ定義を DB に適用してから** 閉包を再構築するため、既存 DB でも generation 2〜指定世代および ancestor_name が正しく入る。マスタ投入後に閉包を更新したいときや、閉包だけ再構築したいときに手動で使用する。
+
+再構築中は「経過 N 分」を 10 分ごとにログし、完了後に DB の NOTICE（インデックス削除・INSERT 開始・INSERT 完了・インデックス作成・ANALYZE など）をログに出す。一括 INSERT は再帰 CTE のため数十分〜数時間かかることがある。
 
 ```bash
-uv run python -m jvstable.cli refresh-pedigree [オプション]
+uv run python -m jvstable.cli refresh-pedigree [GENERATIONS] [オプション]
+```
+
+| 引数・オプション | 説明 |
+|------------------|------|
+| `GENERATIONS` | 閉包を構築する最大世代（4 または 5）。省略時は 4 |
+| `--log-file PATH` | ログ出力先ファイル |
+
+**例**: 5 代まで閉包を構築する場合  
+`uv run python -m jvstable.cli refresh-pedigree 5`
+
+---
+
+### 6.1 refresh-jockey-transfers
+
+`jockey_transfers` テーブルを再構築する。`race_entries` から騎手×日付ごとの主な調教師を集計し、所属期間の切れ目を検出して TRUNCATE → INSERT する。手動または日次バッチで実行する。
+
+```bash
+uv run python -m jvstable.cli refresh-jockey-transfers [オプション]
+```
+
+| オプション | 説明 |
+|------------|------|
+| `--log-file PATH` | ログ出力先ファイル |
+
+---
+
+### 6.2 refresh-training-race-ids
+
+`training_records.race_id` を推定で更新する。`race_id` が NULL の行について、調教日以降のその馬の最初の出走（race_entries）を対応付けして SET する。load-data の後に手動または日次バッチで実行する。
+
+```bash
+uv run python -m jvstable.cli refresh-training-race-ids [オプション]
 ```
 
 | オプション | 説明 |
@@ -188,13 +232,47 @@ uv run python -m jvstable.cli audit-load [オプション]
 
 | オプション | 説明 |
 |------------|------|
-| `--phase PHASE` | 照合対象（races / odds / masters / mining）。既定: races |
+| `--phase PHASE` | 照合対象（races / odds / masters / mining / pedigree）。既定: races |
 | `--progress-key KEY` | 進捗キーを指定。未指定時は直近の指定 phase 完了 run を照合 |
 | `--log-file PATH` | ログ出力先ファイル |
 
 ---
 
-## 10. Alembic（マイグレーション）
+## 10. realtime（リアルタイム速報データ取得）
+
+**未実装**: レース当日にオッズ・馬体重などの速報データをリアルタイムで取得する。`JVOpen`（蓄積系）ではなく `JVRTOpen`（リアルタイム系）を使用する。
+
+```bash
+uv run python -m jvstable.cli realtime [オプション]
+```
+
+| オプション | 説明 |
+|------------|------|
+| `--date` | 取得対象日（YYYY-MM-DD）。省略時は当日 |
+| `--courses` | 競馬場コードをカンマ区切り（例: `05,06,09`） |
+| `--races` | レース番号をカンマ区切り（例: `1,11,12`） |
+| `--dataspec` | 取得する dataspec（カンマ区切り）。既定: 全対象 |
+| `--interval` | ポーリング間隔（秒）。既定: 300（5分） |
+| `--once` | 1回実行して終了（ポーリングしない） |
+| `--log-file PATH` | ログ出力先ファイル |
+
+**取得データ**:
+
+| dataspec | 内容 | 反映先 |
+|----------|------|--------|
+| 0B15 | レース情報・出走馬・払戻 | races, race_entries, payouts |
+| 0B31〜0B34 | オッズ（単複枠・馬連・ワイド・馬単） | odds |
+| 0B20 | 票数 | ticket_counts |
+| 0B11 | 馬体重 | race_entries.body_weight |
+| 0B14 | 天候・取消・騎手変更・発走時刻変更・コース変更 | races, race_entries |
+| 0B13, 0B17 | マイニング予想 | dm_mining_predictions, tm_mining_predictions |
+| 0B41 | 時系列オッズ（単複枠） | odds_win_history |
+
+詳細な設計は [../spec/10-realtime-command.md](../spec/10-realtime-command.md) を参照する。
+
+---
+
+## 11. Alembic（マイグレーション）
 
 既存 DB にスキーマ変更を適用する場合は Alembic を使用する。
 
@@ -216,7 +294,7 @@ uv run alembic history
 
 ---
 
-## 11. 共通オプション
+## 12. 共通オプション
 
 すべてのコマンドで使用できるオプション。
 
@@ -224,7 +302,7 @@ uv run alembic history
 |------------|------|
 | `--log-file PATH` | ログ出力先ファイル（既定: `logs/jvstable.log`） |
 
-### 11.1 ログレベル
+### 12.1 ログレベル
 
 環境変数 `LOG_LEVEL` でログレベルを切り替える。
 
@@ -241,8 +319,9 @@ LOG_LEVEL=DEBUG uv run python -m jvstable.cli load-data ...
 
 ---
 
-## 12. 関連ドキュメント
+## 13. 関連ドキュメント
 
 - 初回セットアップ: [01-setup.md](01-setup.md)
 - 運用シナリオ: [03-scenarios.md](03-scenarios.md)
+- 起動方式・自動化: [07-startup-automation.md](07-startup-automation.md)
 - マイグレーション: [04-migration.md](04-migration.md)

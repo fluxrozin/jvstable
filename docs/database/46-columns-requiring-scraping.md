@@ -81,13 +81,13 @@ JV_KS_KISYU で全カラム投入可能。**スクレイピング必須のカラ
 
 ## 8. jockey_transfers（騎手所属履歴）
 
+**方針**: スクレイピングは行わず、**race_entries からの派生構築で対応することを決定**している。手持ちの `race_entries` から騎手×日付で「主に騎乗した trainer_cd」を集計し、所属期間の切れ目を検出して `jockey_transfers` を再構築する。実装は `refresh_jockey_transfers` プロシージャおよび CLI `refresh-jockey-transfers` で行う。
+
 | 備考 | 必要性 | 理由・補足 |
 |------|--------|------------|
-| **テーブル全体** | **必須** | JV-Data に騎手所属履歴に相当するレコード種別がない。所属変更（フリー転向・厩舎変更）は JRA 発表・netkeiba 等のスクレイピングで取得する想定。全カラムが外部データ依存。 |
+| **テーブル全体** | 派生で賄う | JV-Data に騎手所属履歴のレコード種別はない。上記のとおり race_entries から推定して投入する。公式の転属発表日が必要な場合は JRA 発表・netkeiba 等のスクレイピングで補完可能（任意）。 |
 
-※ 現行 ETL では投入対象外（設計上の将来拡張・手動投入用）。
-
-**スクレイピングなしの代替**: 手持ちの `race_entries` から、騎手×日付で「主に騎乗した trainer_cd」を集計し、所属期間の変化を検出して `jockey_transfers` を派生構築する方法がある。詳細は [10-tables-master.md §5 jockey_transfers「手持ちデータからの派生構築」](10-tables-master.md#5-jockey_transfers騎手所属履歴) を参照。
+詳細は [10-tables-master.md §5 jockey_transfers「手持ちデータからの派生構築」](10-tables-master.md#5-jockey_transfers騎手所属履歴) を参照。
 
 ---
 
@@ -116,7 +116,7 @@ JV_BR_BREEDER で全カラム投入可能。**スクレイピング必須のカ�
 | `track_condition` | 要確認 | JV-Data: WC の BabaAround は「馬場周り（右/左）」として投入済み（43-etl-column-gap）。jv_data_mapping では「馬場状態」が External とされ、**調教馬場状態（良・稍重等）**に相当する項目は JV にないため、必要なら netkeiba 等で補完する。 |
 | `evaluation_rank` | **必須** | 調教評価。JVData_Struct.cs に JV_HC_HANRO / JV_WC_WOOD 該当フィールドなし。jv_data_mapping: 「調教評価（JV-Data 仕様書に記載なし、外部データから補完）」→ External。 |
 | `training_comment` | **必須** | 調教コメント。同上、JV に該当フィールドなし。jv_data_mapping: 「調教コメント（JV-Data 仕様書に記載なし、外部データから補完）」→ External。 |
-| `race_id` | **必須** | 出走レース ID（推定）。JV の HC/WC 構造体に該当フィールドなし。どのレースに向けた調教かは外部情報・推論で補完する必要がある。 |
+| `race_id` | 推定で賄う | 出走レース ID。JV の HC/WC 構造体に該当フィールドなし。**スクレイピングなしの推定**: 手持ちの `race_entries` を使い、調教（horse_cd, training_date）に対して「その馬の調教日以降の最初の出走レース」を対応付ける。実装はプロシージャ `refresh_training_record_race_ids()` および CLI `refresh-training-race-ids`。load-data 後に実行する。 |
 
 その他（horse_cd, training_date, lap_times 等）は JV-Data（HC / WC）で投入可能。
 
@@ -128,14 +128,7 @@ JV-Data（O1〜O4, HR, H1 等）で投入可能。**スクレイピング必須�
 
 ---
 
-## 14. ticket_counts_history（票数履歴）
-
-JV_H1_HYOSU を時系列で蓄積すれば JV-Data のみで埋められる設計。現行 ETL では投入対象外のため未実装。**実装する場合は JV の H1 を逐次取り込めばよく、スクレイピング必須ではない**。  
-（過去に遡って履歴を再構築する場合は、JV に過去の時系列が残っていないとスクレイピングが必要になり得る。）
-
----
-
-## 15. ticket_sales_history（券種別売上履歴）
+## 14. ticket_sales_history（券種別売上履歴）
 
 | 備考 | 必要性 | 理由・補足 |
 |------|--------|------------|
@@ -145,19 +138,19 @@ JV_H1_HYOSU を時系列で蓄積すれば JV-Data のみで埋められる設�
 
 ---
 
-## 16. race_events（レース変更イベントログ）
+## 15. race_events（レース変更イベントログ）
 
 設計上は JV_JC_INFO（騎手変更）、JV_WE_WEATHER（天候変更）等で投入可能。現行 ETL では投入しない。**過去分・セットアップ時の WE 由来項目**を埋めるには、WE が過去に配信されていないため、必要に応じて外部データ（スクレイピング）で補完する必要があり得る。
 
 ---
 
-## 17. race_entry_snapshots（出走馬スナップショット履歴）
+## 16. race_entry_snapshots（出走馬スナップショット履歴）
 
 現行 ETL では投入対象外。予測用に直前状態を保存する場合は、JV の出馬表・オッズ等を時点ごとに保存すれば JV のみで賄える可能性が高い。**スクレイピング必須とは限らない**。
 
 ---
 
-## 18. pedigree_closure / code_masters / dm_mining_predictions / tm_mining_predictions / error_logs / audit_logs / etl_watermarks
+## 17. pedigree_closure / code_masters / dm_mining_predictions / tm_mining_predictions / error_logs / audit_logs / etl_watermarks
 
 JV-Data または DB 内計算・プロシージャ・シードで賄う。**スクレイピング必須のカラムはなし**。
 
@@ -169,7 +162,7 @@ JV-Data または DB 内計算・プロシージャ・シードで賄う。**ス
 |----------|----------------------|----------------|
 | **courses** | course_name, straight_distance, slope_max, rotation_direction, full_gate | JRA 公式・netkeiba 等（41-etl-records Phase 2） |
 | **race_entries_extra** | stable_comment, stable_comment_source, stable_comment_date | 調教映像・記者コメント・netkeiba 等 |
-| **jockey_transfers** | テーブル全体 | JRA 発表・netkeiba 等（所属履歴） |
+| **jockey_transfers** | テーブル全体 | **race_entries から派生構築**（決定）。公式日付が必要な場合のみ JRA 発表・netkeiba 等で補完可能 |
 | **training_records** | evaluation_rank, training_comment, race_id；場合により track_condition の詳細 | 調教評価・コメントは netkeiba 等；race_id は推論または外部情報 |
 | **races**（任意・過去分） | weather_cd_before, track_condition_cd_before, track_moisture_before | WE は速報時のみのため、過去分は JRA 等で補完 |
 | **ticket_sales_history**（要確認） | 券種別合計・総売上 | JV に無ければ JRA 発表等 |

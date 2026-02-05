@@ -1,6 +1,6 @@
-"""レース系パーサー（RA, SE）.
+"""レース系パーサー（RA, SE, JG）.
 
-レース詳細（RA）と馬毎レース情報（SE）のパーサーを提供する。
+レース詳細（RA）、馬毎レース情報（SE）、競走馬除外情報（JG）のパーサーを提供する。
 """
 
 from typing import Any, Optional
@@ -11,9 +11,10 @@ from jvstable.parsers._common import (
     RECORD_ID,
     extract_string,
     parse_int,
+    race_id_from_data,
 )
 
-__all__ = ["parse_race_record", "parse_se"]
+__all__ = ["parse_race_record", "parse_se", "parse_jg"]
 
 
 def parse_race_record(data: bytes) -> Optional[dict[str, Any]]:
@@ -459,6 +460,52 @@ def parse_se(data: bytes) -> Optional[dict[str, Any]]:
             "dm_error_minus": dm_error_minus,
             "dm_rank": dm_rank,
             "running_style_type": running_style_type,
+        }
+    except Exception:
+        return None
+
+
+def parse_jg(data: bytes) -> Optional[dict[str, Any]]:
+    """競走馬除外情報（JG）をパースする.
+
+    JV_JG_JOGAIBA: head(11), RACE_ID(16), KettoNum(10), Bamei(36),
+    ShutsubaTohyoJun(3), ShussoKubun(1), JogaiJotaiKubun(1), crlf(2). 合計80バイト。
+    オフセットは C# 1-based のため 0-based では position - 1。
+
+    Args:
+        data: バイト配列（Shift-JIS）
+
+    Returns:
+        パース結果の辞書。record_spec "JG", race_id, horse_cd, horse_name,
+        entry_reception_order, entry_status, exclusion_status 等を含む。失敗時は None。
+    """
+    if len(data) < 80:
+        return None
+    header = RECORD_ID.from_bytes(data, 0)
+    if header.record_spec != "JG":
+        return None
+    try:
+        race_id = race_id_from_data(data, 11)
+        horse_cd = extract_string(data, 27, 10).strip() or None
+        horse_name = extract_string(data, 37, 36).strip() or None
+        entry_reception_order = extract_string(data, 73, 3).strip() or None
+        entry_status = extract_string(data, 76, 1).strip() or None  # 出走区分
+        exclusion_status = extract_string(data, 77, 1).strip() or None  # 除外状態区分
+        make_date = (
+            f"{header.make_date.year}-{header.make_date.month}-{header.make_date.day}"
+            if header.make_date
+            else ""
+        )
+        return {
+            "record_spec": "JG",
+            "record_type": header.record_type.strip() or None,
+            "make_date": make_date,
+            "race_id": race_id,
+            "horse_cd": horse_cd,
+            "horse_name": horse_name,
+            "entry_reception_order": entry_reception_order,
+            "entry_status": entry_status,
+            "exclusion_status": exclusion_status,
         }
     except Exception:
         return None

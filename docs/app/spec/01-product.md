@@ -64,9 +64,8 @@ JRA-VAN Data Lab. SDK（JV-Link）および補完的な外部ソースから競�
 |------|------|
 | 機能 | 指定期間のレース・出走馬・マスタ・オッズ等を JV-Link から取得し、DB に保存 |
 | 実行方法 | `uv run python -m jvstable.cli load-data --start-date YYYY-MM-DD --end-date YYYY-MM-DD [オプション]` |
-| phase | `--phase` 省略時は races → odds → mining を順に実行。`--phase masters/races/odds/mining` で単体指定可能 |
+| phase | `--phase` 省略時は一連実行（--setup でないときは masters → races → odds → mining。--setup 時は races → odds → mining のみ）。`--phase masters/races/odds/mining` で単体指定可能 |
 | --setup | option=4（セットアップ）で 1986 年以降の全履歴を一括取得 |
-| --incremental | DB の水準以降のデータのみ取得（増分モード） |
 | --courses | 競馬場コードをカンマ区切りで指定（例: `--courses 01,05`） |
 | 受け入れ条件 | 指定期間のデータが races / race_entries / odds 等に冪等に保存される |
 
@@ -106,7 +105,7 @@ JRA-VAN Data Lab. SDK（JV-Link）および補完的な外部ソースから競�
 | **安定性** | 長時間処理（数時間〜数日）におけるメモリリークや COM プロセスの不安定化を防ぐ |
 | **エラー耐性（Fail-Soft）** | 個別のデータ不備（パースエラー等）で全体を停止させない。未知コード・欠損があっても可能な範囲でロードを継続 |
 | **冪等性** | 何度リトライしてもデータが重複・破損しない。全テーブルで UPSERT を徹底 |
-| **正確性** | JV-Data の仕様（`docs/database/materials`）に基づき、バイト位置・型・エンコーディングを正しく扱う |
+| **正確性** | JV-Data の仕様（`docs/references`）に基づき、バイト位置・型・エンコーディングを正しく扱う |
 | **一貫性** | レース単位でトランザクションを切り、races と race_entries の整合性を保つ |
 | **リソース管理** | 大量期間の一括取得時は chunk 単位でコミット・リソース解放 |
 | **タイムゾーン** | 日時型は `TIMESTAMP WITH TIME ZONE` を使用し、JST として扱う |

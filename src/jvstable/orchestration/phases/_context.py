@@ -13,6 +13,7 @@ from typing import Any, Callable, Dict, List, Literal, Optional
 from sqlalchemy.engine import Engine
 
 from jvstable.orchestration.buffers import (
+    BreedingBuffer,
     CoursesBuffer,
     MasterBuffer,
     MiningBuffer,
@@ -30,7 +31,7 @@ class PhaseContext:
 
     Attributes:
         engine: SQLAlchemy Engine
-        phase: フェーズ種別（"races", "odds", "masters", "mining"）
+        phase: フェーズ種別（"races", "odds", "masters", "mining", "pedigree"）
         start_date: 開始日（日付フィルタ用）
         end_date: 終了日（日付フィルタ用）
         courses: 競馬場コードのリスト（フィルタ用、Noneの場合は全競馬場）
@@ -39,12 +40,13 @@ class PhaseContext:
     """
 
     engine: Engine
-    phase: Literal["races", "odds", "masters", "mining"]
+    phase: Literal["races", "odds", "masters", "mining", "pedigree"]
     start_date: Optional[date] = None
     end_date: Optional[date] = None
     courses: Optional[List[str]] = None
     current_dataspec: Optional[str] = None
     masters_format: Optional[Literal["old", "new"]] = None
+    option: Optional[int] = None
 
     # バッファ（遅延初期化）
     race_buf: Optional[RaceBuffer] = field(default=None, init=False)
@@ -52,6 +54,7 @@ class PhaseContext:
     courses_buf: Optional[CoursesBuffer] = field(default=None, init=False)
     mining_buf: Optional[MiningBuffer] = field(default=None, init=False)
     master_buf: Optional[MasterBuffer] = field(default=None, init=False)
+    breeding_buf: Optional[BreedingBuffer] = field(default=None, init=False)
     odds_buf: Optional[OddsBuffer] = field(default=None, init=False)
 
     # 統計カウンター
@@ -68,11 +71,15 @@ class PhaseContext:
     odds_win_history_rows_in_file: int = field(default=0, init=False)
     payout_rows_in_file: int = field(default=0, init=False)
     ticket_count_rows_in_file: int = field(default=0, init=False)
+    ticket_sales_history_rows_in_file: int = field(default=0, init=False)
 
     # race_exists キャッシュ用コールバック（外部から注入）
     race_exists_cached: Optional[Callable[[Any, str], bool]] = field(
         default=None, init=False
     )
+
+    # 診断用: 対象期間外スキップの DEBUG ログ回数（先頭 N 件のみ）
+    _out_of_range_skip_log_count: int = field(default=0, init=False)
 
     def ensure_race_buffer(self) -> RaceBuffer:
         """RaceBuffer を遅延初期化して返す."""
@@ -107,6 +114,12 @@ class PhaseContext:
             self.master_buf = MasterBuffer(self.engine)
         return self.master_buf
 
+    def ensure_breeding_buffer(self) -> BreedingBuffer:
+        """BreedingBuffer を遅延初期化して返す."""
+        if self.breeding_buf is None:
+            self.breeding_buf = BreedingBuffer(self.engine)
+        return self.breeding_buf
+
     def ensure_odds_buffer(self) -> OddsBuffer:
         """OddsBuffer を遅延初期化して返す."""
         if self.odds_buf is None:
@@ -139,6 +152,7 @@ class PhaseContext:
         self.odds_win_history_rows_in_file = 0
         self.payout_rows_in_file = 0
         self.ticket_count_rows_in_file = 0
+        self.ticket_sales_history_rows_in_file = 0
 
     def close_training_stream(self) -> None:
         """調教バッファをフラッシュし、コミット・クローズする."""
@@ -188,6 +202,18 @@ class PhaseContext:
         finally:
             self.master_buf = None
 
+    def close_breeding_stream(self) -> None:
+        """繁殖馬バッファをフラッシュし、コミット・クローズする."""
+        if self.breeding_buf is None:
+            return
+        try:
+            self.breeding_buf.close()
+        except Exception:
+            logger.exception("繁殖馬バッファのクローズに失敗しました")
+            raise
+        finally:
+            self.breeding_buf = None
+
     def close_race_stream(self) -> None:
         """レースバッファをコミット・クローズする."""
         if self.race_buf is None:
@@ -221,6 +247,7 @@ class PhaseContext:
         self.close_courses_stream()
         self.close_mining_stream()
         self.close_master_stream()
+        self.close_breeding_stream()
         self.close_race_stream()
         self.close_odds_stream()
 
@@ -253,6 +280,11 @@ class PhaseContext:
         # phase=mining 時: マイニングのみフラッシュ
         elif self.phase == "mining":
             self.close_mining_stream()
+        # phase=odds かつ option=2: RACE ストリームに含まれた DM/TM 用にマイニングバッファをフラッシュ
+        elif self.phase == "odds" and self.mining_buf is not None:
+            self.close_mining_stream()
 
         # phase=masters: マスタバッファをフラッシュ
         self.close_master_stream()
+        # phase=pedigree: 繁殖馬バッファをフラッシュ
+        self.close_breeding_stream()

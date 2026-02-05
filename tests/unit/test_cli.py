@@ -30,26 +30,46 @@ def test_main_help_prints_usage(capsys: pytest.CaptureFixture[str]) -> None:
     assert "init-db" in out or "load-data" in out
 
 
-def test_main_init_db_calls_init_database_schema() -> None:
-    """main init-db: init_database_schema を呼び出し、デフォルトで seed_code_masters を呼ぶ."""
+def test_main_init_db_calls_recreate_and_init_database_schema() -> None:
+    """main init-db: デフォルトで recreate_database を呼び、init_database_schema(reset_data=False) と seed_code_masters を呼ぶ."""
     with (
         patch.object(sys, "argv", ["jvstable", "init-db"]),
+        patch("jvstable.cli.init_db.recreate_database") as mock_recreate,
         patch("jvstable.cli.init_db.create_engine_from_env") as mock_engine,
         patch("jvstable.cli.init_db.init_database_schema") as mock_init,
         patch("jvstable.cli.init_db.seed_code_masters") as mock_seed,
     ):
         mock_engine.return_value = MagicMock()
         cli.main()
+    mock_recreate.assert_called_once()
+    mock_init.assert_called_once()
+    call_kw = mock_init.call_args[1]
+    assert call_kw.get("reset_data") is False
+    mock_seed.assert_called_once()
+
+
+def test_main_init_db_no_recreate_database_uses_drop_objects() -> None:
+    """main init-db --no-recreate-database: recreate_database は呼ばず、init_database_schema(reset_data=True) を呼ぶ."""
+    with (
+        patch.object(sys, "argv", ["jvstable", "init-db", "--no-recreate-database"]),
+        patch("jvstable.cli.init_db.recreate_database") as mock_recreate,
+        patch("jvstable.cli.init_db.create_engine_from_env") as mock_engine,
+        patch("jvstable.cli.init_db.init_database_schema") as mock_init,
+        patch("jvstable.cli.init_db.seed_code_masters"),
+    ):
+        mock_engine.return_value = MagicMock()
+        cli.main()
+    mock_recreate.assert_not_called()
     mock_init.assert_called_once()
     call_kw = mock_init.call_args[1]
     assert call_kw.get("reset_data") is True
-    mock_seed.assert_called_once()
 
 
 def test_main_init_db_seed_code_masters_by_default() -> None:
     """main init-db: デフォルトで seed_code_masters を呼ぶ."""
     with (
         patch.object(sys, "argv", ["jvstable", "init-db"]),
+        patch("jvstable.cli.init_db.recreate_database"),
         patch("jvstable.cli.init_db.create_engine_from_env") as mock_engine,
         patch("jvstable.cli.init_db.init_database_schema"),
         patch("jvstable.cli.init_db.seed_code_masters") as mock_seed,
@@ -63,6 +83,7 @@ def test_main_init_db_no_seed_code_masters() -> None:
     """main init-db --no-seed-code-masters: seed_code_masters を呼ばない."""
     with (
         patch.object(sys, "argv", ["jvstable", "init-db", "--no-seed-code-masters"]),
+        patch("jvstable.cli.init_db.recreate_database"),
         patch("jvstable.cli.init_db.create_engine_from_env") as mock_engine,
         patch("jvstable.cli.init_db.init_database_schema"),
         patch("jvstable.cli.init_db.seed_code_masters") as mock_seed,
@@ -85,11 +106,47 @@ def test_main_seed_code_masters_cmd() -> None:
 
 
 def test_main_refresh_pedigree_cmd() -> None:
-    """main refresh-pedigree: refresh_pedigree_closure を呼ぶ."""
+    """main refresh-pedigree: refresh_pedigree_closure をデフォルト4代で呼ぶ."""
     with (
         patch.object(sys, "argv", ["jvstable", "refresh-pedigree"]),
         patch("jvstable.cli.seed.create_engine_from_env") as mock_engine,
         patch("jvstable.cli.seed.refresh_pedigree_closure") as mock_refresh,
+    ):
+        mock_engine.return_value = MagicMock()
+        cli.main()
+    mock_refresh.assert_called_once_with(mock_engine.return_value, generations=4)
+
+
+def test_main_refresh_pedigree_cmd_with_generations() -> None:
+    """main refresh-pedigree 5: refresh_pedigree_closure を5代で呼ぶ."""
+    with (
+        patch.object(sys, "argv", ["jvstable", "refresh-pedigree", "5"]),
+        patch("jvstable.cli.seed.create_engine_from_env") as mock_engine,
+        patch("jvstable.cli.seed.refresh_pedigree_closure") as mock_refresh,
+    ):
+        mock_engine.return_value = MagicMock()
+        cli.main()
+    mock_refresh.assert_called_once_with(mock_engine.return_value, generations=5)
+
+
+def test_main_refresh_jockey_transfers_cmd() -> None:
+    """main refresh-jockey-transfers: refresh_jockey_transfers を呼ぶ."""
+    with (
+        patch.object(sys, "argv", ["jvstable", "refresh-jockey-transfers"]),
+        patch("jvstable.cli.seed.create_engine_from_env") as mock_engine,
+        patch("jvstable.cli.seed.refresh_jockey_transfers") as mock_refresh,
+    ):
+        mock_engine.return_value = MagicMock()
+        cli.main()
+    mock_refresh.assert_called_once()
+
+
+def test_main_refresh_training_race_ids_cmd() -> None:
+    """main refresh-training-race-ids: refresh_training_record_race_ids を呼ぶ."""
+    with (
+        patch.object(sys, "argv", ["jvstable", "refresh-training-race-ids"]),
+        patch("jvstable.cli.seed.create_engine_from_env") as mock_engine,
+        patch("jvstable.cli.seed.refresh_training_record_race_ids") as mock_refresh,
     ):
         mock_engine.return_value = MagicMock()
         cli.main()
@@ -186,12 +243,51 @@ def test_main_load_data_parses_args() -> None:
             "record_count_by_spec": {},
             "start_date": "2025-01-01",
             "end_date": "2025-01-31",
-            "incremental": False,
         }
         cli.main()
     mock_loader.load_race_data.assert_called_once()
     call_kw = mock_loader.load_race_data.call_args[1]
     assert call_kw.get("phase") == "masters"
+
+
+def test_main_load_data_default_dates_to_today(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """main load-data: --start-date / --end-date 省略時は実行日当日をデフォルトとする."""
+    from datetime import date
+
+    today = date.today()
+    with (
+        patch.object(
+            sys,
+            "argv",
+            [
+                "jvstable",
+                "load-data",
+                "--phase",
+                "masters",
+            ],
+        ),
+        patch("jvstable.cli.load_data.DataLoader") as mock_loader_class,
+        caplog.at_level(logging.INFO),
+    ):
+        mock_loader = MagicMock()
+        mock_loader_class.return_value = mock_loader
+        mock_loader.load_race_data.return_value = {
+            "phase": "masters",
+            "elapsed_sec": 1.0,
+            "record_count_by_spec": {},
+            "start_date": str(today),
+            "end_date": str(today),
+        }
+        cli.main()
+    # デフォルト日付が使用されたログが出力される
+    assert "省略のため実行日当日" in caplog.text
+    # load_race_data に当日日付が渡される
+    mock_loader.load_race_data.assert_called_once()
+    call_args = mock_loader.load_race_data.call_args[0]
+    assert call_args[0] == today  # start
+    assert call_args[1] == today  # end
 
 
 def test_main_load_data_invalid_date_format_logs_error(
@@ -269,7 +365,6 @@ def test_main_load_data_courses_option() -> None:
             "record_count_by_spec": {},
             "start_date": "2025-01-01",
             "end_date": "2025-01-31",
-            "incremental": False,
         }
         cli.main()
     mock_loader.load_race_data.assert_called_once()
@@ -278,44 +373,8 @@ def test_main_load_data_courses_option() -> None:
     assert call_args[0][2] == ["05", "06"]
 
 
-def test_main_load_data_incremental_option() -> None:
-    """main load-data: --incremental オプションで増分モードを指定する."""
-    with (
-        patch.object(
-            sys,
-            "argv",
-            [
-                "jvstable",
-                "load-data",
-                "--start-date",
-                "2025-01-01",
-                "--end-date",
-                "2025-01-31",
-                "--incremental",
-                "--phase",
-                "races",  # 単一フェーズを指定してテストを明確にする
-            ],
-        ),
-        patch("jvstable.cli.load_data.DataLoader") as mock_loader_class,
-    ):
-        mock_loader = MagicMock()
-        mock_loader_class.return_value = mock_loader
-        mock_loader.load_race_data.return_value = {
-            "phase": "races",
-            "elapsed_sec": 1.0,
-            "record_count_by_spec": {},
-            "start_date": "2025-01-01",
-            "end_date": "2025-01-31",
-            "incremental": True,
-        }
-        cli.main()
-    mock_loader.load_race_data.assert_called_once()
-    call_kw = mock_loader.load_race_data.call_args[1]
-    assert call_kw.get("incremental") is True
-
-
 def test_main_load_data_default_phases() -> None:
-    """main load-data: phase 未指定時は races → odds → mining の 3 フェーズを実行する."""
+    """main load-data: phase 未指定時は masters → pedigree → races → odds → mining の 5 フェーズを実行する."""
     with (
         patch.object(
             sys,
@@ -339,10 +398,45 @@ def test_main_load_data_default_phases() -> None:
             "record_count_by_spec": {},
             "start_date": "2025-01-01",
             "end_date": "2025-01-31",
-            "incremental": False,
         }
         cli.main()
-    # phase 未指定時は races, odds, mining の 3 回呼ばれる
+    # phase 未指定時は masters, pedigree, races, odds, mining の 5 回呼ばれる（日次更新でマスタ・血統も含む）
+    assert mock_loader.load_race_data.call_count == 5
+    phases = [
+        call.kwargs.get("phase") for call in mock_loader.load_race_data.call_args_list
+    ]
+    assert phases == ["masters", "pedigree", "races", "odds", "mining"]
+
+
+def test_main_load_data_default_phases_with_setup() -> None:
+    """main load-data: phase 未指定かつ --setup 時は races → odds → mining の 3 フェーズのみ（masters は含めない）。"""
+    with (
+        patch.object(
+            sys,
+            "argv",
+            [
+                "jvstable",
+                "load-data",
+                "--start-date",
+                "1986-01-01",
+                "--end-date",
+                "2025-12-31",
+                "--setup",
+            ],
+        ),
+        patch("jvstable.cli.load_data.DataLoader") as mock_loader_class,
+    ):
+        mock_loader = MagicMock()
+        mock_loader_class.return_value = mock_loader
+        mock_loader.load_race_data.return_value = {
+            "phase": "races",
+            "elapsed_sec": 1.0,
+            "record_count_by_spec": {},
+            "start_date": "1986-01-01",
+            "end_date": "2025-12-31",
+        }
+        cli.main()
+    # --setup 時はマスタは別コマンドで1回だけ実行するため、phase 省略では races, odds, mining の 3 回のみ
     assert mock_loader.load_race_data.call_count == 3
     phases = [
         call.kwargs.get("phase") for call in mock_loader.load_race_data.call_args_list

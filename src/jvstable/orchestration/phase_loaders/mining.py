@@ -28,6 +28,9 @@ def load_mining_phase(
     Returns:
         フェーズ完了時のメトリクス辞書
     """
+    # 今回処理したレコード数を追跡（データなしの場合は空）
+    record_count_by_spec: Dict[str, int] = {}
+
     progress_key = get_progress_key(
         config.start_date, config.end_date, phase="mining", use_setup=config.use_setup
     )
@@ -54,7 +57,7 @@ def load_mining_phase(
             fromtime=config.race_fromtime,
             option=config.option,
         ),
-        should_retry=lambda r: r[0] != 0,
+        should_retry=lambda r: r[0] < -2,  # 0=正常, -1=データなし, -2=キャンセル
         delays=(1.0, 2.0, 4.0),
     )
 
@@ -85,12 +88,17 @@ def load_mining_phase(
                     },
                 )
             )
+        # 処理完了後に progress から今回のレコード数を取得
+        progress_runs = load_progress()
+        record_count_by_spec = (
+            progress_runs.get(progress_key, {}).get("record_count_by_spec") or {}
+        )
         elapsed = time.monotonic() - started_at
         logger.info(
             "マイニング予想（データ種別=MING）処理完了（%s）", format_elapsed(elapsed)
         )
     else:
-        logger.debug("MING スキップ: データなし (readcount=%s)", readcount_ming)
+        logger.info("該当するデータがありません（phase=mining）")
 
     try:
         config.api.jv_close()
@@ -98,8 +106,10 @@ def load_mining_phase(
         logger.debug("JVClose（MING 完了後）: %s", e)
 
     elapsed = time.monotonic() - started_at
-    runs = load_progress()
-    rcs = runs.get(progress_key, {}).get("record_count_by_spec") or {}
     return emit_phase_metrics(
-        "mining", elapsed, config.start_date, config.end_date, config.incremental, rcs
+        "mining",
+        elapsed,
+        config.start_date,
+        config.end_date,
+        record_count_by_spec,
     )

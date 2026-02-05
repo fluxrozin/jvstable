@@ -22,7 +22,6 @@
 | odds_win_history | race_date | 年 | 2022～2027 + default | [12-tables-odds.md](12-tables-odds.md) |
 | race_events | happened_at | 年 | 2022～2027 + default | [11-tables-races.md](11-tables-races.md) |
 | race_entry_snapshots | snapshot_time | 年 | 2022～2027 + default | [11-tables-races.md](11-tables-races.md) |
-| ticket_counts_history | announcement_time | 年 | 2022～2027 + default | [12-tables-odds.md](12-tables-odds.md) |
 | ticket_sales_history | announcement_time | 年 | 2022～2027 + default | [12-tables-odds.md](12-tables-odds.md) |
 
 ---

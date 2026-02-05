@@ -107,6 +107,7 @@ CREATE TABLE races (
     post_record_time VARCHAR(4),      -- そのコースの現在のコースレコードタイム（参照用）。course_records から投入
     
     -- メタデータ
+    jv_created_date DATE,                -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     
@@ -196,6 +197,7 @@ CREATE TABLE race_entries (
     -- オッズ・人気
     odds DECIMAL(10, 2),                  -- 単勝オッズ（999.9倍。出走取消時は初期値）
     popularity INTEGER,                   -- 単勝人気順（出走取消時は初期値）
+    odds_anomaly VARCHAR(10),             -- オッズ異常検知結果（'drop':急落, 'surge':急騰, NULL:正常）
     
     -- ============================================
     -- 事後情報（post_プレフィックス）
@@ -227,6 +229,7 @@ CREATE TABLE race_entries (
     post_pace_position_4c_ratio DECIMAL(4, 3), -- 4コーナー順位の相対位置比（派生・データロード時に Python で一括計算、ML用）
     
     -- メタデータ
+    jv_created_date DATE,                                            -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,  -- レコード作成日時
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,   -- レコード更新日時
     

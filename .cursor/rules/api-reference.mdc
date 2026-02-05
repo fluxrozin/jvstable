@@ -1,5 +1,5 @@
 ---
-description: API仕様・docs/database/materials 参照ルール
+description: API仕様・docs/references 参照ルール
 alwaysApply: true
 ---
 
@@ -7,15 +7,15 @@ alwaysApply: true
 
 ## 原則
 
-コードの作成・修正時は、**`docs/database/materials`** 内の仕様を必ず参照し、記載された制約と注意事項に従うこと。
+コードの作成・修正時は、**`docs/references`** 内の仕様を必ず参照し、記載された制約と注意事項に従うこと。
 
 ## 参照リソース
 
 | 種別 | パス |
 | ------ | ------ |
-| JV-Data IF仕様書 | `docs/database/materials/JVData_IF_Specifications.pdf` |
-| JV-Data仕様（CSV） | `docs/database/materials/JVData_Specifications_*.csv`（class / code / format） |
-| JV-Data構造体（C#） | `docs/database/materials/JVData_Struct.cs` |
+| JV-Data IF仕様書 | `docs/references/JVData_IF_Specifications.pdf` |
+| JV-Data仕様（CSV） | `docs/references/JVData_Specifications_*.csv`（class / code / format） |
+| JV-Data構造体（C#） | `docs/references/JVData_Struct.cs` |
 
 データベース設計・ETL・API連携はいずれも上記を参照先とすること。
 
@@ -29,7 +29,7 @@ alwaysApply: true
 
 ### データ構造体のパース
 
-- **データをパースする際は、構造体 `docs/database/materials/JVData_Struct.cs` を必ず参照し、それに基づいて実装すること。** フィールド名・オフセット・バイト長・型は構造体定義に従うこと。
+- **データをパースする際は、構造体 `docs/references/JVData_Struct.cs` を必ず参照し、それに基づいて実装すること。** フィールド名・オフセット・バイト長・型は構造体定義に従うこと。
 - C# 構造体は **1-based バイト位置**（`MidB2S(ref bBuff, bSt, bLen)` の bSt）で定義されているため、Python の 0-based オフセットは **bSt - 1** で計算すること。
 - 構造体のパースは `JVData_Struct.cs` および JVData_Specifications_*.csv の定義に基づくこと
 - バイトオーダー（リトルエンディアン/ビッグエンディアン）を正確に扱うこと

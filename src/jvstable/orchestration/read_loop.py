@@ -24,11 +24,13 @@ from jvstable.orchestration.metrics import (
 )
 from jvstable.orchestration.phases import PhaseContext
 from jvstable.orchestration.phases._handlers import (
+    handle_breeding_record,
     handle_courses_record,
     handle_master_record,
     handle_mining_record,
     handle_odds_record,
     handle_race_record,
+    handle_speed_report_record,
     handle_training_record,
 )
 from jvstable.orchestration.progress import (
@@ -180,6 +182,7 @@ def run_read_loop(
     readcount = options.readcount
     courses = options.courses
     phase = options.phase
+    option = getattr(options, "option", None)
     masters_format = options.masters_format
     current_dataspec = options.current_dataspec
     record_iter = options.record_iter
@@ -214,6 +217,7 @@ def run_read_loop(
         courses=courses,
         current_dataspec=current_dataspec,
         masters_format=masters_format,
+        option=option,
     )
     ctx.race_exists_cached = race_exists_cached
 
@@ -222,6 +226,11 @@ def run_read_loop(
         reading_count = skip_to_resume_point(api, resume_from_file_index)
     else:
         reading_count = 0
+
+    # 診断用: ストリームから受信したレコード数と種別内訳（return_code>0 かつ data あり）
+    raw_records_from_stream = 0
+    raw_record_count_by_spec: dict[str, int] = {}
+    raw_record_count_by_head: dict[str, int] = {}  # パース失敗時用（先頭2バイト）
 
     while True:
         try:
@@ -246,13 +255,22 @@ def run_read_loop(
             if return_code > 0:
                 # 正常にレコードを読み込み
                 if data:
+                    raw_records_from_stream += 1
+                    if len(data) >= 2:
+                        try:
+                            head_key = data[:2].decode("shift_jis", errors="replace")
+                        except Exception:
+                            head_key = data[:2].hex()
+                        raw_record_count_by_head[head_key] = (
+                            raw_record_count_by_head.get(head_key, 0) + 1
+                        )
                     # phase=odds では対象外レコードはパースせず読み飛ばし
+                    # option=2（速報）のときは H6 もパースして ticket_sales_history に投入する
                     if phase == "odds" and len(data) >= 2:
                         head = data[:2]
-                        if head in (
+                        odds_skip = (
                             b"O5",
                             b"O6",
-                            b"H6",
                             b"BR",
                             b"BN",
                             b"KS",
@@ -265,7 +283,12 @@ def run_read_loop(
                             b"SE",
                             b"WF",
                             b"JG",
-                        ):
+                        )
+                        if option == 2:
+                            odds_skip = odds_skip  # H6 は含めない → パースする
+                        else:
+                            odds_skip = odds_skip + (b"H6",)
+                        if head in odds_skip:
                             continue
                     # レコード種別でパース・ルーティング
                     t_parse_start = time.monotonic()
@@ -277,6 +300,9 @@ def run_read_loop(
                     if not parsed:
                         continue
                     record_spec = parsed.get("record_spec", "")
+                    raw_record_count_by_spec[record_spec] = (
+                        raw_record_count_by_spec.get(record_spec, 0) + 1
+                    )
                     if phase == "masters" or phase == "races":
                         ctx.add_parse_elapsed(t_parse_end - t_parse_start)
                     # phase に応じて処理対象外のレコード種別をスキップ
@@ -314,6 +340,11 @@ def run_read_loop(
                         and record_spec in ("CS", "HC", "WC")
                     ):
                         continue
+                    # phase "pedigree": BLDN の HN のみ処理
+                    if phase == "pedigree":
+                        if record_spec == "HN":
+                            handle_breeding_record(ctx, record_spec, parsed)
+                        continue
                     # phase "masters": DIFN の UM, KS, CH, BN, BR, RC を処理（RA, SE 等はスキップ）
                     if phase == "masters" and record_spec not in (
                         "UM",
@@ -333,8 +364,14 @@ def run_read_loop(
                         handle_training_record(ctx, record_spec, parsed)
                     elif record_spec in ("DM", "TM"):
                         handle_mining_record(ctx, record_spec, parsed)
-                    elif record_spec in ("O1", "O2", "O3", "O4", "HR", "H1"):
+                    elif record_spec in ("O1", "O2", "O3", "O4", "HR", "H1", "H6"):
                         handle_odds_record(ctx, record_spec, parsed)
+                    elif (
+                        phase == "odds"
+                        and option == 2
+                        and record_spec in ("WH", "WE", "AV", "JC", "TC", "CC")
+                    ):
+                        handle_speed_report_record(ctx, record_spec, parsed)
                     elif record_spec in ("RA", "SE"):
                         handle_race_record(ctx, record_spec, parsed, data)
 
@@ -345,13 +382,15 @@ def run_read_loop(
                     or ctx.odds_win_history_rows_in_file > 0
                     or ctx.payout_rows_in_file > 0
                     or ctx.ticket_count_rows_in_file > 0
+                    or ctx.ticket_sales_history_rows_in_file > 0
                 ):
                     logger.debug(
-                        "  1ファイル内 投入行数: odds=%s, odds_win_history=%s, payouts=%s, ticket_counts=%s",
+                        "  1ファイル内 投入行数: odds=%s, odds_win_history=%s, payouts=%s, ticket_counts=%s, ticket_sales_history=%s",
                         ctx.odds_rows_in_file,
                         ctx.odds_win_history_rows_in_file,
                         ctx.payout_rows_in_file,
                         ctx.ticket_count_rows_in_file,
+                        ctx.ticket_sales_history_rows_in_file,
                     )
                 ctx.reset_file_counters()
                 reading_count += 1
@@ -448,6 +487,36 @@ def run_read_loop(
                 )
                 # 処理・保存サマリ
                 log_processing_summary(dataspec_label, phase, ctx.record_count_by_spec)
+                # 診断: 7日以内の日付なのに0件のときの切り分け
+                if (
+                    phase in ("races", "odds")
+                    and start_date is not None
+                    and end_date is not None
+                ):
+                    if raw_records_from_stream == 0:
+                        logger.warning(
+                            "ストリームからレコードが1件も返っていません（JV-Link が空のファイルを返した可能性）。"
+                            "指定期間: %s ～ %s。option=2 の場合は「今週」の定義（曜日区切り等）を JV-Link 仕様で確認してください。",
+                            start_date,
+                            end_date,
+                        )
+                    elif ctx.record_count == 0:
+                        spec_summary = dict(sorted(raw_record_count_by_spec.items()))
+                        if spec_summary:
+                            detail = "ストリーム内のレコード種別: %s" % (spec_summary,)
+                        else:
+                            detail = (
+                                "ストリーム内の先頭2バイト別（パース未実施/失敗）: %s"
+                                % (dict(sorted(raw_record_count_by_head.items())),)
+                            )
+                        logger.warning(
+                            "ストリームから %s 件のレコードを受信しましたが、対象期間（%s ～ %s）に含まれるレースが0件でした。"
+                            "レース日が指定範囲外か、レコード種別が対象外の可能性があります。%s",
+                            raw_records_from_stream,
+                            start_date,
+                            end_date,
+                            detail,
+                        )
                 # 監査用: ロード完了時の件数を進捗に保存（Run vs DB 照合に利用）
                 if (
                     progress_key

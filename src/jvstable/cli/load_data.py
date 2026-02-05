@@ -3,7 +3,7 @@
 import json
 import logging
 import time
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from jvstable.cli._common import DAYS_5_YEARS, add_log_file_handler
@@ -14,33 +14,43 @@ logger = logging.getLogger(__name__)
 
 
 def load_data(
-    start_date: str,
-    end_date: str,
+    start_date: str | None,
+    end_date: str | None,
     courses: str | None = None,
     log_file: str | None = None,
     *,
-    phase: Literal["masters", "races", "odds", "mining"] | None = None,
+    phase: Literal["masters", "races", "odds", "mining", "pedigree"] | None = None,
     setup: bool = False,
-    incremental: bool = False,
 ) -> None:
     """
     データを取得して保存.
 
     Args:
-        start_date: 開始日（YYYY-MM-DD形式。--incremental 時は RACE 系で無視され DB の最大日付以降となる）
-        end_date: 終了日（YYYY-MM-DD形式。--incremental 時も必須）
+        start_date: 開始日（YYYY-MM-DD形式。省略時は実行日当日）
+        end_date: 終了日（YYYY-MM-DD形式。省略時は実行日当日）
         courses: 競馬場コード（カンマ区切りの文字列、例: "01,02,03"）
         log_file: ログ出力先ファイルパス（省略時はコンソールのみ）
-        phase: None=レース・出走馬→オッズ→マイニングを一連で実行（既定）,
+        phase: None=一連実行。--setup でないときはマスタ増分→血統→レース→オッズ→マイニング（日次更新でマスタ・血統も含む）。
+               --setup のときは races→odds→mining のみ（マスタ・血統は別コマンドで1回だけ実行する）。
                "masters"=マスタのみ（DIFF→DIFN）,
+               "pedigree"=血統のみ（BLDN/HN→breeding_horses）,
                "races"=レース・出走馬のみ（RACE）,
                "odds"=オッズ・払戻・票数のみ（RACE）,
                "mining"=マイニング予想のみ（MING）
         setup: True の場合、RACE およびマスタ（DIFF/DIFN）をセットアップデータ（option=4）で取得する。
                初回構築時に推奨。全履歴を一括ストリームし、保持期間制限を避けつつ整合性を確保できる。
-        incremental: True の場合、DB の水準（etl_watermarks または races.date MAX）以降のみ取得する。空 DB ではエラー。
     """
     add_log_file_handler(log_file)
+
+    # 省略時は実行日当日をデフォルトとする
+    today_str = date.today().strftime("%Y-%m-%d")
+    if start_date is None:
+        start_date = today_str
+        logger.info("--start-date 省略のため実行日当日 %s を使用", start_date)
+    if end_date is None:
+        end_date = today_str
+        logger.info("--end-date 省略のため実行日当日 %s を使用", end_date)
+
     try:
         start = datetime.strptime(start_date, "%Y-%m-%d").date()
         end = datetime.strptime(end_date, "%Y-%m-%d").date()
@@ -65,15 +75,19 @@ def load_data(
     phase_results: list[dict] = []
     try:
         if phase is None:
-            # フェーズ未指定: races → odds → mining を一連で実行する（masters は含めない）
-            for ph in ("races", "odds", "mining"):
+            # フェーズ未指定: --setup でないときは日次更新としてマスタ増分・血統も含める（masters → pedigree → races → odds → mining）。
+            # --setup 時はマスタ・血統は別コマンドで1回だけ実行するため含めず、races → odds → mining のみ。
+            if setup:
+                phases_to_run = ("races", "odds", "mining")
+            else:
+                phases_to_run = ("masters", "pedigree", "races", "odds", "mining")
+            for ph in phases_to_run:
                 r = loader.load_race_data(
                     start,
                     end,
                     course_list,
                     phase=ph,
                     use_setup_for_race=setup,
-                    incremental=incremental,
                 )
                 if r is not None:
                     phase_results.append(r)
@@ -84,7 +98,6 @@ def load_data(
                 course_list,
                 phase=phase,
                 use_setup_for_race=setup,
-                incremental=incremental,
             )
             if r is not None:
                 phase_results.append(r)
@@ -100,14 +113,8 @@ def load_data(
             "record_count_by_spec": merged_rcs,
             "start_date": str(start),
             "end_date": str(end),
-            "incremental": incremental,
         }
         logger.info("%s%s", METRICS_PREFIX, json.dumps(run_summary, ensure_ascii=False))
-    except ValueError as e:
-        if incremental and "初回は" in str(e):
-            logger.error("%s", e)
-        else:
-            raise
     except Exception:
         logger.exception("load_race_data で未処理の例外が発生したため終了する")
         raise

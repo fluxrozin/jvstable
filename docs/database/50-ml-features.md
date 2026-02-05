@@ -222,11 +222,19 @@ SELECT
     r.post_lap_time[9] AS lap_time_09,
     r.post_lap_time[10] AS lap_time_10,
 
-    -- コーナー通過順位の展開（JSONB配列から個別カラムへ）
-    (r.post_corner_info->>0)::INTEGER AS corner_1_pos,
-    (r.post_corner_info->>1)::INTEGER AS corner_2_pos,
-    (r.post_corner_info->>2)::INTEGER AS corner_3_pos,
-    (r.post_corner_info->>3)::INTEGER AS corner_4_pos,
+    -- コーナー通過順位の展開（JSONB: 実データはオブジェクト配列 {corner,syukaisu,jyuni}）
+    (CASE WHEN jsonb_typeof(r.post_corner_info->0) = 'object'
+          THEN (r.post_corner_info->0->>'corner')::INTEGER
+          ELSE (r.post_corner_info->>0)::INTEGER END) AS corner_1_pos,
+    (CASE WHEN jsonb_typeof(r.post_corner_info->1) = 'object'
+          THEN (r.post_corner_info->1->>'corner')::INTEGER
+          ELSE (r.post_corner_info->>1)::INTEGER END) AS corner_2_pos,
+    (CASE WHEN jsonb_typeof(r.post_corner_info->2) = 'object'
+          THEN (r.post_corner_info->2->>'corner')::INTEGER
+          ELSE (r.post_corner_info->>2)::INTEGER END) AS corner_3_pos,
+    (CASE WHEN jsonb_typeof(r.post_corner_info->3) = 'object'
+          THEN (r.post_corner_info->3->>'corner')::INTEGER
+          ELSE (r.post_corner_info->>3)::INTEGER END) AS corner_4_pos,
 
     -- 払い戻し情報の展開（JSONB配列から個別カラムへ）
     (r.post_prize_money->>0)::DECIMAL(12, 0) AS prize_money_1st,

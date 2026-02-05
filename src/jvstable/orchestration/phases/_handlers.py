@@ -7,16 +7,19 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 from jvstable.loaders import _common as loaders_common
 from jvstable.loaders import masters as loaders_masters
 from jvstable.loaders import races as loaders_races
+from jvstable.loaders import speed_report as loaders_speed_report
 from jvstable.loaders.courses import upsert_course
 from jvstable.orchestration.phases._context import PhaseContext
 
 logger = logging.getLogger(__name__)
+
+JST = timezone(timedelta(hours=9), "JST")
 
 
 def _race_in_date_range(
@@ -81,6 +84,25 @@ def handle_master_record(
     return True
 
 
+def handle_breeding_record(
+    ctx: PhaseContext,
+    record_spec: str,
+    parsed: Dict[str, Any],
+) -> bool:
+    """繁殖馬マスタ（HN）を breeding_horses に投入する.
+
+    phase=pedigree かつ record_spec=HN のときのみ処理する。
+    バッファに追加し、一定件数ごとに一括 UPSERT する。
+    """
+    if record_spec != "HN" or ctx.phase != "pedigree":
+        return False
+    t_db_start = time.monotonic()
+    ctx.ensure_breeding_buffer().add(parsed)
+    ctx.add_db_elapsed(time.monotonic() - t_db_start)
+    ctx.increment_record_count(record_spec)
+    return True
+
+
 def handle_race_record(
     ctx: PhaseContext,
     record_spec: str,
@@ -127,6 +149,20 @@ def handle_race_record(
                 rbuf.flush()
                 ctx.record_count += 1 + se_count
             else:
+                if ctx._out_of_range_skip_log_count < 3:
+                    buf_data = rbuf.buffered_race_data
+                    if buf_data:
+                        race_ctx = loaders_races.build_race_context(buf_data)
+                        if race_ctx:
+                            rid, rdate, *_ = race_ctx
+                            logger.debug(
+                                "対象期間外のレースをスキップ: race_id=%s, レース日=%s（指定: %s ～ %s）",
+                                rid,
+                                rdate,
+                                ctx.start_date,
+                                ctx.end_date,
+                            )
+                    ctx._out_of_range_skip_log_count += 1
                 rbuf.clear_buffer()
 
         rbuf.buffer_race(parsed)
@@ -154,6 +190,20 @@ def handle_race_record(
                     rbuf.flush()
                     ctx.record_count += 1 + se_count
                 else:
+                    if ctx._out_of_range_skip_log_count < 3:
+                        buf_data = rbuf.buffered_race_data
+                        if buf_data:
+                            race_ctx = loaders_races.build_race_context(buf_data)
+                            if race_ctx:
+                                rid, rdate, *_ = race_ctx
+                                logger.debug(
+                                    "対象期間外のレースをスキップ: race_id=%s, レース日=%s（指定: %s ～ %s）",
+                                    rid,
+                                    rdate,
+                                    ctx.start_date,
+                                    ctx.end_date,
+                                )
+                        ctx._out_of_range_skip_log_count += 1
                     rbuf.clear_buffer()
                 rbuf.buffer_race(loaders_races.minimal_race_data_from_se(parsed))
                 rbuf.add_entry(parsed)
@@ -241,7 +291,10 @@ def handle_mining_record(
     if record_spec not in ("DM", "TM"):
         return False
 
-    if ctx.phase not in ("races", "mining"):
+    # 蓄積系: phase=races または phase=mining（MING ストリーム）。速報系: option=2 で RACE を開いたストリームに DM/TM が含まれるため phase=odds でも処理する。
+    if ctx.phase not in ("races", "mining") and not (
+        ctx.phase == "odds" and ctx.option == 2
+    ):
         return False
 
     entries = parsed.get("entries") or []
@@ -261,22 +314,55 @@ def handle_mining_record(
     return True
 
 
+def handle_speed_report_record(
+    ctx: PhaseContext,
+    record_spec: str,
+    parsed: Dict[str, Any],
+) -> bool:
+    """速報レコード（WH/WE/AV/JC/TC/CC）を races / race_entries に反映する.
+
+    option=2 で RACE ストリームを読んでいる場合にのみ呼ばれる。
+    """
+    if record_spec not in ("WH", "WE", "AV", "JC", "TC", "CC"):
+        return False
+
+    t_db_start = time.monotonic()
+    with ctx.engine.begin() as conn:
+        if record_spec == "WH":
+            rows = parsed.get("rows") or []
+            loaders_speed_report.apply_wh_body_weight(conn, rows)
+        elif record_spec == "WE":
+            loaders_speed_report.apply_we_weather(conn, parsed)
+        elif record_spec == "AV":
+            loaders_speed_report.apply_av_exception(conn, parsed)
+        elif record_spec == "JC":
+            loaders_speed_report.apply_jc_jockey_change(conn, parsed)
+        elif record_spec == "TC":
+            loaders_speed_report.apply_tc_start_time(conn, parsed)
+        elif record_spec == "CC":
+            loaders_speed_report.apply_cc_course_change(conn, parsed)
+    ctx.add_db_elapsed(time.monotonic() - t_db_start)
+
+    ctx.increment_record_count(record_spec)
+    return True
+
+
 def handle_odds_record(
     ctx: PhaseContext,
     record_spec: str,
     parsed: Dict[str, Any],
 ) -> bool:
-    """オッズレコード（O1〜O4, HR, H1）を処理する.
+    """オッズレコード（O1〜O4, HR, H1, H6）を処理する.
 
     Args:
         ctx: フェーズコンテキスト
-        record_spec: レコード種別（O1/O2/O3/O4/HR/H1）
+        record_spec: レコード種別（O1/O2/O3/O4/HR/H1/H6）
         parsed: パース済みレコード
 
     Returns:
         処理した場合 True、スキップした場合 False
     """
-    if record_spec not in ("O1", "O2", "O3", "O4", "HR", "H1"):
+    if record_spec not in ("O1", "O2", "O3", "O4", "HR", "H1", "H6"):
         return False
 
     odds_buf = ctx.ensure_odds_buffer()
@@ -319,13 +405,53 @@ def handle_odds_record(
         return True
 
     elif record_spec == "H1":
-        # H1: 票数 → ticket_counts
+        # H1: 票数 → ticket_counts。option=2 のときは ticket_sales_history にも取得時刻で積み上げ
         h1_rows = parsed.get("rows") or []
         ctx.ticket_count_rows_in_file += len(h1_rows)
         for row in h1_rows:
             odds_buf.add_ticket_count(row)
+        if ctx.option == 2 and parsed.get("race_id"):
+            win_total = sum(
+                r.get("ticket_count") or 0
+                for r in h1_rows
+                if r.get("ticket_type") == "win"
+            )
+            place_total = sum(
+                r.get("ticket_count") or 0
+                for r in h1_rows
+                if r.get("ticket_type") == "place"
+            )
+            with ctx.engine.begin() as conn:
+                loaders_speed_report.insert_ticket_sales_history(
+                    conn,
+                    race_id=parsed["race_id"],
+                    announcement_time=datetime.now(JST),
+                    win_total=win_total,
+                    place_total=place_total,
+                )
+            ctx.ticket_sales_history_rows_in_file += 1
 
         ctx.increment_record_count("H1")
+        return True
+
+    elif record_spec == "H6":
+        # H6: 3連単票数 → ticket_counts。option=2 のときは ticket_sales_history にも取得時刻で積み上げ
+        h6_rows = parsed.get("rows") or []
+        ctx.ticket_count_rows_in_file += len(h6_rows)
+        for row in h6_rows:
+            odds_buf.add_ticket_count(row)
+        if ctx.option == 2 and parsed.get("race_id"):
+            trifecta_total = sum(r.get("ticket_count") or 0 for r in h6_rows)
+            with ctx.engine.begin() as conn:
+                loaders_speed_report.insert_ticket_sales_history(
+                    conn,
+                    race_id=parsed["race_id"],
+                    announcement_time=datetime.now(JST),
+                    trifecta_total=trifecta_total,
+                )
+            ctx.ticket_sales_history_rows_in_file += 1
+
+        ctx.increment_record_count("H6")
         return True
 
     return False

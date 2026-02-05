@@ -19,6 +19,7 @@ dependencies = [
     "pydantic>=2.12.5",
     "python-dotenv>=1.2.1",
     "pywin32>=311",
+    "schedule>=1.2.2",
     "sqlalchemy>=2.0.46",
 ]
 

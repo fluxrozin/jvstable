@@ -7,7 +7,9 @@ from jvstable.cli._common import PROJECT_ROOT, add_log_file_handler
 from jvstable.infra.database import (
     create_engine_from_env,
     refresh_all_statistics,
+    refresh_jockey_transfers,
     refresh_pedigree_closure,
+    refresh_training_record_race_ids,
     run_sql_file,
     seed_code_masters,
 )
@@ -24,11 +26,28 @@ def seed_code_masters_cmd(log_file: str | None = None) -> None:
     logger.info("code_masters シードの投入が完了しました")
 
 
-def refresh_pedigree_cmd(log_file: str | None = None) -> None:
-    """pedigree_closure テーブルを再構築する（horses の sire_cd / dam_cd から5代まで閉包を生成）。"""
+def refresh_pedigree_cmd(
+    log_file: str | None = None,
+    generations: int = 4,
+) -> None:
+    """pedigree_closure テーブルを再構築する（horses の sire_cd / dam_cd から指定世代まで閉包を生成）。"""
     add_log_file_handler(log_file)
     engine = create_engine_from_env()
-    refresh_pedigree_closure(engine)
+    refresh_pedigree_closure(engine, generations=generations)
+
+
+def refresh_jockey_transfers_cmd(log_file: str | None = None) -> None:
+    """jockey_transfers テーブルを再構築する（race_entries から騎手所属期間を推定）。"""
+    add_log_file_handler(log_file)
+    engine = create_engine_from_env()
+    refresh_jockey_transfers(engine)
+
+
+def refresh_training_record_race_ids_cmd(log_file: str | None = None) -> None:
+    """training_records.race_id を推定で更新する（調教日以降のその馬の最初の出走を対応付け）。"""
+    add_log_file_handler(log_file)
+    engine = create_engine_from_env()
+    refresh_training_record_race_ids(engine)
 
 
 def apply_views_cmd(

@@ -23,13 +23,16 @@ JV-Link を正本としたデータソースの仕様、option/phase の使い�
 
 ## 2. JV-Link の option 引数
 
-JV-Link の `JVOpen` メソッドの `option` 引数を使い分け、取得対象を制御する。
+JV-Link の `JVOpen` メソッドの `option` 引数を使い分け、取得対象を制御する。**option ごとに指定可能な dataspec は JV-Data 仕様書で定義されている**（`docs/references/JVData_Specifications_class.csv` の下部「■JV-Link JVOpenメソッドで指定可能なoptionとdataspec」を参照）。
 
 | option | 名称 | 用途 | CLI オプション |
 |--------|------|------|----------------|
 | 1 | 通常 | fromtime で指定した期間のレース・マスタ増分を取得 | （既定） |
-| 2 | 速報系 | 開催当日のオッズ・変更情報を指定間隔で取得 | （将来） |
 | 4 | セットアップ・サイレント | RACE は 1986 年以降の全履歴を一括ストリーム。DIFN はマスタ全件 | `--setup` |
+
+option=1 は「指定期間のスナップショット」を取得する方式のため、取得タイミングは実行時刻に依存する。レース当日のオッズ・馬体重・変更情報を取りたい場合は、option=1 を定間隔で実行する運用で対応する。
+
+**日付範囲（start と end が同一日）**: 開始日と終了日に同一日を指定することは有効である。実装では「開始日の前日 00:00:00」を fromtime の起点とし、RACE 用には `YYYYMMDDhhmmss-YYYYMMDDhhmmss` の範囲（終了日 23:59:59 まで）を JVOpen に渡す。そのため同一日指定でもその日は取得対象に含まれる。詳細は [02-commands.md](../operations/02-commands.md) の「start と end に同一日を指定した場合」を参照。
 
 ### 2.1 初回構築時
 
@@ -59,8 +62,9 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 
 | phase | 取得対象 | データ種別 | 保存先 |
 |-------|---------|-----------|--------|
-| **省略** | races → odds → mining を順に実行 | - | - |
+| **省略** | 一連実行。--setup でないときは masters → pedigree → races → odds → mining。--setup 時は races → odds → mining のみ（マスタ・血統は別コマンドで1回だけ） | - | - |
 | **masters** | マスタ（DIFF → DIFN） | UM, KS, CH, BN, BR | horses, jockeys, trainers, owners, breeders |
+| **pedigree** | 血統（BLDN） | HN | breeding_horses |
 | **races** | レース・出走馬 | RA, SE, CS, HC, WC | races, race_entries, courses, training_records |
 | **odds** | オッズ・払戻・票数 | O1〜O4, HR, H1 | odds, odds_win_history, payouts, ticket_counts |
 | **mining** | マイニング予想 | DM, TM | dm_mining_predictions, tm_mining_predictions |
@@ -68,35 +72,11 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 ### 3.1 推奨する実行順序
 
 1. **masters** を最初に実行（騎手名・調教師名の冗長化に必要）
-2. **races** → **odds** → **mining** の順（または `--phase` 省略で一連実行）
+2. **masters** → **pedigree** → **races** → **odds** → **mining** の順（`--phase` 省略で一連実行される）
 
 ---
 
-## 4. 増分取得（--incremental）
-
-`--incremental` を指定すると、DB に記録した水準以降のデータのみを取得する。
-
-### 4.1 水準の管理
-
-| 対象 | 水準の取得方法 |
-|------|---------------|
-| races / odds / mining | `races.date` の MAX |
-| masters | `etl_watermarks` テーブルの `last_fetched_at` |
-
-### 4.2 動作
-
-- 開始日は DB の水準で自動決定（`--start-date` は無視される）
-- 終了日（`--end-date`）は必須
-- 空 DB で `--incremental` を指定するとエラー
-
-```bash
-# DB の最大日付〜指定終了日まで取得
-uv run python -m jvstable.cli load-data --start-date 2020-01-01 --end-date 2025-02-03 --incremental
-```
-
----
-
-## 5. レコード種別一覧
+## 4. レコード種別一覧
 
 ### 5.1 蓄積系レコード
 

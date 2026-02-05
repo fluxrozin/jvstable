@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import time
 from datetime import date, datetime
 from pathlib import Path
@@ -139,6 +140,44 @@ def drop_test_database() -> None:
     engine.dispose()
 
 
+def recreate_database(db_name: str | None = None) -> None:
+    """対象データベースを DROP してから CREATE し直す（完全初期化の高速手段）。
+
+    postgres に接続し、対象 DB への他接続を切断してから DROP DATABASE / CREATE DATABASE する。
+    呼び出し元はその後 create_engine_from_env() で対象 DB に接続し、
+    init_database_schema(engine, reset_data=False) で init.sql を実行すること。
+
+    注意:
+    - DROP/CREATE には DB 作成権限（CREATEDB またはスーパーユーザ）が必要。
+    - 対象 DB に接続中の他セッション（pgAdmin 等）は pg_terminate_backend で切断される。
+
+    Args:
+        db_name: 対象 DB 名。省略時は環境変数 DB_NAME（既定: jvstable_db）を使用。
+    """
+    host = os.getenv("DB_HOST", "localhost")
+    port = int(os.getenv("DB_PORT", "5432"))
+    user = os.getenv("DB_USER", "myuser")
+    password = os.getenv("DB_PASSWORD", "mypassword")
+    target = db_name if db_name is not None else os.getenv("DB_NAME", "jvstable_db")
+    engine = create_engine(
+        get_db_connection_string(host, port, "postgres", user, password),
+        echo=False,
+    )
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        # 対象 DB への他接続を切断（自分は postgres に接続しているため対象外）
+        conn.execute(
+            text(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                "WHERE datname = :dbname AND pid <> pg_backend_pid()"
+            ),
+            {"dbname": target},
+        )
+        conn.execute(text(f"DROP DATABASE IF EXISTS {_quote_ident(target)}"))
+        conn.execute(text(f"CREATE DATABASE {_quote_ident(target)}"))
+    engine.dispose()
+    logger.info("データベース %s を再作成しました", target)
+
+
 def _quote_ident(name: str) -> str:
     """PostgreSQL の識別子をエスケープする（予約語・大文字・二重引用符対策）."""
     escaped = name.replace('"', '""')
@@ -204,20 +243,46 @@ def _get_public_views(conn: Connection) -> list[str]:
     return _get_public_relations_by_kind(conn, "v")
 
 
+# 行数が数百万〜千万になり得るテーブル。DROP 前に TRUNCATE して空にすると DROP が短時間で終わる。
+_LARGE_TABLES_TRUNCATE_BEFORE_DROP = frozenset({"pedigree_closure"})
+
+
 def _drop_public_schema_objects(conn: Connection) -> None:
     """public スキーマ内のテーブル・ビュー・マテリアライズドビューをすべて DROP する。
 
     カラム名・テーブル名変更時に古いオブジェクトが残らないよう、init.sql に依存せず
     DB に存在するオブジェクトをすべて削除する。順序: MV → VIEW → TABLE（依存関係を考慮）。
+    データ量が多いと DROP TABLE に数十分かかることがある。
+
+    pedigree_closure が遅い理由: 血統閉包は馬数 N に対して祖先-子孫-世代の組が数百万〜千万行になり、
+    DROP TABLE はヒープ・インデックス・WAL の処理で行数に応じて時間がかかる。そのため、
+    行数が多くなり得るテーブルは先に TRUNCATE してから DROP し、所要時間を短縮する。
     """
-    for name in _get_public_materialized_views(conn):
+    mvs = _get_public_materialized_views(conn)
+    views = _get_public_views(conn)
+    tables = _get_public_base_tables(conn)
+    logger.info(
+        "public 内のオブジェクトを削除しています（MV: %s 件, VIEW: %s 件, TABLE: %s 件）…",
+        len(mvs),
+        len(views),
+        len(tables),
+    )
+    t0 = time.monotonic()
+    for name in mvs:
         conn.execute(
             text(f"DROP MATERIALIZED VIEW IF EXISTS {_quote_ident(name)} CASCADE")
         )
-    for name in _get_public_views(conn):
+    for name in views:
         conn.execute(text(f"DROP VIEW IF EXISTS {_quote_ident(name)} CASCADE"))
-    for name in _get_public_base_tables(conn):
+    # 行数が極端に多くなり得るテーブルは先に TRUNCATE してから DROP する（DROP の所要時間短縮）
+    to_truncate = [n for n in tables if n in _LARGE_TABLES_TRUNCATE_BEFORE_DROP]
+    if to_truncate:
+        logger.info("大きなテーブルを TRUNCATE しています: %s", to_truncate)
+        for name in to_truncate:
+            conn.execute(text(f"TRUNCATE TABLE {_quote_ident(name)}"))
+    for name in tables:
         conn.execute(text(f"DROP TABLE IF EXISTS {_quote_ident(name)} CASCADE"))
+    logger.info("DROP 完了（%.1f 秒）", time.monotonic() - t0)
 
 
 def init_database_schema(
@@ -247,7 +312,10 @@ def init_database_schema(
     with engine.begin() as conn:
         if reset_data:
             _drop_public_schema_objects(conn)
+        logger.info("init.sql を実行しています…")
+        t0 = time.monotonic()
         conn.execute(text(schema_sql))
+        logger.info("init.sql 完了（%.1f 秒）", time.monotonic() - t0)
 
 
 def seed_code_masters(
@@ -339,8 +407,63 @@ def run_sql_file(
 
 
 # refresh_pedigree_closure プロシージャを init.sql から抽出するためのマーカー
-_PEDIGREE_PROC_START = "CREATE OR REPLACE PROCEDURE refresh_pedigree_closure()"
+_PEDIGREE_PROC_START = "CREATE OR REPLACE PROCEDURE refresh_pedigree_closure(p_max_generation INTEGER DEFAULT 4)"
 _PEDIGREE_PROC_END = "$$;"
+
+# refresh_jockey_transfers プロシージャを init.sql から抽出するためのマーカー
+_JOCKEY_TRANSFERS_PROC_START = "CREATE OR REPLACE PROCEDURE refresh_jockey_transfers()"
+
+# refresh_training_record_race_ids プロシージャを init.sql から抽出するためのマーカー
+_TRAINING_RACE_IDS_PROC_START = (
+    "CREATE OR REPLACE PROCEDURE refresh_training_record_race_ids()"
+)
+
+
+def _apply_training_record_race_ids_procedure(conn: Connection) -> None:
+    """init.sql に定義された refresh_training_record_race_ids プロシージャを DB に適用する。"""
+    init_sql = _DEFAULT_SCHEMA_PATH.read_text(encoding="utf-8")
+    start = init_sql.find(_TRAINING_RACE_IDS_PROC_START)
+    if start == -1:
+        raise ValueError(
+            "init.sql に refresh_training_record_race_ids プロシージャが見つかりません"
+        )
+    as_dollar = init_sql.find("AS $$", start)
+    if as_dollar == -1:
+        raise ValueError(
+            "init.sql の refresh_training_record_race_ids プロシージャ内に AS $$ が見つかりません"
+        )
+    end = init_sql.find(_PEDIGREE_PROC_END, as_dollar)
+    if end == -1:
+        raise ValueError(
+            "init.sql の refresh_training_record_race_ids プロシージャの終端 $$; が見つかりません"
+        )
+    procedure_sql = init_sql[start : end + len(_PEDIGREE_PROC_END)]
+    conn.execute(text(procedure_sql))
+
+
+def _apply_jockey_transfers_procedure(conn: Connection) -> None:
+    """init.sql に定義された refresh_jockey_transfers プロシージャを DB に適用する。
+
+    既存 DB でプロシージャが古い場合に、CALL の前に最新定義で上書きする。
+    """
+    init_sql = _DEFAULT_SCHEMA_PATH.read_text(encoding="utf-8")
+    start = init_sql.find(_JOCKEY_TRANSFERS_PROC_START)
+    if start == -1:
+        raise ValueError(
+            "init.sql に refresh_jockey_transfers プロシージャが見つかりません"
+        )
+    as_dollar = init_sql.find("AS $$", start)
+    if as_dollar == -1:
+        raise ValueError(
+            "init.sql の refresh_jockey_transfers プロシージャ内に AS $$ が見つかりません"
+        )
+    end = init_sql.find(_PEDIGREE_PROC_END, as_dollar)
+    if end == -1:
+        raise ValueError(
+            "init.sql の refresh_jockey_transfers プロシージャの終端 $$; が見つかりません"
+        )
+    procedure_sql = init_sql[start : end + len(_PEDIGREE_PROC_END)]
+    conn.execute(text(procedure_sql))
 
 
 def _apply_pedigree_closure_procedure(conn: Connection) -> None:
@@ -368,27 +491,129 @@ def _apply_pedigree_closure_procedure(conn: Connection) -> None:
     conn.execute(text(procedure_sql))
 
 
-def refresh_pedigree_closure(engine: Engine) -> None:
+def _format_pg8000_notice(notice: dict[bytes, bytes]) -> str:
+    """pg8000 の notice 辞書（キー・値が bytes）をメッセージ文字列に変換する。"""
+    try:
+        # 'M' がメッセージ本文（PostgreSQL の NoticeResponse 形式）
+        msg = notice.get(b"M", b"")
+        return msg.decode("utf-8", errors="replace").strip()
+    except Exception:
+        return str(notice)
+
+
+def refresh_pedigree_closure(engine: Engine, generations: int = 4) -> None:
     """pedigree_closure テーブルを再構築する。
 
-    まず init.sql に定義された refresh_pedigree_closure() プロシージャを
-    DB に適用（CREATE OR REPLACE）し、続けて CALL で 5 代までの祖先-子孫関係を
+    まず init.sql に定義された refresh_pedigree_closure(p_max_generation) プロシージャを
+    DB に適用（CREATE OR REPLACE）し、続けて CALL で指定世代までの祖先-子孫関係を
     TRUNCATE → INSERT で一括投入する。既存 DB でプロシージャが古い場合も
     常に最新定義で上書きしてから実行する。
+    実行中は経過を 10 分ごとにログし、完了後に DB の NOTICE をログに出す。
 
     Args:
         engine: SQLAlchemy エンジン
+        generations: 閉包を構築する最大世代（4 または 5。デフォルト 4）
     """
-    logger.info("pedigree_closure を再構築しています...")
+    if generations not in (4, 5):
+        raise ValueError("generations must be 4 or 5")
+    logger.info("pedigree_closure を再構築しています（%d 代まで）...", generations)
     started = time.monotonic()
-    with engine.begin() as conn:
-        _apply_pedigree_closure_procedure(conn)
-        conn.execute(text("CALL refresh_pedigree_closure()"))
+    done: list[bool] = []
+    exc: list[BaseException] = []
+    notices: list[str] = []
+    elapsed_minutes_logged: list[int] = [0]
+
+    def run_call() -> None:
+        try:
+            with engine.begin() as conn:
+                _apply_pedigree_closure_procedure(conn)
+                conn.execute(
+                    text("CALL refresh_pedigree_closure(:gen)"),
+                    {"gen": generations},
+                )
+                raw = getattr(conn.connection, "dbapi_connection", conn.connection)
+                if hasattr(raw, "notices"):
+                    for n in raw.notices:
+                        notices.append(_format_pg8000_notice(n))
+        except BaseException as e:
+            exc.append(e)
+        finally:
+            done.append(True)
+
+    thread = threading.Thread(target=run_call)
+    thread.start()
+    while not done:
+        thread.join(timeout=600)  # 10分ごとに経過をログ
+        if done:
+            break
+        elapsed_min = int((time.monotonic() - started) / 60)
+        if elapsed_min >= 10 and (elapsed_min // 10) > (
+            elapsed_minutes_logged[0] // 10
+        ):
+            elapsed_minutes_logged[0] = elapsed_min
+            logger.info(
+                "pedigree_closure 再構築中（経過 %d 分）...",
+                elapsed_min,
+            )
+    thread.join()
+    if exc:
+        raise exc[0]
+    for msg in notices:
+        if msg:
+            logger.info("pedigree_closure [DB NOTICE] %s", msg)
     elapsed = time.monotonic() - started
     from jvstable.orchestration.metrics import format_elapsed
 
     logger.info(
         "pedigree_closure の再構築が完了しました（所要時間: %s）",
+        format_elapsed(elapsed),
+    )
+
+
+def refresh_jockey_transfers(engine: Engine) -> None:
+    """jockey_transfers テーブルを再構築する。
+
+    race_entries から騎手×日付ごとの主な trainer_cd を集計し、所属期間の
+    切れ目を検出して jockey_transfers を TRUNCATE → INSERT で一括投入する。
+    init.sql に定義された refresh_jockey_transfers() プロシージャを適用してから CALL する。
+
+    Args:
+        engine: SQLAlchemy エンジン
+    """
+    from jvstable.orchestration.metrics import format_elapsed
+
+    logger.info("jockey_transfers を再構築しています...")
+    started = time.monotonic()
+    with engine.begin() as conn:
+        _apply_jockey_transfers_procedure(conn)
+        conn.execute(text("CALL refresh_jockey_transfers()"))
+    elapsed = time.monotonic() - started
+    logger.info(
+        "jockey_transfers の再構築が完了しました（所要時間: %s）",
+        format_elapsed(elapsed),
+    )
+
+
+def refresh_training_record_race_ids(engine: Engine) -> None:
+    """training_records.race_id を推定で更新する。
+
+    race_id が NULL の行について、調教日以降のその馬の最初の出走（race_entries）
+    を対応付けして race_id を SET する。init.sql の refresh_training_record_race_ids()
+    を適用してから CALL する。
+
+    Args:
+        engine: SQLAlchemy エンジン
+    """
+    from jvstable.orchestration.metrics import format_elapsed
+
+    logger.info("training_records.race_id を更新しています...")
+    started = time.monotonic()
+    with engine.begin() as conn:
+        _apply_training_record_race_ids_procedure(conn)
+        conn.execute(text("CALL refresh_training_record_race_ids()"))
+    elapsed = time.monotonic() - started
+    logger.info(
+        "training_records.race_id の更新が完了しました（所要時間: %s）",
         format_elapsed(elapsed),
     )
 

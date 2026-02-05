@@ -27,12 +27,11 @@ def test_load_masters_phase_no_data_returns_metrics() -> None:
     )
     started_at = 0.0
 
-    with patch("jvstable.orchestration.phase_loaders.masters.refresh_pedigree_closure"):
-        with patch(
-            "jvstable.orchestration.phase_loaders.masters.load_progress",
-            return_value={},
-        ):
-            result = load_masters_phase(config, started_at)
+    with patch(
+        "jvstable.orchestration.phase_loaders.masters.load_progress",
+        return_value={},
+    ):
+        result = load_masters_phase(config, started_at)
 
     assert result is not None
     assert result["phase"] == "masters"
@@ -74,12 +73,11 @@ def test_load_masters_phase_with_diff_data_calls_read_and_save() -> None:
     )
     started_at = 0.0
 
-    with patch("jvstable.orchestration.phase_loaders.masters.refresh_pedigree_closure"):
-        with patch(
-            "jvstable.orchestration.phase_loaders.masters.load_progress",
-            return_value={},
-        ):
-            result = load_masters_phase(config, started_at)
+    with patch(
+        "jvstable.orchestration.phase_loaders.masters.load_progress",
+        return_value={},
+    ):
+        result = load_masters_phase(config, started_at)
 
     assert result is not None
     assert result["phase"] == "masters"

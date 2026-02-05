@@ -35,6 +35,7 @@ _DESIGN_RECORD_SPEC_TO_SAVE_TARGET = {
     "CH": "trainers",
     "BN": "owners",
     "BR": "breeders",
+    "HN": "breeding_horses",
     "DM": "dm_mining_predictions",
     "TM": "tm_mining_predictions",
 }

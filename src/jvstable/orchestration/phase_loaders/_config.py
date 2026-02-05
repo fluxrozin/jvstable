@@ -37,14 +37,13 @@ class LoadConfig:
     api: Any  # JRAVanAPI（型ヒントは循環インポート回避のため Any）
     start_date: date
     end_date: date
-    phase: Literal["masters", "races", "odds", "mining"]
+    phase: Literal["masters", "races", "odds", "mining", "pedigree"]
     courses: Optional[List[str]] = None
     use_setup: bool = False
-    incremental: bool = False
 
     # 計算済みの値（_prepare_load_config で設定）
     fromtime: str = ""
-    fromtime_masters: str = ""  # masters フェーズ用（incremental 時）
+    fromtime_pedigree: str = ""  # pedigree フェーズ用
     race_fromtime: str = ""
     option: int = 1
 
@@ -85,7 +84,7 @@ class LoadConfig:
 class PhaseResult:
     """フェーズ実行結果."""
 
-    phase: Literal["masters", "races", "odds", "mining"]
+    phase: Literal["masters", "races", "odds", "mining", "pedigree"]
     elapsed_sec: float
     record_count_by_spec: dict[str, int]
     lastfiletimestamp: str = ""

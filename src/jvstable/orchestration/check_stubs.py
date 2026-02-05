@@ -110,14 +110,14 @@ def format_check_stubs_output(data: dict[str, list[dict[str, Any]]]) -> str:
         data: run_check_stubs の戻り値
 
     Returns:
-        一覧・件数・テーブル別の文字列
+        一覧・件数・テーブル別の文字列（ドキュメント 02-commands の出力例に準拠）
     """
-    lines: list[str] = []
+    lines: list[str] = ["=== 残留ゴースト検知結果 ==="]
     total = 0
     for table, records in data.items():
         count = len(records)
         total += count
-        lines.append(f"[{table}] {count} 件")
+        lines.append(f"{table}: {count} 件")
         for rec in records[:20]:  # 最大20件表示
             key_col = next((k for k in rec if k != "created_at"), "")
             key_val = rec.get(key_col, "")
@@ -125,9 +125,5 @@ def format_check_stubs_output(data: dict[str, list[dict[str, Any]]]) -> str:
             lines.append(f"  - {key_col}={key_val} created_at={created}")
         if count > 20:
             lines.append(f"  ... 他 {count - 20} 件")
-        lines.append("")
-    lines.insert(
-        0, f"残留ゴースト合計: {total} 件（{_STUB_DAYS_THRESHOLD} 日以上 is_stub=TRUE）"
-    )
-    lines.insert(1, "")
-    return "\n".join(lines).strip()
+    lines.append(f"合計: {total} 件")
+    return "\n".join(lines)
