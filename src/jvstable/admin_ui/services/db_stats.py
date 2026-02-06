@@ -89,29 +89,39 @@ def get_all_table_stats(engine: Engine | None = None) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     try:
         with engine.connect() as conn:
-            # すべてのテーブル情報を一括取得
+            # サブクエリを事前集計してからJOINする最適化版
             result = conn.execute(
                 text(
                     """
+                    WITH column_counts AS (
+                        SELECT table_name, COUNT(*) AS cnt
+                        FROM information_schema.columns
+                        WHERE table_schema = 'public'
+                        GROUP BY table_name
+                    ),
+                    index_counts AS (
+                        SELECT tablename, COUNT(*) AS cnt
+                        FROM pg_indexes
+                        WHERE schemaname = 'public'
+                        GROUP BY tablename
+                    )
                     SELECT
                         c.relname AS table_name,
                         c.reltuples::bigint AS row_count,
-                        (SELECT COUNT(*) FROM information_schema.columns col
-                         WHERE col.table_schema = 'public'
-                         AND col.table_name = c.relname) AS column_count,
-                        (SELECT COUNT(*) FROM pg_indexes idx
-                         WHERE idx.schemaname = 'public'
-                         AND idx.tablename = c.relname) AS index_count,
+                        COALESCE(col.cnt, 0) AS column_count,
+                        COALESCE(idx.cnt, 0) AS index_count,
                         pg_size_pretty(pg_total_relation_size(c.oid)) AS table_size,
                         pg_total_relation_size(c.oid) AS table_size_bytes,
                         s.last_analyze,
                         s.last_autovacuum AS last_vacuum,
-                        CASE WHEN c.relkind = 'p' THEN true ELSE false END AS is_partitioned
+                        c.relkind = 'p' AS is_partitioned
                     FROM pg_class c
                     JOIN pg_namespace n ON n.oid = c.relnamespace
                     LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid
+                    LEFT JOIN column_counts col ON col.table_name = c.relname
+                    LEFT JOIN index_counts idx ON idx.tablename = c.relname
                     WHERE n.nspname = 'public'
-                    AND c.relkind IN ('r', 'p')  -- 通常テーブルとパーティション親
+                    AND c.relkind IN ('r', 'p')
                     ORDER BY pg_total_relation_size(c.oid) DESC
                     """
                 )
@@ -169,28 +179,37 @@ def get_database_summary(engine: Engine | None = None) -> dict[str, Any]:
 
     try:
         with engine.connect() as conn:
-            # テーブル数・推定行数・最大テーブル
+            # 1つのクエリで全サマリを取得（最適化版）
             result = conn.execute(
                 text(
                     """
+                    WITH table_sizes AS (
+                        SELECT
+                            c.relname,
+                            c.reltuples,
+                            pg_total_relation_size(c.oid) AS size_bytes
+                        FROM pg_class c
+                        JOIN pg_namespace n ON n.oid = c.relnamespace
+                        WHERE n.nspname = 'public'
+                        AND c.relkind IN ('r', 'p')
+                    ),
+                    largest AS (
+                        SELECT relname, size_bytes
+                        FROM table_sizes
+                        ORDER BY size_bytes DESC
+                        LIMIT 1
+                    )
                     SELECT
-                        COUNT(*) AS table_count,
-                        SUM(GREATEST(c.reltuples, 0))::bigint AS total_rows,
-                        (SELECT relname FROM pg_class c2
-                         JOIN pg_namespace n2 ON n2.oid = c2.relnamespace
-                         WHERE n2.nspname = 'public' AND c2.relkind IN ('r', 'p')
-                         ORDER BY pg_total_relation_size(c2.oid) DESC LIMIT 1
-                        ) AS largest_table,
-                        (SELECT pg_size_pretty(pg_total_relation_size(c2.oid))
-                         FROM pg_class c2
-                         JOIN pg_namespace n2 ON n2.oid = c2.relnamespace
-                         WHERE n2.nspname = 'public' AND c2.relkind IN ('r', 'p')
-                         ORDER BY pg_total_relation_size(c2.oid) DESC LIMIT 1
-                        ) AS largest_table_size
-                    FROM pg_class c
-                    JOIN pg_namespace n ON n.oid = c.relnamespace
-                    WHERE n.nspname = 'public'
-                    AND c.relkind IN ('r', 'p')
+                        (SELECT COUNT(*) FROM table_sizes) AS table_count,
+                        (SELECT SUM(GREATEST(reltuples, 0))::bigint
+                         FROM table_sizes) AS total_rows,
+                        (SELECT COUNT(*) FROM information_schema.columns
+                         WHERE table_schema = 'public') AS column_count,
+                        (SELECT COUNT(*) FROM pg_indexes
+                         WHERE schemaname = 'public') AS index_count,
+                        pg_size_pretty(pg_database_size(current_database())) AS db_size,
+                        (SELECT relname FROM largest) AS largest_table,
+                        (SELECT pg_size_pretty(size_bytes) FROM largest) AS largest_size
                     """
                 )
             )
@@ -198,41 +217,11 @@ def get_database_summary(engine: Engine | None = None) -> dict[str, Any]:
             if row:
                 summary["total_tables"] = row[0] or 0
                 summary["total_rows"] = row[1] or 0
-                summary["largest_table"] = row[2]
-                summary["largest_table_size"] = row[3]
-
-            # カラム総数
-            result = conn.execute(
-                text(
-                    """
-                    SELECT COUNT(*)
-                    FROM information_schema.columns
-                    WHERE table_schema = 'public'
-                    """
-                )
-            )
-            row = result.fetchone()
-            summary["total_columns"] = row[0] if row else 0
-
-            # インデックス総数
-            result = conn.execute(
-                text(
-                    """
-                    SELECT COUNT(*)
-                    FROM pg_indexes
-                    WHERE schemaname = 'public'
-                    """
-                )
-            )
-            row = result.fetchone()
-            summary["total_indexes"] = row[0] if row else 0
-
-            # DB全体サイズ
-            result = conn.execute(
-                text("SELECT pg_size_pretty(pg_database_size(current_database()))")
-            )
-            row = result.fetchone()
-            summary["total_size"] = row[0] if row else "N/A"
+                summary["total_columns"] = row[2] or 0
+                summary["total_indexes"] = row[3] or 0
+                summary["total_size"] = row[4] or "N/A"
+                summary["largest_table"] = row[5]
+                summary["largest_table_size"] = row[6]
 
     except Exception as e:
         logger.exception("DBサマリ取得エラー: %s", e)

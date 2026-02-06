@@ -1,7 +1,9 @@
 """ダッシュボード関連ルート."""
 
-from flask import Blueprint, render_template
+from fastapi import APIRouter, Request
+from fastapi.responses import HTMLResponse
 
+from jvstable.admin_ui.templates_config import templates
 from jvstable.admin_ui.services.db_stats import (
     get_all_table_stats,
     get_database_summary,
@@ -11,49 +13,68 @@ from jvstable.admin_ui.services.db_stats import (
     get_latest_run,
 )
 
-bp = Blueprint("dashboard", __name__)
+router = APIRouter()
 
 
-@bp.route("/")
-def index() -> str:
+@router.get("/", response_class=HTMLResponse)
+async def index(request: Request) -> HTMLResponse:
     """ダッシュボード画面."""
-    return render_template("dashboard.html")
-
-
-@bp.route("/api/record-counts")
-def api_record_counts() -> str:
-    """テーブル統計（HTMX部分更新用）."""
-    summary = get_database_summary()
-    tables = get_all_table_stats()
-    return render_template(
-        "partials/record_counts.html", summary=summary, tables=tables
+    return templates.TemplateResponse(
+        "dashboard.html",
+        {
+            "request": request,
+            "running_commands_count": request.state.running_commands_count,
+        },
     )
 
 
-@bp.route("/api/ghost-stats")
-def api_ghost_stats() -> str:
+@router.get("/api/record-counts", response_class=HTMLResponse)
+async def api_record_counts(request: Request) -> HTMLResponse:
+    """テーブル統計（HTMX部分更新用）."""
+    summary = get_database_summary()
+    tables = get_all_table_stats()
+    return templates.TemplateResponse(
+        "partials/record_counts.html",
+        {"request": request, "summary": summary, "tables": tables},
+    )
+
+
+@router.get("/api/ghost-stats", response_class=HTMLResponse)
+async def api_ghost_stats(request: Request) -> HTMLResponse:
     """残留ゴースト件数（HTMX部分更新用）."""
     counts = get_ghost_counts()
     total = sum(counts.values())
-    return render_template("partials/ghost_stats.html", counts=counts, total=total)
+    return templates.TemplateResponse(
+        "partials/ghost_stats.html",
+        {"request": request, "counts": counts, "total": total},
+    )
 
 
-@bp.route("/api/load-progress")
-def api_load_progress() -> str:
+@router.get("/api/load-progress", response_class=HTMLResponse)
+async def api_load_progress(request: Request) -> HTMLResponse:
     """最新ロード情報（HTMX部分更新用）."""
     latest = get_latest_run()
-    return render_template("partials/load_progress.html", latest=latest)
+    return templates.TemplateResponse(
+        "partials/load_progress.html",
+        {"request": request, "latest": latest},
+    )
 
 
-@bp.route("/api/db-health")
-def api_db_health() -> str:
+@router.get("/api/db-health", response_class=HTMLResponse)
+async def api_db_health(request: Request) -> HTMLResponse:
     """DBヘルス情報（HTMX部分更新用）."""
     health = get_db_health()
-    return render_template("partials/db_health.html", health=health)
+    return templates.TemplateResponse(
+        "partials/db_health.html",
+        {"request": request, "health": health},
+    )
 
 
-@bp.route("/api/db-metrics")
-def api_db_metrics() -> str:
+@router.get("/api/db-metrics", response_class=HTMLResponse)
+async def api_db_metrics(request: Request) -> HTMLResponse:
     """DBパフォーマンスメトリクス（HTMX部分更新用）."""
     metrics = get_db_metrics()
-    return render_template("partials/db_metrics.html", metrics=metrics)
+    return templates.TemplateResponse(
+        "partials/db_metrics.html",
+        {"request": request, "metrics": metrics},
+    )

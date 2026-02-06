@@ -1,6 +1,6 @@
 # 管理 UI
 
-Flask + HTMX による管理 UI の設計と実装を定義する。
+FastAPI + HTMX + Alpine.js による管理 UI の設計と実装を定義する。
 
 ---
 
@@ -10,16 +10,16 @@ Flask + HTMX による管理 UI の設計と実装を定義する。
 
 | 項目 | 選定 | 理由 |
 |------|------|------|
-| バックエンド | Flask | 軽量、32bit Python 対応 |
-| インタラクティブ UI | HTMX | JavaScript 不要で部分更新 |
-| スタイル | Tailwind CSS + Flowbite | モダンな UI コンポーネント（CDN） |
-| テンプレート | Jinja2 | Flask 標準 |
-| 本番サーバー | waitress | Windows 対応 WSGI サーバー |
+| バックエンド | FastAPI | 型安全性、自動ドキュメント、既に依存関係に含まれている |
+| インタラクティブ UI | HTMX + Alpine.js | HTMXの軽量さを維持しつつ、Alpine.jsでより柔軟なUI |
+| スタイル | Tailwind CSS + DaisyUI | CDN対応、32bit Python環境でも問題なし |
+| テンプレート | Jinja2 | FastAPIでも使用可能 |
+| 本番サーバー | uvicorn | FastAPI標準、既に依存関係に含まれている |
 | レイアウト | サイドナビゲーション | 固定サイドバー + メインコンテンツ |
 
 ### 1.2 32bit Python 対応
 
-JV-Link COM は 32bit 専用のため、Streamlit（pyarrow 依存）は使用できない。Flask + HTMX は依存が軽く、32bit Python で問題なく動作する。
+JV-Link COM は 32bit 専用のため、Streamlit（pyarrow 依存）は使用できない。FastAPI + HTMX + Alpine.js は依存が軽く、32bit Python で問題なく動作する。
 
 ---
 
@@ -105,7 +105,7 @@ HTMX による部分更新用の内部 API。
 ```
 src/jvstable/admin_ui/
 ├── __init__.py
-├── app.py                  # Flask アプリケーション
+├── app.py                  # FastAPI アプリケーション
 ├── routes/
 │   ├── __init__.py
 │   ├── dashboard.py        # ダッシュボード
@@ -152,14 +152,14 @@ src/jvstable/admin_ui/
 # 直接実行（環境変数 ADMIN_UI_PORT を使用）
 uv run python -m jvstable.admin_ui.app
 
-# flask run（ポートを明示指定）
-uv run flask --app src.jvstable.admin_ui.app run --port 8080
+# uvicorn（ポートを明示指定）
+uv run uvicorn jvstable.admin_ui.app:app --port 8080 --reload
 ```
 
-### 5.3 本番サーバー（waitress）
+### 5.3 本番サーバー（uvicorn）
 
 ```bash
-uv run waitress-serve --port=8080 src.jvstable.admin_ui.app:app
+uv run uvicorn jvstable.admin_ui.app:app --port 8080 --host 127.0.0.1
 ```
 
 ### 5.4 アクセス
@@ -215,10 +215,14 @@ NSSM（Non-Sucking Service Manager）によるサービス化設定は [07-start
 
 ```toml
 dependencies = [
-    "flask>=3.1.2",
-    "waitress>=3.0.2",
+    "fastapi>=0.115.0",
+    "uvicorn>=0.30.0",
+    "jinja2>=3.1.2",  # FastAPIでJinja2テンプレートを使用するため
+    "python-multipart>=0.0.6",  # FastAPIでFormデータを使用するため
 ]
 ```
+
+FastAPI、uvicorn、jinja2、python-multipartは既に `pyproject.toml` の依存関係に含まれている。
 
 ---
 

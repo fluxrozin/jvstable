@@ -89,45 +89,52 @@ CREATE TABLE pedigree_closure (
 プロシージャは以下の手順で血統閉包を構築する：
 
 1. **1〜3 代**: `horses` テーブルの非正規化カラム（`sire_cd`, `dam_cd`, `sire_sire_cd` 等）から直接 INSERT
-2. **4・5 代（horses から）**: 3・4 代の `ancestor_cd` を `horses.horse_cd` と JOIN し、その親（sire/dam）を取得
-3. **4・5 代（breeding_horses から）**: `breeding_horses` から追加の祖先を取得
+2. **4・5 代**: `breeding_horses` テーブルのみを使用し、`breeding_reg_no`（PK）で JOIN して祖先を拡張
 
-**ancestor_name の取得方針**: 親・祖父母が `horses` に行として存在しなくても名前を入れるため、`ancestor_name` は **horses の非正規化カラム**（子馬行の `sire_name`/`dam_name`）から取得する。これにより外国産馬の父・母など `horses` に未登録の祖先も名前が入る。
+**ancestor_cd の形式（重要）**: `ancestor_cd` は**全世代で繁殖登録番号形式**（`'11...'`形式）に統一されている。`horses` テーブルの非正規化カラム（`sire_cd`, `dam_cd` 等）は繁殖登録番号を格納しており、`breeding_horses.breeding_reg_no` と同じ形式である。この統一により、世代をまたいだクロス判定（同じ祖先が父系・母系両方に現れる検出）が正しく動作する。
+
+**ancestor_name の取得方針**: 1〜3 代目は `horses` の非正規化カラム（`sire_name`, `dam_name` 等）から取得する。4・5 代目は `breeding_horses` から `LEFT JOIN` で取得し、未登録の祖先でも行を生成する。
 
 **重複の除去**: 同一の (ancestor_cd, descendant_cd, generation) が複数経路で生成される可能性がある（父系・母系両方に現れる祖先など）。主キー制約違反を防ぐため、各 INSERT 文に `ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING` を付与している。
 
-**4・5代の拡張**: 3 代目の `ancestor_cd` が `horses` または `breeding_horses` に存在する場合のみ、その親（sire/dam）を 4 代目として投入する。`load-data --phase masters` で馬マスタを広めに取得したうえで `refresh-pedigree 5` を再実行すると 4・5 代が埋まることが多い。
+**既存 DB での更新**: `uv run python -m jvstable.cli refresh-pedigree`（4 代まで）または `refresh-pedigree 5`（5 代まで）を実行すると、**常に init.sql の最新プロシージャ定義を DB に適用してから** CALL する。手動で `CREATE OR REPLACE PROCEDURE` を流す必要はない。
 
-**既存 DB での更新**: `uv run python -m jvstable.cli refresh-pedigree`（4 代まで）または `refresh-pedigree 5`（5 代まで）を実行すると、**常に init.sql の最新プロシージャ定義を DB に適用してから** CALL する。手動で `CREATE OR REPLACE PROCEDURE` を流す必要はない。以前「generation が 1 のみ」「ancestor_name がすべて null」だった場合は、このコマンドを再実行すれば解消する。
+### 4・5 代投入の設計原則
 
-**4・5 代投入時の重複抑止（重要）**: 理論上、1 頭（descendant_cd）あたり 4 代前は**最大 16 件**（5 代前は最大 32 件）である。しかし `breeding_horses` テーブルでは主キーが `breeding_reg_no` であり、`horse_cd` は非ユニークである（同一馬が複数の繁殖登録番号を持つ場合がある）。そのため、`horse_cd` で直接 JOIN すると 1 対多になり、4・5 代目のレコードが数百〜千件単位で爆発的に増殖する不具合が起きる。
+4・5 代の投入は `breeding_horses` テーブル**のみ**を使用する。以下の理由から `horses` テーブルは使用しない：
 
-この問題を防ぐため、プロシージャでは `breeding_horses` との JOIN 時に **`breeding_reg_no`（主キー）** を使用している。`breeding_reg_no` はユニークなので、重複は発生しない：
+1. **`horses.breeding_num` は非ユニーク**: 種牡馬は数千頭の産駒を持つため、同じ `breeding_num` を持つ `horses` 行が大量にある（例: `'1120002006'` が 1,673 件重複）。`breeding_num` で JOIN すると 1 組の gen-3 行から数千件の gen-4 行が生成され、全体で数千万〜1 億件に爆発する
+2. **`horses.horse_cd` は形式不一致**: `horse_cd` は血統登録番号形式（`'2022...'`形式）だが、`ancestor_cd` は繁殖登録番号形式（`'11...'`形式）であり、JOIN が成立しない
+3. **`breeding_horses.horse_cd` も非ユニーク**: `horse_cd = '0000000000'` が 86,000 件以上あり、gen-3 の `ancestor_cd = '0000000000'`（15,000 件以上）とのクロスプロダクトで爆発する
+
+これに対し、`breeding_horses.breeding_reg_no`（PK）は：
+- **ユニーク**: 1 行しかマッチしないため爆発しない
+- **形式一致**: `ancestor_cd`（繁殖登録番号）と同じ形式なので正しく JOIN できる
+- **`'0000000000'` フィルタ**: プロシージャで明示的に除外する
 
 ```sql
--- breeding_horses から 4 代目（sire側）を追加する際の JOIN 例
--- ancestor_cd は繁殖登録番号形式なので、breeding_horses.breeding_reg_no と JOIN する
-JOIN breeding_horses bh_one ON bh_one.breeding_reg_no = t.ancestor_cd AND bh_one.sire_breeding_reg_no IS NOT NULL
-JOIN breeding_horses bh_parent ON bh_parent.breeding_reg_no = bh_one.sire_breeding_reg_no AND bh_parent.horse_cd IS NOT NULL
+-- 4 代目（sire側）の INSERT 例
+INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
+SELECT bh_one.sire_breeding_reg_no, t.descendant_cd, 4,
+       bh_sire.horse_name, t.descendant_name
+FROM pedigree_closure t
+JOIN breeding_horses bh_one
+    ON bh_one.breeding_reg_no = t.ancestor_cd           -- PK で JOIN（ユニーク）
+    AND bh_one.sire_breeding_reg_no IS NOT NULL
+    AND bh_one.sire_breeding_reg_no != '0000000000'     -- 未登録馬を除外
+LEFT JOIN breeding_horses bh_sire
+    ON bh_sire.breeding_reg_no = bh_one.sire_breeding_reg_no  -- 名前取得用
+WHERE t.generation = 3
+    AND t.ancestor_cd != '0000000000'                   -- 未登録馬を除外
+ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
 ```
 
-**重要**: `pedigree_closure` の `ancestor_cd`（3代目）は繁殖登録番号形式（`'11...'`形式）であり、`horses.horse_cd`（血統登録番号形式、`'2022...'`形式）とは異なる。そのため、`breeding_horses.breeding_reg_no` を使って JOIN する必要がある。
+### 構築元と期待される件数
 
-これにより、同一 descendant の 4 代前は最大 16 件に収まる。
-
-**所要時間と 4 時間かかる場合の確認**: 再帰 CTE と GROUP BY のため、**horses の行数・環境によっては 1〜4 時間以上**かかることがある。特に次の点を確認する。
-
-- **`idx_horses_horse_cd_norm` の有無**: 再帰項で正規化 horse_cd による horses の検索に使う。このインデックスがないと、中間結果の各行ごとに horses のフルスキャンが発生し、極端に遅くなる。`schemas/indexes.sql` を適用しているか、`\di idx_horses_horse_cd_norm`（psql）や `SELECT indexname FROM pg_indexes WHERE indexname = 'idx_horses_horse_cd_norm';` で確認する。無ければ `CREATE INDEX CONCURRENTLY idx_horses_horse_cd_norm ON horses ((LPAD(TRIM(LEADING '0' FROM COALESCE(horse_cd, '')), 10, '0')));` で作成する（既存 DB では CONCURRENTLY 推奨）。
-- **horses の行数**: `SELECT COUNT(*) FROM horses;` で確認する。20 万行超で数十分〜1 時間、30 万行以上で 2〜4 時間程度になる環境もある。
-- **メモリ**: プロシージャ内で `SET LOCAL work_mem = '256MB'` を指定している。サーバに余裕があれば、PostgreSQL の `work_mem` をさらに増やすと GROUP BY やハッシュが速くなる場合がある（セッションやサーバ設定で調整）。
-
-### 現行の構築元（UM のみ）
-
-- **現行実装では** `pedigree_closure` は **horses テーブル（UM 由来）** から上記プロシージャで構築する。HN・SK は取得・使用していない。
-- **1〜3代**: 各 horses 行の非正規化カラム（sire_cd/dam_cd, sire_sire_cd 等, sire_sire_sire_cd 等）から**直接**投入する。親・祖父母・曾祖父母が horses に行として存在しなくても、UM の 1 件に 3 代血統が含まれるため generation 1〜3 は必ず埋まる。
-- **4〜5代**: 非再帰項で得た 3 代目の祖先のうち、その馬が horses に存在する行についてのみ、再帰で sire_cd/dam_cd を辿って 4・5 代目を追加する。曾祖父母が horses に無い枝は 3 代までとなる。
-- **データの現実**: `load-data --phase masters` では DIFF/DIFN で馬マスタを取得するため、血統で参照される祖先もマスタに含まれることが多く、多くの枝で 5 代まで埋まる。外国繁殖馬などマスタに存在しない祖先は、その枝は 3 代で止まる。
-- **4・5代の補完**: `horses` に存在しない曾祖父母からの拡張には [breeding_horses（繁殖馬マスタ）](#2-breeding_horses繁殖馬マスタ) を使用する。
+- **1〜3代**: `horses`（UM 由来）の非正規化カラムから直接投入する。各 `horses` 行に 3 代血統が含まれるため generation 1〜3 は必ず埋まる
+- **4・5代**: `breeding_horses`（HN 由来）から拡張する。gen-3 の祖先のうち `breeding_horses` に存在するものだけが拡張対象
+- **期待される比率**: gen-1 → gen-2 → gen-3 はそれぞれ約 2 倍。gen-4 は gen-3 の約 2 倍（`breeding_horses` のカバー率による）
+- **`load-data --phase masters`** で BLDN ストリームを含めて繁殖馬マスタを取得すると、gen-4 のカバー率が向上する
 
 ---
 

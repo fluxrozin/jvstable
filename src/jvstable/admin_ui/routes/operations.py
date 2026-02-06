@@ -1,7 +1,9 @@
 """データ運用関連ルート."""
 
-from flask import Blueprint, render_template, request
+from fastapi import APIRouter, Form, Request
+from fastapi.responses import HTMLResponse
 
+from jvstable.admin_ui.templates_config import templates
 from jvstable.admin_ui.services.command_runner import (
     get_running_commands,
     run_check_stubs,
@@ -11,73 +13,100 @@ from jvstable.admin_ui.services.command_runner import (
 )
 from jvstable.admin_ui.services.db_stats import get_latest_run
 
-bp = Blueprint("operations", __name__)
+router = APIRouter()
 
 
-@bp.route("/operations")
-def index() -> str:
+@router.get("/operations", response_class=HTMLResponse)
+async def index(request: Request) -> HTMLResponse:
     """データ運用画面."""
-    return render_template("operations.html")
+    return templates.TemplateResponse(
+        "operations.html",
+        {
+            "request": request,
+            "running_commands_count": request.state.running_commands_count,
+        },
+    )
 
 
-@bp.route("/api/running-commands")
-def api_running_commands() -> str:
+@router.get("/api/running-commands", response_class=HTMLResponse)
+async def api_running_commands(request: Request, mode: str = "unique") -> HTMLResponse:
     """実行中コマンド一覧（HTMX部分更新用）.
 
     Query params:
         mode: "unique"（デフォルト）または "all"
     """
-    mode = request.args.get("mode", "unique")
     unique_only = mode != "all"
     commands = get_running_commands(unique_only=unique_only)
-    return render_template(
-        "partials/running_commands.html", commands=commands, mode=mode
+    return templates.TemplateResponse(
+        "partials/running_commands.html",
+        {"request": request, "commands": commands, "mode": mode},
     )
 
 
-@bp.route("/api/latest-run")
-def api_latest_run() -> str:
+@router.get("/api/latest-run", response_class=HTMLResponse)
+async def api_latest_run(request: Request) -> HTMLResponse:
     """最新ロード情報（HTMX部分更新用）."""
     latest = get_latest_run()
-    return render_template("partials/load_progress.html", latest=latest)
+    return templates.TemplateResponse(
+        "partials/load_progress.html",
+        {"request": request, "latest": latest},
+    )
 
 
-@bp.post("/operations/load-data")
-def post_load_data() -> str:
+@router.post("/operations/load-data", response_class=HTMLResponse)
+async def post_load_data(
+    request: Request,
+    start_date: str = Form(""),
+    end_date: str = Form(""),
+    phase: str = Form(None),
+    use_setup: bool = Form(False),
+) -> HTMLResponse:
     """load-dataを実行."""
-    start_date = request.form.get("start_date", "")
-    end_date = request.form.get("end_date", "")
-    phase = request.form.get("phase", "") or None
-    use_setup = request.form.get("use_setup") == "on"
-
     if not start_date or not end_date:
-        return render_template(
+        return templates.TemplateResponse(
             "partials/command_result.html",
-            result={"success": False, "message": "開始日と終了日は必須である"},
+            {
+                "request": request,
+                "result": {"success": False, "message": "開始日と終了日は必須である"},
+            },
         )
 
     result = run_load_data(start_date, end_date, phase, use_setup)
-    return render_template("partials/command_result.html", result=result)
+    return templates.TemplateResponse(
+        "partials/command_result.html",
+        {"request": request, "result": result},
+    )
 
 
-@bp.post("/operations/check-stubs")
-def post_check_stubs() -> str:
+@router.post("/operations/check-stubs", response_class=HTMLResponse)
+async def post_check_stubs(request: Request) -> HTMLResponse:
     """check-stubsを実行."""
     result = run_check_stubs()
-    return render_template("partials/command_result.html", result=result)
+    return templates.TemplateResponse(
+        "partials/command_result.html",
+        {"request": request, "result": result},
+    )
 
 
-@bp.post("/operations/refresh-statistics")
-def post_refresh_statistics() -> str:
+@router.post("/operations/refresh-statistics", response_class=HTMLResponse)
+async def post_refresh_statistics(request: Request) -> HTMLResponse:
     """refresh-statisticsを実行."""
     result = run_refresh_statistics()
-    return render_template("partials/command_result.html", result=result)
+    return templates.TemplateResponse(
+        "partials/command_result.html",
+        {"request": request, "result": result},
+    )
 
 
-@bp.post("/operations/refresh-derived")
-def post_refresh_derived() -> str:
+@router.post("/operations/refresh-derived", response_class=HTMLResponse)
+async def post_refresh_derived(
+    request: Request,
+    target: str = Form("all"),
+    force: bool = Form(False),
+) -> HTMLResponse:
     """refresh-derivedを実行."""
-    target = request.form.get("target", "all")
-    force = request.form.get("force") == "on"
     result = run_refresh_derived(target, force)
-    return render_template("partials/command_result.html", result=result)
+    return templates.TemplateResponse(
+        "partials/command_result.html",
+        {"request": request, "result": result},
+    )

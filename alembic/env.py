@@ -5,7 +5,7 @@
 
 from pathlib import Path
 
-from alembic import context  # type: ignore[attr-defined]
+from alembic import context
 
 # プロジェクトルートで .env を読み込む（database モジュールが読む前に env を設定）
 _project_root = Path(__file__).resolve().parent.parent

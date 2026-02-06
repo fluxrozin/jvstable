@@ -977,80 +977,81 @@ BEGIN
     UNION ALL
     SELECT h.dam_dam_dam_cd, h.horse_cd, 3, h.dam_dam_dam_name, h.horse_name FROM horses h WHERE h.dam_dam_dam_cd IS NOT NULL
     ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
-    -- 4・5 代: p_max_generation >= 4 の場合のみ投入
+    -- =========================================================================
+    -- 4・5 代: breeding_horses テーブルのみで構築
+    -- =========================================================================
+    -- 設計原則:
+    --   1. ancestor_cd は全世代で「繁殖登録番号」に統一する（クロス判定の一貫性）
+    --   2. breeding_horses.breeding_reg_no（PK、ユニーク）で JOIN する → 爆発しない
+    --   3. '0000000000'（未登録馬）はフィルタする → クロスプロダクト回避
+    --
+    -- 使わないもの:
+    --   - horses テーブル（breeding_num が非ユニーク。種牡馬は数千頭の産駒が
+    --     同じ breeding_num を持ち、JOIN が爆発する）
+    --   - breeding_horses.horse_cd（血統登録番号形式で ancestor_cd と形式不一致、
+    --     かつ非ユニーク。'0000000000' が 86,000 件以上ありクロスプロダクト発生）
+    -- =========================================================================
     IF p_max_generation >= 4 THEN
-        -- 4 代: 3 代の祖先を horses と JOIN して親（sire/dam）を取得
-        -- 注意: ancestor_cd は繁殖登録番号形式なので、horses.breeding_num と JOIN する
-        RAISE NOTICE 'pedigree_closure: 4 代を投入します（horses）...';
+        RAISE NOTICE 'pedigree_closure: 4 代を投入します（breeding_horses）...';
+        -- sire側: 3代目祖先の父（繁殖登録番号）を取得
         INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
-        SELECT h.sire_cd, t.descendant_cd, 4, h.sire_name, t.descendant_name
+        SELECT bh_one.sire_breeding_reg_no, t.descendant_cd, 4,
+               bh_sire.horse_name, t.descendant_name
         FROM pedigree_closure t
-        JOIN horses h ON h.breeding_num = t.ancestor_cd AND h.sire_cd IS NOT NULL
+        JOIN breeding_horses bh_one
+            ON bh_one.breeding_reg_no = t.ancestor_cd
+            AND bh_one.sire_breeding_reg_no IS NOT NULL
+            AND bh_one.sire_breeding_reg_no != '0000000000'
+        LEFT JOIN breeding_horses bh_sire
+            ON bh_sire.breeding_reg_no = bh_one.sire_breeding_reg_no
         WHERE t.generation = 3
+            AND t.ancestor_cd != '0000000000'
         ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
+        -- dam側: 3代目祖先の母（繁殖登録番号）を取得
         INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
-        SELECT h.dam_cd, t.descendant_cd, 4, h.dam_name, t.descendant_name
+        SELECT bh_one.dam_breeding_reg_no, t.descendant_cd, 4,
+               bh_dam.horse_name, t.descendant_name
         FROM pedigree_closure t
-        JOIN horses h ON h.breeding_num = t.ancestor_cd AND h.dam_cd IS NOT NULL
+        JOIN breeding_horses bh_one
+            ON bh_one.breeding_reg_no = t.ancestor_cd
+            AND bh_one.dam_breeding_reg_no IS NOT NULL
+            AND bh_one.dam_breeding_reg_no != '0000000000'
+        LEFT JOIN breeding_horses bh_dam
+            ON bh_dam.breeding_reg_no = bh_one.dam_breeding_reg_no
         WHERE t.generation = 3
+            AND t.ancestor_cd != '0000000000'
         ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
+
         IF p_max_generation >= 5 THEN
-            RAISE NOTICE 'pedigree_closure: 5 代を投入します（horses）...';
+            RAISE NOTICE 'pedigree_closure: 5 代を投入します（breeding_horses）...';
+            -- 4代目の ancestor_cd も繁殖登録番号なので、同じ方法で 5 代目を取得
+            -- sire側
             INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
-            SELECT h.sire_cd, t.descendant_cd, 5, h.sire_name, t.descendant_name
+            SELECT bh_one.sire_breeding_reg_no, t.descendant_cd, 5,
+                   bh_sire.horse_name, t.descendant_name
             FROM pedigree_closure t
-            JOIN horses h ON h.horse_cd = t.ancestor_cd AND h.sire_cd IS NOT NULL
+            JOIN breeding_horses bh_one
+                ON bh_one.breeding_reg_no = t.ancestor_cd
+                AND bh_one.sire_breeding_reg_no IS NOT NULL
+                AND bh_one.sire_breeding_reg_no != '0000000000'
+            LEFT JOIN breeding_horses bh_sire
+                ON bh_sire.breeding_reg_no = bh_one.sire_breeding_reg_no
             WHERE t.generation = 4
+                AND t.ancestor_cd != '0000000000'
             ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
+            -- dam側
             INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
-            SELECT h.dam_cd, t.descendant_cd, 5, h.dam_name, t.descendant_name
+            SELECT bh_one.dam_breeding_reg_no, t.descendant_cd, 5,
+                   bh_dam.horse_name, t.descendant_name
             FROM pedigree_closure t
-            JOIN horses h ON h.horse_cd = t.ancestor_cd AND h.dam_cd IS NOT NULL
+            JOIN breeding_horses bh_one
+                ON bh_one.breeding_reg_no = t.ancestor_cd
+                AND bh_one.dam_breeding_reg_no IS NOT NULL
+                AND bh_one.dam_breeding_reg_no != '0000000000'
+            LEFT JOIN breeding_horses bh_dam
+                ON bh_dam.breeding_reg_no = bh_one.dam_breeding_reg_no
             WHERE t.generation = 4
-            ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
-        END IF;
-        SELECT COUNT(*) INTO row_count FROM pedigree_closure;
-        RAISE NOTICE 'pedigree_closure: 1〜% 代（horses）INSERT 完了（% 行）。breeding_horses から 4・5 代を拡張します...', p_max_generation, row_count;
-        -- breeding_horses から 4 代目を追加
-        -- 注意: ancestor_cd は繁殖登録番号形式なので、breeding_horses.breeding_reg_no と JOIN する
-        --       breeding_reg_no は主キー（ユニーク）なので DISTINCT ON サブクエリは不要
-        -- sire側: 3代目祖先の親（父）を取得
-        INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
-        SELECT DISTINCT ON (bh_parent.horse_cd, t.descendant_cd)
-               bh_parent.horse_cd, t.descendant_cd, 4, bh_parent.horse_name, t.descendant_name
-        FROM pedigree_closure t
-        JOIN breeding_horses bh_one ON bh_one.breeding_reg_no = t.ancestor_cd AND bh_one.sire_breeding_reg_no IS NOT NULL
-        JOIN breeding_horses bh_parent ON bh_parent.breeding_reg_no = bh_one.sire_breeding_reg_no AND bh_parent.horse_cd IS NOT NULL
-        WHERE t.generation = 3
-        ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
-        -- dam側: 3代目祖先の親（母）を取得
-        INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
-        SELECT DISTINCT ON (bh_parent.horse_cd, t.descendant_cd)
-               bh_parent.horse_cd, t.descendant_cd, 4, bh_parent.horse_name, t.descendant_name
-        FROM pedigree_closure t
-        JOIN breeding_horses bh_one ON bh_one.breeding_reg_no = t.ancestor_cd AND bh_one.dam_breeding_reg_no IS NOT NULL
-        JOIN breeding_horses bh_parent ON bh_parent.breeding_reg_no = bh_one.dam_breeding_reg_no AND bh_parent.horse_cd IS NOT NULL
-        WHERE t.generation = 3
-        ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
-        IF p_max_generation >= 5 THEN
-            -- 5代目 sire側: 4代目祖先の親（父）を取得
-            -- 注意: 4代目のancestor_cdは血統登録番号形式なので、breeding_horses.horse_cdとJOINする
-            INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
-            SELECT DISTINCT ON (bh_parent.horse_cd, t.descendant_cd)
-                   bh_parent.horse_cd, t.descendant_cd, 5, bh_parent.horse_name, t.descendant_name
-            FROM pedigree_closure t
-            JOIN breeding_horses bh_one ON bh_one.horse_cd = t.ancestor_cd AND bh_one.sire_breeding_reg_no IS NOT NULL
-            JOIN breeding_horses bh_parent ON bh_parent.breeding_reg_no = bh_one.sire_breeding_reg_no AND bh_parent.horse_cd IS NOT NULL
-            WHERE t.generation = 4
-            ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
-            -- 5代目 dam側: 4代目祖先の親（母）を取得
-            INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
-            SELECT DISTINCT ON (bh_parent.horse_cd, t.descendant_cd)
-                   bh_parent.horse_cd, t.descendant_cd, 5, bh_parent.horse_name, t.descendant_name
-            FROM pedigree_closure t
-            JOIN breeding_horses bh_one ON bh_one.horse_cd = t.ancestor_cd AND bh_one.dam_breeding_reg_no IS NOT NULL
-            JOIN breeding_horses bh_parent ON bh_parent.breeding_reg_no = bh_one.dam_breeding_reg_no AND bh_parent.horse_cd IS NOT NULL
-            WHERE t.generation = 4
+                AND t.ancestor_cd != '0000000000'
             ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
         END IF;
     END IF;

@@ -1,63 +1,64 @@
 {% if tables %}
 <!-- サマリカード -->
-<div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
-    <div class="p-3 bg-blue-50 rounded-lg text-center">
-        <p class="text-2xl font-bold text-blue-700">{{ summary.total_tables }}</p>
-        <p class="text-xs text-blue-600">テーブル数</p>
+<div class="stats stats-vertical lg:stats-horizontal shadow w-full mb-4">
+    <div class="stat">
+        <div class="stat-title">テーブル数</div>
+        <div class="stat-value text-primary">{{ summary.total_tables }}</div>
     </div>
-    <div class="p-3 bg-green-50 rounded-lg text-center">
-        <p class="text-2xl font-bold text-green-700">{{ "{:,}".format(summary.total_rows) }}</p>
-        <p class="text-xs text-green-600">総レコード数</p>
+    <div class="stat">
+        <div class="stat-title">総レコード数</div>
+        <div class="stat-value text-secondary">{{ "{:,}".format(summary.total_rows) }}</div>
+        <div class="stat-desc">推定値（pg_class）</div>
     </div>
-    <div class="p-3 bg-purple-50 rounded-lg text-center">
-        <p class="text-2xl font-bold text-purple-700">{{ "{:,}".format(summary.total_columns) }}</p>
-        <p class="text-xs text-purple-600">総カラム数</p>
+    <div class="stat">
+        <div class="stat-title">総カラム数</div>
+        <div class="stat-value">{{ "{:,}".format(summary.total_columns) }}</div>
     </div>
-    <div class="p-3 bg-orange-50 rounded-lg text-center">
-        <p class="text-2xl font-bold text-orange-700">{{ "{:,}".format(summary.total_indexes) }}</p>
-        <p class="text-xs text-orange-600">総インデックス数</p>
+    <div class="stat">
+        <div class="stat-title">インデックス数</div>
+        <div class="stat-value">{{ "{:,}".format(summary.total_indexes) }}</div>
     </div>
 </div>
 
 <!-- DB全体情報 -->
-<div class="flex flex-wrap gap-4 mb-4 text-sm text-gray-600">
-    <span>DB全体サイズ: <strong class="text-gray-900">{{ summary.total_size }}</strong></span>
+<div class="flex flex-wrap gap-4 mb-4 text-sm">
+    <span>DB全体サイズ: <strong>{{ summary.total_size }}</strong></span>
     {% if summary.largest_table %}
-    <span>最大テーブル: <strong class="text-gray-900">{{ summary.largest_table }}</strong> ({{ summary.largest_table_size }})</span>
+    <span>最大テーブル: <strong>{{ summary.largest_table }}</strong> ({{ summary.largest_table_size }})</span>
     {% endif %}
 </div>
 
 <!-- テーブル一覧 -->
-<div class="relative overflow-x-auto max-h-96">
-    <table class="w-full text-sm text-left text-gray-500">
-        <thead class="text-xs text-gray-700 uppercase bg-gray-50 sticky top-0">
+<div class="overflow-x-auto max-h-80">
+    <table class="table table-xs table-pin-rows">
+        <thead>
             <tr>
-                <th scope="col" class="px-3 py-2">テーブル</th>
-                <th scope="col" class="px-3 py-2 text-right">レコード数</th>
-                <th scope="col" class="px-3 py-2 text-right">カラム数</th>
-                <th scope="col" class="px-3 py-2 text-right">インデックス</th>
-                <th scope="col" class="px-3 py-2 text-right">サイズ</th>
-                <th scope="col" class="px-3 py-2">最終分析</th>
+                <th>テーブル</th>
+                <th class="text-right">レコード数</th>
+                <th class="text-right">カラム</th>
+                <th class="text-right">インデックス</th>
+                <th class="text-right">サイズ</th>
+                <th>最終分析</th>
             </tr>
         </thead>
         <tbody>
             {% for table in tables %}
-            <tr class="bg-white border-b hover:bg-gray-50">
-                <td class="px-3 py-2 font-medium text-gray-900">
+            <tr class="hover">
+                <td class="font-medium">
                     {{ table.table_name }}
                     {% if table.is_partitioned %}
-                    <span class="ms-1 bg-blue-100 text-blue-800 text-xs font-medium px-1.5 py-0.5 rounded">P</span>
+                    <span class="badge badge-primary badge-xs ms-1">P</span>
                     {% endif %}
                 </td>
-                <td class="px-3 py-2 text-right font-mono">{{ "{:,}".format(table.row_count) }}</td>
-                <td class="px-3 py-2 text-right">{{ table.column_count }}</td>
-                <td class="px-3 py-2 text-right">{{ table.index_count }}</td>
-                <td class="px-3 py-2 text-right text-nowrap">{{ table.table_size }}</td>
-                <td class="px-3 py-2 text-xs text-gray-500 text-nowrap">
+                <td class="text-right font-mono">{{ "{:,}".format(table.row_count) }}</td>
+                <td class="text-right">{{ table.column_count }}</td>
+                <td class="text-right">{{ table.index_count }}</td>
+                <td class="text-right whitespace-nowrap">{{ table.table_size }}</td>
+                <td class="text-xs opacity-70 whitespace-nowrap">
                     {% if table.last_analyze %}
                     {{ table.last_analyze[:10] }}
                     {% else %}
-                    <span class="text-gray-400">-</span>
+                    <span class="opacity-50">-</span>
                     {% endif %}
                 </td>
             </tr>
@@ -66,14 +67,14 @@
     </table>
 </div>
 
-<p class="mt-2 text-xs text-gray-500">
+<p class="mt-2 text-xs opacity-70">
     ※ レコード数は推定値（pg_class.reltuples）。正確な値はANALYZE後に更新される。
-    <span class="ms-2 bg-blue-100 text-blue-800 text-xs font-medium px-1.5 py-0.5 rounded">P</span> = パーティション親テーブル
+    <span class="badge badge-primary badge-xs">P</span> = パーティション親テーブル
 </p>
 {% else %}
-<div class="flex items-center p-4 text-sm text-red-800 bg-red-50 rounded-lg" role="alert">
-    <svg class="flex-shrink-0 inline w-4 h-4 me-3" fill="currentColor" viewBox="0 0 20 20">
-        <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"></path>
+<div class="alert alert-error">
+    <svg xmlns="http://www.w3.org/2000/svg" class="stroke-current shrink-0 h-6 w-6" fill="none" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" />
     </svg>
     <span>データを取得できませんでした。DB接続を確認してください。</span>
 </div>

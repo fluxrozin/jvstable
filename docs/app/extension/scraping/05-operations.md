@@ -18,6 +18,7 @@
 
 - スクレイピングは load-data とは**別プロセス**で実行する
 - メイン処理（JV-Link からの取得）に影響を与えない
+- **実行環境**: Dockerコンテナで分離実行（詳細は [07-architecture.md](07-architecture.md) 参照）
 
 ---
 
@@ -55,7 +56,38 @@ SCRAPE_METRICS {"source": "jra_course", "fetched": 100, "errors": 2, "elapsed_se
 
 ---
 
-## 4. 関連ドキュメント
+## 4. 実行方法
+
+### 4.1 Dockerコンテナでの実行
+
+スクレイピングはDockerコンテナで実行する（詳細は [07-architecture.md](07-architecture.md) 参照）。
+
+```powershell
+# 手動実行
+docker-compose run --rm scraper
+
+# 特定のソースのみ実行
+docker-compose run --rm scraper -e SCRAPE_SOURCE=jra_course
+```
+
+### 4.2 タスクスケジューラでの定期実行
+
+Windowsタスクスケジューラで定期実行する場合：
+
+```powershell
+# 毎日8:00に実行
+$action = New-ScheduledTaskAction -Execute "docker-compose" `
+    -Argument "run --rm scraper" `
+    -WorkingDirectory "C:\Users\aoki\Dropbox\Projects\jvstable"
+$trigger = New-ScheduledTaskTrigger -Daily -At 8:00AM
+Register-ScheduledTask -TaskName "jvstable-scraper" `
+    -Action $action -Trigger $trigger
+```
+
+---
+
+## 5. 関連ドキュメント
 
 - レート制限・エラー: [03-rate-errors.md](03-rate-errors.md)
 - テスト: [06-testing.md](06-testing.md)
+- アーキテクチャ: [07-architecture.md](07-architecture.md)

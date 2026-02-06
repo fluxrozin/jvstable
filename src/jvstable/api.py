@@ -159,7 +159,7 @@ def fetch_race_realtime(request: RealtimeRequest) -> RealtimeResponse:
             dataspecs.append(DATASPEC_BODY_WEIGHT)
 
     # データ取得
-    all_records: list[str] = []
+    all_records: list[bytes] = []
     for dataspec in dataspecs:
         return_code, records = fetch_realtime_data(api, dataspec, jvlink_key)
         if return_code >= 0:

@@ -47,13 +47,16 @@ nssm set jvstable-admin-ui AppParameters "-m jvstable.admin_ui.app"
 nssm set jvstable-admin-ui AppDirectory "C:\Users\aoki\Dropbox\Projects\jvstable"
 nssm set jvstable-admin-ui AppStdout "C:\Users\aoki\Dropbox\Projects\jvstable\logs\admin-ui-out.log"
 nssm set jvstable-admin-ui AppStderr "C:\Users\aoki\Dropbox\Projects\jvstable\logs\admin-ui-error.log"
+nssm set jvstable-admin-ui AppEnvironmentExtra "PYTHONIOENCODING=utf-8"
 nssm set jvstable-admin-ui Start SERVICE_AUTO_START
 
 # サービス開始
 nssm start jvstable-admin-ui
 ```
 
-**注意**: `uv run` ではなく `.venv\Scripts\python.exe` を直接使用する。NSSM サービスは `LocalSystem` アカウントで実行されるため、`uv` がユーザー環境（キャッシュや Python パス）にアクセスできず失敗する。`.venv` 内の Python を直接呼び出すことでこの問題を回避できる。
+**注意**: 
+- `uv run` ではなく `.venv\Scripts\python.exe` を直接使用する。NSSM サービスは `LocalSystem` アカウントで実行されるため、`uv` がユーザー環境（キャッシュや Python パス）にアクセスできず失敗する。`.venv` 内の Python を直接呼び出すことでこの問題を回避できる。
+- `AppEnvironmentExtra` で `PYTHONIOENCODING=utf-8` を設定することで、Pythonの標準出力・標準エラーのエンコーディングをUTF-8に統一し、ログファイルの日本語が正しく表示される。設定しない場合、WindowsのエラーメッセージがShift-JISで出力され、文字化けする可能性がある。
 
 ### 2.3 サービス管理コマンド
 
