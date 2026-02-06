@@ -3,7 +3,7 @@
 import json
 import logging
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Literal
 
 from jvstable.cli._common import DAYS_5_YEARS, add_log_file_handler
@@ -28,7 +28,7 @@ def load_data(
     データを取得して保存.
 
     Args:
-        start_date: 開始日（YYYY-MM-DD形式。省略時は実行日当日）
+        start_date: 開始日（YYYY-MM-DD形式。省略時は実行日の3日前）
         end_date: 終了日（YYYY-MM-DD形式。省略時は実行日当日）
         courses: 競馬場コード（カンマ区切りの文字列、例: "01,02,03"）
         log_file: ログ出力先ファイルパス（省略時はコンソールのみ）
@@ -45,11 +45,12 @@ def load_data(
     """
     add_log_file_handler(log_file)
 
-    # 省略時は実行日当日をデフォルトとする
-    today_str = date.today().strftime("%Y-%m-%d")
+    # 省略時のデフォルト: start_date は 3 日前、end_date は当日
+    today = date.today()
+    today_str = today.strftime("%Y-%m-%d")
     if start_date is None:
-        start_date = today_str
-        logger.info("--start-date 省略のため実行日当日 %s を使用", start_date)
+        start_date = (today - timedelta(days=3)).strftime("%Y-%m-%d")
+        logger.info("--start-date 省略のため実行日の3日前 %s を使用", start_date)
     if end_date is None:
         end_date = today_str
         logger.info("--end-date 省略のため実行日当日 %s を使用", end_date)

@@ -8,46 +8,89 @@
 <!-- コマンド実行結果表示エリア -->
 <div id="command-result" class="mb-4"></div>
 
-<div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
+<!-- 実行中コマンド（全幅） -->
+<div class="card bg-base-100 shadow-md mb-4">
+    <div class="card-body">
+        <div class="flex items-center justify-between mb-4">
+            <h2 class="card-title">実行中コマンド</h2>
+            <div class="flex items-center gap-3">
+                <!-- 表示モード切替トグル -->
+                <div class="flex items-center">
+                    <span class="text-xs text-base-content/60 me-2">Unique</span>
+                    <input type="checkbox" id="cmd-mode-toggle" class="toggle toggle-primary toggle-sm"
+                           hx-get="/api/running-commands"
+                           hx-target="#running-commands"
+                           hx-swap="innerHTML"
+                           hx-vals='js:{"mode": document.getElementById("cmd-mode-toggle").checked ? "all" : "unique"}'
+                           hx-trigger="change">
+                    <span class="text-xs text-base-content/60 ms-2">All</span>
+                </div>
+                <button type="button" 
+                        class="btn btn-outline btn-sm"
+                        hx-get="/api/running-commands" 
+                        hx-target="#running-commands" 
+                        hx-swap="innerHTML"
+                        hx-vals='js:{"mode": document.getElementById("cmd-mode-toggle").checked ? "all" : "unique"}'>
+                    <span class="htmx-indicator loading loading-spinner loading-sm me-2"></span>
+                    更新
+                </button>
+            </div>
+        </div>
+        <div id="running-commands" 
+             hx-get="/api/running-commands" 
+             hx-trigger="load, every 5s"
+             hx-vals='js:{"mode": document.getElementById("cmd-mode-toggle")?.checked ? "all" : "unique"}'>
+            <div class="flex items-center justify-center py-8">
+                <span class="loading loading-spinner loading-lg"></span>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 3カラム: load-data / その他コマンド / 最新ロード情報 -->
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
     <!-- load-data -->
     <div class="card bg-base-100 shadow-md">
-        <div class="card-body">
+        <div class="card-body flex flex-col">
             <h2 class="card-title">load-data</h2>
-            <form hx-post="/operations/load-data" hx-target="#command-result" hx-swap="innerHTML">
-                <div class="form-control mb-4">
-                    <label class="label" for="start_date">
-                        <span class="label-text">開始日</span>
-                    </label>
-                    <input type="date" id="start_date" name="start_date" required
-                           class="input input-bordered w-full">
+            <form hx-post="/operations/load-data" hx-target="#command-result" hx-swap="innerHTML" hx-disabled-elt="find button[type='submit']" class="flex flex-col flex-grow">
+                <div class="flex-grow">
+                    <div class="form-control mb-4">
+                        <label class="label" for="start_date">
+                            <span class="label-text">開始日</span>
+                        </label>
+                        <input type="date" id="start_date" name="start_date" required
+                               class="input input-bordered w-full">
+                    </div>
+                    <div class="form-control mb-4">
+                        <label class="label" for="end_date">
+                            <span class="label-text">終了日</span>
+                        </label>
+                        <input type="date" id="end_date" name="end_date" required
+                               class="input input-bordered w-full">
+                    </div>
+                    <div class="form-control mb-4">
+                        <label class="label" for="phase">
+                            <span class="label-text">Phase</span>
+                        </label>
+                        <select id="phase" name="phase" class="select select-bordered w-full">
+                            <option value="">全フェーズ実行（連続実行）</option>
+                            <option value="masters">masters</option>
+                            <option value="races">races</option>
+                            <option value="odds">odds</option>
+                            <option value="mining">mining</option>
+                            <option value="pedigree">pedigree</option>
+                        </select>
+                    </div>
+                    <div class="form-control mb-4">
+                        <label class="label cursor-pointer justify-start gap-3">
+                            <input type="checkbox" id="use_setup" name="use_setup" value="1" class="checkbox checkbox-primary">
+                            <span class="label-text">--setup（初回構築用）</span>
+                        </label>
+                    </div>
                 </div>
-                <div class="form-control mb-4">
-                    <label class="label" for="end_date">
-                        <span class="label-text">終了日</span>
-                    </label>
-                    <input type="date" id="end_date" name="end_date" required
-                           class="input input-bordered w-full">
-                </div>
-                <div class="form-control mb-4">
-                    <label class="label" for="phase">
-                        <span class="label-text">Phase</span>
-                    </label>
-                    <select id="phase" name="phase" class="select select-bordered w-full">
-                        <option value="">一連実行（全phase）</option>
-                        <option value="masters">masters</option>
-                        <option value="races">races</option>
-                        <option value="odds">odds</option>
-                        <option value="mining">mining</option>
-                        <option value="pedigree">pedigree</option>
-                    </select>
-                </div>
-                <div class="form-control mb-4">
-                    <label class="label cursor-pointer">
-                        <span class="label-text">--setup（初回構築用）</span>
-                        <input type="checkbox" id="use_setup" name="use_setup" value="1" class="checkbox checkbox-primary">
-                    </label>
-                </div>
-                <button type="submit" class="btn btn-primary w-full">
+                <button type="submit" class="btn btn-primary w-full mt-auto">
+                    <span class="htmx-indicator loading loading-spinner loading-sm"></span>
                     実行
                 </button>
             </form>
@@ -56,85 +99,88 @@
 
     <!-- その他コマンド -->
     <div class="card bg-base-100 shadow-md">
-        <div class="card-body">
+        <div class="card-body flex flex-col">
             <h2 class="card-title">その他コマンド</h2>
-            <div class="space-y-4">
-                <!-- check-stubs -->
-                <form hx-post="/operations/check-stubs" hx-target="#command-result" hx-swap="innerHTML">
-                    <button type="submit" class="btn btn-outline w-full">
-                        check-stubs（ゴースト検知）
-                    </button>
-                </form>
-
-                <!-- refresh-statistics -->
-                <form hx-post="/operations/refresh-statistics" hx-target="#command-result" hx-swap="innerHTML">
-                    <button type="submit" class="btn btn-outline w-full">
-                        refresh-statistics（MV更新）
-                    </button>
-                </form>
-
-                <!-- refresh-derived -->
-                <form hx-post="/operations/refresh-derived" hx-target="#command-result" hx-swap="innerHTML" class="space-y-2">
-                    <div class="flex gap-2 items-center">
-                        <select name="target" class="select select-bordered flex-1">
-                            <option value="all">all</option>
-                            <option value="interval_days">interval_days</option>
-                            <option value="post_pace_position_4c_ratio">post_pace_position_4c_ratio</option>
-                            <option value="post_speed_figure">post_speed_figure</option>
-                        </select>
-                        <label class="label cursor-pointer">
-                            <span class="label-text text-xs">--force</span>
-                            <input type="checkbox" id="force" name="force" value="1" class="checkbox checkbox-primary checkbox-sm">
+            <form id="other-command-form" hx-post="/operations/check-stubs" hx-target="#command-result" hx-swap="innerHTML" hx-disabled-elt="find button[type='submit']" class="flex flex-col flex-grow">
+                <div class="flex-grow">
+                    <!-- コマンド選択 -->
+                    <div class="form-control mb-4">
+                        <label class="label" for="other_command">
+                            <span class="label-text">コマンド</span>
                         </label>
+                        <select id="other_command" name="command" class="select select-bordered w-full" onchange="toggleCommandOptions()">
+                            <option value="check-stubs">check-stubs（ゴースト検知）</option>
+                            <option value="refresh-statistics">refresh-statistics（マテリアルビュー更新）</option>
+                            <option value="refresh-derived">refresh-derived（派生カラム更新）</option>
+                            <option value="refresh-pedigree">refresh-pedigree（血統閉包再構築）</option>
+                            <option value="refresh-jockey-transfers">refresh-jockey-transfers（騎手所属更新）</option>
+                            <option value="seed-code-masters">seed-code-masters（コードマスタ初期化）</option>
+                            <option value="apply-views">apply-views（ビュー適用）</option>
+                            <option value="apply-indexes">apply-indexes（インデックス適用）</option>
+                        </select>
                     </div>
-                    <button type="submit" class="btn btn-outline w-full">
-                        refresh-derived（派生カラム更新）
-                    </button>
-                </form>
-            </div>
-        </div>
-    </div>
-</div>
 
-<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-    <!-- 実行中コマンド -->
-    <div class="card bg-base-100 shadow-md">
-        <div class="card-body">
-            <div class="flex items-center justify-between mb-4">
-                <h2 class="card-title">実行中コマンド</h2>
-                <div class="flex items-center gap-3">
-                    <!-- 表示モード切替トグル -->
-                    <div class="flex items-center">
-                        <span class="text-xs text-base-content/60 me-2">Unique</span>
-                        <input type="checkbox" id="cmd-mode-toggle" class="toggle toggle-primary toggle-sm"
-                               hx-get="/api/running-commands"
-                               hx-target="#running-commands"
-                               hx-swap="innerHTML"
-                               hx-vals='js:{"mode": document.getElementById("cmd-mode-toggle").checked ? "all" : "unique"}'
-                               hx-trigger="change">
-                        <span class="text-xs text-base-content/60 ms-2">All</span>
+                    <!-- refresh-derived用オプション（初期非表示） -->
+                    <div id="derived-options" class="space-y-4 hidden">
+                        <div class="form-control">
+                            <label class="label" for="derived_target">
+                                <span class="label-text">対象カラム</span>
+                            </label>
+                            <select id="derived_target" name="target" class="select select-bordered w-full">
+                                <option value="all">all（すべて）</option>
+                                <option value="interval_days">interval_days</option>
+                                <option value="post_pace_position_4c_ratio">post_pace_position_4c_ratio</option>
+                                <option value="post_speed_figure">post_speed_figure</option>
+                            </select>
+                        </div>
+                        <div class="form-control">
+                            <label class="label cursor-pointer justify-start gap-3">
+                                <input type="checkbox" id="derived_force" name="force" value="1" class="checkbox checkbox-primary">
+                                <span class="label-text">--force（既存値も再計算）</span>
+                            </label>
+                        </div>
                     </div>
-                    <button type="button" 
-                            class="btn btn-outline btn-sm"
-                            hx-get="/api/running-commands" 
-                            hx-target="#running-commands" 
-                            hx-swap="innerHTML"
-                            hx-vals='js:{"mode": document.getElementById("cmd-mode-toggle").checked ? "all" : "unique"}'>
-                        <span class="htmx-indicator loading loading-spinner loading-sm me-2"></span>
-                        更新
-                    </button>
+
+                    <!-- refresh-pedigree用オプション（初期非表示） -->
+                    <div id="pedigree-options" class="space-y-4 hidden">
+                        <div class="form-control">
+                            <label class="label" for="pedigree_generations">
+                                <span class="label-text">世代数</span>
+                            </label>
+                            <select id="pedigree_generations" name="generations" class="select select-bordered w-full">
+                                <option value="3">3世代</option>
+                                <option value="4" selected>4世代（デフォルト）</option>
+                                <option value="5">5世代</option>
+                            </select>
+                        </div>
+                    </div>
                 </div>
-            </div>
-            <div id="running-commands" 
-                 hx-get="/api/running-commands" 
-                 hx-trigger="load, every 5s"
-                 hx-vals='js:{"mode": document.getElementById("cmd-mode-toggle")?.checked ? "all" : "unique"}'>
-                <div class="flex items-center justify-center py-8">
-                    <span class="loading loading-spinner loading-lg"></span>
-                </div>
-            </div>
+
+                <!-- 実行ボタン -->
+                <button type="submit" class="btn btn-outline w-full mt-auto">
+                    <span class="htmx-indicator loading loading-spinner loading-sm"></span>
+                    実行
+                </button>
+            </form>
         </div>
     </div>
+
+    <script>
+    function toggleCommandOptions() {
+        const command = document.getElementById('other_command').value;
+        const derivedOptions = document.getElementById('derived-options');
+        const pedigreeOptions = document.getElementById('pedigree-options');
+        
+        derivedOptions.classList.toggle('hidden', command !== 'refresh-derived');
+        pedigreeOptions.classList.toggle('hidden', command !== 'refresh-pedigree');
+    }
+
+    // フォーム送信時にhx-postを動的に設定
+    document.getElementById('other-command-form').addEventListener('htmx:configRequest', function(evt) {
+        const command = document.getElementById('other_command').value;
+        evt.detail.path = '/operations/' + command;
+    });
+    </script>
 
     <!-- 最新ロード情報 -->
     <div class="card bg-base-100 shadow-md">
@@ -156,4 +202,18 @@
         </div>
     </div>
 </div>
+
+<script>
+// 開始日・終了日に今日の日付をデフォルト設定（JST基準）
+document.addEventListener('DOMContentLoaded', function() {
+    const now = new Date();
+    // JSTで今日の日付を取得（YYYY-MM-DD形式）
+    const today = new Date(now.getTime() + 9 * 60 * 60 * 1000)
+        .toISOString().split('T')[0];
+    const startDate = document.getElementById('start_date');
+    const endDate = document.getElementById('end_date');
+    if (startDate && !startDate.value) startDate.value = today;
+    if (endDate && !endDate.value) endDate.value = today;
+});
+</script>
 {% endblock %}

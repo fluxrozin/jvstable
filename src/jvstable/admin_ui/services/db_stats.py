@@ -34,10 +34,16 @@ MAIN_TABLES = [
 # ゴースト検知対象テーブル
 GHOST_TABLES = ["horses", "jockeys", "trainers", "owners", "breeders"]
 
+# シングルトンエンジン（コネクションプール共有）
+_engine: Engine | None = None
+
 
 def get_engine() -> Engine:
-    """DBエンジンを取得."""
-    return create_engine_from_env()
+    """DBエンジンを取得（シングルトン）."""
+    global _engine
+    if _engine is None:
+        _engine = create_engine_from_env()
+    return _engine
 
 
 def get_record_counts(engine: Engine | None = None) -> dict[str, int]:
@@ -62,8 +68,6 @@ def get_record_counts(engine: Engine | None = None) -> dict[str, int]:
         logger.exception("レコード数取得エラー: %s", e)
         # エラー時は空の辞書を返す
         return {}
-    finally:
-        engine.dispose()
 
     return counts
 
@@ -75,10 +79,12 @@ def get_all_table_stats(engine: Engine | None = None) -> list[dict[str, Any]]:
         テーブル統計のリスト。各要素は以下のキーを持つ:
         - table_name: テーブル名
         - row_count: 推定行数（pg_classより高速取得）
-        - column_count: カラム数
-        - index_count: インデックス数
         - table_size: テーブルサイズ（人間が読みやすい形式）
         - table_size_bytes: テーブルサイズ（バイト）
+        - dead_tuples: デッドタプル数
+        - seq_scan: シーケンススキャン回数
+        - idx_scan: インデックススキャン回数
+        - n_tup_ins: 挿入行数（累積）
         - last_analyze: 最終ANALYZE日時
         - last_vacuum: 最終VACUUM日時
         - is_partitioned: パーティションテーブルか
@@ -89,40 +95,45 @@ def get_all_table_stats(engine: Engine | None = None) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     try:
         with engine.connect() as conn:
-            # サブクエリを事前集計してからJOINする最適化版
+            # 最適化版：サイズ計算を1回に、カラム数はpg_attributeから高速取得
             result = conn.execute(
                 text(
                     """
-                    WITH column_counts AS (
-                        SELECT table_name, COUNT(*) AS cnt
-                        FROM information_schema.columns
-                        WHERE table_schema = 'public'
-                        GROUP BY table_name
+                    WITH base_tables AS (
+                        SELECT
+                            c.oid,
+                            c.relname,
+                            c.reltuples::bigint AS row_count,
+                            c.relkind = 'p' AS is_partitioned,
+                            pg_total_relation_size(c.oid) AS size_bytes
+                        FROM pg_class c
+                        JOIN pg_namespace n ON n.oid = c.relnamespace
+                        WHERE n.nspname = 'public'
+                        AND c.relkind IN ('r', 'p')
                     ),
-                    index_counts AS (
-                        SELECT tablename, COUNT(*) AS cnt
-                        FROM pg_indexes
-                        WHERE schemaname = 'public'
-                        GROUP BY tablename
+                    column_counts AS (
+                        SELECT attrelid, COUNT(*) AS cnt
+                        FROM pg_attribute
+                        WHERE attnum > 0 AND NOT attisdropped
+                        GROUP BY attrelid
                     )
                     SELECT
-                        c.relname AS table_name,
-                        c.reltuples::bigint AS row_count,
-                        COALESCE(col.cnt, 0) AS column_count,
-                        COALESCE(idx.cnt, 0) AS index_count,
-                        pg_size_pretty(pg_total_relation_size(c.oid)) AS table_size,
-                        pg_total_relation_size(c.oid) AS table_size_bytes,
+                        t.relname AS table_name,
+                        t.row_count,
+                        COALESCE(cc.cnt, 0) AS column_count,
+                        pg_size_pretty(t.size_bytes) AS table_size,
+                        t.size_bytes AS table_size_bytes,
+                        COALESCE(s.n_dead_tup, 0) AS dead_tuples,
+                        COALESCE(s.seq_scan, 0) AS seq_scan,
+                        COALESCE(s.idx_scan, 0) AS idx_scan,
+                        COALESCE(s.n_tup_ins, 0) AS n_tup_ins,
                         s.last_analyze,
                         s.last_autovacuum AS last_vacuum,
-                        c.relkind = 'p' AS is_partitioned
-                    FROM pg_class c
-                    JOIN pg_namespace n ON n.oid = c.relnamespace
-                    LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid
-                    LEFT JOIN column_counts col ON col.table_name = c.relname
-                    LEFT JOIN index_counts idx ON idx.tablename = c.relname
-                    WHERE n.nspname = 'public'
-                    AND c.relkind IN ('r', 'p')
-                    ORDER BY pg_total_relation_size(c.oid) DESC
+                        t.is_partitioned
+                    FROM base_tables t
+                    LEFT JOIN pg_stat_user_tables s ON s.relid = t.oid
+                    LEFT JOIN column_counts cc ON cc.attrelid = t.oid
+                    ORDER BY t.size_bytes DESC
                     """
                 )
             )
@@ -133,20 +144,21 @@ def get_all_table_stats(engine: Engine | None = None) -> list[dict[str, Any]]:
                         "table_name": row[0],
                         "row_count": max(0, row[1]) if row[1] else 0,
                         "column_count": row[2] or 0,
-                        "index_count": row[3] or 0,
-                        "table_size": row[4],
-                        "table_size_bytes": row[5] or 0,
-                        "last_analyze": (row[6].isoformat() if row[6] else None),
-                        "last_vacuum": (row[7].isoformat() if row[7] else None),
-                        "is_partitioned": row[8],
+                        "table_size": row[3],
+                        "table_size_bytes": row[4] or 0,
+                        "dead_tuples": row[5] or 0,
+                        "seq_scan": row[6] or 0,
+                        "idx_scan": row[7] or 0,
+                        "n_tup_ins": row[8] or 0,
+                        "last_analyze": (row[9].isoformat() if row[9] else None),
+                        "last_vacuum": (row[10].isoformat() if row[10] else None),
+                        "is_partitioned": row[11],
                     }
                 )
 
     except Exception as e:
         logger.exception("テーブル統計取得エラー: %s", e)
         return []
-    finally:
-        engine.dispose()
 
     return results
 
@@ -180,29 +192,39 @@ def get_database_summary(engine: Engine | None = None) -> dict[str, Any]:
     try:
         with engine.connect() as conn:
             # 1つのクエリで全サマリを取得（最適化版）
+            # パーティション子テーブルを除外してレコード数の二重カウントを防ぐ
             result = conn.execute(
                 text(
                     """
-                    WITH table_sizes AS (
+                    WITH all_tables AS (
                         SELECT
+                            c.oid,
                             c.relname,
                             c.reltuples,
-                            pg_total_relation_size(c.oid) AS size_bytes
+                            c.relkind,
+                            pg_total_relation_size(c.oid) AS size_bytes,
+                            EXISTS (
+                                SELECT 1 FROM pg_inherits i WHERE i.inhrelid = c.oid
+                            ) AS is_partition_child
                         FROM pg_class c
                         JOIN pg_namespace n ON n.oid = c.relnamespace
                         WHERE n.nspname = 'public'
                         AND c.relkind IN ('r', 'p')
                     ),
+                    -- レコード数はパーティション子を除外（親のreltuplesに含まれるため）
+                    non_partition_tables AS (
+                        SELECT * FROM all_tables WHERE NOT is_partition_child
+                    ),
                     largest AS (
                         SELECT relname, size_bytes
-                        FROM table_sizes
+                        FROM non_partition_tables
                         ORDER BY size_bytes DESC
                         LIMIT 1
                     )
                     SELECT
-                        (SELECT COUNT(*) FROM table_sizes) AS table_count,
+                        (SELECT COUNT(*) FROM non_partition_tables) AS table_count,
                         (SELECT SUM(GREATEST(reltuples, 0))::bigint
-                         FROM table_sizes) AS total_rows,
+                         FROM non_partition_tables) AS total_rows,
                         (SELECT COUNT(*) FROM information_schema.columns
                          WHERE table_schema = 'public') AS column_count,
                         (SELECT COUNT(*) FROM pg_indexes
@@ -225,8 +247,6 @@ def get_database_summary(engine: Engine | None = None) -> dict[str, Any]:
 
     except Exception as e:
         logger.exception("DBサマリ取得エラー: %s", e)
-    finally:
-        engine.dispose()
 
     return summary
 
@@ -240,26 +260,35 @@ def get_ghost_counts(engine: Engine | None = None) -> dict[str, int]:
     if engine is None:
         engine = get_engine()
 
-    counts: dict[str, int] = {}
+    counts: dict[str, int] = {table: 0 for table in GHOST_TABLES}
     try:
         with engine.connect() as conn:
-            for table in GHOST_TABLES:
-                result = conn.execute(
-                    text(
-                        f"""
-                        SELECT COUNT(*) FROM {table}
-                        WHERE is_stub = TRUE
-                        AND created_at < NOW() - INTERVAL '7 days'
-                        """  # noqa: S608
-                    )
+            # 1つのクエリで全テーブルのゴースト数を取得
+            result = conn.execute(
+                text(
+                    """
+                    SELECT 'horses' AS tbl, COUNT(*) FROM horses
+                        WHERE is_stub = TRUE AND created_at < NOW() - INTERVAL '7 days'
+                    UNION ALL
+                    SELECT 'jockeys', COUNT(*) FROM jockeys
+                        WHERE is_stub = TRUE AND created_at < NOW() - INTERVAL '7 days'
+                    UNION ALL
+                    SELECT 'trainers', COUNT(*) FROM trainers
+                        WHERE is_stub = TRUE AND created_at < NOW() - INTERVAL '7 days'
+                    UNION ALL
+                    SELECT 'owners', COUNT(*) FROM owners
+                        WHERE is_stub = TRUE AND created_at < NOW() - INTERVAL '7 days'
+                    UNION ALL
+                    SELECT 'breeders', COUNT(*) FROM breeders
+                        WHERE is_stub = TRUE AND created_at < NOW() - INTERVAL '7 days'
+                    """
                 )
-                row = result.fetchone()
-                counts[table] = row[0] if row else 0
+            )
+            for row in result.fetchall():
+                counts[row[0]] = row[1]
     except Exception as e:
         logger.exception("ゴースト件数取得エラー: %s", e)
         return {}
-    finally:
-        engine.dispose()
 
     return counts
 
@@ -313,8 +342,6 @@ def get_db_health(engine: Engine | None = None) -> dict[str, Any]:
 
     except Exception as e:
         logger.exception("DBヘルス取得エラー: %s", e)
-    finally:
-        engine.dispose()
 
     return health
 
@@ -420,8 +447,6 @@ def get_db_metrics(engine: Engine | None = None) -> dict[str, Any]:
 
     except Exception as e:
         logger.exception("DBメトリクス取得エラー: %s", e)
-    finally:
-        engine.dispose()
 
     return metrics
 

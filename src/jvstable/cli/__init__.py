@@ -96,7 +96,7 @@ def main() -> None:
     load_parser.add_argument(
         "--start-date",
         default=None,
-        help="開始日（YYYY-MM-DD形式）。省略時は実行日当日",
+        help="開始日（YYYY-MM-DD形式）。省略時は実行日の3日前",
     )
     load_parser.add_argument(
         "--end-date",

@@ -34,24 +34,28 @@ uv run python -m jvstable.cli init-db [オプション]
 指定期間のデータを取得して保存する。
 
 ```bash
-uv run python -m jvstable.cli load-data --start-date YYYY-MM-DD --end-date YYYY-MM-DD [オプション]
+uv run python -m jvstable.cli load-data [オプション]
 ```
 
-### 2.1 必須オプション
+### 2.1 オプション
 
 | オプション | 説明 |
 |------------|------|
-| `--start-date` | 取得開始日（YYYY-MM-DD） |
-| `--end-date` | 取得終了日（YYYY-MM-DD） |
-
-### 2.2 任意オプション
-
-| オプション | 説明 |
-|------------|------|
+| `--start-date` | 取得開始日（YYYY-MM-DD）。省略時は実行日の3日前 |
+| `--end-date` | 取得終了日（YYYY-MM-DD）。省略時は実行日当日 |
 | `--phase` | 取得対象（masters / races / odds / mining / **pedigree**）。省略時は一連実行（--setup でないときは masters → pedigree → races → odds → mining。--setup 時は races → odds → mining のみ）。**pedigree** は BLDN ストリームで繁殖馬マスタ（HN）を取得し breeding_horses に投入する（4・5 代閉包用）。 |
 | `--setup` | option=4（セットアップ）で取得。初回構築時に使用 |
 | `--courses` | 競馬場コードをカンマ区切りで指定（例: `01,05`） |
 | `--log-file PATH` | ログ出力先ファイル |
+
+### 2.2 日付省略時の動作
+
+`--start-date` を省略した場合は実行日の3日前、`--end-date` を省略した場合は実行日当日が使用される。日次更新では日付オプションを省略することで直近3日分を取得できる。
+
+```bash
+# 直近3日分を取得（日付オプション省略）
+uv run python -m jvstable.cli load-data
+```
 
 **option について**: `--setup` を指定すると option=4（セットアップ）、省略時は option=1（通常データ）で取得する。詳細は [03-data-sources.md](../spec/03-data-sources.md) を参照。
 

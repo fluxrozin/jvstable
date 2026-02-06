@@ -77,6 +77,20 @@ def get_running_commands(*, unique_only: bool = True) -> dict[str, dict[str, Any
     return result
 
 
+def get_running_count_fast() -> int:
+    """実行中コマンド数を高速に取得（メモリ内のみ、OSプロセス検索なし）.
+
+    ミドルウェアでのバッジ表示用。OSプロセス検索を行わないため高速。
+    """
+    count = 0
+    with _lock:
+        for info in _running_processes.values():
+            proc = info.get("process")
+            if proc and proc.poll() is None and info.get("status") == "running":
+                count += 1
+    return count
+
+
 def _find_jvstable_processes(*, unique_only: bool = True) -> list[dict[str, Any]]:
     """OSプロセスからjvstableコマンドを検索.
 

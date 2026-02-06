@@ -18,32 +18,55 @@
         <div class="stat-title">インデックス数</div>
         <div class="stat-value">{{ "{:,}".format(summary.total_indexes) }}</div>
     </div>
+    <div class="stat">
+        <div class="stat-title">DB全体サイズ</div>
+        <div class="stat-value">{{ summary.total_size }}</div>
+        {% if summary.largest_table %}
+        <div class="stat-desc">最大: {{ summary.largest_table }}</div>
+        {% endif %}
+    </div>
 </div>
 
-<!-- DB全体情報 -->
-<div class="flex flex-wrap gap-4 mb-4 text-sm">
-    <span>DB全体サイズ: <strong>{{ summary.total_size }}</strong></span>
-    {% if summary.largest_table %}
-    <span>最大テーブル: <strong>{{ summary.largest_table }}</strong> ({{ summary.largest_table_size }})</span>
-    {% endif %}
-</div>
-
-<!-- テーブル一覧 -->
-<div class="overflow-x-auto max-h-80">
-    <table class="table table-xs table-pin-rows">
+<!-- テーブル一覧（ソート可能） -->
+<div class="overflow-x-auto">
+    <table class="table table-xs table-pin-rows" id="table-stats">
         <thead>
             <tr>
-                <th>テーブル</th>
-                <th class="text-right">レコード数</th>
-                <th class="text-right">カラム</th>
-                <th class="text-right">インデックス</th>
-                <th class="text-right">サイズ</th>
-                <th>最終分析</th>
+                <th class="cursor-pointer hover:bg-base-200" onclick="sortTable('table_name', 'string')" title="テーブル名（Pはパーティション親テーブル）">
+                    テーブル <span class="sort-icon" data-col="table_name"></span>
+                </th>
+                <th class="text-right cursor-pointer hover:bg-base-200" onclick="sortTable('row_count', 'number')" title="推定行数（pg_class.reltuples）&#10;正確な値はANALYZE後に更新される">
+                    行数 <span class="sort-icon" data-col="row_count"></span>
+                </th>
+                <th class="text-right cursor-pointer hover:bg-base-200" onclick="sortTable('column_count', 'number')" title="テーブルのカラム数">
+                    列 <span class="sort-icon" data-col="column_count"></span>
+                </th>
+                <th class="text-right cursor-pointer hover:bg-base-200" onclick="sortTable('table_size_bytes', 'number')" title="テーブルサイズ（インデックス含む）&#10;pg_total_relation_size()">
+                    サイズ <span class="sort-icon" data-col="table_size_bytes"></span>
+                </th>
+                <th class="text-right cursor-pointer hover:bg-base-200" onclick="sortTable('dead_tuples', 'number')" title="デッドタプル数（n_dead_tup）&#10;UPDATE/DELETE後に残る古い行&#10;多い場合はVACUUMが必要">
+                    Dead <span class="sort-icon" data-col="dead_tuples"></span>
+                </th>
+                <th class="text-right cursor-pointer hover:bg-base-200" onclick="sortTable('seq_scan', 'number')" title="シーケンススキャン回数&#10;テーブル全体を走査した回数&#10;多い場合はインデックス追加を検討">
+                    Seq <span class="sort-icon" data-col="seq_scan"></span>
+                </th>
+                <th class="text-right cursor-pointer hover:bg-base-200" onclick="sortTable('idx_scan', 'number')" title="インデックススキャン回数&#10;インデックスを使用した検索回数">
+                    Idx <span class="sort-icon" data-col="idx_scan"></span>
+                </th>
+                <th class="text-right cursor-pointer hover:bg-base-200" onclick="sortTable('n_tup_ins', 'number')" title="累積挿入行数（n_tup_ins）&#10;テーブル作成以降のINSERT総数">
+                    Ins <span class="sort-icon" data-col="n_tup_ins"></span>
+                </th>
+                <th class="cursor-pointer hover:bg-base-200" onclick="sortTable('last_vacuum', 'string')" title="最終VACUUM日時&#10;デッドタプルを回収し領域を再利用可能にする">
+                    Vacuum <span class="sort-icon" data-col="last_vacuum"></span>
+                </th>
+                <th class="cursor-pointer hover:bg-base-200" onclick="sortTable('last_analyze', 'string')" title="最終ANALYZE日時&#10;統計情報を更新しクエリプランナーを最適化">
+                    Analyze <span class="sort-icon" data-col="last_analyze"></span>
+                </th>
             </tr>
         </thead>
         <tbody>
             {% for table in tables %}
-            <tr class="hover">
+            <tr class="hover" data-row='{{ table | tojson }}'>
                 <td class="font-medium">
                     {{ table.table_name }}
                     {% if table.is_partitioned %}
@@ -51,9 +74,21 @@
                     {% endif %}
                 </td>
                 <td class="text-right font-mono">{{ "{:,}".format(table.row_count) }}</td>
-                <td class="text-right">{{ table.column_count }}</td>
-                <td class="text-right">{{ table.index_count }}</td>
+                <td class="text-right font-mono">{{ table.column_count }}</td>
                 <td class="text-right whitespace-nowrap">{{ table.table_size }}</td>
+                <td class="text-right font-mono {% if table.dead_tuples > 10000 %}text-warning{% endif %}">
+                    {{ "{:,}".format(table.dead_tuples) }}
+                </td>
+                <td class="text-right font-mono">{{ "{:,}".format(table.seq_scan) }}</td>
+                <td class="text-right font-mono">{{ "{:,}".format(table.idx_scan) }}</td>
+                <td class="text-right font-mono">{{ "{:,}".format(table.n_tup_ins) }}</td>
+                <td class="text-xs opacity-70 whitespace-nowrap">
+                    {% if table.last_vacuum %}
+                    {{ table.last_vacuum[:10] }}
+                    {% else %}
+                    <span class="opacity-50">-</span>
+                    {% endif %}
+                </td>
                 <td class="text-xs opacity-70 whitespace-nowrap">
                     {% if table.last_analyze %}
                     {{ table.last_analyze[:10] }}
@@ -67,9 +102,61 @@
     </table>
 </div>
 
+<script>
+(function() {
+    let currentSort = { col: 'table_size_bytes', asc: false };
+    
+    window.sortTable = function(col, type) {
+        const table = document.getElementById('table-stats');
+        const tbody = table.querySelector('tbody');
+        const rows = Array.from(tbody.querySelectorAll('tr'));
+        
+        // 同じカラムなら順序を反転
+        if (currentSort.col === col) {
+            currentSort.asc = !currentSort.asc;
+        } else {
+            currentSort.col = col;
+            currentSort.asc = (col === 'table_name');
+        }
+        
+        rows.sort((a, b) => {
+            const dataA = JSON.parse(a.dataset.row);
+            const dataB = JSON.parse(b.dataset.row);
+            let valA = dataA[col];
+            let valB = dataB[col];
+            
+            if (valA === null || valA === undefined) valA = type === 'number' ? 0 : '';
+            if (valB === null || valB === undefined) valB = type === 'number' ? 0 : '';
+            
+            let result;
+            if (type === 'number') {
+                result = valA - valB;
+            } else {
+                result = String(valA).localeCompare(String(valB));
+            }
+            return currentSort.asc ? result : -result;
+        });
+        
+        rows.forEach(row => tbody.appendChild(row));
+        
+        // アイコン更新
+        document.querySelectorAll('.sort-icon').forEach(icon => {
+            icon.textContent = icon.dataset.col === col ? (currentSort.asc ? '▲' : '▼') : '';
+        });
+    };
+    
+    // 初期ソートアイコン表示
+    setTimeout(() => {
+        const icon = document.querySelector('.sort-icon[data-col="table_size_bytes"]');
+        if (icon) icon.textContent = '▼';
+    }, 0);
+})();
+</script>
+
 <p class="mt-2 text-xs opacity-70">
-    ※ レコード数は推定値（pg_class.reltuples）。正確な値はANALYZE後に更新される。
-    <span class="badge badge-primary badge-xs">P</span> = パーティション親テーブル
+    <span class="badge badge-primary badge-xs">P</span> パーティション親
+    ・Dead=デッドタプル ・Seq=シーケンススキャン ・Idx=インデックススキャン ・Ins=累積挿入数
+    ・ヘッダークリックでソート
 </p>
 {% else %}
 <div class="alert alert-error">
