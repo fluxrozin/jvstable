@@ -11,6 +11,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import psutil
+
 logger = logging.getLogger(__name__)
 
 # プロジェクトルート
@@ -31,17 +33,126 @@ class CommandResult:
     completed_at: str | None = None
 
 
-def get_running_commands() -> dict[str, dict[str, Any]]:
-    """実行中のコマンド一覧を取得."""
+def get_running_commands(*, unique_only: bool = True) -> dict[str, dict[str, Any]]:
+    """実行中のコマンド一覧を取得.
+
+    UIから起動したプロセス（メモリ管理）とCLIから起動したプロセス（OS検索）の両方を返す。
+
+    Args:
+        unique_only: Trueの場合、同じコマンドタイプは1つだけ表示。
+                     Falseの場合、すべてのプロセスを表示。
+    """
+    result: dict[str, dict[str, Any]] = {}
+
+    # 1. UIから起動したプロセス（メモリ管理）
     with _lock:
-        # 完了したプロセスのステータスを更新
-        for _cmd_id, info in _running_processes.items():
+        for cmd_id, info in _running_processes.items():
             proc = info.get("process")
             if proc and proc.poll() is not None:
                 info["status"] = "completed"
                 info["return_code"] = proc.returncode
                 info["completed_at"] = datetime.now().isoformat()
-        return dict(_running_processes)
+            result[cmd_id] = {**info, "source": "ui"}
+
+    # 2. CLIから起動したプロセス（OS検索）
+    cli_processes = _find_jvstable_processes(unique_only=unique_only)
+    for proc_info in cli_processes:
+        pid = proc_info["pid"]
+        # UIから起動したプロセスと重複しないようにチェック
+        is_ui_process = any(
+            info.get("process") and info["process"].pid == pid
+            for info in _running_processes.values()
+        )
+        if not is_ui_process:
+            cmd_id = f"cli_{pid}"
+            result[cmd_id] = {
+                "type": proc_info["type"],
+                "command": proc_info["command"],
+                "status": "running",
+                "started_at": proc_info["started_at"],
+                "source": "cli",
+                "pid": pid,
+            }
+
+    return result
+
+
+def _find_jvstable_processes(*, unique_only: bool = True) -> list[dict[str, Any]]:
+    """OSプロセスからjvstableコマンドを検索.
+
+    Args:
+        unique_only: Trueの場合、同じコマンドタイプは1つだけ返す。
+                     Falseの場合、すべてのプロセスを返す。
+
+    Returns:
+        検出されたプロセス情報のリスト
+    """
+    # 検出対象のコマンドタイプ
+    command_types = {
+        "load-data": "load-data",
+        "check-stubs": "check-stubs",
+        "refresh-statistics": "refresh-statistics",
+        "refresh-derived": "refresh-derived",
+        "refresh-pedigree": "refresh-pedigree",
+    }
+
+    results: list[dict[str, Any]] = []
+    # コマンドタイプごとに最初に見つかったプロセスのみを保持（unique_only時）
+    found_types: set[str] = set()
+
+    for proc in psutil.process_iter(["pid", "cmdline", "create_time", "name"]):
+        try:
+            cmdline = proc.info["cmdline"] or []
+            if not cmdline:
+                continue
+
+            cmd_str = " ".join(cmdline)
+            proc_name = (proc.info.get("name") or "").lower()
+
+            # jvstable CLI コマンドを検出
+            # パターン: python -m jvstable.cli <command>
+            # Pythonプロセスのみを対象（uv等の親プロセスを除外）
+            if "jvstable.cli" not in cmd_str:
+                continue
+
+            # Pythonプロセスのみを対象
+            if not (proc_name.startswith("python") or "python" in cmdline[0].lower()):
+                continue
+
+            # コマンドタイプを特定
+            detected_type = None
+            for keyword, cmd_type in command_types.items():
+                if keyword in cmd_str:
+                    detected_type = cmd_type
+                    break
+
+            if detected_type:
+                # unique_onlyモードで同じコマンドタイプが既にある場合はスキップ
+                if unique_only and detected_type in found_types:
+                    continue
+
+                create_time = proc.info.get("create_time")
+                started_at = (
+                    datetime.fromtimestamp(create_time).isoformat()
+                    if create_time
+                    else None
+                )
+
+                results.append(
+                    {
+                        "pid": proc.info["pid"],
+                        "type": detected_type,
+                        "command": cmd_str,
+                        "started_at": started_at,
+                    }
+                )
+                found_types.add(detected_type)
+
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            # プロセスが終了した、またはアクセス権限がない場合はスキップ
+            pass
+
+    return results
 
 
 def is_command_running(command_type: str) -> bool:

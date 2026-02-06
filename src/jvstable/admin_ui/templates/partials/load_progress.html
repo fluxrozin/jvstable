@@ -1,36 +1,43 @@
 {% if latest %}
-<table>
-    <tbody>
-        <tr>
-            <th>実行キー</th>
-            <td>{{ latest.key }}</td>
-        </tr>
-        <tr>
-            <th>Phase</th>
-            <td>{{ latest.phase }}</td>
-        </tr>
-        <tr>
-            <th>期間</th>
-            <td>{{ latest.start_date }} ～ {{ latest.end_date }}</td>
-        </tr>
-        <tr>
-            <th>完了日時</th>
-            <td>{{ latest.completed_at }}</td>
-        </tr>
-        <tr>
-            <th>所要時間</th>
-            <td>{{ "%.1f"|format(latest.elapsed_sec) }} 秒</td>
-        </tr>
-        <tr>
-            <th>レコード数</th>
-            <td>
+<dl class="text-sm">
+    <div class="flex justify-between py-2 border-b border-gray-200">
+        <dt class="text-gray-500">実行キー</dt>
+        <dd class="text-gray-900 font-medium">{{ latest.key }}</dd>
+    </div>
+    <div class="flex justify-between py-2 border-b border-gray-200">
+        <dt class="text-gray-500">Phase</dt>
+        <dd class="text-gray-900 font-medium">{{ latest.phase }}</dd>
+    </div>
+    <div class="flex justify-between py-2 border-b border-gray-200">
+        <dt class="text-gray-500">期間</dt>
+        <dd class="text-gray-900 font-medium">{{ latest.start_date }} ～ {{ latest.end_date }}</dd>
+    </div>
+    <div class="flex justify-between py-2 border-b border-gray-200">
+        <dt class="text-gray-500">完了日時</dt>
+        <dd class="text-gray-900 font-medium">{{ latest.completed_at }}</dd>
+    </div>
+    <div class="flex justify-between py-2 border-b border-gray-200">
+        <dt class="text-gray-500">所要時間</dt>
+        <dd class="text-gray-900 font-medium">{{ "%.1f"|format(latest.elapsed_sec) }} 秒</dd>
+    </div>
+    <div class="py-2">
+        <dt class="text-gray-500 mb-1">レコード数</dt>
+        <dd class="text-gray-900">
+            <div class="flex flex-wrap gap-2">
                 {% for spec, count in latest.record_count_by_spec.items() %}
-                {{ spec }}: {{ "{:,}".format(count) }}{% if not loop.last %}, {% endif %}
+                <span class="bg-gray-100 text-gray-800 text-xs font-medium px-2 py-0.5 rounded">
+                    {{ spec }}: {{ "{:,}".format(count) }}
+                </span>
                 {% endfor %}
-            </td>
-        </tr>
-    </tbody>
-</table>
+            </div>
+        </dd>
+    </div>
+</dl>
 {% else %}
-<p>実行履歴がありません。</p>
+<div class="flex items-center p-4 text-sm text-gray-500 bg-gray-50 rounded-lg">
+    <svg class="flex-shrink-0 inline w-4 h-4 me-3" fill="currentColor" viewBox="0 0 20 20">
+        <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"></path>
+    </svg>
+    <span>実行履歴がありません。</span>
+</div>
 {% endif %}

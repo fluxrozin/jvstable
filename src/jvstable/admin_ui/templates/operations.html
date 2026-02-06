@@ -1,29 +1,32 @@
 {% extends "base.html" %}
 {% block title %}データ運用 - JVStable Admin{% endblock %}
 {% block content %}
-<h1>データ運用</h1>
+<div class="mb-4">
+    <h1 class="text-2xl font-bold text-gray-900">データ運用</h1>
+</div>
 
 <!-- コマンド実行結果表示エリア -->
-<div id="command-result"></div>
+<div id="command-result" class="mb-4"></div>
 
-<div class="grid">
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
     <!-- load-data -->
-    <article class="card">
-        <header>
-            <h3>load-data</h3>
-        </header>
+    <div class="p-4 bg-white border border-gray-200 rounded-lg shadow">
+        <h5 class="text-lg font-bold text-gray-900 mb-4">load-data</h5>
         <form hx-post="/operations/load-data" hx-target="#command-result" hx-swap="innerHTML">
-            <label>
-                開始日
-                <input type="date" name="start_date" required>
-            </label>
-            <label>
-                終了日
-                <input type="date" name="end_date" required>
-            </label>
-            <label>
-                Phase
-                <select name="phase">
+            <div class="mb-4">
+                <label for="start_date" class="block mb-2 text-sm font-medium text-gray-900">開始日</label>
+                <input type="date" id="start_date" name="start_date" required
+                       class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5">
+            </div>
+            <div class="mb-4">
+                <label for="end_date" class="block mb-2 text-sm font-medium text-gray-900">終了日</label>
+                <input type="date" id="end_date" name="end_date" required
+                       class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5">
+            </div>
+            <div class="mb-4">
+                <label for="phase" class="block mb-2 text-sm font-medium text-gray-900">Phase</label>
+                <select id="phase" name="phase"
+                        class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5">
                     <option value="">一連実行（全phase）</option>
                     <option value="masters">masters</option>
                     <option value="races">races</option>
@@ -31,77 +34,139 @@
                     <option value="mining">mining</option>
                     <option value="pedigree">pedigree</option>
                 </select>
-            </label>
-            <label>
-                <input type="checkbox" name="use_setup">
-                --setup（初回構築用）
-            </label>
-            <button type="submit">実行</button>
+            </div>
+            <div class="flex items-center mb-4">
+                <input type="checkbox" id="use_setup" name="use_setup" value="1"
+                       class="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500">
+                <label for="use_setup" class="ms-2 text-sm font-medium text-gray-900">--setup（初回構築用）</label>
+            </div>
+            <button type="submit" 
+                    class="text-white bg-blue-700 hover:bg-blue-800 focus:ring-4 focus:ring-blue-300 font-medium rounded-lg text-sm px-5 py-2.5 w-full">
+                実行
+            </button>
         </form>
-    </article>
+    </div>
 
     <!-- その他コマンド -->
-    <article class="card">
-        <header>
-            <h3>その他コマンド</h3>
-        </header>
-
-        <div style="display: flex; flex-direction: column; gap: 1rem;">
+    <div class="p-4 bg-white border border-gray-200 rounded-lg shadow">
+        <h5 class="text-lg font-bold text-gray-900 mb-4">その他コマンド</h5>
+        <div class="space-y-4">
             <!-- check-stubs -->
             <form hx-post="/operations/check-stubs" hx-target="#command-result" hx-swap="innerHTML">
-                <button type="submit" class="outline">check-stubs（ゴースト検知）</button>
+                <button type="submit" 
+                        class="text-blue-700 border border-blue-700 hover:bg-blue-700 hover:text-white font-medium rounded-lg text-sm px-5 py-2.5 w-full">
+                    check-stubs（ゴースト検知）
+                </button>
             </form>
 
             <!-- refresh-statistics -->
             <form hx-post="/operations/refresh-statistics" hx-target="#command-result" hx-swap="innerHTML">
-                <button type="submit" class="outline">refresh-statistics（MV更新）</button>
+                <button type="submit" 
+                        class="text-blue-700 border border-blue-700 hover:bg-blue-700 hover:text-white font-medium rounded-lg text-sm px-5 py-2.5 w-full">
+                    refresh-statistics（MV更新）
+                </button>
             </form>
 
             <!-- refresh-derived -->
-            <form hx-post="/operations/refresh-derived" hx-target="#command-result" hx-swap="innerHTML">
-                <div style="display: flex; gap: 0.5rem; align-items: center;">
-                    <select name="target" style="width: auto;">
+            <form hx-post="/operations/refresh-derived" hx-target="#command-result" hx-swap="innerHTML" class="space-y-2">
+                <div class="flex gap-2 items-center">
+                    <select name="target"
+                            class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 p-2.5 flex-1">
                         <option value="all">all</option>
                         <option value="interval_days">interval_days</option>
                         <option value="post_pace_position_4c_ratio">post_pace_position_4c_ratio</option>
                         <option value="post_speed_figure">post_speed_figure</option>
                     </select>
-                    <label style="margin: 0;">
-                        <input type="checkbox" name="force">
-                        --force
-                    </label>
-                    <button type="submit" class="outline">refresh-derived</button>
+                    <div class="flex items-center">
+                        <input type="checkbox" id="force" name="force" value="1"
+                               class="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500">
+                        <label for="force" class="ms-2 text-sm font-medium text-gray-900">--force</label>
+                    </div>
                 </div>
+                <button type="submit" 
+                        class="text-blue-700 border border-blue-700 hover:bg-blue-700 hover:text-white font-medium rounded-lg text-sm px-5 py-2.5 w-full">
+                    refresh-derived（派生カラム更新）
+                </button>
             </form>
         </div>
-    </article>
+    </div>
 </div>
 
-<div class="grid">
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
     <!-- 実行中コマンド -->
-    <article class="card">
-        <header>
-            <h3>実行中コマンド</h3>
-            <button class="outline" hx-get="/api/running-commands" hx-target="#running-commands" hx-swap="innerHTML">
-                更新
-            </button>
-        </header>
-        <div id="running-commands" hx-get="/api/running-commands" hx-trigger="load, every 5s">
-            <p aria-busy="true">読み込み中...</p>
+    <div class="p-4 bg-white border border-gray-200 rounded-lg shadow">
+        <div class="flex items-center justify-between mb-4">
+            <h5 class="text-lg font-bold text-gray-900">実行中コマンド</h5>
+            <div class="flex items-center gap-3">
+                <!-- 表示モード切替トグル -->
+                <div class="flex items-center">
+                    <span class="text-xs text-gray-500 me-2">Unique</span>
+                    <label class="relative inline-flex items-center cursor-pointer">
+                        <input type="checkbox" id="cmd-mode-toggle" class="sr-only peer"
+                               hx-get="/api/running-commands"
+                               hx-target="#running-commands"
+                               hx-swap="innerHTML"
+                               hx-vals='js:{"mode": document.getElementById("cmd-mode-toggle").checked ? "all" : "unique"}'
+                               hx-trigger="change">
+                        <div class="w-9 h-5 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-600"></div>
+                    </label>
+                    <span class="text-xs text-gray-500 ms-2">All</span>
+                </div>
+                <button type="button" 
+                        class="text-blue-700 border border-blue-700 hover:bg-blue-700 hover:text-white font-medium rounded-lg text-sm px-3 py-1.5 inline-flex items-center"
+                        hx-get="/api/running-commands" 
+                        hx-target="#running-commands" 
+                        hx-swap="innerHTML"
+                        hx-vals='js:{"mode": document.getElementById("cmd-mode-toggle").checked ? "all" : "unique"}'>
+                    <span class="htmx-indicator me-2">
+                        <svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                        </svg>
+                    </span>
+                    更新
+                </button>
+            </div>
         </div>
-    </article>
+        <div id="running-commands" 
+             hx-get="/api/running-commands" 
+             hx-trigger="load, every 5s"
+             hx-vals='js:{"mode": document.getElementById("cmd-mode-toggle")?.checked ? "all" : "unique"}'>
+            <div class="flex items-center justify-center py-8">
+                <svg class="w-8 h-8 text-gray-200 animate-spin fill-blue-600" viewBox="0 0 100 101" fill="none">
+                    <path d="M100 50.5908C100 78.2051 77.6142 100.591 50 100.591C22.3858 100.591 0 78.2051 0 50.5908C0 22.9766 22.3858 0.59082 50 0.59082C77.6142 0.59082 100 22.9766 100 50.5908ZM9.08144 50.5908C9.08144 73.1895 27.4013 91.5094 50 91.5094C72.5987 91.5094 90.9186 73.1895 90.9186 50.5908C90.9186 27.9921 72.5987 9.67226 50 9.67226C27.4013 9.67226 9.08144 27.9921 9.08144 50.5908Z" fill="currentColor"/>
+                    <path d="M93.9676 39.0409C96.393 38.4038 97.8624 35.9116 97.0079 33.5539C95.2932 28.8227 92.871 24.3692 89.8167 20.348C85.8452 15.1192 80.8826 10.7238 75.2124 7.41289C69.5422 4.10194 63.2754 1.94025 56.7698 1.05124C51.7666 0.367541 46.6976 0.446843 41.7345 1.27873C39.2613 1.69328 37.813 4.19778 38.4501 6.62326C39.0873 9.04874 41.5694 10.4717 44.0505 10.1071C47.8511 9.54855 51.7191 9.52689 55.5402 10.0491C60.8642 10.7766 65.9928 12.5457 70.6331 15.2552C75.2735 17.9648 79.3347 21.5619 82.5849 25.841C84.9175 28.9121 86.7997 32.2913 88.1811 35.8758C89.083 38.2158 91.5421 39.6781 93.9676 39.0409Z" fill="currentFill"/>
+                </svg>
+                <span class="sr-only">読み込み中...</span>
+            </div>
+        </div>
+    </div>
 
     <!-- 最新ロード情報 -->
-    <article class="card">
-        <header>
-            <h3>最新ロード情報</h3>
-            <button class="outline" hx-get="/api/latest-run" hx-target="#latest-run" hx-swap="innerHTML">
+    <div class="p-4 bg-white border border-gray-200 rounded-lg shadow">
+        <div class="flex items-center justify-between mb-4">
+            <h5 class="text-lg font-bold text-gray-900">最新ロード情報</h5>
+            <button type="button" 
+                    class="text-blue-700 border border-blue-700 hover:bg-blue-700 hover:text-white font-medium rounded-lg text-sm px-3 py-1.5 inline-flex items-center"
+                    hx-get="/api/latest-run" hx-target="#latest-run" hx-swap="innerHTML">
+                <span class="htmx-indicator me-2">
+                    <svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                    </svg>
+                </span>
                 更新
             </button>
-        </header>
-        <div id="latest-run" hx-get="/api/latest-run" hx-trigger="load, every 10s">
-            <p aria-busy="true">読み込み中...</p>
         </div>
-    </article>
+        <div id="latest-run" hx-get="/api/latest-run" hx-trigger="load, every 10s">
+            <div class="flex items-center justify-center py-8">
+                <svg class="w-8 h-8 text-gray-200 animate-spin fill-blue-600" viewBox="0 0 100 101" fill="none">
+                    <path d="M100 50.5908C100 78.2051 77.6142 100.591 50 100.591C22.3858 100.591 0 78.2051 0 50.5908C0 22.9766 22.3858 0.59082 50 0.59082C77.6142 0.59082 100 22.9766 100 50.5908ZM9.08144 50.5908C9.08144 73.1895 27.4013 91.5094 50 91.5094C72.5987 91.5094 90.9186 73.1895 90.9186 50.5908C90.9186 27.9921 72.5987 9.67226 50 9.67226C27.4013 9.67226 9.08144 27.9921 9.08144 50.5908Z" fill="currentColor"/>
+                    <path d="M93.9676 39.0409C96.393 38.4038 97.8624 35.9116 97.0079 33.5539C95.2932 28.8227 92.871 24.3692 89.8167 20.348C85.8452 15.1192 80.8826 10.7238 75.2124 7.41289C69.5422 4.10194 63.2754 1.94025 56.7698 1.05124C51.7666 0.367541 46.6976 0.446843 41.7345 1.27873C39.2613 1.69328 37.813 4.19778 38.4501 6.62326C39.0873 9.04874 41.5694 10.4717 44.0505 10.1071C47.8511 9.54855 51.7191 9.52689 55.5402 10.0491C60.8642 10.7766 65.9928 12.5457 70.6331 15.2552C75.2735 17.9648 79.3347 21.5619 82.5849 25.841C84.9175 28.9121 86.7997 32.2913 88.1811 35.8758C89.083 38.2158 91.5421 39.6781 93.9676 39.0409Z" fill="currentFill"/>
+                </svg>
+                <span class="sr-only">読み込み中...</span>
+            </div>
+        </div>
+    </div>
 </div>
 {% endblock %}

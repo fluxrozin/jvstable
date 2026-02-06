@@ -1,28 +1,45 @@
 {% if stats %}
-<table>
-    <thead>
-        <tr>
-            <th>レベル</th>
-            <th style="text-align: right;">件数</th>
-        </tr>
-    </thead>
-    <tbody>
-        {% for level, count in stats.items() %}
-        <tr>
-            <td>
-                {% if level == 'ERROR' or level == 'CRITICAL' %}
-                <span style="color: red;">{{ level }}</span>
-                {% elif level == 'WARNING' %}
-                <span style="color: orange;">{{ level }}</span>
-                {% else %}
-                {{ level }}
-                {% endif %}
-            </td>
-            <td style="text-align: right;">{{ "{:,}".format(count) }}</td>
-        </tr>
-        {% endfor %}
-    </tbody>
-</table>
+<div class="relative overflow-x-auto">
+    <table class="w-full text-sm text-left text-gray-500">
+        <thead class="text-xs text-gray-700 uppercase bg-gray-50">
+            <tr>
+                <th scope="col" class="px-4 py-2">レベル</th>
+                <th scope="col" class="px-4 py-2 text-right">件数</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for level, count in stats.items() %}
+            <tr class="bg-white border-b">
+                <td class="px-4 py-2">
+                    {% if level == 'ERROR' or level == 'CRITICAL' %}
+                    <span class="inline-flex items-center bg-red-100 text-red-800 text-xs font-medium px-2 py-0.5 rounded">
+                        {{ level }}
+                    </span>
+                    {% elif level == 'WARNING' %}
+                    <span class="inline-flex items-center bg-yellow-100 text-yellow-800 text-xs font-medium px-2 py-0.5 rounded">
+                        {{ level }}
+                    </span>
+                    {% elif level == 'INFO' %}
+                    <span class="inline-flex items-center bg-blue-100 text-blue-800 text-xs font-medium px-2 py-0.5 rounded">
+                        {{ level }}
+                    </span>
+                    {% else %}
+                    <span class="inline-flex items-center bg-gray-100 text-gray-800 text-xs font-medium px-2 py-0.5 rounded">
+                        {{ level }}
+                    </span>
+                    {% endif %}
+                </td>
+                <td class="px-4 py-2 text-right font-medium text-gray-900">{{ "{:,}".format(count) }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
 {% else %}
-<p>統計情報を取得できませんでした。</p>
+<div class="flex items-center p-4 text-sm text-gray-500 bg-gray-50 rounded-lg">
+    <svg class="flex-shrink-0 inline w-4 h-4 me-3" fill="currentColor" viewBox="0 0 20 20">
+        <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"></path>
+    </svg>
+    <span>統計情報を取得できませんでした。</span>
+</div>
 {% endif %}

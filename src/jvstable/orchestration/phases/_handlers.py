@@ -303,6 +303,8 @@ def handle_training_record(
 ) -> bool:
     """調教レコード（HC/WC）を処理する.
 
+    注意: HC/WC（調教データ）はデータ量が莫大なため、現状ではロードをスキップしている。
+
     Args:
         ctx: フェーズコンテキスト
         record_spec: レコード種別（HC/WC）
@@ -314,14 +316,21 @@ def handle_training_record(
     if record_spec not in ("HC", "WC"):
         return False
 
-    if ctx.phase == "races":
-        training_buf = ctx.ensure_training_buffer()
-        t_db_start = time.monotonic()
-        training_buf.add(parsed)
-        ctx.add_db_elapsed(time.monotonic() - t_db_start)
+    # HC/WC（調教データ）はデータ量が莫大なため、現状ではロードをスキップ
+    logger.debug(
+        "調教データ %s はデータ量が莫大なため、ロードをスキップします", record_spec
+    )
+    return False
 
-    ctx.increment_record_count(record_spec)
-    return True
+    # 以下は将来の実装用にコメントアウト
+    # if ctx.phase == "races":
+    #     training_buf = ctx.ensure_training_buffer()
+    #     t_db_start = time.monotonic()
+    #     training_buf.add(parsed)
+    #     ctx.add_db_elapsed(time.monotonic() - t_db_start)
+    #
+    # ctx.increment_record_count(record_spec)
+    # return True
 
 
 def handle_courses_record(

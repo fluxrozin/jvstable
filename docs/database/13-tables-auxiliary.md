@@ -102,20 +102,18 @@ CREATE TABLE pedigree_closure (
 
 **4・5 代投入時の重複抑止（重要）**: 理論上、1 頭（descendant_cd）あたり 4 代前は**最大 16 件**（5 代前は最大 32 件）である。しかし `breeding_horses` テーブルでは主キーが `breeding_reg_no` であり、`horse_cd` は非ユニークである（同一馬が複数の繁殖登録番号を持つ場合がある）。そのため、`horse_cd` で直接 JOIN すると 1 対多になり、4・5 代目のレコードが数百〜千件単位で爆発的に増殖する不具合が起きる。
 
-この問題を防ぐため、プロシージャでは `breeding_horses` との JOIN 時に **`DISTINCT ON (horse_cd)`** でユニークに絞るサブクエリを使用している：
+この問題を防ぐため、プロシージャでは `breeding_horses` との JOIN 時に **`breeding_reg_no`（主キー）** を使用している。`breeding_reg_no` はユニークなので、重複は発生しない：
 
 ```sql
--- breeding_horses から 4 代目を追加する際のサブクエリ例
-JOIN (
-    SELECT DISTINCT ON (horse_cd)
-           horse_cd, sire_breeding_reg_no, dam_breeding_reg_no
-    FROM breeding_horses
-    WHERE horse_cd IS NOT NULL
-    ORDER BY horse_cd, breeding_reg_no DESC  -- 最新の登録を優先
-) bh_one ON bh_one.horse_cd = t.ancestor_cd AND bh_one.sire_breeding_reg_no IS NOT NULL
+-- breeding_horses から 4 代目（sire側）を追加する際の JOIN 例
+-- ancestor_cd は繁殖登録番号形式なので、breeding_horses.breeding_reg_no と JOIN する
+JOIN breeding_horses bh_one ON bh_one.breeding_reg_no = t.ancestor_cd AND bh_one.sire_breeding_reg_no IS NOT NULL
+JOIN breeding_horses bh_parent ON bh_parent.breeding_reg_no = bh_one.sire_breeding_reg_no AND bh_parent.horse_cd IS NOT NULL
 ```
 
-これにより、同一 `horse_cd` につき**代表 1 行だけ**を使い、同一 descendant の 4 代前は最大 16 件に収まる。
+**重要**: `pedigree_closure` の `ancestor_cd`（3代目）は繁殖登録番号形式（`'11...'`形式）であり、`horses.horse_cd`（血統登録番号形式、`'2022...'`形式）とは異なる。そのため、`breeding_horses.breeding_reg_no` を使って JOIN する必要がある。
+
+これにより、同一 descendant の 4 代前は最大 16 件に収まる。
 
 **所要時間と 4 時間かかる場合の確認**: 再帰 CTE と GROUP BY のため、**horses の行数・環境によっては 1〜4 時間以上**かかることがある。特に次の点を確認する。
 
@@ -210,6 +208,8 @@ SK は**現行では未実装**。HN は上記のとおり pedigree フェーズ
 ## 3. training_records（調教記録）
 
 JV-Data の **SLOP**（坂路調教情報、レコード種別 HC / JV_HC_HANRO）および **WOOD**（ウッドチップ調教情報、レコード種別 WC / JV_WC_WOOD）構造体に対応する。
+
+**注意**: HC/WC（調教データ）はデータ量が莫大なため、現状ではロードをスキップしている。テーブル定義は将来の実装に備えて残しているが、データは投入されない。
 
 ```sql
 CREATE TABLE training_records (

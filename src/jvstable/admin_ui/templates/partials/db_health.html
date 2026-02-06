@@ -1,26 +1,36 @@
 {% if health.connected %}
-<p>
-    <span style="color: green;">● 接続中</span>
-    | DB全体サイズ: <strong>{{ health.total_size }}</strong>
-</p>
-<h4>テーブルサイズ Top10</h4>
-<table>
-    <thead>
-        <tr>
-            <th>テーブル</th>
-            <th style="text-align: right;">サイズ</th>
-        </tr>
-    </thead>
-    <tbody>
-        {% for item in health.table_sizes %}
-        <tr>
-            <td>{{ item.table }}</td>
-            <td style="text-align: right;">{{ item.size }}</td>
-        </tr>
-        {% endfor %}
-    </tbody>
-</table>
+<div class="mb-3 flex items-center gap-4">
+    <span class="inline-flex items-center bg-green-100 text-green-800 text-sm font-medium px-2.5 py-0.5 rounded">
+        <span class="w-2 h-2 me-1.5 bg-green-500 rounded-full"></span>
+        接続中
+    </span>
+    <span class="text-sm text-gray-600">
+        DB全体サイズ: <strong class="text-gray-900">{{ health.total_size }}</strong>
+    </span>
+</div>
+<h6 class="text-sm font-semibold text-gray-700 mb-2">テーブルサイズ Top10</h6>
+<div class="relative overflow-x-auto">
+    <table class="w-full text-sm text-left text-gray-500">
+        <thead class="text-xs text-gray-700 uppercase bg-gray-50">
+            <tr>
+                <th scope="col" class="px-4 py-2">テーブル</th>
+                <th scope="col" class="px-4 py-2 text-right">サイズ</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for item in health.table_sizes %}
+            <tr class="bg-white border-b">
+                <td class="px-4 py-2 font-medium text-gray-900">{{ item.table }}</td>
+                <td class="px-4 py-2 text-right">{{ item.size }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
 {% else %}
-<p style="color: red;">● 接続エラー</p>
-<p>データベースに接続できませんでした。設定を確認してください。</p>
+<div class="flex items-center p-4 text-sm text-red-800 bg-red-50 rounded-lg" role="alert">
+    <span class="w-2 h-2 me-2 bg-red-500 rounded-full"></span>
+    <span class="font-medium">接続エラー</span>
+    <span class="ms-2">データベースに接続できませんでした。設定を確認してください。</span>
+</div>
 {% endif %}

@@ -2,15 +2,27 @@
 
 from __future__ import annotations
 
+from datetime import date as date_type
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import Boolean, Column, MetaData, String, Table
+from sqlalchemy import Boolean, Column, Date, MetaData, String, Table
 from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
 from sqlalchemy.engine import Engine
 
 from jvstable.loaders.masters._common import dedupe_rows_by_key
 
 Conn = Any
+
+
+def _parse_date(val: str | None) -> date_type | None:
+    """YYYY-MM-DD 形式の文字列を datetime.date に変換する。"""
+    if not val or val.strip() == "":
+        return None
+    try:
+        return date_type.fromisoformat(val)
+    except ValueError:
+        return None
+
 
 # テーブル定義（insertmanyvalues 用）
 _metadata = MetaData()
@@ -26,6 +38,7 @@ _breeders_table = Table(
     Column("current_season_record", JSONB),
     Column("career_record", JSONB),
     Column("is_stub", Boolean),
+    Column("jv_created_date", Date),
 )
 
 
@@ -49,6 +62,7 @@ def _prepare_breeder_row(
         "current_season_record": data.get("current_season_record"),
         "career_record": data.get("career_record"),
         "is_stub": is_stub,
+        "jv_created_date": _parse_date(data.get("jv_created_date")),
     }
 
 
@@ -131,4 +145,5 @@ def _breeder_row_params(
         f"current_season_record_{i}": data.get("current_season_record"),
         f"career_record_{i}": data.get("career_record"),
         f"is_stub_{i}": is_stub,
+        f"jv_created_date_{i}": data.get("jv_created_date"),
     }

@@ -1,55 +1,151 @@
 {% extends "base.html" %}
 {% block title %}ダッシュボード - JVStable Admin{% endblock %}
 {% block content %}
-<h1>ダッシュボード</h1>
-
-<div class="grid">
-    <article class="card">
-        <header>
-            <h3>レコード数サマリ</h3>
-            <button class="outline" hx-get="/api/record-counts" hx-target="#record-counts" hx-swap="innerHTML">
-                更新
-            </button>
-        </header>
-        <div id="record-counts" hx-get="/api/record-counts" hx-trigger="load">
-            <p aria-busy="true">読み込み中...</p>
-        </div>
-    </article>
-    <article class="card">
-        <header>
-            <h3>残留ゴースト</h3>
-            <button class="outline" hx-get="/api/ghost-stats" hx-target="#ghost-stats" hx-swap="innerHTML">
-                更新
-            </button>
-        </header>
-        <div id="ghost-stats" hx-get="/api/ghost-stats" hx-trigger="load">
-            <p aria-busy="true">読み込み中...</p>
-        </div>
-    </article>
+<div class="mb-4">
+    <h1 class="text-2xl font-bold text-gray-900">ダッシュボード</h1>
 </div>
 
-<div class="grid">
-    <article class="card">
-        <header>
-            <h3>最新ロード情報</h3>
-            <button class="outline" hx-get="/api/load-progress" hx-target="#load-progress" hx-swap="innerHTML">
-                更新
-            </button>
-        </header>
-        <div id="load-progress" hx-get="/api/load-progress" hx-trigger="load">
-            <p aria-busy="true">読み込み中...</p>
+<!-- DBパフォーマンスメトリクス -->
+<div class="p-4 mb-4 bg-white border border-gray-200 rounded-lg shadow">
+    <div class="flex items-center justify-between mb-4">
+        <h5 class="text-lg font-bold text-gray-900">データベース健康状態</h5>
+        <button type="button" 
+                class="text-blue-700 border border-blue-700 hover:bg-blue-700 hover:text-white font-medium rounded-lg text-sm px-3 py-1.5 inline-flex items-center"
+                hx-get="/api/db-metrics" hx-target="#db-metrics" hx-swap="innerHTML">
+            <span class="htmx-indicator me-2">
+                <svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                </svg>
+            </span>
+            更新
+        </button>
+    </div>
+    <div id="db-metrics" hx-get="/api/db-metrics" hx-trigger="load">
+        <div class="flex items-center justify-center py-8">
+            <svg class="w-8 h-8 text-gray-200 animate-spin fill-blue-600" viewBox="0 0 100 101" fill="none">
+                <path d="M100 50.5908C100 78.2051 77.6142 100.591 50 100.591C22.3858 100.591 0 78.2051 0 50.5908C0 22.9766 22.3858 0.59082 50 0.59082C77.6142 0.59082 100 22.9766 100 50.5908ZM9.08144 50.5908C9.08144 73.1895 27.4013 91.5094 50 91.5094C72.5987 91.5094 90.9186 73.1895 90.9186 50.5908C90.9186 27.9921 72.5987 9.67226 50 9.67226C27.4013 9.67226 9.08144 27.9921 9.08144 50.5908Z" fill="currentColor"/>
+                <path d="M93.9676 39.0409C96.393 38.4038 97.8624 35.9116 97.0079 33.5539C95.2932 28.8227 92.871 24.3692 89.8167 20.348C85.8452 15.1192 80.8826 10.7238 75.2124 7.41289C69.5422 4.10194 63.2754 1.94025 56.7698 1.05124C51.7666 0.367541 46.6976 0.446843 41.7345 1.27873C39.2613 1.69328 37.813 4.19778 38.4501 6.62326C39.0873 9.04874 41.5694 10.4717 44.0505 10.1071C47.8511 9.54855 51.7191 9.52689 55.5402 10.0491C60.8642 10.7766 65.9928 12.5457 70.6331 15.2552C75.2735 17.9648 79.3347 21.5619 82.5849 25.841C84.9175 28.9121 86.7997 32.2913 88.1811 35.8758C89.083 38.2158 91.5421 39.6781 93.9676 39.0409Z" fill="currentFill"/>
+            </svg>
+            <span class="sr-only">読み込み中...</span>
         </div>
-    </article>
-    <article class="card">
-        <header>
-            <h3>DBヘルス</h3>
-            <button class="outline" hx-get="/api/db-health" hx-target="#db-health" hx-swap="innerHTML">
-                更新
-            </button>
-        </header>
-        <div id="db-health" hx-get="/api/db-health" hx-trigger="load">
-            <p aria-busy="true">読み込み中...</p>
+    </div>
+</div>
+
+<!-- タブ: レコードサマリ / 残留ゴースト / DBヘルス -->
+<div class="p-4 bg-white border border-gray-200 rounded-lg shadow">
+    <!-- タブナビゲーション -->
+    <div class="mb-4 border-b border-gray-200">
+        <ul class="flex flex-wrap -mb-px text-sm font-medium text-center" id="db-info-tabs" data-tabs-toggle="#db-info-content" role="tablist">
+            <li class="me-2" role="presentation">
+                <button class="inline-flex items-center justify-center p-4 border-b-2 rounded-t-lg hover:text-gray-600 hover:border-gray-300" 
+                        id="record-counts-tab" data-tabs-target="#record-counts-panel" type="button" role="tab" aria-controls="record-counts-panel" aria-selected="true">
+                    <svg class="w-4 h-4 me-2 text-gray-400" fill="currentColor" viewBox="0 0 20 20">
+                        <path d="M3 4a1 1 0 011-1h12a1 1 0 011 1v2a1 1 0 01-1 1H4a1 1 0 01-1-1V4zM3 10a1 1 0 011-1h6a1 1 0 011 1v6a1 1 0 01-1 1H4a1 1 0 01-1-1v-6zM14 9a1 1 0 00-1 1v6a1 1 0 001 1h2a1 1 0 001-1v-6a1 1 0 00-1-1h-2z"></path>
+                    </svg>
+                    レコード数
+                </button>
+            </li>
+            <li class="me-2" role="presentation">
+                <button class="inline-flex items-center justify-center p-4 border-b-2 border-transparent rounded-t-lg hover:text-gray-600 hover:border-gray-300" 
+                        id="ghost-stats-tab" data-tabs-target="#ghost-stats-panel" type="button" role="tab" aria-controls="ghost-stats-panel" aria-selected="false">
+                    <svg class="w-4 h-4 me-2 text-gray-400" fill="currentColor" viewBox="0 0 20 20">
+                        <path fill-rule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clip-rule="evenodd"></path>
+                    </svg>
+                    残留ゴースト
+                </button>
+            </li>
+            <li role="presentation">
+                <button class="inline-flex items-center justify-center p-4 border-b-2 border-transparent rounded-t-lg hover:text-gray-600 hover:border-gray-300" 
+                        id="db-health-tab" data-tabs-target="#db-health-panel" type="button" role="tab" aria-controls="db-health-panel" aria-selected="false">
+                    <svg class="w-4 h-4 me-2 text-gray-400" fill="currentColor" viewBox="0 0 20 20">
+                        <path fill-rule="evenodd" d="M3 5a2 2 0 012-2h10a2 2 0 012 2v8a2 2 0 01-2 2h-2.22l.123.489.804.805A1 1 0 0113 18H7a1 1 0 01-.707-1.707l.804-.804L7.22 15H5a2 2 0 01-2-2V5zm5.771 7H5V5h10v7H8.771z" clip-rule="evenodd"></path>
+                    </svg>
+                    DBヘルス
+                </button>
+            </li>
+        </ul>
+    </div>
+    
+    <!-- タブコンテンツ -->
+    <div id="db-info-content">
+        <!-- レコード数サマリ -->
+        <div class="hidden" id="record-counts-panel" role="tabpanel" aria-labelledby="record-counts-tab">
+            <div class="flex items-center justify-end mb-3">
+                <button type="button" 
+                        class="text-blue-700 border border-blue-700 hover:bg-blue-700 hover:text-white font-medium rounded-lg text-sm px-3 py-1.5 inline-flex items-center"
+                        hx-get="/api/record-counts" hx-target="#record-counts" hx-swap="innerHTML">
+                    <span class="htmx-indicator me-2">
+                        <svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                        </svg>
+                    </span>
+                    更新
+                </button>
+            </div>
+            <div id="record-counts" hx-get="/api/record-counts" hx-trigger="load">
+                <div class="flex items-center justify-center py-8">
+                    <svg class="w-8 h-8 text-gray-200 animate-spin fill-blue-600" viewBox="0 0 100 101" fill="none">
+                        <path d="M100 50.5908C100 78.2051 77.6142 100.591 50 100.591C22.3858 100.591 0 78.2051 0 50.5908C0 22.9766 22.3858 0.59082 50 0.59082C77.6142 0.59082 100 22.9766 100 50.5908ZM9.08144 50.5908C9.08144 73.1895 27.4013 91.5094 50 91.5094C72.5987 91.5094 90.9186 73.1895 90.9186 50.5908C90.9186 27.9921 72.5987 9.67226 50 9.67226C27.4013 9.67226 9.08144 27.9921 9.08144 50.5908Z" fill="currentColor"/>
+                        <path d="M93.9676 39.0409C96.393 38.4038 97.8624 35.9116 97.0079 33.5539C95.2932 28.8227 92.871 24.3692 89.8167 20.348C85.8452 15.1192 80.8826 10.7238 75.2124 7.41289C69.5422 4.10194 63.2754 1.94025 56.7698 1.05124C51.7666 0.367541 46.6976 0.446843 41.7345 1.27873C39.2613 1.69328 37.813 4.19778 38.4501 6.62326C39.0873 9.04874 41.5694 10.4717 44.0505 10.1071C47.8511 9.54855 51.7191 9.52689 55.5402 10.0491C60.8642 10.7766 65.9928 12.5457 70.6331 15.2552C75.2735 17.9648 79.3347 21.5619 82.5849 25.841C84.9175 28.9121 86.7997 32.2913 88.1811 35.8758C89.083 38.2158 91.5421 39.6781 93.9676 39.0409Z" fill="currentFill"/>
+                    </svg>
+                    <span class="sr-only">読み込み中...</span>
+                </div>
+            </div>
         </div>
-    </article>
+        
+        <!-- 残留ゴースト -->
+        <div class="hidden" id="ghost-stats-panel" role="tabpanel" aria-labelledby="ghost-stats-tab">
+            <div class="flex items-center justify-end mb-3">
+                <button type="button" 
+                        class="text-blue-700 border border-blue-700 hover:bg-blue-700 hover:text-white font-medium rounded-lg text-sm px-3 py-1.5 inline-flex items-center"
+                        hx-get="/api/ghost-stats" hx-target="#ghost-stats" hx-swap="innerHTML">
+                    <span class="htmx-indicator me-2">
+                        <svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                        </svg>
+                    </span>
+                    更新
+                </button>
+            </div>
+            <div id="ghost-stats" hx-get="/api/ghost-stats" hx-trigger="load">
+                <div class="flex items-center justify-center py-8">
+                    <svg class="w-8 h-8 text-gray-200 animate-spin fill-blue-600" viewBox="0 0 100 101" fill="none">
+                        <path d="M100 50.5908C100 78.2051 77.6142 100.591 50 100.591C22.3858 100.591 0 78.2051 0 50.5908C0 22.9766 22.3858 0.59082 50 0.59082C77.6142 0.59082 100 22.9766 100 50.5908ZM9.08144 50.5908C9.08144 73.1895 27.4013 91.5094 50 91.5094C72.5987 91.5094 90.9186 73.1895 90.9186 50.5908C90.9186 27.9921 72.5987 9.67226 50 9.67226C27.4013 9.67226 9.08144 27.9921 9.08144 50.5908Z" fill="currentColor"/>
+                        <path d="M93.9676 39.0409C96.393 38.4038 97.8624 35.9116 97.0079 33.5539C95.2932 28.8227 92.871 24.3692 89.8167 20.348C85.8452 15.1192 80.8826 10.7238 75.2124 7.41289C69.5422 4.10194 63.2754 1.94025 56.7698 1.05124C51.7666 0.367541 46.6976 0.446843 41.7345 1.27873C39.2613 1.69328 37.813 4.19778 38.4501 6.62326C39.0873 9.04874 41.5694 10.4717 44.0505 10.1071C47.8511 9.54855 51.7191 9.52689 55.5402 10.0491C60.8642 10.7766 65.9928 12.5457 70.6331 15.2552C75.2735 17.9648 79.3347 21.5619 82.5849 25.841C84.9175 28.9121 86.7997 32.2913 88.1811 35.8758C89.083 38.2158 91.5421 39.6781 93.9676 39.0409Z" fill="currentFill"/>
+                    </svg>
+                    <span class="sr-only">読み込み中...</span>
+                </div>
+            </div>
+        </div>
+        
+        <!-- DBヘルス -->
+        <div class="hidden" id="db-health-panel" role="tabpanel" aria-labelledby="db-health-tab">
+            <div class="flex items-center justify-end mb-3">
+                <button type="button" 
+                        class="text-blue-700 border border-blue-700 hover:bg-blue-700 hover:text-white font-medium rounded-lg text-sm px-3 py-1.5 inline-flex items-center"
+                        hx-get="/api/db-health" hx-target="#db-health" hx-swap="innerHTML">
+                    <span class="htmx-indicator me-2">
+                        <svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                        </svg>
+                    </span>
+                    更新
+                </button>
+            </div>
+            <div id="db-health" hx-get="/api/db-health" hx-trigger="load">
+                <div class="flex items-center justify-center py-8">
+                    <svg class="w-8 h-8 text-gray-200 animate-spin fill-blue-600" viewBox="0 0 100 101" fill="none">
+                        <path d="M100 50.5908C100 78.2051 77.6142 100.591 50 100.591C22.3858 100.591 0 78.2051 0 50.5908C0 22.9766 22.3858 0.59082 50 0.59082C77.6142 0.59082 100 22.9766 100 50.5908ZM9.08144 50.5908C9.08144 73.1895 27.4013 91.5094 50 91.5094C72.5987 91.5094 90.9186 73.1895 90.9186 50.5908C90.9186 27.9921 72.5987 9.67226 50 9.67226C27.4013 9.67226 9.08144 27.9921 9.08144 50.5908Z" fill="currentColor"/>
+                        <path d="M93.9676 39.0409C96.393 38.4038 97.8624 35.9116 97.0079 33.5539C95.2932 28.8227 92.871 24.3692 89.8167 20.348C85.8452 15.1192 80.8826 10.7238 75.2124 7.41289C69.5422 4.10194 63.2754 1.94025 56.7698 1.05124C51.7666 0.367541 46.6976 0.446843 41.7345 1.27873C39.2613 1.69328 37.813 4.19778 38.4501 6.62326C39.0873 9.04874 41.5694 10.4717 44.0505 10.1071C47.8511 9.54855 51.7191 9.52689 55.5402 10.0491C60.8642 10.7766 65.9928 12.5457 70.6331 15.2552C75.2735 17.9648 79.3347 21.5619 82.5849 25.841C84.9175 28.9121 86.7997 32.2913 88.1811 35.8758C89.083 38.2158 91.5421 39.6781 93.9676 39.0409Z" fill="currentFill"/>
+                    </svg>
+                    <span class="sr-only">読み込み中...</span>
+                </div>
+            </div>
+        </div>
+    </div>
 </div>
 {% endblock %}

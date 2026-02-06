@@ -12,9 +12,10 @@ Flask + HTMX による管理 UI の設計と実装を定義する。
 |------|------|------|
 | バックエンド | Flask | 軽量、32bit Python 対応 |
 | インタラクティブ UI | HTMX | JavaScript 不要で部分更新 |
-| スタイル | Pico CSS | 軽量 CSS フレームワーク（CDN） |
+| スタイル | Tailwind CSS + Flowbite | モダンな UI コンポーネント（CDN） |
 | テンプレート | Jinja2 | Flask 標準 |
 | 本番サーバー | waitress | Windows 対応 WSGI サーバー |
+| レイアウト | サイドナビゲーション | 固定サイドバー + メインコンテンツ |
 
 ### 1.2 32bit Python 対応
 
@@ -28,10 +29,20 @@ JV-Link COM は 32bit 専用のため、Streamlit（pyarrow 依存）は使用�
 
 | 機能 | 説明 | データソース |
 |------|------|-------------|
+| DB 健康状態 | キャッシュヒット率・接続率・クエリ時間・デッドタプル率をメーター表示 | DB 統計ビュー |
 | レコード数サマリ | 主要テーブルのレコード数 | DB クエリ |
 | 残留ゴースト | 7 日以上 is_stub=TRUE の件数 | DB クエリ |
 | 最新ロード情報 | 直近の load-data 実行情報 | `logs/load_progress.json` |
 | DB ヘルス | 接続状態・テーブルサイズ Top10 | DB クエリ |
+
+#### DB 健康状態メトリクス
+
+| 指標 | 説明 | データソース | 目安 |
+|------|------|-------------|------|
+| キャッシュヒット率 | RAM をどれだけ有効活用できているか | `pg_statio_user_tables` | 95% 以上が理想 |
+| 接続使用率 | 最大接続数に対する現在の接続数割合 | `pg_stat_activity` | 70% 以下が理想 |
+| 平均クエリ時間 | 実行中クエリの平均経過時間 | `pg_stat_activity` | 1 秒以下が理想 |
+| デッドタプル率 | 不要データ（ゴミ）の割合 | `pg_stat_user_tables` | 20% 以下が理想 |
 
 ### 2.2 データ運用（/operations）
 
@@ -41,7 +52,7 @@ JV-Link COM は 32bit 専用のため、Streamlit（pyarrow 依存）は使用�
 | check-stubs 実行 | ゴースト検知を実行 | - |
 | refresh-statistics 実行 | MV 更新を実行 | - |
 | refresh-derived 実行 | 派生カラム更新を実行 | target（all/interval_days/post_pace_position_4c_ratio/post_speed_figure）・--force |
-| 実行中コマンド | 実行状態を 5 秒ごとに自動更新 | - |
+| 実行中コマンド | 実行状態を 5 秒ごとに自動更新（UI/CLI 両方を検出） | - |
 | 最新ロード情報 | load_progress.json を 10 秒ごとに自動更新 | - |
 
 ### 2.3 ログ（/logs）
@@ -62,6 +73,7 @@ HTMX による部分更新用の内部 API。
 
 | エンドポイント | メソッド | 説明 |
 |---------------|---------|------|
+| `/api/db-metrics` | GET | DB パフォーマンスメトリクス（メーター表示用） |
 | `/api/record-counts` | GET | レコード数サマリ |
 | `/api/ghost-stats` | GET | 残留ゴースト件数 |
 | `/api/load-progress` | GET | 最新ロード情報 |
@@ -112,6 +124,7 @@ src/jvstable/admin_ui/
     └── partials/           # HTMX 部分更新用
         ├── command_result.html
         ├── db_health.html
+        ├── db_metrics.html
         ├── ghost_stats.html
         ├── load_progress.html
         ├── log_entries.html
@@ -168,8 +181,11 @@ NSSM（Non-Sucking Service Manager）によるサービス化設定は [07-start
 コマンドは `subprocess.Popen` でバックグラウンド実行される。
 
 - 同一タイプのコマンドは同時実行不可（排他制御）
-- 実行状態はメモリ上で管理（`_running_processes` 辞書）
+- 実行状態は以下の2つのソースから取得:
+  - **UI 起動**: メモリ上で管理（`_running_processes` 辞書）
+  - **CLI 起動**: `psutil` による OS プロセス検索
 - 5 秒ごとにポーリングで状態更新
+- CLI から直接実行したコマンドも UI で検出可能
 
 ### 7.2 コマンドタイプ
 
@@ -179,6 +195,7 @@ NSSM（Non-Sucking Service Manager）によるサービス化設定は [07-start
 | `check-stubs` | ゴースト検知 |
 | `refresh-statistics` | MV 更新 |
 | `refresh-derived` | 派生カラム更新 |
+| `refresh-pedigree` | 血統データ更新 |
 
 ---
 

@@ -407,6 +407,8 @@ class DataLoader:
         """
         COMM（CS＝コース）・SLOP（HC＝坂路調教）・WOOD（WC＝ウッドチップ調教）を開き、
         courses および training_records に格納する。
+
+        注意: HC/WC（調教データ）はデータ量が莫大なため、現状ではロードをスキップしている。
         """
         # option=2（速報）では COMM/SLOP/WOOD は JVOpen に指定できない（指定可能なのは RACE, TOKU 等のみ）
         if option == 2:
@@ -427,8 +429,9 @@ class DataLoader:
 
         # COMM (CS), SLOP (HC), WOOD (WC) の順に処理
         self._process_auxiliary_stream("COMM", "CS", fromtime_aux, option)
-        self._process_auxiliary_stream("SLOP", "HC", fromtime_aux, option)
-        self._process_auxiliary_stream("WOOD", "WC", fromtime_aux, option)
+        # HC/WC（調教データ）はデータ量が莫大なため、現状ではロードをスキップ
+        # self._process_auxiliary_stream("SLOP", "HC", fromtime_aux, option)
+        # self._process_auxiliary_stream("WOOD", "WC", fromtime_aux, option)
 
     def _wait_for_download(self, downloadcount: int) -> None:
         """

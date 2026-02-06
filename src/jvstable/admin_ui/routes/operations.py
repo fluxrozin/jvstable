@@ -22,9 +22,17 @@ def index() -> str:
 
 @bp.route("/api/running-commands")
 def api_running_commands() -> str:
-    """実行中コマンド一覧（HTMX部分更新用）."""
-    commands = get_running_commands()
-    return render_template("partials/running_commands.html", commands=commands)
+    """実行中コマンド一覧（HTMX部分更新用）.
+
+    Query params:
+        mode: "unique"（デフォルト）または "all"
+    """
+    mode = request.args.get("mode", "unique")
+    unique_only = mode != "all"
+    commands = get_running_commands(unique_only=unique_only)
+    return render_template(
+        "partials/running_commands.html", commands=commands, mode=mode
+    )
 
 
 @bp.route("/api/latest-run")

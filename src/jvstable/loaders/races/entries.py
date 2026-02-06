@@ -915,6 +915,8 @@ def upsert_race_entries_batch(
                 set_parts.append(
                     f"{col} = CASE WHEN NULLIF(TRIM(t.{col}), '') IS NOT NULL AND NULLIF(TRIM(t.{col}), '') != '' THEN CAST(NULLIF(TRIM(t.{col}), '') AS jsonb) ELSE NULL END"
                 )
+            elif col == "jv_created_date":
+                set_parts.append(f"{col} = NULLIF(TRIM(t.{col}), '')::date")
             else:
                 set_parts.append(f"{col} = NULLIF(TRIM(t.{col}), '')")
         set_parts.append("updated_at = CURRENT_TIMESTAMP")
