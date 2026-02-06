@@ -108,8 +108,8 @@ grep "ERROR" logs/jvstable.log
 
 | 方式 | 説明 |
 |------|------|
-| **Windows タスクスケジューラ** | 毎日 1 回だけ実行する場合は、下記の例で登録する。 |
-| **常駐方式（PM2 + schedule）** | 日次・複数時刻・ダッシュボード常駐・落ちても復帰・PC 再起動後も自動復帰が必要な場合は [07-startup-automation.md](07-startup-automation.md) を参照する。 |
+| **Windows タスクスケジューラ** | スケジュールジョブ（realtime, night）の定期実行に使用する。 |
+| **Windowsサービス（NSSM）** | 常駐アプリ（admin-ui）のサービス化に使用する。詳細は [07-startup-automation.md](07-startup-automation.md) を参照する。 |
 
 Windows タスクスケジューラで定期実行する例:
 

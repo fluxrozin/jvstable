@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import Boolean, Column, MetaData, String, Table
@@ -39,10 +38,6 @@ def _prepare_breeder_row(
         return None
     breeder_name = (data.get("breeder_name") or "").strip() or str(breeder_cd)
 
-    def _json_val(col: str) -> Optional[str]:
-        val = data.get(col)
-        return json.dumps(val, ensure_ascii=False) if val is not None else None
-
     return {
         "breeder_cd": breeder_cd,
         "breeder_name": breeder_name,
@@ -51,8 +46,8 @@ def _prepare_breeder_row(
         or None,
         "breeder_name_eng": (data.get("breeder_name_eng") or "").strip() or None,
         "address": (data.get("address") or "").strip() or None,
-        "current_season_record": _json_val("current_season_record"),
-        "career_record": _json_val("career_record"),
+        "current_season_record": data.get("current_season_record"),
+        "career_record": data.get("career_record"),
         "is_stub": is_stub,
     }
 
@@ -125,9 +120,6 @@ def _breeder_row_params(
         return None
     breeder_name = (data.get("breeder_name") or "").strip() or str(breeder_cd)
 
-    def _j(raw: Any) -> Optional[str]:
-        return json.dumps(raw, ensure_ascii=False) if raw is not None else None
-
     return {
         f"breeder_cd_{i}": breeder_cd,
         f"breeder_name_{i}": breeder_name,
@@ -136,7 +128,7 @@ def _breeder_row_params(
         or None,
         f"breeder_name_eng_{i}": (data.get("breeder_name_eng") or "").strip() or None,
         f"address_{i}": (data.get("address") or "").strip() or None,
-        f"current_season_record_{i}": _j(data.get("current_season_record")),
-        f"career_record_{i}": _j(data.get("career_record")),
+        f"current_season_record_{i}": data.get("current_season_record"),
+        f"career_record_{i}": data.get("career_record"),
         f"is_stub_{i}": is_stub,
     }

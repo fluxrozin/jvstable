@@ -7,12 +7,31 @@ from typing import Any, Optional
 
 from jvstable.parsers._common import (
     RECORD_ID,
+    YMD,
     extract_string,
     odds_jv_to_float,
     parse_int,
     race_date_from_data,
     race_id_from_data,
 )
+
+
+def _make_date_to_iso(ymd: Optional[YMD]) -> Optional[str]:
+    """YMD構造体をISO日付文字列（YYYY-MM-DD）に変換."""
+    if ymd is None:
+        return None
+    if not ymd.year or not ymd.month or not ymd.day:
+        return None
+    try:
+        y = int(ymd.year)
+        m = int(ymd.month)
+        d = int(ymd.day)
+        if m < 1 or m > 12 or d < 1 or d > 31:
+            return None
+        return f"{y:04d}-{m:02d}-{d:02d}"
+    except (ValueError, TypeError):
+        return None
+
 
 __all__ = [
     "parse_o1",
@@ -43,6 +62,8 @@ def parse_o1(data: bytes) -> Optional[dict[str, Any]]:
     if not race_id:
         return None
     happyo = extract_string(data, 27, 8)
+    # jv_created_date: RECORD_ID.MakeDate (位置4から8バイト、YMD構造体)
+    jv_created_date = _make_date_to_iso(header.make_date)
     rows: list[dict[str, Any]] = []
     for i in range(28):
         base = 43 + 8 * i
@@ -64,6 +85,7 @@ def parse_o1(data: bytes) -> Optional[dict[str, Any]]:
                 "popularity": parse_int(extract_string(data, base + 6, 2)),
                 "announcement_time": happyo or None,
                 "race_date": race_date,
+                "jv_created_date": jv_created_date,
             }
         )
     for i in range(28):
@@ -85,8 +107,9 @@ def parse_o1(data: bytes) -> Optional[dict[str, Any]]:
                 "odds_low": odds_jv_to_float(odds_lo) if odds_lo else None,
                 "odds_high": odds_jv_to_float(odds_hi) if odds_hi else None,
                 "popularity": parse_int(extract_string(data, base + 10, 2)),
-                "announcement_time": None,
+                "announcement_time": happyo or None,
                 "race_date": race_date,
+                "jv_created_date": jv_created_date,
             }
         )
     for i in range(36):
@@ -107,8 +130,9 @@ def parse_o1(data: bytes) -> Optional[dict[str, Any]]:
                 "odds_low": None,
                 "odds_high": None,
                 "popularity": parse_int(extract_string(data, base + 7, 2)),
-                "announcement_time": None,
+                "announcement_time": happyo or None,
                 "race_date": race_date,
+                "jv_created_date": jv_created_date,
             }
         )
     return {
@@ -116,6 +140,7 @@ def parse_o1(data: bytes) -> Optional[dict[str, Any]]:
         "race_id": race_id,
         "race_date": race_date,
         "announcement_time": happyo,
+        "jv_created_date": jv_created_date,
         "rows": rows,
     }
 
@@ -131,6 +156,9 @@ def parse_o2(data: bytes) -> Optional[dict[str, Any]]:
     race_date = race_date_from_data(data, 11)
     if not race_id:
         return None
+    # HappyoTime: 位置28から8バイト (MDHM形式)
+    happyo = extract_string(data, 27, 8)
+    jv_created_date = _make_date_to_iso(header.make_date)
     rows = []
     for i in range(153):
         base = 40 + 13 * i
@@ -154,14 +182,17 @@ def parse_o2(data: bytes) -> Optional[dict[str, Any]]:
                 "odds_low": None,
                 "odds_high": None,
                 "popularity": parse_int(extract_string(data, base + 10, 3)),
-                "announcement_time": None,
+                "announcement_time": happyo or None,
                 "race_date": race_date,
+                "jv_created_date": jv_created_date,
             }
         )
     return {
         "record_spec": "O2",
         "race_id": race_id,
         "race_date": race_date,
+        "announcement_time": happyo,
+        "jv_created_date": jv_created_date,
         "rows": rows,
     }
 
@@ -177,6 +208,9 @@ def parse_o3(data: bytes) -> Optional[dict[str, Any]]:
     race_date = race_date_from_data(data, 11)
     if not race_id:
         return None
+    # HappyoTime: 位置28から8バイト (MDHM形式)
+    happyo = extract_string(data, 27, 8)
+    jv_created_date = _make_date_to_iso(header.make_date)
     rows = []
     for i in range(153):
         base = 40 + 17 * i
@@ -198,14 +232,17 @@ def parse_o3(data: bytes) -> Optional[dict[str, Any]]:
                 "odds_low": odds_jv_to_float(odds_lo_s) if odds_lo_s else None,
                 "odds_high": odds_jv_to_float(odds_hi_s) if odds_hi_s else None,
                 "popularity": parse_int(extract_string(data, base + 14, 3)),
-                "announcement_time": None,
+                "announcement_time": happyo or None,
                 "race_date": race_date,
+                "jv_created_date": jv_created_date,
             }
         )
     return {
         "record_spec": "O3",
         "race_id": race_id,
         "race_date": race_date,
+        "announcement_time": happyo,
+        "jv_created_date": jv_created_date,
         "rows": rows,
     }
 
@@ -221,6 +258,9 @@ def parse_o4(data: bytes) -> Optional[dict[str, Any]]:
     race_date = race_date_from_data(data, 11)
     if not race_id:
         return None
+    # HappyoTime: 位置28から8バイト (MDHM形式)
+    happyo = extract_string(data, 27, 8)
+    jv_created_date = _make_date_to_iso(header.make_date)
     rows = []
     for i in range(306):
         base = 40 + 13 * i
@@ -241,14 +281,17 @@ def parse_o4(data: bytes) -> Optional[dict[str, Any]]:
                 "odds_low": None,
                 "odds_high": None,
                 "popularity": parse_int(extract_string(data, base + 10, 3)),
-                "announcement_time": None,
+                "announcement_time": happyo or None,
                 "race_date": race_date,
+                "jv_created_date": jv_created_date,
             }
         )
     return {
         "record_spec": "O4",
         "race_id": race_id,
         "race_date": race_date,
+        "announcement_time": happyo,
+        "jv_created_date": jv_created_date,
         "rows": rows,
     }
 
@@ -264,6 +307,9 @@ def parse_o5(data: bytes) -> Optional[dict[str, Any]]:
     race_date = race_date_from_data(data, 11)
     if not race_id:
         return None
+    # HappyoTime: 位置28から8バイト (MDHM形式)
+    happyo = extract_string(data, 27, 8)
+    jv_created_date = _make_date_to_iso(header.make_date)
     rows = []
     for i in range(816):
         base = 40 + 15 * i
@@ -283,14 +329,17 @@ def parse_o5(data: bytes) -> Optional[dict[str, Any]]:
                 "odds_low": None,
                 "odds_high": None,
                 "popularity": parse_int(extract_string(data, base + 12, 3)),
-                "announcement_time": None,
+                "announcement_time": happyo or None,
                 "race_date": race_date,
+                "jv_created_date": jv_created_date,
             }
         )
     return {
         "record_spec": "O5",
         "race_id": race_id,
         "race_date": race_date,
+        "announcement_time": happyo,
+        "jv_created_date": jv_created_date,
         "rows": rows,
     }
 
@@ -306,6 +355,9 @@ def parse_o6(data: bytes) -> Optional[dict[str, Any]]:
     race_date = race_date_from_data(data, 11)
     if not race_id:
         return None
+    # HappyoTime: 位置28から8バイト (MDHM形式)
+    happyo = extract_string(data, 27, 8)
+    jv_created_date = _make_date_to_iso(header.make_date)
     rows = []
     for i in range(4896):
         base = 40 + 17 * i
@@ -325,14 +377,17 @@ def parse_o6(data: bytes) -> Optional[dict[str, Any]]:
                 "odds_low": None,
                 "odds_high": None,
                 "popularity": parse_int(extract_string(data, base + 13, 4)),
-                "announcement_time": None,
+                "announcement_time": happyo or None,
                 "race_date": race_date,
+                "jv_created_date": jv_created_date,
             }
         )
     return {
         "record_spec": "O6",
         "race_id": race_id,
         "race_date": race_date,
+        "announcement_time": happyo,
+        "jv_created_date": jv_created_date,
         "rows": rows,
     }
 
@@ -350,6 +405,7 @@ def parse_hr(data: bytes) -> Optional[dict[str, Any]]:
     race_id = race_id_from_data(data, 11)
     if not race_id:
         return None
+    jv_created_date = _make_date_to_iso(header.make_date)
     rows: list[dict[str, Any]] = []
     types_and_ranges: list[tuple[str, int, int, int]] = [
         ("win", 3, 102, 13),
@@ -403,9 +459,15 @@ def parse_hr(data: bytes) -> Optional[dict[str, Any]]:
                     "popularity": parse_int(
                         extract_string(data, base + pop_offset, pop_len)
                     ),
+                    "jv_created_date": jv_created_date,
                 }
             )
-    return {"record_spec": "HR", "race_id": race_id, "rows": rows}
+    return {
+        "record_spec": "HR",
+        "race_id": race_id,
+        "jv_created_date": jv_created_date,
+        "rows": rows,
+    }
 
 
 def parse_h1(data: bytes) -> Optional[dict[str, Any]]:
@@ -421,6 +483,7 @@ def parse_h1(data: bytes) -> Optional[dict[str, Any]]:
     race_id = race_id_from_data(data, 11)
     if not race_id:
         return None
+    jv_created_date = _make_date_to_iso(header.make_date)
     rows: list[dict[str, Any]] = []
     for ticket_type, start in [("win", 83), ("place", 503)]:
         for i in range(28):
@@ -439,9 +502,15 @@ def parse_h1(data: bytes) -> Optional[dict[str, Any]]:
                     "ticket_type": ticket_type,
                     "horse_numbers": [n],
                     "ticket_count": cnt if cnt is not None else 0,
+                    "jv_created_date": jv_created_date,
                 }
             )
-    return {"record_spec": "H1", "race_id": race_id, "rows": rows}
+    return {
+        "record_spec": "H1",
+        "race_id": race_id,
+        "jv_created_date": jv_created_date,
+        "rows": rows,
+    }
 
 
 def parse_h6(data: bytes) -> Optional[dict[str, Any]]:
@@ -457,6 +526,7 @@ def parse_h6(data: bytes) -> Optional[dict[str, Any]]:
     race_id = race_id_from_data(data, 11)
     if not race_id:
         return None
+    jv_created_date = _make_date_to_iso(header.make_date)
     rows: list[dict[str, Any]] = []
     for i in range(4896):
         base = 50 + 21 * i
@@ -477,6 +547,12 @@ def parse_h6(data: bytes) -> Optional[dict[str, Any]]:
                 "ticket_type": "trifecta",
                 "horse_numbers": horse_nums,
                 "ticket_count": cnt if cnt is not None else 0,
+                "jv_created_date": jv_created_date,
             }
         )
-    return {"record_spec": "H6", "race_id": race_id, "rows": rows}
+    return {
+        "record_spec": "H6",
+        "race_id": race_id,
+        "jv_created_date": jv_created_date,
+        "rows": rows,
+    }

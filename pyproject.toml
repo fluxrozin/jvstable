@@ -11,18 +11,21 @@ dependencies = [
     "alembic>=1.18.3",
     "beautifulsoup4>=4.14.3",
     "fastapi>=0.115.0",
+    "flask>=3.1.2",
     "lxml>=6.0.2",
     "openpyxl>=3.1.5",
     "pandas<2",
     "pg8000>=1.31.5",
     "playwright>=1.57.0",
     "playwright-stealth>=2.0.1",
+    "psutil>=7.2.2",
     "pydantic>=2.12.5",
     "python-dotenv>=1.2.1",
     "pywin32>=311",
     "schedule>=1.2.2",
     "sqlalchemy>=2.0.46",
     "uvicorn>=0.30.0",
+    "waitress>=3.0.2",
 ]
 
 [project.scripts]
@@ -58,3 +61,6 @@ dev = [
 markers = [
     "integration: 結合テスト（PostgreSQL 接続が必要、DB 未設定時はスキップ）",
 ]
+
+[tool.uv]
+link-mode = "copy"

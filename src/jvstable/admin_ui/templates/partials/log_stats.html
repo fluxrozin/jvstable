@@ -1,0 +1,28 @@
+{% if stats %}
+<table>
+    <thead>
+        <tr>
+            <th>レベル</th>
+            <th style="text-align: right;">件数</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for level, count in stats.items() %}
+        <tr>
+            <td>
+                {% if level == 'ERROR' or level == 'CRITICAL' %}
+                <span style="color: red;">{{ level }}</span>
+                {% elif level == 'WARNING' %}
+                <span style="color: orange;">{{ level }}</span>
+                {% else %}
+                {{ level }}
+                {% endif %}
+            </td>
+            <td style="text-align: right;">{{ "{:,}".format(count) }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p>統計情報を取得できませんでした。</p>
+{% endif %}

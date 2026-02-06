@@ -38,6 +38,7 @@ _DESIGN_RECORD_SPEC_TO_SAVE_TARGET = {
     "HN": "breeding_horses",
     "DM": "dm_mining_predictions",
     "TM": "tm_mining_predictions",
+    "JG": "race_entries(除外)",
 }
 
 # 設計書「O5/O6 はパースせず読み飛ばす」「H6 はローダーで投入しない」→ マッピングに含めない

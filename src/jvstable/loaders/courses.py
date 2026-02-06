@@ -31,6 +31,7 @@ def _course_row_params(data: Dict[str, Any], idx: int) -> Dict[str, Any] | None:
         f"distance_{idx}": distance_int,
         f"modification_date_{idx}": data.get("modification_date"),
         f"course_description_{idx}": data.get("course_description"),
+        f"jv_created_date_{idx}": data.get("jv_created_date"),
     }
 
 
@@ -67,18 +68,19 @@ def upsert_courses_batch(conn: Conn, rows: List[Dict[str, Any]]) -> None:
         flat.update(p)
     placeholders = [
         f"(:course_cd_{i}, :track_cd_{i}, :distance_{i},"
-        f" :modification_date_{i}, :course_description_{i})"
+        f" :modification_date_{i}, :course_description_{i}, :jv_created_date_{i})"
         for i in range(n)
     ]
     stmt = text(
         "INSERT INTO courses ("
-        " course_cd, track_cd, distance, modification_date, course_description"
+        " course_cd, track_cd, distance, modification_date, course_description, jv_created_date"
         ") VALUES "
         + ", ".join(placeholders)
         + """
         ON CONFLICT (course_cd, track_cd, distance) DO UPDATE SET
             modification_date = EXCLUDED.modification_date,
             course_description = EXCLUDED.course_description,
+            jv_created_date = EXCLUDED.jv_created_date,
             updated_at = CURRENT_TIMESTAMP
         """
     )
@@ -98,19 +100,21 @@ def upsert_course(engine: Engine, data: Dict[str, Any]) -> None:
         return
     modification_date = data.get("modification_date")
     course_description = data.get("course_description")
+    jv_created_date = data.get("jv_created_date")
     with engine.begin() as conn:
         conn.execute(
             text("""
                 INSERT INTO courses (
                     course_cd, track_cd, distance,
-                    modification_date, course_description
+                    modification_date, course_description, jv_created_date
                 ) VALUES (
                     :course_cd, :track_cd, :distance,
-                    :modification_date, :course_description
+                    :modification_date, :course_description, :jv_created_date
                 )
                 ON CONFLICT (course_cd, track_cd, distance) DO UPDATE SET
                     modification_date = EXCLUDED.modification_date,
                     course_description = EXCLUDED.course_description,
+                    jv_created_date = EXCLUDED.jv_created_date,
                     updated_at = CURRENT_TIMESTAMP
             """),
             {
@@ -119,6 +123,7 @@ def upsert_course(engine: Engine, data: Dict[str, Any]) -> None:
                 "distance": distance_int,
                 "modification_date": modification_date,
                 "course_description": course_description,
+                "jv_created_date": jv_created_date,
             },
         )
 

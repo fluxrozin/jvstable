@@ -6,10 +6,12 @@ RA（レース詳細）と SE（馬毎レース情報）をバッファリング
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from sqlalchemy.engine import Engine
 
+from jvstable.loaders import masters as loaders_masters
 from jvstable.loaders import races as loaders_races
 from jvstable.orchestration.constants import RACES_BATCH_COMMIT_SIZE
 
@@ -19,6 +21,13 @@ class RaceBuffer:
 
     RA（レース詳細）と SE（馬毎レース情報）をバッファリングし、
     レース単位でまとめて flush する。
+
+    最適化: バッチコミット単位で以下を一括処理
+    - ゴーストレコード作成（ensure_stub_masters_for_race_entries_batch）
+    - 騎手・調教師名取得（fetch_jockey_trainer_names_with_cache）
+    - races UPSERT（upsert_races_batch）
+    - race_entries UPSERT（upsert_race_entries_batch）
+    - 冗長フィールド同期（sync_race_entries_redundant_batch）
     """
 
     def __init__(
@@ -45,8 +54,10 @@ class RaceBuffer:
         self._flush_count = 0
         self._total_flush_count = 0
         self._db_elapsed_total = 0.0
-        # バッチ内で処理したrace_idを蓄積（sync_race_entries_redundant_batch用）
+        # バッチ内で処理したデータを蓄積（バッチ最適化用）
         self._pending_race_ids: list[str] = []
+        self._pending_race_params: list[dict[str, Any]] = []
+        self._pending_se_lists: list[list[dict[str, Any]]] = []
 
     @property
     def has_buffered_race(self) -> bool:
@@ -115,13 +126,13 @@ class RaceBuffer:
         self._se_list = []
 
     def flush(self) -> bool:
-        """バッファしたレースと出走馬を DB に保存する.
+        """バッファしたレースと出走馬をペンディングキューに追加する.
+
+        実際のDB保存はバッチサイズに達したときに _commit() で行う。
 
         Returns:
             保存が行われた場合は True
         """
-        import time
-
         if self._race_data is None:
             return False
 
@@ -134,18 +145,17 @@ class RaceBuffer:
                 self._trans = self._conn.begin()
 
             try:
-                # skip_redundant_sync=True でフラッシュし、コミット時にバッチ同期
-                flushed_race_id = loaders_races.flush_race_and_entries(
-                    self.engine,
-                    self._race_data,
-                    self._se_list,
-                    conn=self._conn,
-                    skip_redundant_sync=True,
+                # race_params を構築してペンディングに追加
+                race_params = loaders_races.build_race_params(
+                    self._conn, self._race_data
                 )
-                if flushed_race_id:
-                    self._pending_race_ids.append(flushed_race_id)
-                self._flush_count += 1
-                self._total_flush_count += 1
+                if race_params:
+                    race_id = race_params["race_id"]
+                    self._pending_race_ids.append(race_id)
+                    self._pending_race_params.append(race_params)
+                    self._pending_se_lists.append(list(self._se_list))
+                    self._flush_count += 1
+                    self._total_flush_count += 1
 
                 # バッチサイズに達したらコミット
                 if self._flush_count >= self.batch_commit_size:
@@ -157,7 +167,7 @@ class RaceBuffer:
                 self._race_data = None
                 self._se_list = []
         else:
-            # 非バッチモード: 毎回新しいトランザクション（skip不要）
+            # 非バッチモード: 毎回新しいトランザクション（従来互換）
             try:
                 loaders_races.flush_race_and_entries(
                     self.engine,
@@ -172,30 +182,92 @@ class RaceBuffer:
                 self._se_list = []
 
     def _commit(self) -> None:
-        """トランザクションをコミットし、新しいトランザクションを開始する."""
-        if self._trans is not None and self._conn is not None:
-            # コミット前にバッチで sync_race_entries_redundant を実行
-            if self._pending_race_ids:
-                loaders_races.sync_race_entries_redundant_batch(
-                    self._conn, self._pending_race_ids
-                )
-                self._pending_race_ids = []
-            self._trans.commit()
-            self._trans = self._conn.begin()
-            self._flush_count = 0
+        """トランザクションをコミットし、新しいトランザクションを開始する.
+
+        バッチ最適化: 蓄積したデータを一括で処理
+        1. ゴーストレコード作成（1回のバッチ処理）
+        2. 騎手・調教師名取得（キャッシュ併用、1回のDB問い合わせ）
+        3. races UPSERT（1回のバッチ処理）
+        4. race_entries UPSERT（レースごとだが、名前取得は不要）
+        5. 冗長フィールド同期（1回のバッチ処理）
+        """
+        if self._trans is None or self._conn is None:
+            return
+        if not self._pending_race_ids:
+            return
+
+        # 重複race_idを除去（後勝ち：同じrace_idは最後のものを採用）
+        # PostgreSQLのON CONFLICT DO UPDATEは同一バッチ内の重複を許容しないため
+        seen: dict[str, int] = {}
+        for i, race_id in enumerate(self._pending_race_ids):
+            seen[race_id] = i
+        unique_indices = sorted(seen.values())
+
+        self._pending_race_ids = [self._pending_race_ids[i] for i in unique_indices]
+        self._pending_race_params = [
+            self._pending_race_params[i] for i in unique_indices
+        ]
+        self._pending_se_lists = [self._pending_se_lists[i] for i in unique_indices]
+
+        # 1. ゴーストレコード作成（バッチ）
+        loaders_masters.ensure_stub_masters_for_race_entries_batch(
+            self._conn, self._pending_se_lists
+        )
+
+        # 2. 騎手・調教師名取得（キャッシュ併用）
+        jockey_name_map, trainer_name_map = (
+            loaders_races.fetch_jockey_trainer_names_with_cache(
+                self._conn, self._pending_se_lists
+            )
+        )
+
+        # 3. races UPSERT（バッチ）
+        loaders_races.upsert_races_batch(self._conn, self._pending_race_params)
+
+        # 4. race_entries UPSERT（レースごと）
+        for i, race_id in enumerate(self._pending_race_ids):
+            race_params = self._pending_race_params[i]
+            se_list = self._pending_se_lists[i]
+            race_date = race_params["date"]
+            course_cd = race_params["course_cd"]
+            loaders_races.upsert_race_entries_batch(
+                self._conn,
+                race_id,
+                race_date,
+                course_cd,
+                se_list,
+                jockey_name_map=jockey_name_map,
+                trainer_name_map=trainer_name_map,
+            )
+
+        # 5. 冗長フィールド同期（バッチ）
+        loaders_races.sync_race_entries_redundant_batch(
+            self._conn, self._pending_race_ids
+        )
+
+        # コミット
+        self._trans.commit()
+        self._trans = self._conn.begin()
+
+        # ペンディングをクリア
+        self._flush_count = 0
+        self._pending_race_ids = []
+        self._pending_race_params = []
+        self._pending_se_lists = []
 
     def close(self) -> None:
         """残りのバッファを flush し、接続をクローズする."""
         if self._race_data is not None:
             self.flush()
+        # 残りのペンディングをコミット
+        if (
+            self._pending_race_ids
+            and self._conn is not None
+            and self._trans is not None
+        ):
+            self._commit()
         if self._trans is not None:
             try:
-                # 残りのrace_idsをバッチ同期
-                if self._pending_race_ids and self._conn is not None:
-                    loaders_races.sync_race_entries_redundant_batch(
-                        self._conn, self._pending_race_ids
-                    )
-                    self._pending_race_ids = []
                 self._trans.commit()
             except Exception:
                 if self._trans is not None:
@@ -207,3 +279,5 @@ class RaceBuffer:
             self._trans = None
             self._flush_count = 0
             self._pending_race_ids = []
+            self._pending_race_params = []
+            self._pending_se_lists = []

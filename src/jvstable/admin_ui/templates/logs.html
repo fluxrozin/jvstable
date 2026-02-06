@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}ログ - JVStable Admin{% endblock %}
+{% block content %}
+<h1>ログ</h1>
+
+<div class="grid">
+    <article class="card">
+        <header>
+            <h3>ログ統計</h3>
+            <button class="outline" hx-get="/api/log-stats" hx-target="#log-stats" hx-swap="innerHTML">
+                更新
+            </button>
+        </header>
+        <div id="log-stats" hx-get="/api/log-stats" hx-trigger="load">
+            <p aria-busy="true">読み込み中...</p>
+        </div>
+    </article>
+    <article class="card">
+        <header>
+            <h3>load_progress.json</h3>
+            <button class="outline" hx-get="/api/progress-json" hx-target="#progress-json" hx-swap="innerHTML">
+                更新
+            </button>
+        </header>
+        <div id="progress-json" hx-get="/api/progress-json" hx-trigger="load">
+            <p aria-busy="true">読み込み中...</p>
+        </div>
+    </article>
+</div>
+
+<article class="card">
+    <header>
+        <h3>jvstable.log</h3>
+        <div style="display: flex; gap: 1rem; align-items: center;">
+            <select id="log-level" name="level" 
+                    hx-get="/api/logs" 
+                    hx-target="#log-entries" 
+                    hx-include="this">
+                <option value="all">全て</option>
+                <option value="INFO">INFO</option>
+                <option value="WARNING">WARNING</option>
+                <option value="ERROR">ERROR</option>
+            </select>
+            <button class="outline" hx-get="/api/logs" hx-target="#log-entries" hx-include="#log-level">
+                更新
+            </button>
+        </div>
+    </header>
+    <!-- 10秒ごとに自動更新 -->
+    <div id="log-entries" 
+         hx-get="/api/logs" 
+         hx-trigger="load, every 10s"
+         hx-include="#log-level"
+         hx-swap="innerHTML">
+        <p aria-busy="true">読み込み中...</p>
+    </div>
+</article>
+{% endblock %}

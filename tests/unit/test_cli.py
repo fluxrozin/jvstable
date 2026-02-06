@@ -129,6 +129,18 @@ def test_main_refresh_pedigree_cmd_with_generations() -> None:
     mock_refresh.assert_called_once_with(mock_engine.return_value, generations=5)
 
 
+def test_main_refresh_pedigree_cmd_with_3_generations() -> None:
+    """main refresh-pedigree 3: refresh_pedigree_closure を3代で呼ぶ."""
+    with (
+        patch.object(sys, "argv", ["jvstable", "refresh-pedigree", "3"]),
+        patch("jvstable.cli.seed.create_engine_from_env") as mock_engine,
+        patch("jvstable.cli.seed.refresh_pedigree_closure") as mock_refresh,
+    ):
+        mock_engine.return_value = MagicMock()
+        cli.main()
+    mock_refresh.assert_called_once_with(mock_engine.return_value, generations=3)
+
+
 def test_main_refresh_jockey_transfers_cmd() -> None:
     """main refresh-jockey-transfers: refresh_jockey_transfers を呼ぶ."""
     with (
@@ -167,13 +179,19 @@ def test_main_apply_views_cmd() -> None:
 
 
 def test_main_apply_indexes_cmd() -> None:
-    """main apply-indexes: run_sql_file(indexes.sql) を呼ぶ."""
+    """main apply-indexes: run_indexes_with_progress(indexes.sql) を呼ぶ."""
     with (
         patch.object(sys, "argv", ["jvstable", "apply-indexes"]),
         patch("jvstable.cli.seed.create_engine_from_env") as mock_engine,
-        patch("jvstable.cli.seed.run_sql_file") as mock_run,
+        patch("jvstable.cli.seed.run_indexes_with_progress") as mock_run,
     ):
         mock_engine.return_value = MagicMock()
+        mock_run.return_value = {
+            "tables": 26,
+            "indexes": 92,
+            "elapsed_seconds": 1.5,
+            "elapsed_formatted": "1秒",
+        }
         cli.main()
     mock_run.assert_called_once()
     assert "indexes.sql" in str(mock_run.call_args[0][1])
@@ -559,3 +577,58 @@ def test_audit_load_cmd_success_mining(capsys: pytest.CaptureFixture[str]) -> No
     assert "phase=mining" in out
     assert "DM" in out
     assert "TM" in out
+
+
+# --- refresh-derived コマンドのテスト ---
+
+
+def test_refresh_derived_cmd_all(caplog: pytest.LogCaptureFixture) -> None:
+    """refresh-derived: target=all で全派生カラムを更新."""
+    with (
+        patch("jvstable.cli.seed.create_engine_from_env") as mock_engine,
+        patch("jvstable.cli.seed.update_derived_column") as mock_update,
+    ):
+        mock_engine.return_value = MagicMock()
+        mock_update.return_value = {
+            "interval_days": 100,
+            "post_pace_position_4c_ratio": 80,
+            "post_speed_figure": 90,
+        }
+        with caplog.at_level("INFO"):
+            cli.refresh_derived_cmd(target="all", force=False)
+    mock_update.assert_called_once()
+    call_args = mock_update.call_args
+    assert call_args[0][1] == "all"
+    assert call_args[1]["force"] is False
+    assert "派生カラムの更新が完了しました" in caplog.text
+    assert "合計 270 件" in caplog.text
+
+
+def test_refresh_derived_cmd_single_target(caplog: pytest.LogCaptureFixture) -> None:
+    """refresh-derived: 単一 target で特定カラムのみ更新."""
+    with (
+        patch("jvstable.cli.seed.create_engine_from_env") as mock_engine,
+        patch("jvstable.cli.seed.update_derived_column") as mock_update,
+    ):
+        mock_engine.return_value = MagicMock()
+        mock_update.return_value = {"interval_days": 50}
+        with caplog.at_level("INFO"):
+            cli.refresh_derived_cmd(target="interval_days", force=False)
+    call_args = mock_update.call_args
+    assert call_args[0][1] == "interval_days"
+    assert "interval_days: 50 件更新" in caplog.text
+
+
+def test_refresh_derived_cmd_force(caplog: pytest.LogCaptureFixture) -> None:
+    """refresh-derived: --force オプションで強制再計算."""
+    with (
+        patch("jvstable.cli.seed.create_engine_from_env") as mock_engine,
+        patch("jvstable.cli.seed.update_derived_column") as mock_update,
+    ):
+        mock_engine.return_value = MagicMock()
+        mock_update.return_value = {"post_speed_figure": 200}
+        with caplog.at_level("INFO"):
+            cli.refresh_derived_cmd(target="post_speed_figure", force=True)
+    call_args = mock_update.call_args
+    assert call_args[1]["force"] is True
+    assert "強制再計算" in caplog.text

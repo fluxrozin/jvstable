@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}JVStable Admin{% endblock %}</title>
+    <!-- Pico CSS -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
+    <!-- HTMX -->
+    <script src="https://unpkg.com/htmx.org@1.9.10"></script>
+    <style>
+        nav {
+            margin-bottom: 1rem;
+        }
+        .card {
+            padding: 1rem;
+            border: 1px solid var(--pico-muted-border-color);
+            border-radius: var(--pico-border-radius);
+            margin-bottom: 1rem;
+        }
+        .card h3 {
+            margin-top: 0;
+        }
+        .loading {
+            opacity: 0.5;
+        }
+        .htmx-request .loading-indicator {
+            display: inline;
+        }
+        .loading-indicator {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <nav class="container">
+        <ul>
+            <li><strong>JVStable Admin</strong></li>
+        </ul>
+        <ul>
+            <li><a href="/" {% if request.path == '/' %}aria-current="page"{% endif %}>ダッシュボード</a></li>
+            <li><a href="/operations" {% if request.path == '/operations' %}aria-current="page"{% endif %}>データ運用</a></li>
+            <li><a href="/logs" {% if request.path == '/logs' %}aria-current="page"{% endif %}>ログ</a></li>
+        </ul>
+    </nav>
+    <main class="container">
+        {% block content %}{% endblock %}
+    </main>
+    <footer class="container">
+        <small>JVStable Admin UI</small>
+    </footer>
+</body>
+</html>

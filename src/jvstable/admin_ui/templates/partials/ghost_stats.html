@@ -1,0 +1,28 @@
+{% if counts %}
+<p>
+    <strong>合計: {{ total }} 件</strong>
+    {% if total == 0 %}
+    <span style="color: green;">✓ 問題なし</span>
+    {% else %}
+    <span style="color: orange;">⚠ 確認が必要</span>
+    {% endif %}
+</p>
+<table>
+    <thead>
+        <tr>
+            <th>テーブル</th>
+            <th style="text-align: right;">件数</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for table, count in counts.items() %}
+        <tr>
+            <td>{{ table }}</td>
+            <td style="text-align: right;">{{ count }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p>データを取得できませんでした。</p>
+{% endif %}

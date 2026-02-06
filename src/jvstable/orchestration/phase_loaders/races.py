@@ -7,6 +7,7 @@ import time
 from typing import Any, Dict, Optional
 
 from jvstable.core.models import ReadAndSaveOptions
+from jvstable.loaders.races import clear_name_caches
 from jvstable.orchestration.metrics import emit_phase_metrics, format_elapsed
 from jvstable.orchestration.phase_loaders._config import LoadConfig
 from jvstable.orchestration.progress import get_progress_key, load_progress
@@ -60,6 +61,9 @@ def load_races_phase(
                 last,
                 last,
             )
+
+    # フェーズ開始時に騎手・調教師名キャッシュをクリア
+    clear_name_caches()
 
     if config.read_and_save_data:
         config.read_and_save_data(

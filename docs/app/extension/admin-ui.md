@@ -1,99 +1,224 @@
 # 管理 UI
 
-管理 UI（Streamlit 等）の設計を定義する。
+Flask + HTMX による管理 UI の設計と実装を定義する。
 
 ---
 
-## 1. 現状
+## 1. 概要
 
-現在の管理方法:
+### 1.1 技術スタック
 
-- CLI（init-db, load-data, check-stubs）
-- ログファイル
-- psql / DBeaver 等での直接 DB 操作
+| 項目 | 選定 | 理由 |
+|------|------|------|
+| バックエンド | Flask | 軽量、32bit Python 対応 |
+| インタラクティブ UI | HTMX | JavaScript 不要で部分更新 |
+| スタイル | Pico CSS | 軽量 CSS フレームワーク（CDN） |
+| テンプレート | Jinja2 | Flask 標準 |
+| 本番サーバー | waitress | Windows 対応 WSGI サーバー |
+
+### 1.2 32bit Python 対応
+
+JV-Link COM は 32bit 専用のため、Streamlit（pyarrow 依存）は使用できない。Flask + HTMX は依存が軽く、32bit Python で問題なく動作する。
 
 ---
 
-## 2. 管理 UI の候補
+## 2. 機能一覧
 
-### 2.1 Streamlit
+### 2.1 ダッシュボード（/）
 
-| 項目 | 内容 |
+| 機能 | 説明 | データソース |
+|------|------|-------------|
+| レコード数サマリ | 主要テーブルのレコード数 | DB クエリ |
+| 残留ゴースト | 7 日以上 is_stub=TRUE の件数 | DB クエリ |
+| 最新ロード情報 | 直近の load-data 実行情報 | `logs/load_progress.json` |
+| DB ヘルス | 接続状態・テーブルサイズ Top10 | DB クエリ |
+
+### 2.2 データ運用（/operations）
+
+| 機能 | 説明 | オプション |
+|------|------|-----------|
+| load-data 実行 | JV-Data ロードを実行 | 期間・phase・--setup |
+| check-stubs 実行 | ゴースト検知を実行 | - |
+| refresh-statistics 実行 | MV 更新を実行 | - |
+| refresh-derived 実行 | 派生カラム更新を実行 | target（all/interval_days/post_pace_position_4c_ratio/post_speed_figure）・--force |
+| 実行中コマンド | 実行状態を 5 秒ごとに自動更新 | - |
+| 最新ロード情報 | load_progress.json を 10 秒ごとに自動更新 | - |
+
+### 2.3 ログ（/logs）
+
+| 機能 | 説明 |
 |------|------|
-| メリット | Python で簡単に構築可能、データ可視化に強い |
-| デメリット | 大規模なアプリには向かない |
-| 用途 | ダッシュボード、簡易操作画面 |
-
-### 2.2 その他の候補
-
-| ツール | 用途 |
-|--------|------|
-| Gradio | 簡易 UI |
-| Flask / FastAPI + React | 本格的な Web アプリ |
-| pgAdmin | DB 管理（既存） |
+| ログ統計 | ログレベル別の件数 |
+| load_progress.json | 進捗ファイルの JSON 表示 |
+| jvstable.log | 最新 100 行を表示、レベルフィルタ可能、10 秒ごとに自動更新 |
 
 ---
 
-## 3. 機能候補
+## 3. API エンドポイント
+
+HTMX による部分更新用の内部 API。
 
 ### 3.1 ダッシュボード
 
-| 機能 | 説明 |
-|------|------|
-| レコード数サマリ | テーブル別のレコード数 |
-| 最新ロード情報 | 最終実行日時・件数・ステータス |
-| ゴースト状況 | 残留ゴーストの一覧 |
-| エラーログ | 最近のエラー一覧 |
+| エンドポイント | メソッド | 説明 |
+|---------------|---------|------|
+| `/api/record-counts` | GET | レコード数サマリ |
+| `/api/ghost-stats` | GET | 残留ゴースト件数 |
+| `/api/load-progress` | GET | 最新ロード情報 |
+| `/api/db-health` | GET | DB ヘルス情報 |
 
-### 3.2 操作機能
+### 3.2 データ運用
 
-| 機能 | 説明 |
-|------|------|
-| load-data 実行 | 期間・phase を指定して実行 |
-| check-stubs 実行 | ゴースト検知の実行 |
-| ログ表示 | 実行ログのリアルタイム表示 |
+| エンドポイント | メソッド | 説明 |
+|---------------|---------|------|
+| `/api/running-commands` | GET | 実行中コマンド一覧 |
+| `/api/latest-run` | GET | 最新ロード情報 |
+| `/operations/load-data` | POST | load-data 実行 |
+| `/operations/check-stubs` | POST | check-stubs 実行 |
+| `/operations/refresh-statistics` | POST | refresh-statistics 実行 |
+| `/operations/refresh-derived` | POST | refresh-derived 実行 |
+
+### 3.3 ログ
+
+| エンドポイント | メソッド | 説明 |
+|---------------|---------|------|
+| `/api/logs` | GET | ログエントリ（level パラメータでフィルタ可能） |
+| `/api/log-stats` | GET | ログ統計 |
+| `/api/progress-json` | GET | 進捗 JSON |
 
 ---
 
-## 4. 実装方針
-
-### 4.1 Streamlit 構成
+## 4. ディレクトリ構成
 
 ```
-admin_ui/
-├── app.py              # エントリポイント
-├── pages/
-│   ├── dashboard.py    # ダッシュボード
-│   ├── load_data.py    # load-data 実行
-│   └── logs.py         # ログ表示
-└── requirements.txt
+src/jvstable/admin_ui/
+├── __init__.py
+├── app.py                  # Flask アプリケーション
+├── routes/
+│   ├── __init__.py
+│   ├── dashboard.py        # ダッシュボード
+│   ├── logs.py             # ログ表示
+│   └── operations.py       # データ運用
+├── services/
+│   ├── __init__.py
+│   ├── command_runner.py   # コマンド実行
+│   ├── db_stats.py         # DB 統計取得
+│   └── log_reader.py       # ログファイル読み込み
+└── templates/
+    ├── base.html           # ベーステンプレート
+    ├── dashboard.html
+    ├── logs.html
+    ├── operations.html
+    └── partials/           # HTMX 部分更新用
+        ├── command_result.html
+        ├── db_health.html
+        ├── ghost_stats.html
+        ├── load_progress.html
+        ├── log_entries.html
+        ├── log_stats.html
+        ├── progress_json.html
+        ├── record_counts.html
+        └── running_commands.html
 ```
 
-### 4.2 起動
+---
+
+## 5. 起動方法
+
+### 5.1 環境変数
+
+| 変数名 | デフォルト | 説明 |
+|--------|-----------|------|
+| `ADMIN_UI_PORT` | 8080 | 管理 UI のポート番号 |
+
+`.env` ファイルで設定可能（`.env.example` を参照）。
+
+### 5.2 開発サーバー
 
 ```bash
-streamlit run admin_ui/app.py
+# 直接実行（環境変数 ADMIN_UI_PORT を使用）
+uv run python -m jvstable.admin_ui.app
+
+# flask run（ポートを明示指定）
+uv run flask --app src.jvstable.admin_ui.app run --port 8080
 ```
+
+### 5.3 本番サーバー（waitress）
+
+```bash
+uv run waitress-serve --port=8080 src.jvstable.admin_ui.app:app
+```
+
+### 5.4 アクセス
+
+ブラウザで **http://127.0.0.1:8080** にアクセスする。
 
 ---
 
-## 5. セキュリティ
+## 6. Windows サービスによる常駐
+
+NSSM（Non-Sucking Service Manager）によるサービス化設定は [07-startup-automation.md](../operations/07-startup-automation.md) を参照。OS起動時に自動開始し、異常終了時は自動再起動する。
+
+---
+
+## 7. コマンド実行の仕組み
+
+### 7.1 バックグラウンド実行
+
+コマンドは `subprocess.Popen` でバックグラウンド実行される。
+
+- 同一タイプのコマンドは同時実行不可（排他制御）
+- 実行状態はメモリ上で管理（`_running_processes` 辞書）
+- 5 秒ごとにポーリングで状態更新
+
+### 7.2 コマンドタイプ
+
+| タイプ | 説明 |
+|--------|------|
+| `load-data` | JV-Data ロード |
+| `check-stubs` | ゴースト検知 |
+| `refresh-statistics` | MV 更新 |
+| `refresh-derived` | 派生カラム更新 |
+
+---
+
+## 8. セキュリティ
 
 | 項目 | 対策 |
 |------|------|
-| 認証 | Streamlit の認証機能またはリバースプロキシ |
-| ネットワーク | ローカルまたは VPN 内に限定 |
-| DB 接続 | 読み取り専用ユーザの使用を検討 |
+| ネットワーク | localhost 限定（外部からのアクセス不可） |
+| 認証 | 未実装（必要に応じてリバースプロキシで対応） |
+| DB 接続 | 既存の接続情報（.env）を使用 |
 
 ---
 
-## 6. 優先度
+## 9. 依存関係
 
-**低**（CLI とログで運用可能なため、必要性が明確になってから検討）
+`pyproject.toml` で管理。
+
+```toml
+dependencies = [
+    "flask>=3.1.2",
+    "waitress>=3.0.2",
+]
+```
 
 ---
 
-## 7. 関連ドキュメント
+## 10. スコープ外
+
+以下の機能は管理 UI のスコープ外とし、別アプリとして分離する。
+
+| 機能 | 理由 |
+|------|------|
+| レース情報表示（出馬表・オッズ等） | 分析・予測アプリの責務 |
+| 統計分析・可視化 | Jupyter / DBeaver / 独自アプリで実施 |
+| 馬・騎手・レース検索 | DB クライアントで代替可能 |
+
+---
+
+## 11. 関連ドキュメント
 
 - コマンド一覧: [../operations/02-commands.md](../operations/02-commands.md)
+- 起動方式・自動化: [../operations/07-startup-automation.md](../operations/07-startup-automation.md)
 - DevOps: [../operations/06-devops.md](../operations/06-devops.md)

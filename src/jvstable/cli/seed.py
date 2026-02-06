@@ -1,4 +1,4 @@
-"""seed/apply 系コマンド（seed-code-masters, refresh-pedigree, apply-views, apply-indexes, refresh-statistics）."""
+"""seed/apply 系コマンド（seed-code-masters, refresh-pedigree, apply-views, apply-indexes, refresh-statistics, refresh-derived）."""
 
 import logging
 from pathlib import Path
@@ -10,8 +10,13 @@ from jvstable.infra.database import (
     refresh_jockey_transfers,
     refresh_pedigree_closure,
     refresh_training_record_race_ids,
+    run_indexes_with_progress,
     run_sql_file,
     seed_code_masters,
+)
+from jvstable.orchestration.derived_columns import (
+    DerivedColumnTarget,
+    update_derived_column,
 )
 
 logger = logging.getLogger(__name__)
@@ -69,15 +74,20 @@ def apply_indexes_cmd(
     log_file: str | None = None,
     file_path: str | Path | None = None,
 ) -> None:
-    """indexes.sql を実行し、検索用インデックスを作成する。"""
+    """indexes.sql を実行し、検索用インデックスを作成する。テーブルごとに進捗を表示する。"""
     add_log_file_handler(log_file)
     path = (
         file_path if file_path is not None else PROJECT_ROOT / "schemas" / "indexes.sql"
     )
     logger.info("インデックスを適用しています: %s", path)
     engine = create_engine_from_env()
-    run_sql_file(engine, path)
-    logger.info("インデックスの適用が完了しました")
+    result = run_indexes_with_progress(engine, path)
+    logger.info(
+        "インデックスの適用が完了しました (%d テーブル, %d インデックス, %s)",
+        result["tables"],
+        result["indexes"],
+        result["elapsed_formatted"],
+    )
 
 
 def refresh_statistics_cmd(log_file: str | None = None) -> None:
@@ -87,3 +97,20 @@ def refresh_statistics_cmd(log_file: str | None = None) -> None:
     engine = create_engine_from_env()
     refresh_all_statistics(engine)
     logger.info("統計マテリアライズドビューの更新が完了しました")
+
+
+def refresh_derived_cmd(
+    log_file: str | None = None,
+    target: DerivedColumnTarget = "all",
+    force: bool = False,
+) -> None:
+    """派生カラム（interval_days, post_pace_position_4c_ratio, post_speed_figure）を更新する。"""
+    add_log_file_handler(log_file)
+    mode = "強制再計算" if force else "未計算分のみ"
+    logger.info("派生カラムを更新しています（対象: %s, モード: %s）", target, mode)
+    engine = create_engine_from_env()
+    results = update_derived_column(engine, target, force=force)
+    total = sum(results.values())
+    for col, count in results.items():
+        logger.info("  %s: %s 件更新", col, count)
+    logger.info("派生カラムの更新が完了しました（合計 %s 件）", total)

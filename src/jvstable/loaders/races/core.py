@@ -262,6 +262,192 @@ def _lookup_course_record_for_race(
     return (row[0], row[1])
 
 
+# races 一括 INSERT/UPDATE で unnest に渡すカラム順
+_RACE_BULK_COLUMNS = (
+    "race_id",
+    "date",
+    "course_cd",
+    "round_number",
+    "day_number",
+    "race_number",
+    "record_type",
+    "weekday_cd",
+    "race_name",
+    "race_name_sub",
+    "race_name_bracket",
+    "race_name_eng",
+    "race_name_sub_eng",
+    "race_name_bracket_eng",
+    "race_name_short_10",
+    "race_name_short_6",
+    "race_name_short_3",
+    "race_type",
+    "qualification_cd",
+    "weight_class_cd",
+    "eligibility_codes",
+    "graded_race_info",
+    "grade_cd",
+    "grade_cd_before",
+    "race_type_cd",
+    "distance",
+    "track_cd",
+    "course_type_cd",
+    "eligibility_name",
+    "distance_before",
+    "track_cd_before",
+    "course_type_cd_before",
+    "start_time",
+    "start_time_value",
+    "start_time_before",
+    "entry_count",
+    "starter_count",
+    "weather_cd",
+    "track_condition_cd",
+    "track_moisture",
+    "post_finisher_count",
+    "post_lap_time",
+    "post_steeplechase_mile_time",
+    "post_first_3f_time",
+    "post_first_4f_time",
+    "post_last_3f_time",
+    "post_last_4f_time",
+    "post_prize_money",
+    "post_prize_money_before",
+    "post_prize_money_additional",
+    "post_prize_money_additional_before",
+    "post_corner_info",
+    "post_record_update_type",
+    "post_record_type",
+    "post_record_time",
+    "jv_created_date",
+)
+
+
+def _race_params_to_arrays(
+    params_list: List[Dict[str, Any]],
+) -> Dict[str, List[Optional[str]]]:
+    """params_list を unnest 用のカラム別リストに変換する。"""
+
+    def _to_str(v: Any) -> Optional[str]:
+        if v is None:
+            return None
+        if isinstance(v, bool):
+            return "t" if v else "f"
+        return str(v)
+
+    if not params_list:
+        return {col: [] for col in _RACE_BULK_COLUMNS}
+    return {
+        col: [_to_str(p.get(col)) for p in params_list] for col in _RACE_BULK_COLUMNS
+    }
+
+
+def upsert_races_batch(conn: Conn, race_params_list: List[Dict[str, Any]]) -> None:
+    """複数レースを unnest() で一括 UPSERT する（バッチ最適化）。"""
+    if not race_params_list:
+        return
+    arrays = _race_params_to_arrays(race_params_list)
+    unnest_args = ", ".join(f"CAST(:{col} AS text[])" for col in _RACE_BULK_COLUMNS)
+    unnest_cols = ", ".join(_RACE_BULK_COLUMNS)
+    # SELECT 句: 型キャストを追加
+    select_cols = []
+    for col in _RACE_BULK_COLUMNS:
+        if col == "date":
+            select_cols.append("t.date::date")
+        elif col == "jv_created_date":
+            select_cols.append("NULLIF(TRIM(t.jv_created_date), '')::date")
+        elif col in (
+            "race_number",
+            "distance",
+            "distance_before",
+            "entry_count",
+            "starter_count",
+            "post_finisher_count",
+        ):
+            select_cols.append(f"NULLIF(TRIM(t.{col}), '')::integer")
+        elif col in (
+            "eligibility_codes",
+            "graded_race_info",
+            "post_prize_money",
+            "post_prize_money_before",
+            "post_prize_money_additional",
+            "post_prize_money_additional_before",
+            "post_corner_info",
+        ):
+            select_cols.append(f"CAST(NULLIF(TRIM(t.{col}), '') AS jsonb)")
+        elif col == "post_lap_time":
+            select_cols.append("CAST(NULLIF(TRIM(t.post_lap_time), '') AS numeric[])")
+        elif col == "start_time_value":
+            select_cols.append("NULLIF(TRIM(t.start_time_value), '')::time")
+        else:
+            select_cols.append(f"NULLIF(TRIM(t.{col}), '')")
+    select_list = ", ".join(select_cols)
+    cols = ", ".join(_RACE_BULK_COLUMNS)
+    conn.execute(
+        text(f"""
+            INSERT INTO races ({cols})
+            SELECT {select_list}
+            FROM (
+                SELECT * FROM unnest({unnest_args})
+                AS t({unnest_cols})
+            ) t
+            ON CONFLICT (race_id) DO UPDATE SET
+                record_type = COALESCE(EXCLUDED.record_type, races.record_type),
+                weekday_cd = COALESCE(EXCLUDED.weekday_cd, races.weekday_cd),
+                race_name = COALESCE(EXCLUDED.race_name, races.race_name),
+                race_name_sub = COALESCE(EXCLUDED.race_name_sub, races.race_name_sub),
+                race_name_bracket = COALESCE(EXCLUDED.race_name_bracket, races.race_name_bracket),
+                race_name_eng = COALESCE(EXCLUDED.race_name_eng, races.race_name_eng),
+                race_name_sub_eng = COALESCE(EXCLUDED.race_name_sub_eng, races.race_name_sub_eng),
+                race_name_bracket_eng = COALESCE(EXCLUDED.race_name_bracket_eng, races.race_name_bracket_eng),
+                race_name_short_10 = COALESCE(EXCLUDED.race_name_short_10, races.race_name_short_10),
+                race_name_short_6 = COALESCE(EXCLUDED.race_name_short_6, races.race_name_short_6),
+                race_name_short_3 = COALESCE(EXCLUDED.race_name_short_3, races.race_name_short_3),
+                race_type = COALESCE(EXCLUDED.race_type, races.race_type),
+                qualification_cd = COALESCE(EXCLUDED.qualification_cd, races.qualification_cd),
+                weight_class_cd = COALESCE(EXCLUDED.weight_class_cd, races.weight_class_cd),
+                eligibility_codes = COALESCE(EXCLUDED.eligibility_codes, races.eligibility_codes),
+                graded_race_info = COALESCE(EXCLUDED.graded_race_info, races.graded_race_info),
+                grade_cd = COALESCE(EXCLUDED.grade_cd, races.grade_cd),
+                grade_cd_before = COALESCE(EXCLUDED.grade_cd_before, races.grade_cd_before),
+                race_type_cd = COALESCE(EXCLUDED.race_type_cd, races.race_type_cd),
+                distance = COALESCE(EXCLUDED.distance, races.distance),
+                track_cd = COALESCE(EXCLUDED.track_cd, races.track_cd),
+                course_type_cd = COALESCE(EXCLUDED.course_type_cd, races.course_type_cd),
+                eligibility_name = COALESCE(EXCLUDED.eligibility_name, races.eligibility_name),
+                distance_before = COALESCE(EXCLUDED.distance_before, races.distance_before),
+                track_cd_before = COALESCE(EXCLUDED.track_cd_before, races.track_cd_before),
+                course_type_cd_before = COALESCE(EXCLUDED.course_type_cd_before, races.course_type_cd_before),
+                start_time = COALESCE(EXCLUDED.start_time, races.start_time),
+                start_time_value = COALESCE(EXCLUDED.start_time_value, races.start_time_value),
+                start_time_before = COALESCE(EXCLUDED.start_time_before, races.start_time_before),
+                entry_count = COALESCE(EXCLUDED.entry_count, races.entry_count),
+                starter_count = COALESCE(EXCLUDED.starter_count, races.starter_count),
+                weather_cd = COALESCE(EXCLUDED.weather_cd, races.weather_cd),
+                track_condition_cd = COALESCE(EXCLUDED.track_condition_cd, races.track_condition_cd),
+                track_moisture = COALESCE(EXCLUDED.track_moisture, races.track_moisture),
+                post_finisher_count = COALESCE(EXCLUDED.post_finisher_count, races.post_finisher_count),
+                post_lap_time = COALESCE(EXCLUDED.post_lap_time, races.post_lap_time),
+                post_steeplechase_mile_time = COALESCE(EXCLUDED.post_steeplechase_mile_time, races.post_steeplechase_mile_time),
+                post_first_3f_time = COALESCE(EXCLUDED.post_first_3f_time, races.post_first_3f_time),
+                post_first_4f_time = COALESCE(EXCLUDED.post_first_4f_time, races.post_first_4f_time),
+                post_last_3f_time = COALESCE(EXCLUDED.post_last_3f_time, races.post_last_3f_time),
+                post_last_4f_time = COALESCE(EXCLUDED.post_last_4f_time, races.post_last_4f_time),
+                post_prize_money = COALESCE(EXCLUDED.post_prize_money, races.post_prize_money),
+                post_prize_money_before = COALESCE(EXCLUDED.post_prize_money_before, races.post_prize_money_before),
+                post_prize_money_additional = COALESCE(EXCLUDED.post_prize_money_additional, races.post_prize_money_additional),
+                post_prize_money_additional_before = COALESCE(EXCLUDED.post_prize_money_additional_before, races.post_prize_money_additional_before),
+                post_corner_info = COALESCE(EXCLUDED.post_corner_info, races.post_corner_info),
+                post_record_update_type = COALESCE(EXCLUDED.post_record_update_type, races.post_record_update_type),
+                post_record_type = COALESCE(EXCLUDED.post_record_type, races.post_record_type),
+                post_record_time = COALESCE(EXCLUDED.post_record_time, races.post_record_time),
+                jv_created_date = COALESCE(EXCLUDED.jv_created_date, races.jv_created_date),
+                updated_at = CURRENT_TIMESTAMP
+        """),
+        arrays,
+    )
+
+
 def upsert_race(
     conn: Conn,
     *,
@@ -319,6 +505,7 @@ def upsert_race(
     post_record_update_type: Optional[str] = None,
     post_record_type: Optional[str] = None,
     post_record_time: Optional[str] = None,
+    jv_created_date: Optional[str] = None,
 ) -> None:
     """races テーブルに UPSERT（設計書スキーマに準拠）。JV-Data RA から取得可能な全カラムを投入する。"""
     graded_json = json.dumps(graded_race_info) if graded_race_info is not None else None
@@ -364,7 +551,8 @@ def upsert_race(
                 post_finisher_count, post_lap_time, post_steeplechase_mile_time,
                 post_first_3f_time, post_first_4f_time, post_last_3f_time, post_last_4f_time,
                 post_prize_money, post_prize_money_before, post_prize_money_additional, post_prize_money_additional_before,
-                post_corner_info, post_record_update_type, post_record_type, post_record_time
+                post_corner_info, post_record_update_type, post_record_type, post_record_time,
+                jv_created_date
             ) VALUES (
                 :race_id, :date, :course_cd, :round_number, :day_number, :race_number,
                 :record_type, :weekday_cd, :race_name, :race_name_sub, :race_name_bracket,
@@ -380,7 +568,8 @@ def upsert_race(
                 :post_first_3f_time, :post_first_4f_time, :post_last_3f_time, :post_last_4f_time,
                 CAST(:post_prize_money AS jsonb), CAST(:post_prize_money_before AS jsonb),
                 CAST(:post_prize_money_additional AS jsonb), CAST(:post_prize_money_additional_before AS jsonb),
-                CAST(:post_corner_info AS jsonb), :post_record_update_type, :post_record_type, :post_record_time
+                CAST(:post_corner_info AS jsonb), :post_record_update_type, :post_record_type, :post_record_time,
+                :jv_created_date
             )
             ON CONFLICT (race_id) DO UPDATE SET
                 record_type = COALESCE(EXCLUDED.record_type, races.record_type),
@@ -432,6 +621,7 @@ def upsert_race(
                 post_record_update_type = COALESCE(EXCLUDED.post_record_update_type, races.post_record_update_type),
                 post_record_type = COALESCE(EXCLUDED.post_record_type, races.post_record_type),
                 post_record_time = COALESCE(EXCLUDED.post_record_time, races.post_record_time),
+                jv_created_date = COALESCE(EXCLUDED.jv_created_date, races.jv_created_date),
                 updated_at = CURRENT_TIMESTAMP
         """),
         {
@@ -490,6 +680,7 @@ def upsert_race(
             "post_record_update_type": post_record_update_type,
             "post_record_type": post_record_type,
             "post_record_time": post_record_time,
+            "jv_created_date": jv_created_date,
         },
     )
 
@@ -500,6 +691,140 @@ def _race_info_strip(v: Any) -> Optional[str]:
         return None
     s = v.strip()
     return s if s else None
+
+
+def build_race_params(
+    conn: Conn,
+    race_data: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """RA パース結果から races UPSERT 用の params 辞書を組み立てる。
+
+    Returns:
+        params 辞書。race_id 生成に失敗した場合は None。
+    """
+    ctx = build_race_context(race_data)
+    if ctx is None:
+        return None
+    (
+        race_id,
+        race_date,
+        course_cd,
+        race_number,
+        weekday_cd,
+        race_name,
+        race_name_sub,
+        race_name_short_10,
+        race_name_short_6,
+    ) = ctx
+    round_number = race_data.get("race_id", {}).get("kaiji", "").zfill(2)
+    day_number = race_data.get("race_id", {}).get("nichiji", "").zfill(2)
+    ri = race_data.get("race_info", {})
+    post_record_update_type = race_data.get("post_record_update_type")
+    post_record_type, post_record_time = _lookup_course_record_for_race(
+        conn,
+        course_cd,
+        race_data.get("track_cd"),
+        race_data.get("distance"),
+    )
+    # JSONB のシリアライズ
+    graded_race_info = race_data.get("graded_race_info")
+    graded_json = json.dumps(graded_race_info) if graded_race_info is not None else None
+    eligibility_codes = race_data.get("eligibility_codes")
+    eligibility_codes_json = (
+        json.dumps(eligibility_codes) if eligibility_codes is not None else None
+    )
+    post_prize_money = race_data.get("post_prize_money")
+    prize_json = json.dumps(post_prize_money) if post_prize_money is not None else None
+    post_prize_money_before = race_data.get("post_prize_money_before")
+    prize_before_json = (
+        json.dumps(post_prize_money_before)
+        if post_prize_money_before is not None
+        else None
+    )
+    post_prize_money_additional = race_data.get("post_prize_money_additional")
+    prize_add_json = (
+        json.dumps(post_prize_money_additional)
+        if post_prize_money_additional is not None
+        else None
+    )
+    post_prize_money_additional_before = race_data.get(
+        "post_prize_money_additional_before"
+    )
+    prize_add_before_json = (
+        json.dumps(post_prize_money_additional_before)
+        if post_prize_money_additional_before is not None
+        else None
+    )
+    post_corner_info = race_data.get("post_corner_info")
+    corner_json = json.dumps(post_corner_info) if post_corner_info is not None else None
+    post_lap_time = race_data.get("post_lap_time")
+    post_lap_time_arr: Optional[str] = None
+    if post_lap_time is not None and isinstance(post_lap_time, list):
+        valid = [x for x in post_lap_time if x is not None]
+        if valid:
+            post_lap_time_arr = "{" + ",".join(str(x) for x in valid) + "}"
+    start_time = race_data.get("start_time")
+    start_time_value = _hhmm_to_time(start_time)
+    return {
+        "race_id": race_id,
+        "date": race_date,
+        "course_cd": course_cd,
+        "round_number": round_number,
+        "day_number": day_number,
+        "race_number": race_number,
+        "record_type": race_data.get("record_type") or None,
+        "weekday_cd": weekday_cd,
+        "race_name": race_name,
+        "race_name_sub": race_name_sub,
+        "race_name_bracket": _race_info_strip(ri.get("kakko")),
+        "race_name_eng": _race_info_strip(ri.get("hondai_eng")),
+        "race_name_sub_eng": _race_info_strip(ri.get("fukudai_eng")),
+        "race_name_bracket_eng": _race_info_strip(ri.get("kakko_eng")),
+        "race_name_short_10": race_name_short_10,
+        "race_name_short_6": race_name_short_6,
+        "race_name_short_3": _race_info_strip(ri.get("ryakusyo3")),
+        "race_type": _race_info_strip(ri.get("kubun")),
+        "qualification_cd": race_data.get("qualification_cd"),
+        "weight_class_cd": race_data.get("weight_class_cd"),
+        "eligibility_codes": eligibility_codes_json,
+        "graded_race_info": graded_json,
+        "grade_cd": loaders_common.normalize_grade_cd(race_data.get("grade_cd")),
+        "grade_cd_before": loaders_common.normalize_grade_cd(
+            race_data.get("grade_cd_before")
+        ),
+        "race_type_cd": race_data.get("race_type_cd"),
+        "distance": race_data.get("distance"),
+        "track_cd": race_data.get("track_cd"),
+        "course_type_cd": race_data.get("course_type_cd"),
+        "eligibility_name": race_data.get("eligibility_name"),
+        "distance_before": race_data.get("distance_before"),
+        "track_cd_before": race_data.get("track_cd_before"),
+        "course_type_cd_before": race_data.get("course_type_cd_before"),
+        "start_time": start_time,
+        "start_time_value": start_time_value,
+        "start_time_before": race_data.get("start_time_before"),
+        "entry_count": race_data.get("entry_count"),
+        "starter_count": race_data.get("starter_count"),
+        "weather_cd": race_data.get("weather_cd"),
+        "track_condition_cd": race_data.get("track_condition_cd"),
+        "track_moisture": race_data.get("track_moisture"),
+        "post_finisher_count": race_data.get("post_finisher_count"),
+        "post_lap_time": post_lap_time_arr,
+        "post_steeplechase_mile_time": race_data.get("post_steeplechase_mile_time"),
+        "post_first_3f_time": race_data.get("post_first_3f_time"),
+        "post_first_4f_time": race_data.get("post_first_4f_time"),
+        "post_last_3f_time": race_data.get("post_last_3f_time"),
+        "post_last_4f_time": race_data.get("post_last_4f_time"),
+        "post_prize_money": prize_json,
+        "post_prize_money_before": prize_before_json,
+        "post_prize_money_additional": prize_add_json,
+        "post_prize_money_additional_before": prize_add_before_json,
+        "post_corner_info": corner_json,
+        "post_record_update_type": post_record_update_type,
+        "post_record_type": post_record_type,
+        "post_record_time": post_record_time,
+        "jv_created_date": race_data.get("jv_created_date"),
+    }
 
 
 def upsert_race_from_ra(engine: Engine, race_data: Dict[str, Any]) -> None:
@@ -589,6 +914,7 @@ def upsert_race_from_ra(engine: Engine, race_data: Dict[str, Any]) -> None:
             post_record_update_type=post_record_update_type,
             post_record_type=post_record_type,
             post_record_time=post_record_time,
+            jv_created_date=race_data.get("jv_created_date"),
         )
 
 
@@ -699,6 +1025,7 @@ def flush_race_and_entries(
             post_record_update_type=post_record_update_type,
             post_record_type=post_record_type,
             post_record_time=post_record_time,
+            jv_created_date=race_data.get("jv_created_date"),
         )
         loaders_masters.ensure_stub_masters_for_race_entries(c, se_list)
         jockey_name_map, trainer_name_map = _fetch_jockey_trainer_names_batch(

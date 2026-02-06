@@ -7,13 +7,14 @@
 ## 目次
 
 1. [pedigree_closure（血統閉包テーブル）](#1-pedigree_closure血統閉包テーブル)
-2. [training_records（調教記録）](#2-training_records調教記録)
-3. [統計マテリアライズドビュー](#3-統計マテリアライズドビュー)
-4. [error_logs（エラーログ）](#4-error_logsエラーログ)
-5. [audit_logs（データ監査ログ）](#5-audit_logsデータ監査ログ)
-6. [dm_mining_predictions（タイム型データマイニング予想）](#6-dm_mining_predictionsタイム型データマイニング予想)
-7. [tm_mining_predictions（対戦型データマイニング予想）](#7-tm_mining_predictions対戦型データマイニング予想)
-8. [etl_watermarks（増分取得用水準）](#8-etl_watermarks増分取得用水準)
+2. [breeding_horses（繁殖馬マスタ）](#2-breeding_horses繁殖馬マスタ)
+3. [training_records（調教記録）](#3-training_records調教記録)
+4. [統計マテリアライズドビュー](#4-統計マテリアライズドビュー)
+5. [error_logs（エラーログ）](#5-error_logsエラーログ)
+6. [audit_logs（データ監査ログ）](#6-audit_logsデータ監査ログ)
+7. [dm_mining_predictions（タイム型データマイニング予想）](#7-dm_mining_predictionsタイム型データマイニング予想)
+8. [tm_mining_predictions（対戦型データマイニング予想）](#8-tm_mining_predictions対戦型データマイニング予想)
+9. [etl_watermarks（増分取得用水準）](#9-etl_watermarks増分取得用水準)
 
 ---
 
@@ -49,7 +50,7 @@ CREATE TABLE pedigree_closure (
 
 **更新タイミング**:
 
-- **手動実行**: 閉包を再構築するときは `uv run python -m jvstable.cli refresh-pedigree [GENERATIONS]` を実行する。世代数は 4 または 5（省略時は 4）。マスタ投入後に閉包を更新したいときや、日次夜間バッチでマスタを流さずに閉包だけ更新する場合などに使用する。
+- **手動実行**: 閉包を再構築するときは `uv run python -m jvstable.cli refresh-pedigree [GENERATIONS]` を実行する。世代数は 3, 4, 5 のいずれか（省略時は 4）。3 を指定すると horses テーブルの非正規化カラムのみを使用し高速に構築できる。マスタ投入後に閉包を更新したいときや、日次夜間バッチでマスタを流さずに閉包だけ更新する場合などに使用する。
 
 **リフレッシュ頻度とパフォーマンス**:
 
@@ -81,103 +82,40 @@ CREATE TABLE pedigree_closure (
 
 上記のうち「再帰 CTE 廃止・世代別 INSERT」を採用した実装が `schemas/init.sql` の `refresh_pedigree_closure` である。
 
-```sql
-CREATE OR REPLACE PROCEDURE refresh_pedigree_closure(p_max_generation INTEGER DEFAULT 4)
-LANGUAGE plpgsql AS $$
-DECLARE
-    start_time TIMESTAMP WITH TIME ZONE;
-    end_time TIMESTAMP WITH TIME ZONE;
-    row_count INTEGER;
-BEGIN
-    IF p_max_generation NOT IN (4, 5) THEN
-        RAISE EXCEPTION 'p_max_generation must be 4 or 5, got %', p_max_generation;
-    END IF;
-    start_time := NOW();
-    -- 一括 INSERT を高速化: 副次インデックスを落としてから TRUNCATE/INSERT、最後に再作成する。
-    DROP INDEX IF EXISTS idx_pedigree_closure_ancestor;
-    DROP INDEX IF EXISTS idx_pedigree_closure_descendant;
-    TRUNCATE TABLE pedigree_closure;
-    -- GROUP BY と再帰 JOIN のメモリを増やし、ディスク溢出を防ぐ。
-    SET LOCAL work_mem = '256MB';
-    INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
-    WITH RECURSIVE ancestor_tree AS (
-        -- 非再帰項: 1〜3代を子馬行の非正規化カラムから直接投入（親・祖父母が horses に無くても埋まる）。
-        (
-            SELECT h.horse_cd AS descendant_cd, h.sire_cd AS ancestor_cd, 1 AS generation,
-                   h.horse_name AS descendant_name, h.sire_name AS ancestor_name FROM horses h WHERE h.sire_cd IS NOT NULL
-            UNION ALL
-            SELECT h.horse_cd, h.dam_cd, 1, h.horse_name, h.dam_name FROM horses h WHERE h.dam_cd IS NOT NULL
-            UNION ALL
-            SELECT h.horse_cd, h.sire_sire_cd, 2, h.horse_name, h.sire_sire_name FROM horses h WHERE h.sire_sire_cd IS NOT NULL
-            UNION ALL
-            SELECT h.horse_cd, h.sire_dam_cd, 2, h.horse_name, h.sire_dam_name FROM horses h WHERE h.sire_dam_cd IS NOT NULL
-            UNION ALL
-            SELECT h.horse_cd, h.dam_sire_cd, 2, h.horse_name, h.dam_sire_name FROM horses h WHERE h.dam_sire_cd IS NOT NULL
-            UNION ALL
-            SELECT h.horse_cd, h.dam_dam_cd, 2, h.horse_name, h.dam_dam_name FROM horses h WHERE h.dam_dam_cd IS NOT NULL
-            UNION ALL
-            SELECT h.horse_cd, h.sire_sire_sire_cd, 3, h.horse_name, h.sire_sire_sire_name FROM horses h WHERE h.sire_sire_sire_cd IS NOT NULL
-            UNION ALL
-            SELECT h.horse_cd, h.sire_sire_dam_cd, 3, h.horse_name, h.sire_sire_dam_name FROM horses h WHERE h.sire_sire_dam_cd IS NOT NULL
-            UNION ALL
-            SELECT h.horse_cd, h.sire_dam_sire_cd, 3, h.horse_name, h.sire_dam_sire_name FROM horses h WHERE h.sire_dam_sire_cd IS NOT NULL
-            UNION ALL
-            SELECT h.horse_cd, h.sire_dam_dam_cd, 3, h.horse_name, h.sire_dam_dam_name FROM horses h WHERE h.sire_dam_dam_cd IS NOT NULL
-            UNION ALL
-            SELECT h.horse_cd, h.dam_sire_sire_cd, 3, h.horse_name, h.dam_sire_sire_name FROM horses h WHERE h.dam_sire_sire_cd IS NOT NULL
-            UNION ALL
-            SELECT h.horse_cd, h.dam_sire_dam_cd, 3, h.horse_name, h.dam_sire_dam_name FROM horses h WHERE h.dam_sire_dam_cd IS NOT NULL
-            UNION ALL
-            SELECT h.horse_cd, h.dam_dam_sire_cd, 3, h.horse_name, h.dam_dam_sire_name FROM horses h WHERE h.dam_dam_sire_cd IS NOT NULL
-            UNION ALL
-            SELECT h.horse_cd, h.dam_dam_dam_cd, 3, h.horse_name, h.dam_dam_dam_name FROM horses h WHERE h.dam_dam_dam_cd IS NOT NULL
-        )
-        UNION ALL
-        -- 再帰項: 1〜3代の祖先のうち horses に存在する行から 4・5 代目を拡張。horse_cd は先頭ゼロ正規化して比較。再帰項では CTE を1回だけ参照する。
-        SELECT t.descendant_cd, parent.ancestor_cd, t.generation + 1, t.descendant_name, parent.ancestor_name
-        FROM ancestor_tree t
-        CROSS JOIN LATERAL (
-            SELECT h.sire_cd AS ancestor_cd, h.sire_name AS ancestor_name
-            FROM horses h
-            WHERE LPAD(TRIM(LEADING '0' FROM COALESCE(h.horse_cd, '')), 10, '0') = LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(t.ancestor_cd, ''))), 10, '0') AND h.sire_cd IS NOT NULL
-            UNION ALL
-            SELECT h.dam_cd, h.dam_name
-            FROM horses h
-            WHERE LPAD(TRIM(LEADING '0' FROM COALESCE(h.horse_cd, '')), 10, '0') = LPAD(TRIM(LEADING '0' FROM TRIM(COALESCE(t.ancestor_cd, ''))), 10, '0') AND h.dam_cd IS NOT NULL
-        ) parent
-        WHERE t.generation < p_max_generation
-    )
-    SELECT ancestor_cd, descendant_cd, generation,
-           MAX(ancestor_name) AS ancestor_name,
-           MAX(descendant_name) AS descendant_name
-    FROM ancestor_tree
-    GROUP BY ancestor_cd, descendant_cd, generation;
-    
-    GET DIAGNOSTICS row_count = ROW_COUNT;
-    -- 副次インデックスを再作成（検索用）。
-    CREATE INDEX idx_pedigree_closure_ancestor ON pedigree_closure(ancestor_cd, generation);
-    CREATE INDEX idx_pedigree_closure_descendant ON pedigree_closure(descendant_cd, generation);
-    ANALYZE pedigree_closure;
-    
-    end_time := NOW();
-    RAISE NOTICE 'pedigree_closure refreshed: % rows inserted in %', row_count, end_time - start_time;
-    RAISE NOTICE 'by generation: %', COALESCE(
-        (SELECT string_agg(g::text || ':' || c::text, ', ' ORDER BY g) FROM (SELECT generation AS g, COUNT(*) AS c FROM pedigree_closure GROUP BY generation) t),
-        'none'
-    );
-END;
-$$;
-```
+> **注意**: 最新の実装は `schemas/init.sql` を参照すること。以下は主要な設計方針の説明である。
 
-**ancestor_name の取得方針**: 親・祖父母が `horses` に行として存在しなくても名前を入れるため、`ancestor_name` は **horses の非正規化カラム**（子馬行の `sire_name`/`dam_name`、再帰では「今の祖先」行の `sire_name`/`dam_name`）から取得する。これにより外国産馬の父・母など `horses` に未登録の祖先も名前が入る。
+### 実装の概要
 
-**重複の除去**: 同一の (ancestor_cd, descendant_cd, generation) が再帰経路の違いで複数行になることがある（父系・母系両方に現れる祖先など）。主キー制約違反を防ぐため、`GROUP BY ancestor_cd, descendant_cd, generation` で1行にまとめ、名前は `MAX(ancestor_name)` / `MAX(descendant_name)` で採用する（NULL でない値を優先）。
+プロシージャは以下の手順で血統閉包を構築する：
 
-**4・5代の拡張**: 再帰では「今の祖先の horse_cd」が horses に存在する行だけ 1 世代上に伸ばす。一致判定に `LPAD(TRIM(LEADING '0' FROM TRIM(...)), 10, '0')` を使い、先頭ゼロの有無・前後空白を吸収する。実行後は NOTICE で「by generation: 1:xxx, 2:xxx, ...」と件数が出る。4・5 が 0 のときは、3 代目の ancestor_cd が horses に 1 件も無い（曾祖父母がマスタ未登録）可能性が高い。確認例: `SELECT COUNT(*) FROM (SELECT DISTINCT ancestor_cd FROM pedigree_closure WHERE generation = 3) a WHERE EXISTS (SELECT 1 FROM horses h WHERE LPAD(TRIM(LEADING '0' FROM h.horse_cd), 10, '0') = LPAD(TRIM(LEADING '0' FROM TRIM(a.ancestor_cd)), 10, '0'));` この件数が 0 なら、曾祖父母が horses に行として存在していない。`load-data --phase masters` で馬マスタを広めに取得したうえで `refresh-pedigree 5` を再実行すると 4・5 代が埋まることが多い。
+1. **1〜3 代**: `horses` テーブルの非正規化カラム（`sire_cd`, `dam_cd`, `sire_sire_cd` 等）から直接 INSERT
+2. **4・5 代（horses から）**: 3・4 代の `ancestor_cd` を `horses.horse_cd` と JOIN し、その親（sire/dam）を取得
+3. **4・5 代（breeding_horses から）**: `breeding_horses` から追加の祖先を取得
+
+**ancestor_name の取得方針**: 親・祖父母が `horses` に行として存在しなくても名前を入れるため、`ancestor_name` は **horses の非正規化カラム**（子馬行の `sire_name`/`dam_name`）から取得する。これにより外国産馬の父・母など `horses` に未登録の祖先も名前が入る。
+
+**重複の除去**: 同一の (ancestor_cd, descendant_cd, generation) が複数経路で生成される可能性がある（父系・母系両方に現れる祖先など）。主キー制約違反を防ぐため、各 INSERT 文に `ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING` を付与している。
+
+**4・5代の拡張**: 3 代目の `ancestor_cd` が `horses` または `breeding_horses` に存在する場合のみ、その親（sire/dam）を 4 代目として投入する。`load-data --phase masters` で馬マスタを広めに取得したうえで `refresh-pedigree 5` を再実行すると 4・5 代が埋まることが多い。
 
 **既存 DB での更新**: `uv run python -m jvstable.cli refresh-pedigree`（4 代まで）または `refresh-pedigree 5`（5 代まで）を実行すると、**常に init.sql の最新プロシージャ定義を DB に適用してから** CALL する。手動で `CREATE OR REPLACE PROCEDURE` を流す必要はない。以前「generation が 1 のみ」「ancestor_name がすべて null」だった場合は、このコマンドを再実行すれば解消する。
 
-**4・5 代投入時の重複抑止**: 理論上、1 頭（descendant_cd）あたり 4 代前は**最大 16 件**（5 代前は最大 32 件）である。しかし `horses` または `breeding_horses` に**正規化 horse_cd が同一の行が複数**あると、3 代目祖先との JOIN で 1 組の (ancestor, descendant, 3) が複数行にマッチし、各行の異なる sire_cd/dam_cd がそのまま 4 代前として挿入され、同一 descendant の generation=4 が数百〜千件単位で膨らむ不具合が起きる。このためプロシージャでは 4・5 代の投入時に **LATERAL (SELECT ... ORDER BY horse_cd / breeding_reg_no LIMIT 1)** で正規化 horse_cd（または繁殖登録番号）あたり**代表 1 行だけ**を使うようにしており、同一 descendant の 4 代前は最大 16 件に収まる。
+**4・5 代投入時の重複抑止（重要）**: 理論上、1 頭（descendant_cd）あたり 4 代前は**最大 16 件**（5 代前は最大 32 件）である。しかし `breeding_horses` テーブルでは主キーが `breeding_reg_no` であり、`horse_cd` は非ユニークである（同一馬が複数の繁殖登録番号を持つ場合がある）。そのため、`horse_cd` で直接 JOIN すると 1 対多になり、4・5 代目のレコードが数百〜千件単位で爆発的に増殖する不具合が起きる。
+
+この問題を防ぐため、プロシージャでは `breeding_horses` との JOIN 時に **`DISTINCT ON (horse_cd)`** でユニークに絞るサブクエリを使用している：
+
+```sql
+-- breeding_horses から 4 代目を追加する際のサブクエリ例
+JOIN (
+    SELECT DISTINCT ON (horse_cd)
+           horse_cd, sire_breeding_reg_no, dam_breeding_reg_no
+    FROM breeding_horses
+    WHERE horse_cd IS NOT NULL
+    ORDER BY horse_cd, breeding_reg_no DESC  -- 最新の登録を優先
+) bh_one ON bh_one.horse_cd = t.ancestor_cd AND bh_one.sire_breeding_reg_no IS NOT NULL
+```
+
+これにより、同一 `horse_cd` につき**代表 1 行だけ**を使い、同一 descendant の 4 代前は最大 16 件に収まる。
 
 **所要時間と 4 時間かかる場合の確認**: 再帰 CTE と GROUP BY のため、**horses の行数・環境によっては 1〜4 時間以上**かかることがある。特に次の点を確認する。
 
@@ -191,8 +129,27 @@ $$;
 - **1〜3代**: 各 horses 行の非正規化カラム（sire_cd/dam_cd, sire_sire_cd 等, sire_sire_sire_cd 等）から**直接**投入する。親・祖父母・曾祖父母が horses に行として存在しなくても、UM の 1 件に 3 代血統が含まれるため generation 1〜3 は必ず埋まる。
 - **4〜5代**: 非再帰項で得た 3 代目の祖先のうち、その馬が horses に存在する行についてのみ、再帰で sire_cd/dam_cd を辿って 4・5 代目を追加する。曾祖父母が horses に無い枝は 3 代までとなる。
 - **データの現実**: `load-data --phase masters` では DIFF/DIFN で馬マスタを取得するため、血統で参照される祖先もマスタに含まれることが多く、多くの枝で 5 代まで埋まる。外国繁殖馬などマスタに存在しない祖先は、その枝は 3 代で止まる。
+- **4・5代の補完**: `horses` に存在しない曾祖父母からの拡張には [breeding_horses（繁殖馬マスタ）](#2-breeding_horses繁殖馬マスタ) を使用する。
 
-### breeding_horses（繁殖馬マスタ・HN）と pedigree フェーズ
+---
+
+## 2. breeding_horses（繁殖馬マスタ）
+
+JV-Data の **HN**（繁殖馬マスタ、レコード種別 HN / JV_HN_HANSYOKU）に対応する。`pedigree_closure` の4・5代拡張に使用する。
+
+### 用途
+
+- `horses`（UM）に存在しない祖先馬（主に外国繁殖馬）の血統情報を補完する
+- `pedigree_closure` の4・5代目を拡張する際の参照元
+- 繁殖登録番号と血統登録番号の対応付け
+
+### JV-Data 対応
+
+| 仕様 | レコード種別 | 構造体 | 主な項目 |
+|------|-------------|--------|----------|
+| １８．繁殖馬マスタ | HN (251B) | JV_HN_HANSYOKU | 繁殖登録番号(キー)、血統登録番号、馬名、馬名カナ、馬名英字、生年、性別コード、毛色コード、産地名、父馬繁殖登録番号、母馬繁殖登録番号 |
+
+### テーブル定義
 
 **HN は DIFF/DIFN ではなく BLDN ストリーム**で提供されるため、`load-data --phase pedigree` として**別フェーズ**で取得する。
 
@@ -200,7 +157,13 @@ $$;
 CREATE TABLE IF NOT EXISTS breeding_horses (
     breeding_reg_no VARCHAR(10) NOT NULL,   -- 繁殖登録番号（主キー。HN 項番4）
     horse_cd VARCHAR(10),                   -- 血統登録番号（horses.horse_cd に対応。外国繁殖馬等は NULL）
-    horse_name VARCHAR(100),                -- 馬名
+    horse_name VARCHAR(100),                -- 馬名（HN 項番7 Bamei）
+    horse_name_kana VARCHAR(40),            -- 馬名半角カナ（HN 項番8 BameiKana）
+    horse_name_eng VARCHAR(80),             -- 馬名欧字（HN 項番9 BameiEng）
+    birth_year VARCHAR(4),                  -- 生年（HN 項番10 BirthYear）
+    sex_cd VARCHAR(1),                      -- 性別コード（HN 項番11 SexCD）
+    coat_color_cd VARCHAR(2),               -- 毛色コード（HN 項番13 KeiroCD）
+    birthplace_name VARCHAR(20),            -- 産地名（HN 項番16 SanchiName）
     sire_breeding_reg_no VARCHAR(10),       -- 父馬繁殖登録番号（HN 項番18）
     dam_breeding_reg_no VARCHAR(10),        -- 母馬繁殖登録番号（HN 項番19）
     jv_created_date DATE,                   -- JV-Dataデータ作成年月日（yyyymmdd形式）
@@ -208,14 +171,15 @@ CREATE TABLE IF NOT EXISTS breeding_horses (
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (breeding_reg_no)
 );
--- horse_cd: pedigree_closure の ancestor_cd との突合・4・5 代拡張用
-CREATE INDEX IF NOT EXISTS idx_breeding_horses_horse_cd ON breeding_horses(horse_cd) WHERE horse_cd IS NOT NULL;
--- sire/dam: 親の breeding_horses 行を辿るための検索用
-CREATE INDEX IF NOT EXISTS idx_breeding_horses_sire_reg ON breeding_horses(sire_breeding_reg_no) WHERE sire_breeding_reg_no IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_breeding_horses_dam_reg ON breeding_horses(dam_breeding_reg_no) WHERE dam_breeding_reg_no IS NOT NULL;
 ```
 
-**血統登録番号が `0000000000` の馬について**: JV-Data 仕様（HN 項番6）では、血統登録番号の**初期値**は `0`（10 桁で `0000000000`）であり、「外国の繁殖馬等の理由で血統登録番号が初期値の場合がある」とある。つまり日本で血統登録番号が付与されていない馬（主に**外国繁殖馬**）は、JV-Data 上で血統登録番号が初期値として扱われる。このような行は `horse_cd` が NULL または `0000000000` となり、`pedigree_closure` の `ancestor_cd` としては使わない（閉包に登録しないか NULL 扱いとする）。
+**インデックス定義**: `schemas/indexes.sql` を参照。
+
+### 血統登録番号が `0000000000` の馬について
+
+JV-Data 仕様（HN 項番6）では、血統登録番号の**初期値**は `0`（10 桁で `0000000000`）であり、「外国の繁殖馬等の理由で血統登録番号が初期値の場合がある」とある。つまり日本で血統登録番号が付与されていない馬（主に**外国繁殖馬**）は、JV-Data 上で血統登録番号が初期値として扱われる。このような行は `horse_cd` が NULL または `0000000000` となり、`pedigree_closure` の `ancestor_cd` としては使わない（閉包に登録しないか NULL 扱いとする）。
+
+### データ取得と運用
 
 - **取得**: `uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 2099-12-31 --phase pedigree [--setup]`。BLDN を 1986 年起点で開き、HN レコードをパースして `breeding_horses` に UPSERT する。
 - **閉包の 4・5 代**: `refresh_pedigree_closure(p_max_generation)` は、1〜3 代を horses（UM）から構築したあと、**breeding_horses が存在する場合**に 3 代目の祖先の繁殖登録番号で父・母を辿り、4 代目・5 代目を INSERT（ON CONFLICT DO NOTHING）する。曾祖父母が horses に無くても breeding_horses にいれば 4・5 代が埋まる。
@@ -243,7 +207,7 @@ SK は**現行では未実装**。HN は上記のとおり pedigree フェーズ
 
 ---
 
-## 2. training_records（調教記録）
+## 3. training_records（調教記録）
 
 JV-Data の **SLOP**（坂路調教情報、レコード種別 HC / JV_HC_HANRO）および **WOOD**（ウッドチップ調教情報、レコード種別 WC / JV_WC_WOOD）構造体に対応する。
 
@@ -316,11 +280,11 @@ CREATE TABLE training_records (
 
 ---
 
-## 3. 統計マテリアライズドビュー
+## 4. 統計マテリアライズドビュー
 
 統計データはrace_entriesテーブルから集計可能なため、マテリアライズドビューとして実装する。
 
-### 3-1. mv_horse_statistics（馬統計情報）
+### 4-1. mv_horse_statistics（馬統計情報）
 
 ```sql
 CREATE MATERIALIZED VIEW mv_horse_statistics AS
@@ -342,7 +306,7 @@ CREATE UNIQUE INDEX idx_mv_horse_statistics_pk ON mv_horse_statistics(horse_cd);
 CREATE INDEX idx_mv_horse_statistics_wins ON mv_horse_statistics(total_wins DESC);
 ```
 
-### 3-2. mv_jockey_statistics（騎手統計情報）
+### 4-2. mv_jockey_statistics（騎手統計情報）
 
 ```sql
 CREATE MATERIALIZED VIEW mv_jockey_statistics AS
@@ -365,7 +329,7 @@ CREATE UNIQUE INDEX idx_mv_jockey_statistics_pk ON mv_jockey_statistics(jockey_c
 CREATE INDEX idx_mv_jockey_statistics_wins ON mv_jockey_statistics(total_wins DESC);
 ```
 
-### 3-3. mv_trainer_statistics（調教師統計情報）
+### 4-3. mv_trainer_statistics（調教師統計情報）
 
 ```sql
 CREATE MATERIALIZED VIEW mv_trainer_statistics AS
@@ -385,7 +349,7 @@ GROUP BY trainer_cd;
 CREATE UNIQUE INDEX idx_mv_trainer_statistics_pk ON mv_trainer_statistics(trainer_cd);
 ```
 
-### 3-4. mv_jockey_trainer_statistics（騎手×調教師コンビ統計）
+### 4-4. mv_jockey_trainer_statistics（騎手×調教師コンビ統計）
 
 ```sql
 CREATE MATERIALIZED VIEW mv_jockey_trainer_statistics AS
@@ -405,7 +369,7 @@ GROUP BY jockey_cd, trainer_cd;
 CREATE UNIQUE INDEX idx_mv_jockey_trainer_statistics_pk ON mv_jockey_trainer_statistics(jockey_cd, trainer_cd);
 ```
 
-### 3-5. mv_jockey_course_statistics（騎手別コース成績統計）
+### 4-5. mv_jockey_course_statistics（騎手別コース成績統計）
 
 ```sql
 CREATE MATERIALIZED VIEW mv_jockey_course_statistics AS
@@ -426,7 +390,7 @@ GROUP BY jockey_cd, course_cd, track_cd;
 CREATE UNIQUE INDEX idx_mv_jockey_course_statistics_pk ON mv_jockey_course_statistics(jockey_cd, course_cd, track_cd);
 ```
 
-### 3-6. mv_jockey_statistics_period（騎手期間別統計）
+### 4-6. mv_jockey_statistics_period（騎手期間別統計）
 
 騎手の直近30日/90日/365日の期間別統計を提供する。
 
@@ -535,7 +499,7 @@ $$;
 
 ---
 
-## 4. error_logs（エラーログ）
+## 5. error_logs（エラーログ）
 
 ETL処理中のエラーやデータ品質問題を記録する。Fail-Soft設計の中核となる。
 
@@ -568,7 +532,7 @@ CREATE TABLE error_logs (
 
 ---
 
-## 5. audit_logs（データ監査ログ）
+## 6. audit_logs（データ監査ログ）
 
 マスタデータの変更履歴を保持する。
 
@@ -592,7 +556,7 @@ CREATE TABLE audit_logs (
 
 ---
 
-## 6. dm_mining_predictions（タイム型データマイニング予想）
+## 7. dm_mining_predictions（タイム型データマイニング予想）
 
 JV-Data の **DM**（タイム型データマイニング予想、レコード種別 DM / JV_DM_INFO）に対応する。予想走破タイムと誤差（信頼度）を出走馬単位で保持する。
 
@@ -640,7 +604,7 @@ CREATE TABLE dm_mining_predictions (
 
 ---
 
-## 7. tm_mining_predictions（対戦型データマイニング予想）
+## 8. tm_mining_predictions（対戦型データマイニング予想）
 
 JV-Data の **TM**（対戦型データマイニング予想、レコード種別 TM / JV_TM_INFO）に対応する。予測スコアを出走馬単位で保持する。
 
@@ -686,7 +650,7 @@ CREATE TABLE tm_mining_predictions (
 
 ---
 
-## 8. etl_watermarks（水準管理用）
+## 9. etl_watermarks（水準管理用）
 
 pedigree フェーズなどで、次回差分取得の起点とする「最終取得日時」を保持するためのメタデータテーブルである。
 

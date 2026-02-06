@@ -51,6 +51,7 @@ def _training_row_params(data: Dict[str, Any], idx: int) -> Dict[str, Any] | Non
         f"evaluation_rank_{idx}": data.get("evaluation_rank"),
         f"training_comment_{idx}": data.get("training_comment"),
         f"race_id_{idx}": data.get("race_id"),
+        f"jv_created_date_{idx}": data.get("jv_created_date"),
     }
 
 
@@ -129,7 +130,8 @@ def upsert_training_records_batch(conn: Conn, rows: List[Dict[str, Any]]) -> Non
         f"(:horse_cd_{i}, :training_date_{i}, :training_time_{i}, :training_timestamp_{i},"
         f" :training_center_type_{i}, :course_type_{i}, :training_course_cd_{i}, :track_direction_{i},"
         f" CAST(:lap_times_{i} AS JSONB), :furlong_4_time_{i}, :lap_1_time_{i}, :source_type_{i},"
-        f" :track_condition_{i}, :evaluation_rank_{i}, :training_comment_{i}, :race_id_{i})"
+        f" :track_condition_{i}, :evaluation_rank_{i}, :training_comment_{i}, :race_id_{i},"
+        f" :jv_created_date_{i})"
         for i in range(n)
     ]
     stmt = text(
@@ -137,7 +139,7 @@ def upsert_training_records_batch(conn: Conn, rows: List[Dict[str, Any]]) -> Non
         " horse_cd, training_date, training_time, training_timestamp,"
         " training_center_type, course_type, training_course_cd, track_direction,"
         " lap_times, furlong_4_time, lap_1_time, source_type,"
-        " track_condition, evaluation_rank, training_comment, race_id"
+        " track_condition, evaluation_rank, training_comment, race_id, jv_created_date"
         ") VALUES "
         + ", ".join(placeholders)
         + """
@@ -154,6 +156,7 @@ def upsert_training_records_batch(conn: Conn, rows: List[Dict[str, Any]]) -> Non
             evaluation_rank = EXCLUDED.evaluation_rank,
             training_comment = EXCLUDED.training_comment,
             race_id = EXCLUDED.race_id,
+            jv_created_date = EXCLUDED.jv_created_date,
             updated_at = CURRENT_TIMESTAMP
         """
     )
@@ -209,11 +212,11 @@ def upsert_training_record(engine: Engine, data: Dict[str, Any]) -> None:
                 INSERT INTO training_records (
                     horse_cd, training_date, training_time, training_timestamp,
                     training_center_type, course_type, track_direction,
-                    lap_times, furlong_4_time, lap_1_time, source_type
+                    lap_times, furlong_4_time, lap_1_time, source_type, jv_created_date
                 ) VALUES (
                     :horse_cd, :training_date, :training_time, :training_timestamp,
                     :training_center_type, :course_type, :track_direction,
-                    CAST(:lap_times AS JSONB), :furlong_4_time, :lap_1_time, :source_type
+                    CAST(:lap_times AS JSONB), :furlong_4_time, :lap_1_time, :source_type, :jv_created_date
                 )
                 ON CONFLICT (horse_cd, training_date, training_time, course_type)
                 DO UPDATE SET
@@ -224,6 +227,7 @@ def upsert_training_record(engine: Engine, data: Dict[str, Any]) -> None:
                     furlong_4_time = EXCLUDED.furlong_4_time,
                     lap_1_time = EXCLUDED.lap_1_time,
                     source_type = EXCLUDED.source_type,
+                    jv_created_date = EXCLUDED.jv_created_date,
                     updated_at = CURRENT_TIMESTAMP
             """),
             {
@@ -238,5 +242,6 @@ def upsert_training_record(engine: Engine, data: Dict[str, Any]) -> None:
                 "furlong_4_time": data.get("furlong_4_time"),
                 "lap_1_time": data.get("lap_1_time"),
                 "source_type": data.get("source_type"),
+                "jv_created_date": data.get("jv_created_date"),
             },
         )

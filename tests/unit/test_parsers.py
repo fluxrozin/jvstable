@@ -54,6 +54,7 @@ def test_parse_um_minimal() -> None:
     assert result.get("horse_cd") == "1234567890"
     assert "サンプル馬" in (result.get("horse_name") or "")
     assert result.get("birth_date") == "1990-05-01"
+    assert result.get("jv_created_date") == "2024-01-01"
 
 
 def test_parse_um_deletion_type() -> None:
@@ -103,6 +104,7 @@ def test_parse_ks_minimal() -> None:
     assert result is not None
     assert result.get("jockey_cd") == "01234"
     assert "山田" in (result.get("jockey_name") or "")
+    assert result.get("jv_created_date") == "2024-01-01"
 
 
 def test_parse_ks_all_fields() -> None:
@@ -183,6 +185,7 @@ def test_parse_ch_minimal() -> None:
     assert result is not None
     assert result.get("trainer_cd") == "99999"
     assert "鈴木" in (result.get("trainer_name") or "")
+    assert result.get("jv_created_date") == "2024-01-01"
 
 
 def test_parse_ch_all_fields() -> None:
@@ -238,6 +241,7 @@ def test_parse_bn_minimal() -> None:
     assert result is not None
     assert result.get("owner_cd") == "123456"
     assert "サンプル" in (result.get("owner_name") or "")
+    assert result.get("jv_created_date") == "2024-01-01"
 
 
 def test_parse_bn_full() -> None:
@@ -299,6 +303,41 @@ def test_parse_hn_minimal() -> None:
     assert result.get("dam_breeding_reg_no") == "2222222222"
 
 
+def test_parse_hn_full_fields() -> None:
+    """parse_hn: HN の全フィールド（馬名カナ/英字/生年/性別/毛色/産地/jv_created_date）がパースできる."""
+    base = bytearray(251)
+    base[0:2] = b"HN"
+    base[2:3] = b"1"  # DataKubun (3/1 → 0-based 2)
+    base[3:11] = b"20240315"  # MakeDate (4/8 → 0-based 3)
+    base[11:21] = b"1234567890"  # 繁殖登録番号 (12/10 → 0-based 11)
+    base[29:39] = b"0000123456"  # 血統登録番号 (30/10 → 0-based 29)
+    base[40:76] = _sjis("サンプル馬").ljust(36)  # 馬名 (41/36 → 0-based 40)
+    base[76:116] = b"SANPURUUMA".ljust(40)  # 馬名カナ (77/40 → 0-based 76)
+    base[116:196] = b"Sample Horse".ljust(80)  # 馬名英字 (117/80 → 0-based 116)
+    base[196:200] = b"2020"  # 生年 (197/4 → 0-based 196)
+    base[200:201] = b"1"  # 性別コード (201/1 → 0-based 200)
+    base[202:204] = b"01"  # 毛色コード (203/2 → 0-based 202)
+    base[209:229] = _sjis("北海道").ljust(20)  # 産地名 (210/20 → 0-based 209)
+    base[229:239] = b"1111111111"  # 父馬繁殖登録番号 (230/10 → 0-based 229)
+    base[239:249] = b"2222222222"  # 母馬繁殖登録番号 (240/10 → 0-based 239)
+    data = bytes(base)
+    result = parse_hn(data)
+    assert result is not None
+    assert result.get("record_spec") == "HN"
+    assert result.get("breeding_reg_no") == "1234567890"
+    assert result.get("horse_cd") == "0000123456"
+    assert "サンプル馬" in (result.get("horse_name") or "")
+    assert result.get("horse_name_kana") == "SANPURUUMA"
+    assert result.get("horse_name_eng") == "Sample Horse"
+    assert result.get("birth_year") == "2020"
+    assert result.get("sex_cd") == "1"
+    assert result.get("coat_color_cd") == "01"
+    assert "北海道" in (result.get("birthplace_name") or "")
+    assert result.get("sire_breeding_reg_no") == "1111111111"
+    assert result.get("dam_breeding_reg_no") == "2222222222"
+    assert result.get("jv_created_date") == "2024-03-15"
+
+
 def test_parse_hn_too_short_returns_none() -> None:
     """parse_hn: 250バイト未満は None を返す."""
     short_data = b"HN" + _pad(248)
@@ -323,6 +362,7 @@ def test_parse_br_minimal() -> None:
     assert (
         "current_season_record" not in result and "career_record" not in result
     )  # 544未満なので成績なし
+    assert result.get("jv_created_date") == "2024-01-01"
 
 
 def test_parse_br_full() -> None:
@@ -529,6 +569,7 @@ def test_parse_cs_minimal() -> None:
     assert result.get("track_cd") == "11"
     assert result.get("distance") == 2400
     assert result.get("modification_date") == "2020-01-01"
+    assert result.get("jv_created_date") == "2024-01-01"
 
 
 def test_parse_cs_wrong_spec_returns_none() -> None:
@@ -582,6 +623,7 @@ def test_parse_hc_minimal() -> None:
     assert result.get("evaluation_rank") is None
     assert result.get("training_comment") is None
     assert result.get("race_id") is None
+    assert result.get("jv_created_date") == "2024-01-01"
 
 
 def test_parse_hc_wrong_spec_returns_none() -> None:
@@ -619,6 +661,7 @@ def test_parse_wc_minimal() -> None:
     assert result.get("evaluation_rank") is None
     assert result.get("training_comment") is None
     assert result.get("race_id") is None
+    assert result.get("jv_created_date") == "2024-01-01"
 
 
 def test_parse_wc_course_type_b() -> None:
@@ -700,6 +743,7 @@ def test_parse_se_minimal() -> None:
     assert out is not None
     assert out.get("record_spec") == "SE"
     assert out.get("horse_cd") == "1234567890"
+    assert result.get("jv_created_date") == "2024-01-01"
 
 
 def test_parse_jg_minimal() -> None:
@@ -793,6 +837,7 @@ def test_parse_record_ra_and_race_id_format_yyykkjjrrnn() -> None:
     race_id = f"{year}{jyo_cd}{kaiji}{nichiji}{race_num}"
     assert len(race_id) == 12, "race_id は12文字であること"
     assert race_id == "202505010211", "YYYYKKJJRRNN 形式であること"
+    assert result.get("jv_created_date") == "2024-01-01"
 
 
 def test_parse_record_ra_extended_fields_985_bytes() -> None:

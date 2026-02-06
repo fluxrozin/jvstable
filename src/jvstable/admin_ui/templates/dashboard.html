@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}ダッシュボード - JVStable Admin{% endblock %}
+{% block content %}
+<h1>ダッシュボード</h1>
+
+<div class="grid">
+    <article class="card">
+        <header>
+            <h3>レコード数サマリ</h3>
+            <button class="outline" hx-get="/api/record-counts" hx-target="#record-counts" hx-swap="innerHTML">
+                更新
+            </button>
+        </header>
+        <div id="record-counts" hx-get="/api/record-counts" hx-trigger="load">
+            <p aria-busy="true">読み込み中...</p>
+        </div>
+    </article>
+    <article class="card">
+        <header>
+            <h3>残留ゴースト</h3>
+            <button class="outline" hx-get="/api/ghost-stats" hx-target="#ghost-stats" hx-swap="innerHTML">
+                更新
+            </button>
+        </header>
+        <div id="ghost-stats" hx-get="/api/ghost-stats" hx-trigger="load">
+            <p aria-busy="true">読み込み中...</p>
+        </div>
+    </article>
+</div>
+
+<div class="grid">
+    <article class="card">
+        <header>
+            <h3>最新ロード情報</h3>
+            <button class="outline" hx-get="/api/load-progress" hx-target="#load-progress" hx-swap="innerHTML">
+                更新
+            </button>
+        </header>
+        <div id="load-progress" hx-get="/api/load-progress" hx-trigger="load">
+            <p aria-busy="true">読み込み中...</p>
+        </div>
+    </article>
+    <article class="card">
+        <header>
+            <h3>DBヘルス</h3>
+            <button class="outline" hx-get="/api/db-health" hx-target="#db-health" hx-swap="innerHTML">
+                更新
+            </button>
+        </header>
+        <div id="db-health" hx-get="/api/db-health" hx-trigger="load">
+            <p aria-busy="true">読み込み中...</p>
+        </div>
+    </article>
+</div>
+{% endblock %}

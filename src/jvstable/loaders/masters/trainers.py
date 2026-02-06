@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from datetime import date as date_type
 from typing import Any, Dict, List, Optional
 
@@ -49,6 +48,7 @@ _trainers_table = Table(
     Column("prior_season_record", JSONB),
     Column("career_record", JSONB),
     Column("is_stub", Boolean),
+    Column("jv_created_date", Date),
 )
 
 
@@ -60,10 +60,6 @@ def _prepare_trainer_row(
     if not trainer_cd:
         return None
     trainer_name = (data.get("trainer_name") or "").strip() or str(trainer_cd)
-
-    def _json_val(col: str) -> Optional[str]:
-        val = data.get(col)
-        return json.dumps(val, ensure_ascii=False) if val is not None else None
 
     return {
         "trainer_cd": trainer_cd,
@@ -80,11 +76,12 @@ def _prepare_trainer_row(
         "deletion_date": _parse_date(data.get("deletion_date")),
         "deletion_type": data.get("deletion_type"),
         "record_type": data.get("record_type"),
-        "recent_results": _json_val("recent_results"),
-        "current_season_record": _json_val("current_season_record"),
-        "prior_season_record": _json_val("prior_season_record"),
-        "career_record": _json_val("career_record"),
+        "recent_results": data.get("recent_results"),
+        "current_season_record": data.get("current_season_record"),
+        "prior_season_record": data.get("prior_season_record"),
+        "career_record": data.get("career_record"),
         "is_stub": is_stub,
+        "jv_created_date": _parse_date(data.get("jv_created_date")),
     }
 
 
@@ -156,10 +153,6 @@ def _trainer_row_params(
         return None
     trainer_name = (data.get("trainer_name") or "").strip() or str(trainer_cd)
 
-    def _j(col: str) -> Optional[str]:
-        val = data.get(col)
-        return json.dumps(val, ensure_ascii=False) if val is not None else None
-
     return {
         f"trainer_cd_{i}": trainer_cd,
         f"trainer_name_{i}": trainer_name,
@@ -175,9 +168,10 @@ def _trainer_row_params(
         f"deletion_date_{i}": data.get("deletion_date"),
         f"deletion_type_{i}": data.get("deletion_type"),
         f"record_type_{i}": data.get("record_type"),
-        f"recent_results_{i}": _j("recent_results"),
-        f"current_season_record_{i}": _j("current_season_record"),
-        f"prior_season_record_{i}": _j("prior_season_record"),
-        f"career_record_{i}": _j("career_record"),
+        f"recent_results_{i}": data.get("recent_results"),
+        f"current_season_record_{i}": data.get("current_season_record"),
+        f"prior_season_record_{i}": data.get("prior_season_record"),
+        f"career_record_{i}": data.get("career_record"),
         f"is_stub_{i}": is_stub,
+        f"jv_created_date_{i}": data.get("jv_created_date"),
     }

@@ -2,16 +2,27 @@
 
 from __future__ import annotations
 
-import json
+from datetime import date as date_type
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import Boolean, Column, MetaData, String, Table
+from sqlalchemy import Boolean, Column, Date, MetaData, String, Table
 from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
 from sqlalchemy.engine import Engine
 
 from jvstable.loaders.masters._common import dedupe_rows_by_key
 
 Conn = Any
+
+
+def _parse_date(val: str | None) -> date_type | None:
+    """YYYY-MM-DD 形式の文字列を datetime.date に変換する。"""
+    if not val or val.strip() == "":
+        return None
+    try:
+        return date_type.fromisoformat(val)
+    except ValueError:
+        return None
+
 
 # テーブル定義（insertmanyvalues 用）
 _metadata = MetaData()
@@ -27,6 +38,7 @@ _owners_table = Table(
     Column("current_season_record", JSONB),
     Column("career_record", JSONB),
     Column("is_stub", Boolean),
+    Column("jv_created_date", Date),
 )
 
 
@@ -39,10 +51,6 @@ def _prepare_owner_row(
         return None
     owner_name = (data.get("owner_name") or "").strip() or str(owner_cd)
 
-    def _json_val(col: str) -> Optional[str]:
-        val = data.get(col)
-        return json.dumps(val, ensure_ascii=False) if val is not None else None
-
     return {
         "owner_cd": owner_cd,
         "owner_name": owner_name,
@@ -50,9 +58,10 @@ def _prepare_owner_row(
         "owner_name_phonetic": (data.get("owner_name_phonetic") or "").strip() or None,
         "owner_name_eng": (data.get("owner_name_eng") or "").strip() or None,
         "racing_colors": (data.get("racing_colors") or "").strip() or None,
-        "current_season_record": _json_val("current_season_record"),
-        "career_record": _json_val("career_record"),
+        "current_season_record": data.get("current_season_record"),
+        "career_record": data.get("career_record"),
         "is_stub": is_stub,
+        "jv_created_date": _parse_date(data.get("jv_created_date")),
     }
 
 
@@ -124,9 +133,6 @@ def _owner_row_params(
         return None
     owner_name = (data.get("owner_name") or "").strip() or str(owner_cd)
 
-    def _j(raw: Any) -> Optional[str]:
-        return json.dumps(raw, ensure_ascii=False) if raw is not None else None
-
     return {
         f"owner_cd_{i}": owner_cd,
         f"owner_name_{i}": owner_name,
@@ -135,7 +141,8 @@ def _owner_row_params(
         or None,
         f"owner_name_eng_{i}": (data.get("owner_name_eng") or "").strip() or None,
         f"racing_colors_{i}": (data.get("racing_colors") or "").strip() or None,
-        f"current_season_record_{i}": _j(data.get("current_season_record")),
-        f"career_record_{i}": _j(data.get("career_record")),
+        f"current_season_record_{i}": data.get("current_season_record"),
+        f"career_record_{i}": data.get("career_record"),
         f"is_stub_{i}": is_stub,
+        f"jv_created_date_{i}": data.get("jv_created_date"),
     }

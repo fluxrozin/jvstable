@@ -20,9 +20,16 @@ def _normalize_row(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "breeding_reg_no": breeding_reg_no,
         "horse_cd": (data.get("horse_cd") or "").strip() or None,
         "horse_name": (data.get("horse_name") or "").strip() or None,
+        "horse_name_kana": (data.get("horse_name_kana") or "").strip() or None,
+        "horse_name_eng": (data.get("horse_name_eng") or "").strip() or None,
+        "birth_year": (data.get("birth_year") or "").strip() or None,
+        "sex_cd": (data.get("sex_cd") or "").strip() or None,
+        "coat_color_cd": (data.get("coat_color_cd") or "").strip() or None,
+        "birthplace_name": (data.get("birthplace_name") or "").strip() or None,
         "sire_breeding_reg_no": (data.get("sire_breeding_reg_no") or "").strip()
         or None,
         "dam_breeding_reg_no": (data.get("dam_breeding_reg_no") or "").strip() or None,
+        "jv_created_date": data.get("jv_created_date"),
     }
 
 
@@ -39,17 +46,28 @@ def upsert_breeding_horse(
     stmt = text("""
         INSERT INTO breeding_horses (
             breeding_reg_no, horse_cd, horse_name,
-            sire_breeding_reg_no, dam_breeding_reg_no
+            horse_name_kana, horse_name_eng, birth_year,
+            sex_cd, coat_color_cd, birthplace_name,
+            sire_breeding_reg_no, dam_breeding_reg_no, jv_created_date
         )
         VALUES (
             :breeding_reg_no, :horse_cd, :horse_name,
-            :sire_breeding_reg_no, :dam_breeding_reg_no
+            :horse_name_kana, :horse_name_eng, :birth_year,
+            :sex_cd, :coat_color_cd, :birthplace_name,
+            :sire_breeding_reg_no, :dam_breeding_reg_no, :jv_created_date
         )
         ON CONFLICT (breeding_reg_no) DO UPDATE SET
             horse_cd = EXCLUDED.horse_cd,
             horse_name = EXCLUDED.horse_name,
+            horse_name_kana = EXCLUDED.horse_name_kana,
+            horse_name_eng = EXCLUDED.horse_name_eng,
+            birth_year = EXCLUDED.birth_year,
+            sex_cd = EXCLUDED.sex_cd,
+            coat_color_cd = EXCLUDED.coat_color_cd,
+            birthplace_name = EXCLUDED.birthplace_name,
             sire_breeding_reg_no = EXCLUDED.sire_breeding_reg_no,
             dam_breeding_reg_no = EXCLUDED.dam_breeding_reg_no,
+            jv_created_date = EXCLUDED.jv_created_date,
             updated_at = CURRENT_TIMESTAMP
     """)
     if conn is not None:
@@ -84,23 +102,41 @@ def upsert_breeding_horses_batch(conn: Conn, rows: List[Dict[str, Any]]) -> None
         flat[f"breeding_reg_no_{i}"] = row["breeding_reg_no"]
         flat[f"horse_cd_{i}"] = row["horse_cd"]
         flat[f"horse_name_{i}"] = row["horse_name"]
+        flat[f"horse_name_kana_{i}"] = row["horse_name_kana"]
+        flat[f"horse_name_eng_{i}"] = row["horse_name_eng"]
+        flat[f"birth_year_{i}"] = row["birth_year"]
+        flat[f"sex_cd_{i}"] = row["sex_cd"]
+        flat[f"coat_color_cd_{i}"] = row["coat_color_cd"]
+        flat[f"birthplace_name_{i}"] = row["birthplace_name"]
         flat[f"sire_breeding_reg_no_{i}"] = row["sire_breeding_reg_no"]
         flat[f"dam_breeding_reg_no_{i}"] = row["dam_breeding_reg_no"]
+        flat[f"jv_created_date_{i}"] = row["jv_created_date"]
     placeholders = [
         f"(:breeding_reg_no_{i}, :horse_cd_{i}, :horse_name_{i},"
-        f" :sire_breeding_reg_no_{i}, :dam_breeding_reg_no_{i})"
+        f" :horse_name_kana_{i}, :horse_name_eng_{i}, :birth_year_{i},"
+        f" :sex_cd_{i}, :coat_color_cd_{i}, :birthplace_name_{i},"
+        f" :sire_breeding_reg_no_{i}, :dam_breeding_reg_no_{i}, :jv_created_date_{i})"
         for i in range(n)
     ]
     stmt = text(
         "INSERT INTO breeding_horses (breeding_reg_no, horse_cd, horse_name,"
-        " sire_breeding_reg_no, dam_breeding_reg_no) VALUES "
+        " horse_name_kana, horse_name_eng, birth_year,"
+        " sex_cd, coat_color_cd, birthplace_name,"
+        " sire_breeding_reg_no, dam_breeding_reg_no, jv_created_date) VALUES "
         + ", ".join(placeholders)
         + """
         ON CONFLICT (breeding_reg_no) DO UPDATE SET
             horse_cd = EXCLUDED.horse_cd,
             horse_name = EXCLUDED.horse_name,
+            horse_name_kana = EXCLUDED.horse_name_kana,
+            horse_name_eng = EXCLUDED.horse_name_eng,
+            birth_year = EXCLUDED.birth_year,
+            sex_cd = EXCLUDED.sex_cd,
+            coat_color_cd = EXCLUDED.coat_color_cd,
+            birthplace_name = EXCLUDED.birthplace_name,
             sire_breeding_reg_no = EXCLUDED.sire_breeding_reg_no,
             dam_breeding_reg_no = EXCLUDED.dam_breeding_reg_no,
+            jv_created_date = EXCLUDED.jv_created_date,
             updated_at = CURRENT_TIMESTAMP
         """
     )

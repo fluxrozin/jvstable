@@ -140,7 +140,7 @@ uv run python -m jvstable.cli load-data --start-date 2025-02-04 --end-date 2025-
 
 **未実装**: `realtime` コマンドとして別途実装予定。`load-data`（JVOpen）とは責務・API・運用が異なるため、別コマンドとする。詳細な設計は [../spec/10-realtime-command.md](../spec/10-realtime-command.md) を参照。
 
-### 2.4 自動化（常駐方式 PM2 + schedule）
+### 2.4 自動化（Windowsサービス + タスクスケジューラ）
 
 | コマンド | 実行頻度 | スケジュール |
 |----------|----------|--------------|
@@ -149,9 +149,10 @@ uv run python -m jvstable.cli load-data --start-date 2025-02-04 --end-date 2025-
 
 日次更新・複数時刻実行・ダッシュボード常駐・PC 再起動後の自動復帰までを含む **起動方式と自動化** の手順は [07-startup-automation.md](07-startup-automation.md) にまとめている。
 
-- **常駐方式（PM2 + schedule）**: 必要なものは Node.js。落ちても即座に待機状態に復帰し、PM2 のログ管理・監視が使える。**pm2 save** と **pm2-windows-startup** で PC 再起動後も自動復帰する。
-- `realtime` は開催日のみ起動するか、プロセス内で開催日判定してスキップする設計を推奨する。
-- 日次 1 回・複数時刻・発走前オッズの定間隔実行・失敗時リトライ・Streamlit 常駐の具体例は同文書を参照すること。
+- **Windowsサービス（NSSM）**: admin-ui等の常駐アプリ向け。OS起動時に自動開始し、異常終了時は自動再起動する。
+- **タスクスケジューラ**: realtime・night等のスケジュールジョブ向け。毎日指定時刻に起動する。
+- `realtime` はプロセス内で開催日判定してスキップする設計であり、毎日起動しても問題ない。
+- 日次 1 回・リアルタイム取得・管理UI常駐・PC再起動後の自動復帰の具体例は同文書を参照すること。
 
 ---
 

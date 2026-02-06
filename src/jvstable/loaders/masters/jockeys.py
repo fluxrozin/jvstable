@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from datetime import date as date_type
 from typing import Any, Dict, List, Optional
 
@@ -55,6 +54,7 @@ _jockeys_table = Table(
     Column("prior_season_record", JSONB),
     Column("career_record", JSONB),
     Column("is_stub", Boolean),
+    Column("jv_created_date", Date),
 )
 
 
@@ -66,10 +66,6 @@ def _prepare_jockey_row(
     if not jockey_cd:
         return None
     jockey_name = (data.get("jockey_name") or "").strip() or str(jockey_cd)
-
-    def _json_val(col: str) -> Optional[str]:
-        val = data.get(col)
-        return json.dumps(val, ensure_ascii=False) if val is not None else None
 
     return {
         "jockey_cd": jockey_cd,
@@ -90,13 +86,14 @@ def _prepare_jockey_row(
         "deletion_date": _parse_date(data.get("deletion_date")),
         "deletion_type": data.get("deletion_type"),
         "record_type": data.get("record_type"),
-        "license_history": _json_val("license_history"),
-        "race_debut_history": _json_val("race_debut_history"),
-        "recent_results": _json_val("recent_results"),
-        "current_season_record": _json_val("current_season_record"),
-        "prior_season_record": _json_val("prior_season_record"),
-        "career_record": _json_val("career_record"),
+        "license_history": data.get("license_history"),
+        "race_debut_history": data.get("race_debut_history"),
+        "recent_results": data.get("recent_results"),
+        "current_season_record": data.get("current_season_record"),
+        "prior_season_record": data.get("prior_season_record"),
+        "career_record": data.get("career_record"),
         "is_stub": is_stub,
+        "jv_created_date": _parse_date(data.get("jv_created_date")),
     }
 
 
@@ -168,10 +165,6 @@ def _jockey_row_params(
         return None
     jockey_name = (data.get("jockey_name") or "").strip() or str(jockey_cd)
 
-    def _j(col: str) -> Optional[str]:
-        val = data.get(col)
-        return json.dumps(val, ensure_ascii=False) if val is not None else None
-
     return {
         f"jockey_cd_{i}": jockey_cd,
         f"jockey_name_{i}": jockey_name,
@@ -191,11 +184,12 @@ def _jockey_row_params(
         f"deletion_date_{i}": data.get("deletion_date"),
         f"deletion_type_{i}": data.get("deletion_type"),
         f"record_type_{i}": data.get("record_type"),
-        f"license_history_{i}": _j("license_history"),
-        f"race_debut_history_{i}": _j("race_debut_history"),
-        f"recent_results_{i}": _j("recent_results"),
-        f"current_season_record_{i}": _j("current_season_record"),
-        f"prior_season_record_{i}": _j("prior_season_record"),
-        f"career_record_{i}": _j("career_record"),
+        f"license_history_{i}": data.get("license_history"),
+        f"race_debut_history_{i}": data.get("race_debut_history"),
+        f"recent_results_{i}": data.get("recent_results"),
+        f"current_season_record_{i}": data.get("current_season_record"),
+        f"prior_season_record_{i}": data.get("prior_season_record"),
+        f"career_record_{i}": data.get("career_record"),
         f"is_stub_{i}": is_stub,
+        f"jv_created_date_{i}": data.get("jv_created_date"),
     }

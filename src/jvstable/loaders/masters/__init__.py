@@ -25,6 +25,7 @@ from jvstable.loaders.masters.owners import (
 )
 from jvstable.loaders.masters.stubs import (
     ensure_stub_masters_for_race_entries,
+    ensure_stub_masters_for_race_entries_batch,
 )
 from jvstable.loaders.masters.trainers import (
     upsert_trainer,
@@ -53,4 +54,5 @@ __all__ = [
     "upsert_horses_batch",
     # Stubs
     "ensure_stub_masters_for_race_entries",
+    "ensure_stub_masters_for_race_entries_batch",
 ]

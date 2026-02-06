@@ -59,6 +59,7 @@ def log_file_progress(
     total_record_count: Optional[int] = None,
     filename: Optional[str] = None,
     is_final: bool = False,
+    prev_record_count: Optional[int] = None,
 ) -> None:
     """ファイル切替時または最終ファイルの進捗ログを出力する.
 
@@ -73,7 +74,12 @@ def log_file_progress(
         total_record_count: 全体レコード数（指定時のみ）
         filename: ファイル名（指定時のみ）
         is_final: 最終ファイルかどうか
+        prev_record_count: 前回の処理済みレコード数（増分がない場合は進捗ログをスキップ）
     """
+    # 最終ファイル分で処理時間がほぼ0の場合はログ出力をスキップ（冗長なため）
+    if is_final and elapsed_file < 0.01:
+        return
+
     parse_plus_db_elapsed = max(0.0, elapsed_file - jv_gets_elapsed_file)
     pct_jv = 100.0 * jv_gets_elapsed_file / elapsed_file if elapsed_file > 0 else 0.0
     pct_parse_db = (
@@ -102,6 +108,11 @@ def log_file_progress(
             reading_count,
             record_count,
         )
+        # レコード数が前回から増えていない場合は進捗ログをスキップ（ノイズ軽減）
+        if prev_record_count is not None and record_count == prev_record_count:
+            if filename:
+                logger.debug("ファイル切替: %s (対象レコードなし)", filename)
+            return
         elapsed_sec = time.monotonic() - phase_started_at
         rate_per_sec = record_count / elapsed_sec if elapsed_sec > 0 else 0.0
         if total_record_count is not None:
@@ -232,6 +243,8 @@ def run_read_loop(
     raw_records_from_stream = 0
     raw_record_count_by_spec: dict[str, int] = {}
     raw_record_count_by_head: dict[str, int] = {}  # パース失敗時用（先頭2バイト）
+    # 進捗ログ用: 前回のレコード数（増分がない場合は進捗ログをスキップ）
+    prev_record_count_for_log = 0
 
     while True:
         try:
@@ -454,7 +467,9 @@ def run_read_loop(
                     total_record_count=total_record_count,
                     filename=filename,
                     is_final=False,
+                    prev_record_count=prev_record_count_for_log,
                 )
+                prev_record_count_for_log = ctx.record_count
                 last_file_at = time.monotonic()
                 jv_gets_elapsed_file = 0.0
 
@@ -513,9 +528,21 @@ def run_read_loop(
                 if post_eof_callback:
                     post_eof_callback()
 
+                # 完了ログを最初に出力（区切りとして）
+                phase_elapsed = time.monotonic() - phase_started_at
+                log_phase_completion(
+                    phase,
+                    reading_count,
+                    readcount,
+                    ctx.record_count,
+                    phase_elapsed,
+                    total_record_count,
+                )
+
+                # 詳細サマリ
                 log_bottleneck_summary(
                     phase,
-                    time.monotonic() - phase_started_at,
+                    phase_elapsed,
                     jv_gets_total_phase,
                     parse_elapsed=ctx.parse_elapsed_total
                     if phase in ("masters", "races")
@@ -568,19 +595,11 @@ def run_read_loop(
                         {
                             **progress_run_info,
                             "record_count_by_spec": ctx.record_count_by_spec,
+                            "elapsed_sec": round(phase_elapsed, 2),
                             "completed_at": datetime.now().isoformat(),
                         },
                         replace=True,
                     )
-                phase_elapsed = time.monotonic() - phase_started_at
-                log_phase_completion(
-                    phase,
-                    reading_count,
-                    readcount,
-                    ctx.record_count,
-                    phase_elapsed,
-                    total_record_count,
-                )
                 break
 
             else:

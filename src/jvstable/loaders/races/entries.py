@@ -12,6 +12,71 @@ logger = logging.getLogger(__name__)
 
 Conn = Any
 
+# フェーズ全体キャッシュ（騎手名・調教師名）
+_jockey_name_cache: Dict[str, Optional[str]] = {}
+_trainer_name_cache: Dict[str, Optional[str]] = {}
+
+
+def clear_name_caches() -> None:
+    """騎手・調教師名キャッシュをクリアする。フェーズ開始時に呼ぶ。"""
+    global _jockey_name_cache, _trainer_name_cache
+    _jockey_name_cache.clear()
+    _trainer_name_cache.clear()
+
+
+def fetch_jockey_trainer_names_with_cache(
+    conn: Conn,
+    se_lists: List[List[Dict[str, Any]]],
+) -> Tuple[Dict[str, Optional[str]], Dict[str, Optional[str]]]:
+    """複数レース分の se_list から騎手・調教師名をキャッシュ併用で一括取得する。
+
+    キャッシュにあるコードはDBアクセスせず、キャッシュにないコードのみDBから取得。
+    取得した名前はキャッシュに追加される。
+
+    Returns:
+        (jockey_cd -> jockey_name, trainer_cd -> trainer_name) の2つの辞書。
+    """
+    jockey_cds_needed: set[str] = set()
+    trainer_cds_needed: set[str] = set()
+    for se_list in se_lists:
+        for se in se_list:
+            jc = se.get("jockey_cd")
+            if jc and jc not in _jockey_name_cache:
+                jockey_cds_needed.add(jc)
+            tc = se.get("trainer_cd")
+            if tc and tc not in _trainer_name_cache:
+                trainer_cds_needed.add(tc)
+    # キャッシュにないコードのみDBから取得
+    if jockey_cds_needed:
+        cds_list = list(jockey_cds_needed)
+        rows = conn.execute(
+            text(
+                "SELECT jockey_cd, jockey_name FROM jockeys WHERE jockey_cd = ANY(:cds)"
+            ),
+            {"cds": cds_list},
+        ).fetchall()
+        for row in rows:
+            _jockey_name_cache[row[0]] = row[1]
+        # DBに存在しないコードはNoneでキャッシュ
+        for cd in cds_list:
+            if cd not in _jockey_name_cache:
+                _jockey_name_cache[cd] = None
+    if trainer_cds_needed:
+        cds_list = list(trainer_cds_needed)
+        rows = conn.execute(
+            text(
+                "SELECT trainer_cd, trainer_name FROM trainers WHERE trainer_cd = ANY(:cds)"
+            ),
+            {"cds": cds_list},
+        ).fetchall()
+        for row in rows:
+            _trainer_name_cache[row[0]] = row[1]
+        # DBに存在しないコードはNoneでキャッシュ
+        for cd in cds_list:
+            if cd not in _trainer_name_cache:
+                _trainer_name_cache[cd] = None
+    return _jockey_name_cache.copy(), _trainer_name_cache.copy()
+
 
 def sync_race_entries_redundant(conn: Conn, race_id: str) -> None:
     """races の track_cd, distance, track_condition_cd を当該 race_entries に冗長同期する。"""
@@ -336,6 +401,7 @@ def _build_race_entry_params(
         "dm_error_plus": dm_error_plus,
         "dm_error_minus": dm_error_minus,
         "running_style_type": running_style_type,
+        "jv_created_date": se.get("jv_created_date"),
     }
     return params
 
@@ -455,6 +521,7 @@ def upsert_race_entry(
                     dm_error_plus = :dm_error_plus,
                     dm_error_minus = :dm_error_minus,
                     running_style_type = :running_style_type,
+                    jv_created_date = :jv_created_date,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE race_id = :race_id AND horse_cd = :horse_cd AND race_date = :race_date
                   AND horse_number IS NULL
@@ -479,7 +546,8 @@ def upsert_race_entry(
                     post_position_1c, post_position_2c, post_position_3c, post_position_4c,
                     post_prize_money, post_prize_money_additional, post_last_3f_time, post_last_4f_time,
                     post_winner_info, post_winner_horse_cd, post_time_diff_sec, post_record_update_type,
-                    dm_type, dm_time, dm_rank, dm_error_plus, dm_error_minus, running_style_type
+                    dm_type, dm_time, dm_rank, dm_error_plus, dm_error_minus, running_style_type,
+                    jv_created_date
                 ) VALUES (
                     :race_id, :horse_cd, :race_date, :course_cd, :record_type, :bracket_number, NULL,
                     :horse_name, :horse_sex_cd, :horse_age, :breed_cd, :coat_color_cd, :horse_symbol_cd, :belonging_cd,
@@ -494,7 +562,8 @@ def upsert_race_entry(
                     :post_position_1c, :post_position_2c, :post_position_3c, :post_position_4c,
                     :post_prize_money, :post_prize_money_additional, :post_last_3f_time, :post_last_4f_time,
                     CAST(:post_winner_info AS jsonb), :post_winner_horse_cd, :post_time_diff_sec, :post_record_update_type,
-                    :dm_type, :dm_time, :dm_rank, :dm_error_plus, :dm_error_minus, :running_style_type
+                    :dm_type, :dm_time, :dm_rank, :dm_error_plus, :dm_error_minus, :running_style_type,
+                    :jv_created_date
                 )
             """),
             params,
@@ -565,6 +634,7 @@ def upsert_race_entry(
                     dm_error_plus = :dm_error_plus,
                     dm_error_minus = :dm_error_minus,
                     running_style_type = :running_style_type,
+                    jv_created_date = :jv_created_date,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE race_id = :race_id AND horse_cd = :horse_cd AND race_date = :race_date
                   AND horse_number IS NULL
@@ -589,7 +659,8 @@ def upsert_race_entry(
                     post_position_1c, post_position_2c, post_position_3c, post_position_4c,
                     post_prize_money, post_prize_money_additional, post_last_3f_time, post_last_4f_time,
                     post_winner_info, post_winner_horse_cd, post_time_diff_sec, post_record_update_type,
-                    dm_type, dm_time, dm_rank, dm_error_plus, dm_error_minus, running_style_type
+                    dm_type, dm_time, dm_rank, dm_error_plus, dm_error_minus, running_style_type,
+                    jv_created_date
                 ) VALUES (
                     :race_id, :horse_cd, :race_date, :course_cd, :record_type, :bracket_number, :horse_number,
                     :horse_name, :horse_sex_cd, :horse_age, :breed_cd, :coat_color_cd, :horse_symbol_cd, :belonging_cd,
@@ -604,7 +675,8 @@ def upsert_race_entry(
                     :post_position_1c, :post_position_2c, :post_position_3c, :post_position_4c,
                     :post_prize_money, :post_prize_money_additional, :post_last_3f_time, :post_last_4f_time,
                     CAST(:post_winner_info AS jsonb), :post_winner_horse_cd, :post_time_diff_sec, :post_record_update_type,
-                    :dm_type, :dm_time, :dm_rank, :dm_error_plus, :dm_error_minus, :running_style_type
+                    :dm_type, :dm_time, :dm_rank, :dm_error_plus, :dm_error_minus, :running_style_type,
+                    :jv_created_date
                 )
                 ON CONFLICT (race_id, horse_number, race_date) DO UPDATE SET
                     record_type = EXCLUDED.record_type,
@@ -741,6 +813,7 @@ _RACE_ENTRY_BULK_COLUMNS = (
     "dm_error_plus",
     "dm_error_minus",
     "running_style_type",
+    "jv_created_date",
 )
 
 
@@ -924,6 +997,8 @@ def upsert_race_entries_batch(
             )
         elif col == "race_date":
             select_cols.append("t.race_date::date")
+        elif col == "jv_created_date":
+            select_cols.append("NULLIF(TRIM(t.jv_created_date), '')::date")
         else:
             select_cols.append(f"NULLIF(TRIM(t.{col}), '')")
     select_list = ", ".join(select_cols)
@@ -999,6 +1074,7 @@ def upsert_race_entries_batch(
                 dm_error_plus = EXCLUDED.dm_error_plus,
                 dm_error_minus = EXCLUDED.dm_error_minus,
                 running_style_type = EXCLUDED.running_style_type,
+                jv_created_date = EXCLUDED.jv_created_date,
                 updated_at = CURRENT_TIMESTAMP
             """
         ),

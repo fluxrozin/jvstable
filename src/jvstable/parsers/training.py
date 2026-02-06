@@ -7,11 +7,29 @@ from typing import Any, Optional
 
 from jvstable.parsers._common import (
     RECORD_ID,
+    YMD,
     extract_string,
     ymd_to_date,
 )
 
 __all__ = ["parse_hc", "parse_wc"]
+
+
+def _make_date_to_iso(ymd: Optional[YMD]) -> Optional[str]:
+    """YMD構造体をISO日付文字列（YYYY-MM-DD）に変換."""
+    if ymd is None:
+        return None
+    if not ymd.year or not ymd.month or not ymd.day:
+        return None
+    try:
+        y = int(ymd.year)
+        m = int(ymd.month)
+        d = int(ymd.day)
+        if m < 1 or m > 12 or d < 1 or d > 31:
+            return None
+        return f"{y:04d}-{m:02d}-{d:02d}"
+    except (ValueError, TypeError):
+        return None
 
 
 def parse_hc(data: bytes) -> Optional[dict[str, Any]]:
@@ -65,6 +83,7 @@ def parse_hc(data: bytes) -> Optional[dict[str, Any]]:
             "evaluation_rank": None,
             "training_comment": None,
             "race_id": None,
+            "jv_created_date": _make_date_to_iso(header.make_date),
         }
     except Exception:
         return None
@@ -126,6 +145,7 @@ def parse_wc(data: bytes) -> Optional[dict[str, Any]]:
             "evaluation_rank": None,
             "training_comment": None,
             "race_id": None,
+            "jv_created_date": _make_date_to_iso(header.make_date),
         }
     except Exception:
         return None

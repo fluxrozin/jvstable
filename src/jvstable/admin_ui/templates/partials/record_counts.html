@@ -1,0 +1,20 @@
+{% if counts %}
+<table>
+    <thead>
+        <tr>
+            <th>テーブル</th>
+            <th style="text-align: right;">レコード数</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for table, count in counts.items() %}
+        <tr>
+            <td>{{ table }}</td>
+            <td style="text-align: right;">{{ "{:,}".format(count) }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p>データを取得できませんでした。DB接続を確認してください。</p>
+{% endif %}

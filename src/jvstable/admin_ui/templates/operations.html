@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}データ運用 - JVStable Admin{% endblock %}
+{% block content %}
+<h1>データ運用</h1>
+
+<!-- コマンド実行結果表示エリア -->
+<div id="command-result"></div>
+
+<div class="grid">
+    <!-- load-data -->
+    <article class="card">
+        <header>
+            <h3>load-data</h3>
+        </header>
+        <form hx-post="/operations/load-data" hx-target="#command-result" hx-swap="innerHTML">
+            <label>
+                開始日
+                <input type="date" name="start_date" required>
+            </label>
+            <label>
+                終了日
+                <input type="date" name="end_date" required>
+            </label>
+            <label>
+                Phase
+                <select name="phase">
+                    <option value="">一連実行（全phase）</option>
+                    <option value="masters">masters</option>
+                    <option value="races">races</option>
+                    <option value="odds">odds</option>
+                    <option value="mining">mining</option>
+                    <option value="pedigree">pedigree</option>
+                </select>
+            </label>
+            <label>
+                <input type="checkbox" name="use_setup">
+                --setup（初回構築用）
+            </label>
+            <button type="submit">実行</button>
+        </form>
+    </article>
+
+    <!-- その他コマンド -->
+    <article class="card">
+        <header>
+            <h3>その他コマンド</h3>
+        </header>
+
+        <div style="display: flex; flex-direction: column; gap: 1rem;">
+            <!-- check-stubs -->
+            <form hx-post="/operations/check-stubs" hx-target="#command-result" hx-swap="innerHTML">
+                <button type="submit" class="outline">check-stubs（ゴースト検知）</button>
+            </form>
+
+            <!-- refresh-statistics -->
+            <form hx-post="/operations/refresh-statistics" hx-target="#command-result" hx-swap="innerHTML">
+                <button type="submit" class="outline">refresh-statistics（MV更新）</button>
+            </form>
+
+            <!-- refresh-derived -->
+            <form hx-post="/operations/refresh-derived" hx-target="#command-result" hx-swap="innerHTML">
+                <div style="display: flex; gap: 0.5rem; align-items: center;">
+                    <select name="target" style="width: auto;">
+                        <option value="all">all</option>
+                        <option value="interval_days">interval_days</option>
+                        <option value="post_pace_position_4c_ratio">post_pace_position_4c_ratio</option>
+                        <option value="post_speed_figure">post_speed_figure</option>
+                    </select>
+                    <label style="margin: 0;">
+                        <input type="checkbox" name="force">
+                        --force
+                    </label>
+                    <button type="submit" class="outline">refresh-derived</button>
+                </div>
+            </form>
+        </div>
+    </article>
+</div>
+
+<div class="grid">
+    <!-- 実行中コマンド -->
+    <article class="card">
+        <header>
+            <h3>実行中コマンド</h3>
+            <button class="outline" hx-get="/api/running-commands" hx-target="#running-commands" hx-swap="innerHTML">
+                更新
+            </button>
+        </header>
+        <div id="running-commands" hx-get="/api/running-commands" hx-trigger="load, every 5s">
+            <p aria-busy="true">読み込み中...</p>
+        </div>
+    </article>
+
+    <!-- 最新ロード情報 -->
+    <article class="card">
+        <header>
+            <h3>最新ロード情報</h3>
+            <button class="outline" hx-get="/api/latest-run" hx-target="#latest-run" hx-swap="innerHTML">
+                更新
+            </button>
+        </header>
+        <div id="latest-run" hx-get="/api/latest-run" hx-trigger="load, every 10s">
+            <p aria-busy="true">読み込み中...</p>
+        </div>
+    </article>
+</div>
+{% endblock %}

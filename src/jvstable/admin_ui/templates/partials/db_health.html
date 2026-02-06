@@ -1,0 +1,26 @@
+{% if health.connected %}
+<p>
+    <span style="color: green;">● 接続中</span>
+    | DB全体サイズ: <strong>{{ health.total_size }}</strong>
+</p>
+<h4>テーブルサイズ Top10</h4>
+<table>
+    <thead>
+        <tr>
+            <th>テーブル</th>
+            <th style="text-align: right;">サイズ</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for item in health.table_sizes %}
+        <tr>
+            <td>{{ item.table }}</td>
+            <td style="text-align: right;">{{ item.size }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p style="color: red;">● 接続エラー</p>
+<p>データベースに接続できませんでした。設定を確認してください。</p>
+{% endif %}

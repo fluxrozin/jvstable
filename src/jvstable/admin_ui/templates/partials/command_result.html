@@ -1,0 +1,15 @@
+{% if result %}
+<article style="margin-bottom: 1rem; {% if result.success %}border-color: green;{% else %}border-color: red;{% endif %}">
+    <p>
+        {% if result.success %}
+        <span style="color: green;">✓</span>
+        {% else %}
+        <span style="color: red;">✗</span>
+        {% endif %}
+        {{ result.message }}
+    </p>
+    {% if result.started_at %}
+    <small>開始: {{ result.started_at }}</small>
+    {% endif %}
+</article>
+{% endif %}

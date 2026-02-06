@@ -9,12 +9,30 @@ from jvstable.parsers._common import (
     RACE_ID,
     RACE_INFO,
     RECORD_ID,
+    YMD,
     extract_string,
     parse_int,
     race_id_from_data,
 )
 
 __all__ = ["parse_race_record", "parse_se", "parse_jg"]
+
+
+def _make_date_to_iso(ymd: Optional[YMD]) -> Optional[str]:
+    """YMD構造体をISO日付文字列（YYYY-MM-DD）に変換."""
+    if ymd is None:
+        return None
+    if not ymd.year or not ymd.month or not ymd.day:
+        return None
+    try:
+        y = int(ymd.year)
+        m = int(ymd.month)
+        d = int(ymd.day)
+        if m < 1 or m > 12 or d < 1 or d > 31:
+            return None
+        return f"{y:04d}-{m:02d}-{d:02d}"
+    except (ValueError, TypeError):
+        return None
 
 
 def parse_race_record(data: bytes) -> Optional[dict[str, Any]]:
@@ -47,11 +65,7 @@ def parse_race_record(data: bytes) -> Optional[dict[str, Any]]:
             return {
                 "record_spec": header.record_spec,
                 "record_type": header.record_type,
-                "make_date": (
-                    f"{header.make_date.year}-{header.make_date.month}-{header.make_date.day}"
-                    if header.make_date
-                    else ""
-                ),
+                "jv_created_date": _make_date_to_iso(header.make_date),
                 "race_id": {
                     "year": race_id.year,
                     "month_day": race_id.month_day,
@@ -196,11 +210,7 @@ def parse_race_record(data: bytes) -> Optional[dict[str, Any]]:
         return {
             "record_spec": header.record_spec,
             "record_type": header.record_type,
-            "make_date": (
-                f"{header.make_date.year}-{header.make_date.month}-{header.make_date.day}"
-                if header.make_date
-                else ""
-            ),
+            "jv_created_date": _make_date_to_iso(header.make_date),
             "race_id": {
                 "year": race_id.year,
                 "month_day": race_id.month_day,
@@ -460,6 +470,7 @@ def parse_se(data: bytes) -> Optional[dict[str, Any]]:
             "dm_error_minus": dm_error_minus,
             "dm_rank": dm_rank,
             "running_style_type": running_style_type,
+            "jv_created_date": _make_date_to_iso(header.make_date),
         }
     except Exception:
         return None

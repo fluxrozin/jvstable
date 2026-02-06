@@ -5,14 +5,23 @@ ETL 完了後に race_entries テーブルの派生カラムを一括更新す�
 """
 
 import logging
+from typing import Literal
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
 logger = logging.getLogger(__name__)
 
+# 対象カラム名の型定義
+DerivedColumnTarget = Literal[
+    "interval_days",
+    "post_pace_position_4c_ratio",
+    "post_speed_figure",
+    "all",
+]
 
-def update_interval_days(engine: Engine) -> int:
+
+def update_interval_days(engine: Engine, *, force: bool = False) -> int:
     """
     race_entries.interval_days（前走からの日数）を一括計算して更新する.
 
@@ -20,15 +29,24 @@ def update_interval_days(engine: Engine) -> int:
     post_final_position IS NOT NULL または exception_cd IN ('4','5','6') のもの。
     出走取消・除外（exception_cd IN ('1','2','3')）は前走に含めない。
 
+    Args:
+        engine: SQLAlchemy エンジン
+        force: True の場合、既に値がある行も再計算する（IS NULL 条件を外す）
+
     Returns:
         更新した行数
     """
-    logger.info("interval_days（前走からの日数）の一括計算を開始しています")
+    mode = "強制再計算" if force else "未計算分のみ"
+    logger.info("interval_days（前走からの日数）の一括計算を開始しています（%s）", mode)
+
+    # force=False の場合のみ IS NULL 条件を追加
+    null_condition = "" if force else "AND re.interval_days IS NULL"
+
     with engine.begin() as conn:
         # 相関サブクエリだと行数分の評価で重いため、
         # ウィンドウ関数で「直前の有効前走日」を一括計算してから UPDATE する
         result = conn.execute(
-            text("""
+            text(f"""
                 WITH with_prev AS (
                     SELECT horse_cd, race_date,
                         MAX(race_date) FILTER (
@@ -46,7 +64,7 @@ def update_interval_days(engine: Engine) -> int:
                 FROM with_prev p
                 WHERE re.horse_cd = p.horse_cd
                   AND re.race_date = p.race_date
-                  AND re.interval_days IS NULL
+                  {null_condition}
                   AND p.prev_race_date IS NOT NULL
             """)
         )
@@ -56,19 +74,28 @@ def update_interval_days(engine: Engine) -> int:
         return rowcount
 
 
-def update_post_pace_position_4c_ratio(engine: Engine) -> int:
+def update_post_pace_position_4c_ratio(engine: Engine, *, force: bool = False) -> int:
     """
     race_entries.post_pace_position_4c_ratio（4コーナー順位率）を一括計算して更新する.
 
     定義: docs/database/50-ml-features.md
 
+    Args:
+        engine: SQLAlchemy エンジン
+        force: True の場合、既に値がある行も再計算する（IS NULL 条件を外す）
+
     Returns:
         更新した行数
     """
-    logger.info("post_pace_position_4c_ratio の一括計算を開始しています")
+    mode = "強制再計算" if force else "未計算分のみ"
+    logger.info("post_pace_position_4c_ratio の一括計算を開始しています（%s）", mode)
+
+    # force=False の場合のみ IS NULL 条件を追加
+    null_condition = "" if force else "AND re.post_pace_position_4c_ratio IS NULL"
+
     with engine.begin() as conn:
         result = conn.execute(
-            text("""
+            text(f"""
                 UPDATE race_entries re
                 SET post_pace_position_4c_ratio =
                     CASE
@@ -80,7 +107,7 @@ def update_post_pace_position_4c_ratio(engine: Engine) -> int:
                     END
                 FROM races r
                 WHERE re.race_id = r.race_id
-                  AND re.post_pace_position_4c_ratio IS NULL
+                  {null_condition}
                   AND re.post_position_4c IS NOT NULL
             """)
         )
@@ -90,19 +117,28 @@ def update_post_pace_position_4c_ratio(engine: Engine) -> int:
         return rowcount
 
 
-def update_post_speed_figure(engine: Engine) -> int:
+def update_post_speed_figure(engine: Engine, *, force: bool = False) -> int:
     """
     race_entries.post_speed_figure（スピード指数）を一括計算して更新する.
 
     定義: docs/database/50-ml-features.md
 
+    Args:
+        engine: SQLAlchemy エンジン
+        force: True の場合、既に値がある行も再計算する（IS NULL 条件を外す）
+
     Returns:
         更新した行数
     """
-    logger.info("post_speed_figure の一括計算を開始しています")
+    mode = "強制再計算" if force else "未計算分のみ"
+    logger.info("post_speed_figure の一括計算を開始しています（%s）", mode)
+
+    # force=False の場合のみ IS NULL 条件を追加
+    null_condition = "" if force else "AND re.post_speed_figure IS NULL"
+
     with engine.begin() as conn:
         result = conn.execute(
-            text("""
+            text(f"""
                 UPDATE race_entries re
                 SET post_speed_figure = (
                     CASE
@@ -124,7 +160,7 @@ def update_post_speed_figure(engine: Engine) -> int:
                 ) * -1 + 80
                 FROM races r
                 WHERE re.race_id = r.race_id
-                  AND re.post_speed_figure IS NULL
+                  {null_condition}
                   AND re.post_time_sec IS NOT NULL
             """)
         )
@@ -134,15 +170,58 @@ def update_post_speed_figure(engine: Engine) -> int:
         return rowcount
 
 
-def update_all_derived_columns(engine: Engine) -> dict[str, int]:
+def update_all_derived_columns(
+    engine: Engine, *, force: bool = False
+) -> dict[str, int]:
     """
     すべての派生カラムを一括更新する.
+
+    Args:
+        engine: SQLAlchemy エンジン
+        force: True の場合、既に値がある行も再計算する（IS NULL 条件を外す）
 
     Returns:
         各カラムの更新行数を格納した辞書
     """
     return {
-        "interval_days": update_interval_days(engine),
-        "post_pace_position_4c_ratio": update_post_pace_position_4c_ratio(engine),
-        "post_speed_figure": update_post_speed_figure(engine),
+        "interval_days": update_interval_days(engine, force=force),
+        "post_pace_position_4c_ratio": update_post_pace_position_4c_ratio(
+            engine, force=force
+        ),
+        "post_speed_figure": update_post_speed_figure(engine, force=force),
     }
+
+
+def update_derived_column(
+    engine: Engine,
+    target: DerivedColumnTarget,
+    *,
+    force: bool = False,
+) -> dict[str, int]:
+    """
+    指定した派生カラムを更新する.
+
+    Args:
+        engine: SQLAlchemy エンジン
+        target: 更新対象（interval_days, post_pace_position_4c_ratio,
+                post_speed_figure, all）
+        force: True の場合、既に値がある行も再計算する（IS NULL 条件を外す）
+
+    Returns:
+        各カラムの更新行数を格納した辞書
+    """
+    if target == "all":
+        return update_all_derived_columns(engine, force=force)
+    elif target == "interval_days":
+        return {"interval_days": update_interval_days(engine, force=force)}
+    elif target == "post_pace_position_4c_ratio":
+        return {
+            "post_pace_position_4c_ratio": update_post_pace_position_4c_ratio(
+                engine, force=force
+            )
+        }
+    elif target == "post_speed_figure":
+        return {"post_speed_figure": update_post_speed_figure(engine, force=force)}
+    else:
+        msg = f"不明な target: {target}"
+        raise ValueError(msg)

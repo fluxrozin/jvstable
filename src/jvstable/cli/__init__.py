@@ -23,6 +23,7 @@ from .realtime import realtime
 from .seed import (
     apply_indexes_cmd,
     apply_views_cmd,
+    refresh_derived_cmd,
     refresh_jockey_transfers_cmd,
     refresh_pedigree_cmd,
     refresh_statistics_cmd,
@@ -41,6 +42,7 @@ __all__ = [
     "refresh_pedigree_cmd",
     "refresh_jockey_transfers_cmd",
     "refresh_training_record_race_ids_cmd",
+    "refresh_derived_cmd",
     "apply_views_cmd",
     "apply_indexes_cmd",
     "refresh_statistics_cmd",
@@ -162,9 +164,9 @@ def main() -> None:
         nargs="?",
         type=int,
         default=4,
-        choices=[4, 5],
+        choices=[3, 4, 5],
         metavar="GENERATIONS",
-        help="閉包を構築する最大世代（4 または 5。デフォルト 4）",
+        help="閉包を構築する最大世代（3, 4, 5 のいずれか。デフォルト 4）",
     )
     refresh_pedigree_parser.add_argument(
         "--log-file",
@@ -259,6 +261,39 @@ def main() -> None:
     refresh_stats_parser.set_defaults(
         func=lambda args: refresh_statistics_cmd(
             log_file=getattr(args, "log_file", None)
+        ),
+    )
+
+    # refresh-derivedコマンド
+    refresh_derived_parser = subparsers.add_parser(
+        "refresh-derived",
+        help="派生カラム（interval_days, post_pace_position_4c_ratio, post_speed_figure）を更新する",
+    )
+    refresh_derived_parser.add_argument(
+        "--target",
+        choices=[
+            "interval_days",
+            "post_pace_position_4c_ratio",
+            "post_speed_figure",
+            "all",
+        ],
+        default="all",
+        help="更新対象のカラム（既定: all）",
+    )
+    refresh_derived_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="既に値がある行も再計算する（IS NULL 条件を外す）",
+    )
+    refresh_derived_parser.add_argument(
+        "--log-file",
+        help="ログ出力先ファイルパス",
+    )
+    refresh_derived_parser.set_defaults(
+        func=lambda args: refresh_derived_cmd(
+            log_file=getattr(args, "log_file", None),
+            target=getattr(args, "target", "all"),
+            force=getattr(args, "force", False),
         ),
     )
 

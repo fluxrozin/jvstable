@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from datetime import date as date_type
 from typing import Any, Dict, List, Optional
 
@@ -108,6 +107,7 @@ _horses_table = Table(
     Column("dam_dam_dam_cd", String(10)),
     Column("dam_dam_dam_name", String(36)),
     Column("is_stub", Boolean),
+    Column("jv_created_date", Date),
 )
 
 
@@ -127,10 +127,6 @@ def _prepare_horse_row(
         if deletion_type == "0"
         else None
     )
-
-    def _json_val(col: str) -> Optional[str]:
-        val = data.get(col)
-        return json.dumps(val, ensure_ascii=False) if val is not None else None
 
     return {
         "horse_cd": horse_cd,
@@ -162,11 +158,11 @@ def _prepare_horse_row(
         "total_steeple_added_prize": data.get("total_steeple_added_prize"),
         "total_flat_obtained_prize": data.get("total_flat_obtained_prize"),
         "total_steeple_obtained_prize": data.get("total_steeple_obtained_prize"),
-        "finish_total": _json_val("finish_total"),
-        "finish_jra": _json_val("finish_jra"),
-        "finish_count_by_track": _json_val("finish_count_by_track"),
-        "finish_count_by_condition": _json_val("finish_count_by_condition"),
-        "finish_count_by_distance": _json_val("finish_count_by_distance"),
+        "finish_total": data.get("finish_total"),
+        "finish_jra": data.get("finish_jra"),
+        "finish_count_by_track": data.get("finish_count_by_track"),
+        "finish_count_by_condition": data.get("finish_count_by_condition"),
+        "finish_count_by_distance": data.get("finish_count_by_distance"),
         "running_style_front_count": data.get("running_style_front_count"),
         "running_style_stalker_count": data.get("running_style_stalker_count"),
         "running_style_closer_count": data.get("running_style_closer_count"),
@@ -202,6 +198,7 @@ def _prepare_horse_row(
         "dam_dam_dam_cd": data.get("dam_dam_dam_cd"),
         "dam_dam_dam_name": data.get("dam_dam_dam_name"),
         "is_stub": is_stub,
+        "jv_created_date": _parse_date(data.get("jv_created_date")),
     }
 
 
@@ -284,10 +281,6 @@ def _horse_row_params(
         else None
     )
 
-    def _j(col: str) -> Optional[str]:
-        val = data.get(col)
-        return json.dumps(val, ensure_ascii=False) if val is not None else None
-
     return {
         f"horse_cd_{i}": horse_cd,
         f"horse_name_{i}": horse_name,
@@ -318,11 +311,11 @@ def _horse_row_params(
         f"total_steeple_added_prize_{i}": data.get("total_steeple_added_prize"),
         f"total_flat_obtained_prize_{i}": data.get("total_flat_obtained_prize"),
         f"total_steeple_obtained_prize_{i}": data.get("total_steeple_obtained_prize"),
-        f"finish_total_{i}": _j("finish_total"),
-        f"finish_jra_{i}": _j("finish_jra"),
-        f"finish_count_by_track_{i}": _j("finish_count_by_track"),
-        f"finish_count_by_condition_{i}": _j("finish_count_by_condition"),
-        f"finish_count_by_distance_{i}": _j("finish_count_by_distance"),
+        f"finish_total_{i}": data.get("finish_total"),
+        f"finish_jra_{i}": data.get("finish_jra"),
+        f"finish_count_by_track_{i}": data.get("finish_count_by_track"),
+        f"finish_count_by_condition_{i}": data.get("finish_count_by_condition"),
+        f"finish_count_by_distance_{i}": data.get("finish_count_by_distance"),
         f"running_style_front_count_{i}": data.get("running_style_front_count"),
         f"running_style_stalker_count_{i}": data.get("running_style_stalker_count"),
         f"running_style_closer_count_{i}": data.get("running_style_closer_count"),
@@ -358,4 +351,5 @@ def _horse_row_params(
         f"dam_dam_dam_cd_{i}": data.get("dam_dam_dam_cd"),
         f"dam_dam_dam_name_{i}": data.get("dam_dam_dam_name"),
         f"is_stub_{i}": is_stub,
+        f"jv_created_date_{i}": data.get("jv_created_date"),
     }

@@ -29,7 +29,7 @@
 | [operations/04-migration.md](operations/04-migration.md) | マイグレーション（Alembic・init.sql との役割分担） |
 | [operations/05-backup-recovery.md](operations/05-backup-recovery.md) | バックアップ・リカバリ |
 | [operations/06-devops.md](operations/06-devops.md) | CI/CD・監視・ログ・セキュリティ |
-| [operations/07-startup-automation.md](operations/07-startup-automation.md) | 起動方式・自動化（常駐方式 PM2 + schedule） |
+| [operations/07-startup-automation.md](operations/07-startup-automation.md) | 起動方式・自動化（Windowsサービス + タスクスケジューラ） |
 
 ### extension/（拡張）
 

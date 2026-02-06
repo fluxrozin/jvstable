@@ -101,7 +101,7 @@ def load_odds_phase(
                     "start_date": str(config.start_date),
                     "end_date": str(config.end_date),
                     "phase": "odds",
-                    "use_setup": False,
+                    "use_setup": config.use_setup,
                 },
                 option=config.option,
             )

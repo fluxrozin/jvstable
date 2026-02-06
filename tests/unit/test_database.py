@@ -6,6 +6,7 @@ from datetime import date, datetime, timezone
 from unittest.mock import MagicMock, patch
 
 from jvstable.infra.database import (
+    format_duration,
     get_db_connection_string,
     get_etl_watermark,
     get_max_race_date,
@@ -78,6 +79,20 @@ def test_refresh_pedigree_closure_calls_procedure_with_generations() -> None:
     assert conn.execute.call_args_list[1][0][1] == {"gen": 5}
 
 
+def test_refresh_pedigree_closure_calls_procedure_with_3_generations() -> None:
+    """refresh_pedigree_closure(engine, 3): CALL に 3 を渡す（horsesの非正規化カラムのみ使用）."""
+    engine = MagicMock()
+    conn = MagicMock()
+    cm = MagicMock()
+    cm.__enter__.return_value = conn
+    cm.__exit__.return_value = None
+    engine.begin.return_value = cm
+
+    refresh_pedigree_closure(engine, generations=3)
+
+    assert conn.execute.call_args_list[1][0][1] == {"gen": 3}
+
+
 def test_refresh_jockey_transfers_calls_procedure() -> None:
     """refresh_jockey_transfers: プロシージャ定義を適用したうえで CALL する."""
     engine = MagicMock()
@@ -97,23 +112,27 @@ def test_refresh_jockey_transfers_calls_procedure() -> None:
     assert "CALL refresh_jockey_transfers()" in second_sql
 
 
-def test_refresh_training_record_race_ids_calls_procedure() -> None:
-    """refresh_training_record_race_ids: プロシージャ定義を適用したうえで CALL する."""
+def test_refresh_training_record_race_ids_batch_update() -> None:
+    """refresh_training_record_race_ids: Python側でバッチ更新を実行し進捗をログ出力する."""
     engine = MagicMock()
     conn = MagicMock()
     cm = MagicMock()
     cm.__enter__.return_value = conn
     cm.__exit__.return_value = None
     engine.begin.return_value = cm
+    # rowcount が 0 を返す（更新対象なし → 1回で終了）
+    conn.execute.return_value.rowcount = 0
 
     refresh_training_record_race_ids(engine)
 
+    # begin() が呼ばれる（バッチ処理）
     engine.begin.assert_called_once()
+    # SET LOCAL work_mem と UPDATE の2回実行
     assert conn.execute.call_count == 2
     first_sql = str(conn.execute.call_args_list[0][0][0])
     second_sql = str(conn.execute.call_args_list[1][0][0])
-    assert "CREATE OR REPLACE PROCEDURE refresh_training_record_race_ids()" in first_sql
-    assert "CALL refresh_training_record_race_ids()" in second_sql
+    assert "SET LOCAL work_mem" in first_sql
+    assert "UPDATE training_records" in second_sql
 
 
 def test_get_max_race_date_empty() -> None:
@@ -167,3 +186,38 @@ def test_set_etl_watermark_executes_upsert() -> None:
     assert "etl_watermarks" in str(statement)
     assert params["phase"] == "masters"
     assert params["last_fetched_at"] == ts
+
+
+# --- format_duration テスト ---
+
+
+def test_format_duration_seconds_only() -> None:
+    """format_duration: 秒のみの場合."""
+    assert format_duration(0) == "0秒"
+    assert format_duration(1) == "1秒"
+    assert format_duration(45) == "45秒"
+    assert format_duration(59.9) == "59秒"
+
+
+def test_format_duration_minutes_and_seconds() -> None:
+    """format_duration: 分と秒の場合."""
+    assert format_duration(60) == "1分"
+    assert format_duration(65) == "1分5秒"
+    assert format_duration(125) == "2分5秒"
+    assert format_duration(3599) == "59分59秒"
+
+
+def test_format_duration_hours() -> None:
+    """format_duration: 時間を含む場合."""
+    assert format_duration(3600) == "1時間"
+    assert format_duration(3661) == "1時間1分1秒"
+    assert format_duration(7200) == "2時間"
+    assert format_duration(7325) == "2時間2分5秒"
+
+
+def test_format_duration_days() -> None:
+    """format_duration: 日を含む場合."""
+    assert format_duration(86400) == "1日"
+    assert format_duration(90061) == "1日1時間1分1秒"
+    assert format_duration(172800) == "2日"
+    assert format_duration(176525) == "2日1時間2分5秒"

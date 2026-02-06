@@ -624,6 +624,12 @@ CREATE TABLE IF NOT EXISTS breeding_horses (
     breeding_reg_no VARCHAR(10) NOT NULL,
     horse_cd VARCHAR(10),
     horse_name VARCHAR(100),
+    horse_name_kana VARCHAR(40),   -- 馬名半角カナ（HN BameiKana）
+    horse_name_eng VARCHAR(80),    -- 馬名欧字（HN BameiEng）
+    birth_year VARCHAR(4),         -- 生年（HN BirthYear）
+    sex_cd VARCHAR(1),             -- 性別コード（HN SexCD）
+    coat_color_cd VARCHAR(2),      -- 毛色コード（HN KeiroCD）
+    birthplace_name VARCHAR(20),   -- 産地名（HN SanchiName）
     sire_breeding_reg_no VARCHAR(10),
     dam_breeding_reg_no VARCHAR(10),
     jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
@@ -873,20 +879,50 @@ LANGUAGE sql AS $$
 $$;
 
 -- 4.15b training_records.race_id 推定更新（調教日以降のその馬の最初の出走を対応付け）
+-- バッチ処理 + DISTINCT ON で大量データでも高速・低負荷に更新
 CREATE OR REPLACE PROCEDURE refresh_training_record_race_ids()
-LANGUAGE sql AS $$
-  UPDATE training_records tr
-  SET
-    race_id = (
-      SELECT re.race_id
-      FROM race_entries re
-      WHERE re.horse_cd = tr.horse_cd
-        AND re.race_date > tr.training_date
-      ORDER BY re.race_date
-      LIMIT 1
-    ),
-    updated_at = CURRENT_TIMESTAMP
-  WHERE tr.race_id IS NULL;
+LANGUAGE plpgsql AS $$
+DECLARE
+    batch_size INTEGER := 100000;
+    updated_count INTEGER;
+    total_count INTEGER := 0;
+BEGIN
+    -- 作業メモリを一時的に増加（ソート・ハッシュ結合の高速化）
+    SET LOCAL work_mem = '256MB';
+
+    LOOP
+        UPDATE training_records tr
+        SET
+            race_id = match.race_id,
+            updated_at = CURRENT_TIMESTAMP
+        FROM (
+            SELECT DISTINCT ON (t.id) t.id AS tr_id, re.race_id
+            FROM training_records t
+            JOIN race_entries re ON re.horse_cd = t.horse_cd
+                                AND re.race_date > t.training_date
+            WHERE t.race_id IS NULL
+            ORDER BY t.id, re.race_date
+            LIMIT batch_size
+        ) match
+        WHERE tr.id = match.tr_id;
+
+        GET DIAGNOSTICS updated_count = ROW_COUNT;
+        total_count := total_count + updated_count;
+
+        -- 進捗ログ
+        IF updated_count > 0 THEN
+            RAISE NOTICE 'refresh_training_record_race_ids: バッチ更新 % 件（累計 % 件）', updated_count, total_count;
+        END IF;
+
+        -- バッチサイズ未満なら完了
+        EXIT WHEN updated_count < batch_size;
+
+        -- 次のバッチ前に COMMIT（ロック解放・WAL 肥大化防止）
+        COMMIT;
+    END LOOP;
+
+    RAISE NOTICE 'refresh_training_record_race_ids: 完了（合計 % 件更新）', total_count;
+END;
 $$;
 
 -- 4.16 pedigree_closure 再構築プロシージャ（世代別 INSERT で再帰 CTE を廃止し高速化）
@@ -897,8 +933,8 @@ DECLARE
     end_time TIMESTAMP WITH TIME ZONE;
     row_count INTEGER;
 BEGIN
-    IF p_max_generation NOT IN (4, 5) THEN
-        RAISE EXCEPTION 'p_max_generation must be 4 or 5, got %', p_max_generation;
+    IF p_max_generation NOT IN (3, 4, 5) THEN
+        RAISE EXCEPTION 'p_max_generation must be 3, 4, or 5, got %', p_max_generation;
     END IF;
     start_time := NOW();
     RAISE NOTICE 'pedigree_closure: インデックス削除・TRUNCATE を実行します...';
@@ -941,73 +977,101 @@ BEGIN
     UNION ALL
     SELECT h.dam_dam_dam_cd, h.horse_cd, 3, h.dam_dam_dam_name, h.horse_name FROM horses h WHERE h.dam_dam_dam_cd IS NOT NULL
     ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
-    -- 4 代: 3 代の祖先を horses と JOIN して親（sire/dam）を取得
-    -- 最適化: 単純な等値比較で horses.horse_cd インデックスを使用
-    RAISE NOTICE 'pedigree_closure: 4 代を投入します（horses）...';
-    INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
-    SELECT h.sire_cd, t.descendant_cd, 4, h.sire_name, t.descendant_name
-    FROM pedigree_closure t
-    JOIN horses h ON h.horse_cd = t.ancestor_cd AND h.sire_cd IS NOT NULL
-    WHERE t.generation = 3
-    ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
-    INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
-    SELECT h.dam_cd, t.descendant_cd, 4, h.dam_name, t.descendant_name
-    FROM pedigree_closure t
-    JOIN horses h ON h.horse_cd = t.ancestor_cd AND h.dam_cd IS NOT NULL
-    WHERE t.generation = 3
-    ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
-    IF p_max_generation >= 5 THEN
-        RAISE NOTICE 'pedigree_closure: 5 代を投入します（horses）...';
+    -- 4・5 代: p_max_generation >= 4 の場合のみ投入
+    IF p_max_generation >= 4 THEN
+        -- 4 代: 3 代の祖先を horses と JOIN して親（sire/dam）を取得
+        -- 最適化: 単純な等値比較で horses.horse_cd インデックスを使用
+        RAISE NOTICE 'pedigree_closure: 4 代を投入します（horses）...';
         INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
-        SELECT h.sire_cd, t.descendant_cd, 5, h.sire_name, t.descendant_name
+        SELECT h.sire_cd, t.descendant_cd, 4, h.sire_name, t.descendant_name
         FROM pedigree_closure t
         JOIN horses h ON h.horse_cd = t.ancestor_cd AND h.sire_cd IS NOT NULL
-        WHERE t.generation = 4
+        WHERE t.generation = 3
         ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
         INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
-        SELECT h.dam_cd, t.descendant_cd, 5, h.dam_name, t.descendant_name
+        SELECT h.dam_cd, t.descendant_cd, 4, h.dam_name, t.descendant_name
         FROM pedigree_closure t
         JOIN horses h ON h.horse_cd = t.ancestor_cd AND h.dam_cd IS NOT NULL
-        WHERE t.generation = 4
+        WHERE t.generation = 3
         ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
-    END IF;
-    SELECT COUNT(*) INTO row_count FROM pedigree_closure;
-    RAISE NOTICE 'pedigree_closure: 1〜% 代（horses）INSERT 完了（% 行）。breeding_horses から 4・5 代を拡張します...', p_max_generation, row_count;
-    -- breeding_horses から 4 代目を追加
-    -- 最適化: 単純な等値比較で breeding_horses.horse_cd インデックスを使用
-    INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
-    SELECT DISTINCT ON (bh_parent.horse_cd, t.descendant_cd)
-           bh_parent.horse_cd, t.descendant_cd, 4, bh_parent.horse_name, t.descendant_name
-    FROM pedigree_closure t
-    JOIN breeding_horses bh_one ON bh_one.horse_cd = t.ancestor_cd AND bh_one.sire_breeding_reg_no IS NOT NULL
-    JOIN breeding_horses bh_parent ON bh_parent.breeding_reg_no = bh_one.sire_breeding_reg_no AND bh_parent.horse_cd IS NOT NULL
-    WHERE t.generation = 3
-    ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
-    INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
-    SELECT DISTINCT ON (bh_parent.horse_cd, t.descendant_cd)
-           bh_parent.horse_cd, t.descendant_cd, 4, bh_parent.horse_name, t.descendant_name
-    FROM pedigree_closure t
-    JOIN breeding_horses bh_one ON bh_one.horse_cd = t.ancestor_cd AND bh_one.dam_breeding_reg_no IS NOT NULL
-    JOIN breeding_horses bh_parent ON bh_parent.breeding_reg_no = bh_one.dam_breeding_reg_no AND bh_parent.horse_cd IS NOT NULL
-    WHERE t.generation = 3
-    ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
-    IF p_max_generation >= 5 THEN
+        IF p_max_generation >= 5 THEN
+            RAISE NOTICE 'pedigree_closure: 5 代を投入します（horses）...';
+            INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
+            SELECT h.sire_cd, t.descendant_cd, 5, h.sire_name, t.descendant_name
+            FROM pedigree_closure t
+            JOIN horses h ON h.horse_cd = t.ancestor_cd AND h.sire_cd IS NOT NULL
+            WHERE t.generation = 4
+            ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
+            INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
+            SELECT h.dam_cd, t.descendant_cd, 5, h.dam_name, t.descendant_name
+            FROM pedigree_closure t
+            JOIN horses h ON h.horse_cd = t.ancestor_cd AND h.dam_cd IS NOT NULL
+            WHERE t.generation = 4
+            ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
+        END IF;
+        SELECT COUNT(*) INTO row_count FROM pedigree_closure;
+        RAISE NOTICE 'pedigree_closure: 1〜% 代（horses）INSERT 完了（% 行）。breeding_horses から 4・5 代を拡張します...', p_max_generation, row_count;
+        -- breeding_horses から 4 代目を追加
+        -- 注意: breeding_horses.horse_cd は非ユニーク（主キーは breeding_reg_no）のため、
+        --       horse_cd でユニークに絞るサブクエリを使用してレコード爆発を防ぐ
         INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
         SELECT DISTINCT ON (bh_parent.horse_cd, t.descendant_cd)
-               bh_parent.horse_cd, t.descendant_cd, 5, bh_parent.horse_name, t.descendant_name
+               bh_parent.horse_cd, t.descendant_cd, 4, bh_parent.horse_name, t.descendant_name
         FROM pedigree_closure t
-        JOIN breeding_horses bh_one ON bh_one.horse_cd = t.ancestor_cd AND bh_one.sire_breeding_reg_no IS NOT NULL
+        JOIN (
+            SELECT DISTINCT ON (horse_cd)
+                   horse_cd, sire_breeding_reg_no, dam_breeding_reg_no
+            FROM breeding_horses
+            WHERE horse_cd IS NOT NULL
+            ORDER BY horse_cd, breeding_reg_no DESC
+        ) bh_one ON bh_one.horse_cd = t.ancestor_cd AND bh_one.sire_breeding_reg_no IS NOT NULL
         JOIN breeding_horses bh_parent ON bh_parent.breeding_reg_no = bh_one.sire_breeding_reg_no AND bh_parent.horse_cd IS NOT NULL
-        WHERE t.generation = 4
+        WHERE t.generation = 3
         ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
         INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
         SELECT DISTINCT ON (bh_parent.horse_cd, t.descendant_cd)
-               bh_parent.horse_cd, t.descendant_cd, 5, bh_parent.horse_name, t.descendant_name
+               bh_parent.horse_cd, t.descendant_cd, 4, bh_parent.horse_name, t.descendant_name
         FROM pedigree_closure t
-        JOIN breeding_horses bh_one ON bh_one.horse_cd = t.ancestor_cd AND bh_one.dam_breeding_reg_no IS NOT NULL
+        JOIN (
+            SELECT DISTINCT ON (horse_cd)
+                   horse_cd, sire_breeding_reg_no, dam_breeding_reg_no
+            FROM breeding_horses
+            WHERE horse_cd IS NOT NULL
+            ORDER BY horse_cd, breeding_reg_no DESC
+        ) bh_one ON bh_one.horse_cd = t.ancestor_cd AND bh_one.dam_breeding_reg_no IS NOT NULL
         JOIN breeding_horses bh_parent ON bh_parent.breeding_reg_no = bh_one.dam_breeding_reg_no AND bh_parent.horse_cd IS NOT NULL
-        WHERE t.generation = 4
+        WHERE t.generation = 3
         ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
+        IF p_max_generation >= 5 THEN
+            INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
+            SELECT DISTINCT ON (bh_parent.horse_cd, t.descendant_cd)
+                   bh_parent.horse_cd, t.descendant_cd, 5, bh_parent.horse_name, t.descendant_name
+            FROM pedigree_closure t
+            JOIN (
+                SELECT DISTINCT ON (horse_cd)
+                       horse_cd, sire_breeding_reg_no, dam_breeding_reg_no
+                FROM breeding_horses
+                WHERE horse_cd IS NOT NULL
+                ORDER BY horse_cd, breeding_reg_no DESC
+            ) bh_one ON bh_one.horse_cd = t.ancestor_cd AND bh_one.sire_breeding_reg_no IS NOT NULL
+            JOIN breeding_horses bh_parent ON bh_parent.breeding_reg_no = bh_one.sire_breeding_reg_no AND bh_parent.horse_cd IS NOT NULL
+            WHERE t.generation = 4
+            ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
+            INSERT INTO pedigree_closure (ancestor_cd, descendant_cd, generation, ancestor_name, descendant_name)
+            SELECT DISTINCT ON (bh_parent.horse_cd, t.descendant_cd)
+                   bh_parent.horse_cd, t.descendant_cd, 5, bh_parent.horse_name, t.descendant_name
+            FROM pedigree_closure t
+            JOIN (
+                SELECT DISTINCT ON (horse_cd)
+                       horse_cd, sire_breeding_reg_no, dam_breeding_reg_no
+                FROM breeding_horses
+                WHERE horse_cd IS NOT NULL
+                ORDER BY horse_cd, breeding_reg_no DESC
+            ) bh_one ON bh_one.horse_cd = t.ancestor_cd AND bh_one.dam_breeding_reg_no IS NOT NULL
+            JOIN breeding_horses bh_parent ON bh_parent.breeding_reg_no = bh_one.dam_breeding_reg_no AND bh_parent.horse_cd IS NOT NULL
+            WHERE t.generation = 4
+            ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
+        END IF;
     END IF;
     SELECT COUNT(*) INTO row_count FROM pedigree_closure;
     RAISE NOTICE 'pedigree_closure: 全世代 INSERT 完了（合計 % 行）。インデックス idx_pedigree_closure_ancestor を作成しています...', row_count;

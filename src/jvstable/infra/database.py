@@ -406,6 +406,138 @@ def run_sql_file(
         conn.execute(text(sql))
 
 
+def format_duration(seconds: float) -> str:
+    """秒数を「日、時間、分、秒」形式の文字列に変換する。
+
+    ゼロの単位は省略する。例: 125.3秒 → "2分5秒"
+
+    Args:
+        seconds: 秒数（小数含む）
+
+    Returns:
+        フォーマットされた文字列
+    """
+    total_seconds = int(seconds)
+    days, remainder = divmod(total_seconds, 86400)
+    hours, remainder = divmod(remainder, 3600)
+    minutes, secs = divmod(remainder, 60)
+
+    parts: list[str] = []
+    if days > 0:
+        parts.append(f"{days}日")
+    if hours > 0:
+        parts.append(f"{hours}時間")
+    if minutes > 0:
+        parts.append(f"{minutes}分")
+    if secs > 0 or not parts:
+        parts.append(f"{secs}秒")
+
+    return "".join(parts)
+
+
+def run_indexes_with_progress(
+    engine: Engine,
+    file_path: Path | str,
+) -> dict[str, Any]:
+    """インデックス作成SQLをテーブルごとに実行し、進捗を表示する。
+
+    indexes.sql を解析してテーブルごとにグループ化し、
+    テーブル単位で実行しながら進捗をログ出力する。
+
+    Args:
+        engine: SQLAlchemy エンジン
+        file_path: インデックス定義ファイルのパス（schemas/indexes.sql など）
+
+    Returns:
+        実行結果の統計情報（テーブル数、インデックス数、所要時間など）
+    """
+    import re
+
+    path = Path(file_path)
+    if not path.is_absolute():
+        path = _project_root / path
+    if not path.exists():
+        raise FileNotFoundError(f"SQL ファイルが見つかりません: {path}")
+
+    sql_content = path.read_text(encoding="utf-8")
+
+    # CREATE INDEX 文を抽出（複数行にまたがるものも対応）
+    # パターン: CREATE [UNIQUE] INDEX ... ON tablename(...)
+    index_pattern = re.compile(
+        r"CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?"
+        r"(\w+)\s+ON\s+(\w+)",
+        re.IGNORECASE,
+    )
+
+    # 各行を処理してステートメントを抽出
+    statements: list[tuple[str, str, str]] = []  # (table_name, index_name, full_sql)
+    current_stmt = ""
+
+    for line in sql_content.split("\n"):
+        stripped = line.strip()
+        # コメント行はスキップ
+        if stripped.startswith("--") or not stripped:
+            continue
+
+        current_stmt += " " + line
+        if ";" in line:
+            # ステートメント完了
+            match = index_pattern.search(current_stmt)
+            if match:
+                index_name = match.group(1)
+                table_name = match.group(2)
+                statements.append((table_name, index_name, current_stmt.strip()))
+            current_stmt = ""
+
+    # テーブルごとにグループ化
+    table_indexes: dict[str, list[tuple[str, str]]] = {}
+    for table_name, index_name, full_sql in statements:
+        if table_name not in table_indexes:
+            table_indexes[table_name] = []
+        table_indexes[table_name].append((index_name, full_sql))
+
+    total_tables = len(table_indexes)
+    total_indexes = len(statements)
+    table_list = list(table_indexes.keys())
+
+    logger.info(
+        "インデックス適用を開始 (%d テーブル, %d インデックス)",
+        total_tables,
+        total_indexes,
+    )
+
+    start_time = time.time()
+    completed_indexes = 0
+
+    with engine.begin() as conn:
+        for i, table_name in enumerate(table_list, 1):
+            indexes = table_indexes[table_name]
+            table_start = time.time()
+
+            for _index_name, full_sql in indexes:
+                conn.execute(text(full_sql))
+                completed_indexes += 1
+
+            table_elapsed = time.time() - table_start
+            logger.info(
+                "  [%d/%d] %s (%d indexes, %s)",
+                i,
+                total_tables,
+                table_name,
+                len(indexes),
+                format_duration(table_elapsed),
+            )
+
+    total_elapsed = time.time() - start_time
+
+    return {
+        "tables": total_tables,
+        "indexes": total_indexes,
+        "elapsed_seconds": total_elapsed,
+        "elapsed_formatted": format_duration(total_elapsed),
+    }
+
+
 # refresh_pedigree_closure プロシージャを init.sql から抽出するためのマーカー
 _PEDIGREE_PROC_START = "CREATE OR REPLACE PROCEDURE refresh_pedigree_closure(p_max_generation INTEGER DEFAULT 4)"
 _PEDIGREE_PROC_END = "$$;"
@@ -514,8 +646,8 @@ def refresh_pedigree_closure(engine: Engine, generations: int = 4) -> None:
         engine: SQLAlchemy エンジン
         generations: 閉包を構築する最大世代（4 または 5。デフォルト 4）
     """
-    if generations not in (4, 5):
-        raise ValueError("generations must be 4 or 5")
+    if generations not in (3, 4, 5):
+        raise ValueError("generations must be 3, 4, or 5")
     logger.info("pedigree_closure を再構築しています（%d 代まで）...", generations)
     started = time.monotonic()
     done: list[bool] = []
@@ -598,22 +730,76 @@ def refresh_training_record_race_ids(engine: Engine) -> None:
     """training_records.race_id を推定で更新する。
 
     race_id が NULL の行について、調教日以降のその馬の最初の出走（race_entries）
-    を対応付けして race_id を SET する。init.sql の refresh_training_record_race_ids()
-    を適用してから CALL する。
+    を対応付けして race_id を SET する。Python 側でバッチ処理を行い、
+    各バッチ後に進捗ログを出力する。
 
     Args:
         engine: SQLAlchemy エンジン
     """
     from jvstable.orchestration.metrics import format_elapsed
 
-    logger.info("training_records.race_id を更新しています...")
+    batch_size = 10000  # 進捗を頻繁に表示するため小さめに設定
+    total_count = 0
+
+    # 対象件数を事前に取得
+    count_sql = text("SELECT COUNT(*) FROM training_records WHERE race_id IS NULL")
+
+    # バッチ更新用 SQL（DISTINCT ON で調教日以降の最初の出走を取得）
+    update_sql = text("""
+        UPDATE training_records tr
+        SET
+            race_id = match.race_id,
+            updated_at = CURRENT_TIMESTAMP
+        FROM (
+            SELECT DISTINCT ON (t.id) t.id AS tr_id, re.race_id
+            FROM training_records t
+            JOIN race_entries re ON re.horse_cd = t.horse_cd
+                                AND re.race_date > t.training_date
+            WHERE t.race_id IS NULL
+            ORDER BY t.id, re.race_date
+            LIMIT :batch_size
+        ) match
+        WHERE tr.id = match.tr_id
+    """)
+
+    # 対象件数を表示
+    with engine.connect() as conn:
+        target_count = conn.execute(count_sql).scalar() or 0
+    logger.info(
+        "training_records.race_id を更新しています（対象: %d 件）...",
+        target_count,
+    )
+    if target_count == 0:
+        logger.info("更新対象がありません")
+        return
+
     started = time.monotonic()
-    with engine.begin() as conn:
-        _apply_training_record_race_ids_procedure(conn)
-        conn.execute(text("CALL refresh_training_record_race_ids()"))
+
+    while True:
+        # 各バッチを個別トランザクションで実行（ロック解放・WAL 肥大化防止）
+        with engine.begin() as conn:
+            # 作業メモリを一時的に増加（ソート・ハッシュ結合の高速化）
+            conn.execute(text("SET LOCAL work_mem = '256MB'"))
+            result = conn.execute(update_sql, {"batch_size": batch_size})
+            updated_count = result.rowcount
+
+        total_count += updated_count
+
+        if updated_count > 0:
+            logger.info(
+                "バッチ更新 %d 件（累計 %d 件）",
+                updated_count,
+                total_count,
+            )
+
+        # batch_size 未満なら完了
+        if updated_count < batch_size:
+            break
+
     elapsed = time.monotonic() - started
     logger.info(
-        "training_records.race_id の更新が完了しました（所要時間: %s）",
+        "training_records.race_id の更新が完了しました（合計 %d 件、所要時間: %s）",
+        total_count,
         format_elapsed(elapsed),
     )
 

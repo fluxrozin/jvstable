@@ -12,6 +12,7 @@ from typing import Any, Callable, Dict, List, Optional, Set
 
 from sqlalchemy import (
     Column,
+    Date,
     Integer,
     MetaData,
     Numeric,
@@ -19,7 +20,8 @@ from sqlalchemy import (
     Table,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
 from jvstable.loaders import _common as loaders_common
@@ -50,6 +52,7 @@ _odds_table = Table(
     Column("odds_high", Numeric(12, 2)),
     Column("popularity", Integer),
     Column("announcement_time", String(8)),
+    Column("jv_created_date", Date),
 )
 
 _odds_win_history_table = Table(
@@ -63,6 +66,7 @@ _odds_win_history_table = Table(
     Column("announcement_time", String(8)),
     Column("announcement_timestamp", String),  # timestamptz は String で扱う
     Column("race_date", String),  # date は String で扱う
+    Column("jv_created_date", Date),
 )
 
 _payouts_table = Table(
@@ -74,6 +78,7 @@ _payouts_table = Table(
     Column("horse_numbers", JSONB, nullable=False),
     Column("payout_amount", Integer),  # BIGINT
     Column("popularity", Integer),
+    Column("jv_created_date", Date),
 )
 
 _ticket_counts_table = Table(
@@ -84,6 +89,7 @@ _ticket_counts_table = Table(
     Column("ticket_type", String(20), nullable=False),
     Column("horse_numbers", JSONB, nullable=False),
     Column("ticket_count", Integer),
+    Column("jv_created_date", Date),
 )
 
 
@@ -160,6 +166,7 @@ def _prepare_odds_rows(
                 "odds_high": row.get("odds_high"),
                 "popularity": row.get("popularity"),
                 "announcement_time": row.get("announcement_time"),
+                "jv_created_date": row.get("jv_created_date"),
             }
         )
     return valid_rows
@@ -184,6 +191,7 @@ def _upsert_odds_insertmanyvalues(
             "odds_high": stmt.excluded.odds_high,
             "popularity": stmt.excluded.popularity,
             "announcement_time": stmt.excluded.announcement_time,
+            "jv_created_date": stmt.excluded.jv_created_date,
         },
     )
     conn.execute(stmt)
@@ -210,7 +218,8 @@ def _upsert_odds_copy(
             odds_low DECIMAL(12, 2),
             odds_high DECIMAL(12, 2),
             popularity INTEGER,
-            announcement_time VARCHAR(8)
+            announcement_time VARCHAR(8),
+            jv_created_date DATE
         ) ON COMMIT DROP
     """)
     )
@@ -234,6 +243,7 @@ def _upsert_odds_copy(
                 str(r["odds_high"]) if r["odds_high"] is not None else "\\N",
                 str(r["popularity"]) if r["popularity"] is not None else "\\N",
                 r["announcement_time"] if r["announcement_time"] else "\\N",
+                r["jv_created_date"] if r.get("jv_created_date") else "\\N",
             ]
         )
         buf.write(line + "\n")
@@ -262,10 +272,12 @@ def _upsert_odds_copy(
         text("""
         INSERT INTO odds (
             race_id, odds_type, horse_number_1, horse_number_2, horse_number_3,
-            horse_numbers, odds_value, odds_low, odds_high, popularity, announcement_time
+            horse_numbers, odds_value, odds_low, odds_high, popularity, announcement_time,
+            jv_created_date
         )
         SELECT race_id, odds_type, horse_number_1, horse_number_2, horse_number_3,
-               horse_numbers, odds_value, odds_low, odds_high, popularity, announcement_time
+               horse_numbers, odds_value, odds_low, odds_high, popularity, announcement_time,
+               jv_created_date
         FROM _odds_staging
         ON CONFLICT (race_id, odds_type, horse_numbers) DO UPDATE SET
             horse_number_1 = EXCLUDED.horse_number_1,
@@ -276,6 +288,7 @@ def _upsert_odds_copy(
             odds_high = EXCLUDED.odds_high,
             popularity = EXCLUDED.popularity,
             announcement_time = EXCLUDED.announcement_time,
+            jv_created_date = EXCLUDED.jv_created_date,
             updated_at = CURRENT_TIMESTAMP
     """)
     )
@@ -356,6 +369,7 @@ def _prepare_odds_win_history_rows(
                 "announcement_time": announcement_time,
                 "announcement_timestamp": announcement_ts,
                 "race_date": race_date,
+                "jv_created_date": row.get("jv_created_date"),
             }
         )
     return valid_rows
@@ -384,6 +398,7 @@ def _upsert_odds_win_history_impl(
         set_={
             "odds_value": stmt.excluded.odds_value,
             "popularity": stmt.excluded.popularity,
+            "jv_created_date": stmt.excluded.jv_created_date,
         },
     )
     conn.execute(stmt)
@@ -434,6 +449,7 @@ def _prepare_payout_rows(
                 "horse_numbers": hn_sorted,
                 "payout_amount": row.get("payout_amount"),
                 "popularity": row.get("popularity"),
+                "jv_created_date": row.get("jv_created_date"),
             }
         )
     return valid_rows
@@ -457,6 +473,7 @@ def _upsert_payout_impl(
         set_={
             "payout_amount": stmt.excluded.payout_amount,
             "popularity": stmt.excluded.popularity,
+            "jv_created_date": stmt.excluded.jv_created_date,
         },
     )
     conn.execute(stmt)
@@ -504,6 +521,7 @@ def _prepare_ticket_count_rows(
                 "ticket_type": ticket_type,
                 "horse_numbers": sorted(horse_numbers),
                 "ticket_count": int(ticket_count),
+                "jv_created_date": row.get("jv_created_date"),
             }
         )
     return valid_rows
@@ -526,6 +544,7 @@ def _upsert_ticket_count_impl(
         index_elements=["race_id", "ticket_type", "horse_numbers"],
         set_={
             "ticket_count": stmt.excluded.ticket_count,
+            "jv_created_date": stmt.excluded.jv_created_date,
         },
     )
     conn.execute(stmt)

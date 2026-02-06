@@ -44,6 +44,8 @@ CREATE INDEX IF NOT EXISTS idx_race_entries_horse_cd ON race_entries(horse_cd);
 CREATE INDEX IF NOT EXISTS idx_race_entries_jockey_cd ON race_entries(jockey_cd);
 CREATE INDEX IF NOT EXISTS idx_race_entries_trainer_cd ON race_entries(trainer_cd);
 CREATE INDEX IF NOT EXISTS idx_race_entries_horse_date ON race_entries(horse_cd, race_date DESC);
+-- refresh_training_record_race_ids 用（調教日以降の最初の出走を昇順で検索）
+CREATE INDEX IF NOT EXISTS idx_race_entries_horse_date_asc ON race_entries(horse_cd, race_date ASC);
 CREATE INDEX IF NOT EXISTS idx_race_entries_jockey_date ON race_entries(jockey_cd, race_date DESC);
 CREATE INDEX IF NOT EXISTS idx_race_entries_trainer_date ON race_entries(trainer_cd, race_date DESC);
 CREATE INDEX IF NOT EXISTS idx_race_entries_history_course ON race_entries(horse_cd, course_cd, track_cd, distance, race_date DESC);
@@ -93,8 +95,16 @@ CREATE INDEX IF NOT EXISTS idx_training_records_race_id ON training_records(race
 CREATE INDEX IF NOT EXISTS idx_training_records_horse_date ON training_records(horse_cd, training_date DESC);
 CREATE INDEX IF NOT EXISTS idx_training_records_horse_timestamp ON training_records(horse_cd, training_timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_training_records_lap_times ON training_records USING GIN (lap_times);
+-- refresh_training_record_race_ids 用（race_id 未設定の行だけを高速に特定）
+CREATE INDEX IF NOT EXISTS idx_training_records_race_id_null ON training_records(horse_cd, training_date) WHERE race_id IS NULL;
 
 -- 4. 追加マスタ・補助
+CREATE INDEX IF NOT EXISTS idx_breeding_horses_horse_cd ON breeding_horses(horse_cd) WHERE horse_cd IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_breeding_horses_sire_reg ON breeding_horses(sire_breeding_reg_no) WHERE sire_breeding_reg_no IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_breeding_horses_dam_reg ON breeding_horses(dam_breeding_reg_no) WHERE dam_breeding_reg_no IS NOT NULL;
+-- pedigree_closure 4・5代拡張時の JOIN 用（正規化 horse_cd で検索）
+CREATE INDEX IF NOT EXISTS idx_breeding_horses_horse_cd_norm ON breeding_horses ((LPAD(TRIM(LEADING '0' FROM COALESCE(horse_cd, '')), 10, '0')));
+
 CREATE INDEX IF NOT EXISTS idx_jockey_transfers_jockey_cd ON jockey_transfers(jockey_cd, start_date);
 CREATE INDEX IF NOT EXISTS idx_jockey_transfers_trainer_cd ON jockey_transfers(trainer_cd);
 CREATE INDEX IF NOT EXISTS idx_jockey_transfers_belonging_cd ON jockey_transfers(belonging_cd);

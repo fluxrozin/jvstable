@@ -1,0 +1,36 @@
+{% if commands %}
+<table>
+    <thead>
+        <tr>
+            <th>ID</th>
+            <th>タイプ</th>
+            <th>状態</th>
+            <th>開始日時</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for cmd_id, info in commands.items() %}
+        <tr>
+            <td style="font-size: 0.8em;">{{ cmd_id }}</td>
+            <td>{{ info.type }}</td>
+            <td>
+                {% if info.status == 'running' %}
+                <span style="color: blue;" aria-busy="true">実行中</span>
+                {% elif info.status == 'completed' %}
+                {% if info.return_code == 0 %}
+                <span style="color: green;">完了</span>
+                {% else %}
+                <span style="color: red;">失敗（{{ info.return_code }}）</span>
+                {% endif %}
+                {% else %}
+                {{ info.status }}
+                {% endif %}
+            </td>
+            <td style="font-size: 0.8em;">{{ info.started_at }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p>実行中のコマンドはない。</p>
+{% endif %}

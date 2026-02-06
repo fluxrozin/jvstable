@@ -48,7 +48,7 @@ uv run python -m jvstable.cli load-data --start-date YYYY-MM-DD --end-date YYYY-
 
 | オプション | 説明 |
 |------------|------|
-| `--phase` | 取得対象（masters / races / odds / mining / **pedigree**）。省略時は一連実行（--setup でないときは masters → races → odds → mining。--setup 時は races → odds → mining のみ）。**pedigree** は BLDN ストリームで繁殖馬マスタ（HN）を取得し breeding_horses に投入する（4・5 代閉包用）。 |
+| `--phase` | 取得対象（masters / races / odds / mining / **pedigree**）。省略時は一連実行（--setup でないときは masters → pedigree → races → odds → mining。--setup 時は races → odds → mining のみ）。**pedigree** は BLDN ストリームで繁殖馬マスタ（HN）を取得し breeding_horses に投入する（4・5 代閉包用）。 |
 | `--setup` | option=4（セットアップ）で取得。初回構築時に使用 |
 | `--courses` | 競馬場コードをカンマ区切りで指定（例: `01,05`） |
 | `--log-file PATH` | ログ出力先ファイル |
@@ -140,17 +140,22 @@ uv run python -m jvstable.cli apply-indexes [オプション]
 
 再構築中は「経過 N 分」を 10 分ごとにログし、完了後に DB の NOTICE（インデックス削除・INSERT 開始・INSERT 完了・インデックス作成・ANALYZE など）をログに出す。一括 INSERT は再帰 CTE のため数十分〜数時間かかることがある。
 
+**推奨**: 実行前に `apply-indexes` でインデックスを作成しておくこと。`horses` テーブルの `sire_cd` / `dam_cd` インデックスがあると再帰 CTE の探索が大幅に高速化され、処理時間が数分の一に短縮される。
+
 ```bash
 uv run python -m jvstable.cli refresh-pedigree [GENERATIONS] [オプション]
 ```
 
 | 引数・オプション | 説明 |
 |------------------|------|
-| `GENERATIONS` | 閉包を構築する最大世代（4 または 5）。省略時は 4 |
+| `GENERATIONS` | 閉包を構築する最大世代（3, 4, 5 のいずれか）。省略時は 4。3 を指定すると horses テーブルの非正規化カラムのみを使用し高速に構築できる |
 | `--log-file PATH` | ログ出力先ファイル |
 
 **例**: 5 代まで閉包を構築する場合  
 `uv run python -m jvstable.cli refresh-pedigree 5`
+
+**例**: 3 代まで閉包を構築する場合（horses テーブルから直接 INSERT、高速）  
+`uv run python -m jvstable.cli refresh-pedigree 3`
 
 ---
 
@@ -196,7 +201,49 @@ uv run python -m jvstable.cli refresh-statistics [オプション]
 
 ---
 
-## 8. check-stubs
+## 8. refresh-derived
+
+派生カラム（`interval_days`, `post_pace_position_4c_ratio`, `post_speed_figure`）を更新する。
+
+```bash
+uv run python -m jvstable.cli refresh-derived [オプション]
+```
+
+| オプション | 説明 |
+|------------|------|
+| `--target TARGET` | 更新対象（`interval_days` / `post_pace_position_4c_ratio` / `post_speed_figure` / `all`）。既定: `all` |
+| `--force` | 既に値がある行も再計算する（IS NULL 条件を外す） |
+| `--log-file PATH` | ログ出力先ファイル |
+
+**派生カラムの説明**:
+
+| カラム | 説明 |
+|--------|------|
+| `interval_days` | 前走からの日数（同一馬の直近有効出走との差） |
+| `post_pace_position_4c_ratio` | 4コーナー順位率（0〜1 の比率） |
+| `post_speed_figure` | スピード指数（距離・馬場補正済みのパフォーマンス値） |
+
+**用途**:
+
+- **通常**: load-data（phase=races）完了時に自動実行されるため、手動実行は不要である
+- **再計算**: 元データが訂正された場合や、計算ロジック変更後に `--force` で全件再計算する
+
+**例**:
+
+```bash
+# 全派生カラムを未計算分のみ更新（既定）
+uv run python -m jvstable.cli refresh-derived
+
+# interval_days のみ強制再計算
+uv run python -m jvstable.cli refresh-derived --target interval_days --force
+
+# post_speed_figure のみ更新
+uv run python -m jvstable.cli refresh-derived --target post_speed_figure
+```
+
+---
+
+## 9. check-stubs
 
 残留ゴースト（7 日以上 is_stub=TRUE）を検知する。
 
@@ -222,7 +269,7 @@ breeders: 0 件
 
 ---
 
-## 9. audit-load
+## 10. audit-load
 
 直近（または指定キー）の指定 phase ロードの処理件数と DB 件数を照合する。進捗ファイル（logs/load_progress.json）に記録された件数と DB の実件数を比較し、phase=races で不一致の場合は終了コード 1 を返す。
 
@@ -238,7 +285,7 @@ uv run python -m jvstable.cli audit-load [オプション]
 
 ---
 
-## 10. realtime（リアルタイム速報データ取得）
+## 11. realtime（リアルタイム速報データ取得）
 
 **未実装**: レース当日にオッズ・馬体重などの速報データをリアルタイムで取得する。`JVOpen`（蓄積系）ではなく `JVRTOpen`（リアルタイム系）を使用する。
 
@@ -272,7 +319,7 @@ uv run python -m jvstable.cli realtime [オプション]
 
 ---
 
-## 11. Alembic（マイグレーション）
+## 12. Alembic（マイグレーション）
 
 既存 DB にスキーマ変更を適用する場合は Alembic を使用する。
 
@@ -294,7 +341,7 @@ uv run alembic history
 
 ---
 
-## 12. 共通オプション
+## 13. 共通オプション
 
 すべてのコマンドで使用できるオプション。
 
@@ -302,7 +349,7 @@ uv run alembic history
 |------------|------|
 | `--log-file PATH` | ログ出力先ファイル（既定: `logs/jvstable.log`） |
 
-### 12.1 ログレベル
+### 13.1 ログレベル
 
 環境変数 `LOG_LEVEL` でログレベルを切り替える。
 
@@ -319,7 +366,7 @@ LOG_LEVEL=DEBUG uv run python -m jvstable.cli load-data ...
 
 ---
 
-## 13. 関連ドキュメント
+## 14. 関連ドキュメント
 
 - 初回セットアップ: [01-setup.md](01-setup.md)
 - 運用シナリオ: [03-scenarios.md](03-scenarios.md)
