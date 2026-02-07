@@ -258,7 +258,7 @@ def get_today_courses(conn, target_date: date) -> list[str]:
 ### 6.1 推奨構成
 
 ```
-5分ごとに全発走前レースを順次取得
+10分ごとに全発走前レースを順次取得
 ├── 0B14（開催情報・一括）で天候・変更情報を取得（開催日単位）
 ├── 各レースに対して:
 │   ├── 0B15（レース情報）: RA, SE, HR
@@ -721,9 +721,9 @@ py -3.12-32 scripts/list_realtime_files.py 202602010501 0B30
 | ローダー（odds, payouts, ticket_counts） | ✅ 実装済み |
 | ローダー（速報系反映） | ✅ 実装済み |
 | ローダー（mining） | ✅ 実装済み |
-| JVRTOpen ラッパー | ❌ 未実装 |
-| realtime コマンド | ❌ 未実装 |
-| 開催場自動判定 | ❌ 未実装 |
+| JVRTOpen ラッパー | ✅ 実装済み |
+| realtime コマンド | ✅ 実装済み |
+| 開催場自動判定 | ✅ 実装済み（DB参照。0B14フォールバックは未実装） |
 | タスクスケジューラ設定 | ✅ 設計済み（07-startup-automation.md） |
 
 ---

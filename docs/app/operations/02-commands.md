@@ -42,7 +42,7 @@ uv run python -m jvstable.cli load-data [オプション]
 | オプション | 説明 |
 |------------|------|
 | `--start-date` | 取得開始日（YYYY-MM-DD）。省略時は実行日の3日前 |
-| `--end-date` | 取得終了日（YYYY-MM-DD）。省略時は実行日当日 |
+| `--end-date` | 取得終了日（YYYY-MM-DD）。省略時は実行日の3日後 |
 | `--phase` | 取得対象（masters / races / odds / mining / **pedigree**）。省略時は一連実行（--setup でないときは masters → pedigree → races → odds → mining。--setup 時は races → odds → mining のみ）。**pedigree** は BLDN ストリームで繁殖馬マスタ（HN）を取得し breeding_horses に投入する（4・5 代閉包用）。 |
 | `--setup` | option=4（セットアップ）で取得。初回構築時に使用 |
 | `--courses` | 競馬場コードをカンマ区切りで指定（例: `01,05`） |
@@ -50,10 +50,10 @@ uv run python -m jvstable.cli load-data [オプション]
 
 ### 2.2 日付省略時の動作
 
-`--start-date` を省略した場合は実行日の3日前、`--end-date` を省略した場合は実行日当日が使用される。日次更新では日付オプションを省略することで直近3日分を取得できる。
+`--start-date` を省略した場合は実行日の3日前、`--end-date` を省略した場合は実行日の3日後が使用される。日次更新では日付オプションを省略することで前後3日分（計7日間）を取得できる。
 
 ```bash
-# 直近3日分を取得（日付オプション省略）
+# 前後3日分を取得（日付オプション省略）
 uv run python -m jvstable.cli load-data
 ```
 
@@ -291,7 +291,7 @@ uv run python -m jvstable.cli audit-load [オプション]
 
 ## 11. realtime（リアルタイム速報データ取得）
 
-**未実装**: レース当日にオッズ・馬体重などの速報データをリアルタイムで取得する。`JVOpen`（蓄積系）ではなく `JVRTOpen`（リアルタイム系）を使用する。
+レース当日にオッズ・馬体重などの速報データをリアルタイムで取得する。`JVOpen`（蓄積系）ではなく `JVRTOpen`（リアルタイム系）を使用する。
 
 ```bash
 uv run python -m jvstable.cli realtime [オプション]
@@ -299,13 +299,15 @@ uv run python -m jvstable.cli realtime [オプション]
 
 | オプション | 説明 |
 |------------|------|
-| `--date` | 取得対象日（YYYY-MM-DD）。省略時は当日 |
+| `--target-date` | 取得対象日（YYYY-MM-DD）。省略時は当日 |
 | `--courses` | 競馬場コードをカンマ区切り（例: `05,06,09`） |
 | `--races` | レース番号をカンマ区切り（例: `1,11,12`） |
+| `--race-id` | netkeiba形式のレースID（YYYYJJKKDDRR）を指定してオンデマンド取得 |
 | `--dataspec` | 取得する dataspec（カンマ区切り）。既定: 全対象 |
-| `--interval` | ポーリング間隔（秒）。既定: 300（5分） |
 | `--once` | 1回実行して終了（ポーリングしない） |
 | `--log-file PATH` | ログ出力先ファイル |
+
+ポーリング間隔は既定10分（`POLL_INTERVAL_MIN = 10`）である。
 
 **取得データ**:
 
@@ -323,7 +325,59 @@ uv run python -m jvstable.cli realtime [オプション]
 
 ---
 
-## 12. Alembic（マイグレーション）
+## 12. scrape（スクレイピング）
+
+Web サイトからデータをスクレイピングする。ローカル環境（VPN なし・ブラウザ表示）と Docker 環境（NordVPN 経由）の両方に対応する。
+
+```bash
+uv run jvstable scrape [オプション]
+```
+
+### 12.1 オプション
+
+| オプション | 説明 |
+|------------|------|
+| `--source SOURCE` | 対象サイト（`all` / `netkeiba` / `keibabook`）。既定: `all` |
+| `--rate-limit SEC` | リクエスト間の待機秒数。既定: `2.0` |
+| `--skip-vpn` | VPN 接続をスキップする（ローカル開発時に使用） |
+| `--no-headless` | ブラウザを表示する（ログイン挙動の目視確認用） |
+| `--session-dir DIR` | セッション保存先ディレクトリ。指定すると Cookie を保存し、次回はログインをスキップ。省略時は環境変数 `BROWSER_STORAGE_STATE_DIR` を参照 |
+| `--log-file PATH` | ログ出力先ファイル |
+
+### 12.2 実行例
+
+```bash
+# ローカル開発（ブラウザ表示、VPN なし、セッション保存）
+uv run jvstable scrape --skip-vpn --no-headless --session-dir ./sessions
+
+# netkeiba のみ（ローカル）
+uv run jvstable scrape --source netkeiba --skip-vpn --no-headless --session-dir ./sessions
+
+# Docker での実行
+docker-compose run --rm scraper
+```
+
+### 12.3 セッション永続化
+
+`--session-dir` を指定すると、ログイン後の Cookie/LocalStorage を `session.json` に保存する。次回実行時にセッションが有効であればログインをスキップし、無効であれば再ログインして保存し直す。
+
+セッション永続化が有効な場合、終了時にログアウトを行わない（ログアウトするとセッションが無効化されるため）。
+
+### 12.4 前提条件
+
+- **初回のみ**: Playwright の Chromium をインストールする。
+
+```bash
+uv run playwright install chromium
+```
+
+- **認証情報**: `.env` に `NETKEIBA_USERNAME`, `NETKEIBA_PASSWORD`, `KEIBABOOK_USERNAME`, `KEIBABOOK_PASSWORD` を設定する。
+
+詳細な運用手順は [../extension/scraping/05-operations.md](../extension/scraping/05-operations.md) を参照する。
+
+---
+
+## 13. Alembic（マイグレーション）
 
 既存 DB にスキーマ変更を適用する場合は Alembic を使用する。
 
@@ -345,7 +399,7 @@ uv run alembic history
 
 ---
 
-## 13. 共通オプション
+## 14. 共通オプション
 
 すべてのコマンドで使用できるオプション。
 
@@ -353,7 +407,7 @@ uv run alembic history
 |------------|------|
 | `--log-file PATH` | ログ出力先ファイル（既定: `logs/jvstable.log`） |
 
-### 13.1 ログレベル
+### 14.1 ログレベル
 
 環境変数 `LOG_LEVEL` でログレベルを切り替える。
 
@@ -370,7 +424,7 @@ LOG_LEVEL=DEBUG uv run python -m jvstable.cli load-data ...
 
 ---
 
-## 14. 関連ドキュメント
+## 15. 関連ドキュメント
 
 - 初回セットアップ: [01-setup.md](01-setup.md)
 - 運用シナリオ: [03-scenarios.md](03-scenarios.md)

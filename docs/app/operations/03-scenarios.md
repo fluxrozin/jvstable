@@ -80,20 +80,36 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 
 ### 2.2 レース当日の更新
 
-レース当日も同じ `load-data` で取得できる。開始日・終了日にその日を指定する。
+レース当日のデータ取得は **2つのコマンドを使い分ける**。
 
-**option について**: ここで述べる「レース当日の更新」は **option=1（通常データ）** による取得である。`--setup` を付けない限り option=1 が使われ、指定期間の増分が取得される。option=1 を定間隔で実行する運用でレース当日のオッズ・変更情報も取り込める。詳細は [03-data-sources.md](../spec/03-data-sources.md) の「JV-Link の option 引数」を参照。
+#### load-data（蓄積系 / JVOpen）
+
+当日朝に `load-data` を実行し、出馬表・枠順確定などの蓄積系データを取り込む。レース終了後にも実行して確定成績・払戻を取り込む。
+
+**option について**: ここで述べる取得は **option=1（通常データ）** による増分取得である。`--setup` を付けない限り option=1 が使われる。詳細は [03-data-sources.md](../spec/03-data-sources.md) の「JV-Link の option 引数」を参照。
 
 ```bash
 # 例: 2025年2月4日分のみ取得
 uv run python -m jvstable.cli load-data --start-date 2025-02-04 --end-date 2025-02-04
 ```
 
+#### realtime（速報系 / JVRTOpen）
+
+レース当日のオッズ・馬体重・騎手変更・天候変更などの速報データは `realtime` コマンドで取得する。10分間隔のポーリングで発走前のレースを自動的に巡回し、DB を更新する。
+
+```bash
+# ポーリングモード（10分間隔で自動巡回）
+uv run python -m jvstable.cli realtime
+
+# 1回だけ実行
+uv run python -m jvstable.cli realtime --once
+```
+
 **実行タイミングの目安**:
 
-- **出走表**: 当日朝（発走前に実行すると出馬表が揃う）
-- **オッズ**: レース前に随時実行すると最新オッズが取り込まれる
-- **結果・馬体重など**: レース終了後に実行すると事後情報が更新される
+- **出走表・枠順**: 当日朝に `load-data` を実行
+- **オッズ・馬体重・変更情報**: `realtime` で自動取得（発走60分前・30分前の2点）
+- **確定成績・払戻**: レース終了後に `load-data` を実行
 
 いずれも UPSERT のため、同じ日で複数回実行しても冪等である。
 
@@ -107,7 +123,7 @@ uv run python -m jvstable.cli load-data --start-date 2025-02-04 --end-date 2025-
 |------|------------------|---------------------------|
 | 用途 | 履歴・マスタ・確定データ | 速報データ（オッズ・馬体重等） |
 | 取得単位 | 日付範囲 | レース単位 |
-| コマンド | `load-data` | `realtime`（未実装） |
+| コマンド | `load-data` | `realtime` |
 
 #### 取得できるデータ
 
@@ -125,12 +141,12 @@ uv run python -m jvstable.cli load-data --start-date 2025-02-04 --end-date 2025-
 
 #### 推奨設計
 
-- **常駐プロセス + 5分間隔ポーリング**
+- **常駐プロセス + 10分間隔ポーリング**
 - 発走前レースのみを対象にループ取得
 - 36レース × 数秒 = 1〜2分で1サイクル完了、残り時間は待機
 
 ```
-5分ごとに全発走前レースを順次取得
+10分ごとに全発走前レースを順次取得
 ├── JVRTOpen(dataspec, race_id) でレースごとに取得
 ├── パース → DB保存（UPSERT）
 └── 発走済みレースはスキップ
@@ -138,14 +154,14 @@ uv run python -m jvstable.cli load-data --start-date 2025-02-04 --end-date 2025-
 
 #### 実装状況
 
-**未実装**: `realtime` コマンドとして別途実装予定。`load-data`（JVOpen）とは責務・API・運用が異なるため、別コマンドとする。詳細な設計は [../spec/10-realtime-command.md](../spec/10-realtime-command.md) を参照。
+`realtime` コマンドとして実装済みである。`load-data`（JVOpen）とは責務・API・運用が異なるため、別コマンドとしている。詳細な設計は [../spec/10-realtime-command.md](../spec/10-realtime-command.md) を参照。
 
 ### 2.4 自動化（Windowsサービス + タスクスケジューラ）
 
 | コマンド | 実行頻度 | スケジュール |
 |----------|----------|--------------|
 | `load-data` | 日次1回 | 毎日実行でOK（非開催日は短時間で終わる） |
-| `realtime` | 5分ごと | **開催日のみ実行**（土日・祝日開催） |
+| `realtime` | 10分ごと | **開催日のみ実行**（土日・祝日開催） |
 
 日次更新・複数時刻実行・ダッシュボード常駐・PC 再起動後の自動復帰までを含む **起動方式と自動化** の手順は [07-startup-automation.md](07-startup-automation.md) にまとめている。
 

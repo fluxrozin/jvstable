@@ -8,8 +8,10 @@ from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from jvstable.cli._common import add_log_file_handler
+from jvstable.exceptions import DatabaseConnectionError
 from jvstable.infra.database import create_engine_from_env
 from jvstable.infra.jra_api import JRAVanAPI
 from jvstable.orchestration.constants import JV_GETS_BUFFER_SIZE
@@ -21,16 +23,34 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 # 定数
-POLL_INTERVAL_MIN = 20
+POLL_INTERVAL_MIN = 10
 ANOMALY_DROP_THRESHOLD = -0.5
 ANOMALY_SURGE_THRESHOLD = 1.0
 RETRY_COUNT = 3
 RETRY_WAIT_SEC = 10
 
 # 取得対象 dataspec
-DATASPECS_RACE_UNIT = ["0B31", "0B32", "0B33", "0B34", "0B20", "0B15"]
+DATASPECS_RACE_UNIT = ["0B31", "0B32", "0B33", "0B34", "0B20", "0B15", "0B13", "0B17"]
 DATASPEC_BODY_WEIGHT = "0B11"
 DATASPEC_KAISAI = "0B14"
+
+
+def _check_db_connection(engine: Engine) -> None:
+    """DB に接続可能か事前確認する.
+
+    Raises:
+        DatabaseConnectionError: DB に接続できない場合
+    """
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+    except SQLAlchemyError as e:
+        host = getattr(engine.url, "host", "?")
+        port = getattr(engine.url, "port", "?")
+        raise DatabaseConnectionError(
+            f"データベースに接続できません（{host}:{port}）。"
+            "PostgreSQL が起動しているか、接続設定を確認してください。"
+        ) from e
 
 
 def _race_exists_cb(conn: Connection, race_id: str) -> bool:
@@ -49,6 +69,9 @@ def save_realtime_records(
 ) -> dict[str, int]:
     """リアルタイムレコードをパースしてDBに保存する.
 
+    設計書 10-realtime-command.md §4.1 に基づき、
+    各レコード種別を対応するテーブルへ UPSERT する。
+
     Args:
         conn: DBコネクション
         records: 取得した生レコード（Shift-JISバイト列）
@@ -57,10 +80,42 @@ def save_realtime_records(
     Returns:
         レコード種別ごとの保存件数
     """
-    from jvstable.loaders.odds import upsert_odds_win_history_batch
+    from jvstable.loaders.mining import (
+        upsert_dm_mining_predictions_batch,
+        upsert_tm_mining_predictions_batch,
+    )
+    from jvstable.loaders.odds import (
+        upsert_odds_batch,
+        upsert_odds_win_history_batch,
+        upsert_payout_batch,
+        upsert_ticket_count_batch,
+    )
+    from jvstable.loaders.races.core import (
+        build_race_context,
+        flush_race_and_entries,
+        minimal_race_data_from_se,
+    )
 
     counts: dict[str, int] = {}
-    odds_rows: list[dict[str, Any]] = []
+
+    # RA/SE をレースIDごとにグルーピング
+    ra_data_map: dict[str, dict[str, Any]] = {}
+    se_list_map: dict[str, list[dict[str, Any]]] = {}
+
+    # オッズ系
+    odds_win_history_rows: list[dict[str, Any]] = []  # O1 win → odds_win_history
+    all_odds_rows: list[dict[str, Any]] = []  # O1-O4 全種 → odds
+    win_odds_updates: list[dict[str, Any]] = []  # O1 win → race_entries.odds
+
+    # 払戻・票数
+    payout_rows: list[dict[str, Any]] = []  # HR → payouts
+    ticket_count_rows: list[dict[str, Any]] = []  # H1/H6 → ticket_counts
+
+    # マイニング予想
+    dm_rows: list[dict[str, Any]] = []  # DM → dm_mining_predictions
+    tm_rows: list[dict[str, Any]] = []  # TM → tm_mining_predictions
+
+    # 速報系
     wh_rows: list[dict[str, Any]] = []
     we_updates: list[dict[str, Any]] = []
     av_updates: list[dict[str, Any]] = []
@@ -85,15 +140,63 @@ def save_realtime_records(
                 continue
             counts[spec] = counts.get(spec, 0) + 1
 
-            # オッズ系（O1-O6）→ odds_win_history に保存
-            if spec in ("O1", "O2", "O3", "O4", "O5", "O6"):
+            # RA（レース詳細）→ races テーブル UPSERT
+            if spec == "RA":
+                ctx = build_race_context(parsed)
+                if ctx:
+                    race_id = ctx[0]
+                    ra_data_map[race_id] = parsed
+                    se_list_map.setdefault(race_id, [])
+
+            # SE（馬毎レース情報）→ race_entries テーブル UPSERT
+            elif spec == "SE":
+                minimal = minimal_race_data_from_se(parsed)
+                ctx = build_race_context(minimal) if minimal else None
+                if ctx:
+                    race_id = ctx[0]
+                    se_list_map.setdefault(race_id, []).append(parsed)
+                    # RA が先に来ていない場合は minimal で仮登録
+                    if race_id not in ra_data_map:
+                        ra_data_map[race_id] = minimal
+
+            # HR（払戻）→ payouts テーブル UPSERT
+            elif spec == "HR":
+                rows = parsed.get("rows", [])
+                payout_rows.extend(rows)
+
+            # O1-O4（オッズ）→ odds テーブル UPSERT
+            # O5/O6 は組み合わせ数膨大のため対象外（設計書 §4.2）
+            elif spec in ("O1", "O2", "O3", "O4"):
                 rows = parsed.get("rows", [])
                 for row in rows:
+                    if row.get("odds_value") is not None:
+                        all_odds_rows.append(row)
+                    # O1 の単勝のみ odds_win_history + race_entries.odds にも保存
                     if (
-                        row.get("odds_type") == "win"
+                        spec == "O1"
+                        and row.get("odds_type") == "win"
                         and row.get("odds_value") is not None
                     ):
-                        odds_rows.append(row)
+                        odds_win_history_rows.append(row)
+                        # horse_numbers=[n] → race_entries.odds 更新用
+                        hn = row.get("horse_numbers")
+                        if isinstance(hn, list) and len(hn) == 1:
+                            win_odds_updates.append(row)
+
+            # H1/H6（票数）→ ticket_counts テーブル UPSERT
+            elif spec in ("H1", "H6"):
+                rows = parsed.get("rows", [])
+                ticket_count_rows.extend(rows)
+
+            # DM（タイム型マイニング予想）→ dm_mining_predictions UPSERT
+            elif spec == "DM":
+                entries = parsed.get("entries", [])
+                dm_rows.extend(entries)
+
+            # TM（対戦型マイニング予想）→ tm_mining_predictions UPSERT
+            elif spec == "TM":
+                entries = parsed.get("entries", [])
+                tm_rows.extend(entries)
 
             # 馬体重（WH）→ race_entries を更新
             elif spec == "WH":
@@ -126,22 +229,136 @@ def save_realtime_records(
             logger.warning("レコードのパースに失敗: %s", e)
             continue
 
-    # オッズ履歴を保存（単勝のみ）
-    if odds_rows:
+    # ── RA/SE → races + race_entries UPSERT ──
+    for race_id, race_data in ra_data_map.items():
+        se_list = se_list_map.get(race_id, [])
+        if not se_list and not race_data.get("race_info"):
+            # SE もなく RA 本体もない（minimal のみ）場合はスキップ
+            continue
         try:
-            upsert_odds_win_history_batch(
-                engine=None,  # type: ignore
-                rows=odds_rows,
+            nested = conn.begin_nested()
+            flush_race_and_entries(
+                engine=None,  # type: ignore[arg-type]
+                race_data=race_data,
+                se_list=se_list,
+                conn=conn,
+            )
+            nested.commit()
+            logger.debug(
+                "races/race_entries 保存: race_id=%s, SE %d件",
+                race_id,
+                len(se_list),
+            )
+        except Exception as e:
+            nested.rollback()
+            logger.warning("races/race_entries 保存に失敗: race_id=%s, %s", race_id, e)
+
+    # ── O1-O4 → odds テーブル UPSERT ──
+    if all_odds_rows:
+        try:
+            nested = conn.begin_nested()
+            upsert_odds_batch(
+                engine=None,  # type: ignore[arg-type]
+                rows=all_odds_rows,
                 race_exists_cb=_race_exists_cb,
                 conn=conn,
             )
-            logger.debug("odds_win_history に %d 件保存", len(odds_rows))
+            nested.commit()
+            logger.debug("odds に %d 件保存", len(all_odds_rows))
         except Exception as e:
+            nested.rollback()
+            logger.warning("odds 保存に失敗: %s", e)
+
+    # ── O1 win → odds_win_history INSERT ──
+    if odds_win_history_rows:
+        try:
+            nested = conn.begin_nested()
+            upsert_odds_win_history_batch(
+                engine=None,  # type: ignore[arg-type]
+                rows=odds_win_history_rows,
+                race_exists_cb=_race_exists_cb,
+                conn=conn,
+            )
+            nested.commit()
+            logger.debug("odds_win_history に %d 件保存", len(odds_win_history_rows))
+        except Exception as e:
+            nested.rollback()
             logger.warning("オッズ履歴保存に失敗: %s", e)
 
-    # 馬体重を更新
+    # ── O1 win → race_entries.odds UPDATE ──
+    if win_odds_updates:
+        try:
+            nested = conn.begin_nested()
+            _update_race_entries_odds(conn, win_odds_updates)
+            nested.commit()
+            logger.debug("race_entries.odds を %d 件更新", len(win_odds_updates))
+        except Exception as e:
+            nested.rollback()
+            logger.warning("race_entries.odds 更新に失敗: %s", e)
+
+    # ── HR → payouts テーブル UPSERT ──
+    if payout_rows:
+        try:
+            nested = conn.begin_nested()
+            upsert_payout_batch(
+                engine=None,  # type: ignore[arg-type]
+                rows=payout_rows,
+                race_exists_cb=_race_exists_cb,
+                conn=conn,
+            )
+            nested.commit()
+            logger.debug("payouts に %d 件保存", len(payout_rows))
+        except Exception as e:
+            nested.rollback()
+            logger.warning("payouts 保存に失敗: %s", e)
+
+    # ── H1/H6 → ticket_counts テーブル UPSERT ──
+    if ticket_count_rows:
+        try:
+            nested = conn.begin_nested()
+            upsert_ticket_count_batch(
+                engine=None,  # type: ignore[arg-type]
+                rows=ticket_count_rows,
+                race_exists_cb=_race_exists_cb,
+                conn=conn,
+            )
+            nested.commit()
+            logger.debug("ticket_counts に %d 件保存", len(ticket_count_rows))
+        except Exception as e:
+            nested.rollback()
+            logger.warning("ticket_counts 保存に失敗: %s", e)
+
+    # ── DM → dm_mining_predictions UPSERT ──
+    if dm_rows:
+        try:
+            nested = conn.begin_nested()
+            upsert_dm_mining_predictions_batch(conn, dm_rows)
+            nested.commit()
+            logger.debug("dm_mining_predictions に %d 件保存", len(dm_rows))
+        except Exception as e:
+            nested.rollback()
+            logger.warning("dm_mining_predictions 保存に失敗: %s", e)
+
+    # ── TM → tm_mining_predictions UPSERT ──
+    if tm_rows:
+        try:
+            nested = conn.begin_nested()
+            upsert_tm_mining_predictions_batch(conn, tm_rows)
+            nested.commit()
+            logger.debug("tm_mining_predictions に %d 件保存", len(tm_rows))
+        except Exception as e:
+            nested.rollback()
+            logger.warning("tm_mining_predictions 保存に失敗: %s", e)
+
+    # ── 馬体重を更新 ──
     if wh_rows:
-        _update_body_weight(conn, wh_rows)
+        try:
+            nested = conn.begin_nested()
+            _update_body_weight(conn, wh_rows)
+            nested.commit()
+        except Exception as e:
+            nested.rollback()
+            logger.warning("馬体重一括更新に失敗: %s", e)
 
     # 天候馬場を更新
     for we in we_updates:
@@ -166,41 +383,70 @@ def save_realtime_records(
     return counts
 
 
+def _update_race_entries_odds(conn: Connection, rows: list[dict[str, Any]]) -> None:
+    """O1 単勝オッズを race_entries.odds に反映する.
+
+    Args:
+        conn: DBコネクション
+        rows: O1 win の行リスト（race_id, horse_numbers=[n], odds_value）
+    """
+    for row in rows:
+        race_id = row.get("race_id")
+        horse_numbers = row.get("horse_numbers")
+        odds_value = row.get("odds_value")
+
+        if not race_id or not horse_numbers or odds_value is None:
+            continue
+
+        horse_number = horse_numbers[0]
+
+        conn.execute(
+            text("""
+                UPDATE race_entries
+                SET odds = :odds_value,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE race_id = :race_id AND horse_number = :horse_number
+            """),
+            {
+                "race_id": race_id,
+                "horse_number": horse_number,
+                "odds_value": float(odds_value),
+            },
+        )
+
+
 def _update_body_weight(conn: Connection, rows: list[dict[str, Any]]) -> None:
     """馬体重を race_entries に更新する."""
     for row in rows:
-        try:
-            race_id = row.get("race_id")
-            horse_number = row.get("horse_number")
-            body_weight = row.get("body_weight")
-            weight_diff = row.get("weight_diff")
-            weight_diff_sign = row.get("weight_diff_sign")
+        race_id = row.get("race_id")
+        horse_number = row.get("horse_number")
+        body_weight = row.get("body_weight")
+        weight_diff = row.get("weight_diff")
+        weight_diff_sign = row.get("weight_diff_sign")
 
-            if not race_id or not horse_number:
-                continue
+        if not race_id or not horse_number:
+            continue
 
-            # 増減を計算
-            if weight_diff is not None and weight_diff_sign:
-                if weight_diff_sign == "-":
-                    weight_diff = -weight_diff
+        # 増減を計算
+        if weight_diff is not None and weight_diff_sign:
+            if weight_diff_sign == "-":
+                weight_diff = -weight_diff
 
-            conn.execute(
-                text("""
-                    UPDATE race_entries
-                    SET body_weight = :body_weight,
-                        weight_diff = :weight_diff,
-                        updated_at = CURRENT_TIMESTAMP
-                    WHERE race_id = :race_id AND horse_number = :horse_number
-                """),
-                {
-                    "race_id": race_id,
-                    "horse_number": horse_number,
-                    "body_weight": body_weight,
-                    "weight_diff": weight_diff,
-                },
-            )
-        except Exception as e:
-            logger.warning("馬体重更新に失敗: %s", e)
+        conn.execute(
+            text("""
+                UPDATE race_entries
+                SET body_weight = :body_weight,
+                    weight_diff = :weight_diff,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE race_id = :race_id AND horse_number = :horse_number
+            """),
+            {
+                "race_id": race_id,
+                "horse_number": horse_number,
+                "body_weight": body_weight,
+                "weight_diff": weight_diff,
+            },
+        )
 
 
 def _update_weather(conn: Connection, parsed: dict[str, Any]) -> None:
@@ -570,9 +816,16 @@ def fetch_realtime_data(
 
     return_code = api.jv_rt_open(dataspec, key)
     if return_code < 0:
-        logger.warning(
-            "JVRTOpen失敗: dataspec=%s, key=%s, code=%d", dataspec, key, return_code
-        )
+        if return_code == -1:
+            # 該当データなし（発売前・成績未確定など）— 想定内
+            logger.debug("JVRTOpen: 該当データなし: dataspec=%s, key=%s", dataspec, key)
+        else:
+            logger.warning(
+                "JVRTOpen失敗: dataspec=%s, key=%s, code=%d",
+                dataspec,
+                key,
+                return_code,
+            )
         return return_code, records
 
     try:
@@ -654,7 +907,7 @@ def process_race_realtime(
                     break
                 elif return_code == -1:
                     # 該当データなし（発売前など）
-                    logger.debug("  dataspec=%s: 該当データなし", dataspec)
+                    logger.info("  dataspec=%s: 該当データなし", dataspec)
                     break
                 else:
                     logger.warning(
@@ -693,84 +946,94 @@ def run_polling_loop(
         courses: 競馬場コードのリスト（Noneの場合は全場）
         races_filter: レース番号のリスト（Noneの場合は全レース）
     """
+    # レース一覧を取得（短命コネクション）
     with engine.connect() as conn:
-        # レース一覧を取得
         all_races = get_races_for_date(conn, target_date, courses)
-        if races_filter:
-            all_races = [r for r in all_races if r["race_number"] in races_filter]
+    if races_filter:
+        all_races = [r for r in all_races if r["race_number"] in races_filter]
 
-        if not all_races:
-            logger.warning("対象レースが見つかりません: date=%s", target_date)
-            return
+    if not all_races:
+        logger.warning("対象レースが見つかりません: date=%s", target_date)
+        return
 
-        logger.info("対象レース数: %d", len(all_races))
+    logger.info("対象レース数: %d", len(all_races))
 
-        # 取得済みフラグ
-        fetched_first: set[str] = set()
-        fetched_second: set[str] = set()
+    # 取得済みフラグ
+    fetched_first: set[str] = set()
+    fetched_second: set[str] = set()
 
-        while True:
-            now = datetime.now()
-            logger.info("ポーリング開始: %s", now.strftime("%Y-%m-%d %H:%M:%S"))
+    while True:
+        now = datetime.now()
+        logger.info("ポーリング開始: %s", now.strftime("%Y-%m-%d %H:%M:%S"))
 
-            # 開催情報を取得（0B14）
-            kaisai_key = target_date.strftime("%Y%m%d")
-            return_code, records = fetch_realtime_data(api, DATASPEC_KAISAI, kaisai_key)
-            if return_code >= 0:
-                logger.info("開催情報取得: %d件", len(records))
-                if records:
-                    counts = save_realtime_records(conn, records, "second")
-                    for spec, cnt in counts.items():
-                        logger.debug("  %s: %d件保存", spec, cnt)
-                    conn.commit()  # 開催情報をコミット
+        # イテレーションごとにコネクションを取得（長時間保持を避ける）
+        try:
+            with engine.connect() as conn:
+                # 開催情報を取得（0B14）
+                kaisai_key = target_date.strftime("%Y%m%d")
+                return_code, records = fetch_realtime_data(
+                    api, DATASPEC_KAISAI, kaisai_key
+                )
+                if return_code >= 0:
+                    logger.info("開催情報取得: %d件", len(records))
+                    if records:
+                        counts = save_realtime_records(conn, records, "second")
+                        for spec, cnt in counts.items():
+                            logger.debug("  %s: %d件保存", spec, cnt)
+                        conn.commit()  # 開催情報をコミット
 
-            # 各レースを判定・取得
-            for race in all_races:
-                race_id = race["race_id"]
-                start_time = race["start_time"]
+                # 各レースを判定・取得
+                for race in all_races:
+                    race_id = race["race_id"]
+                    start_time = race["start_time"]
 
-                if start_time is None:
-                    continue
+                    if start_time is None:
+                        continue
 
-                # datetime型に変換
-                if not isinstance(start_time, datetime):
-                    start_time = datetime.combine(target_date, start_time)
+                    # datetime型に変換
+                    if not isinstance(start_time, datetime):
+                        start_time = datetime.combine(target_date, start_time)
 
-                fetch_type = should_fetch(start_time, now)
+                    fetch_type = should_fetch(start_time, now)
 
-                if fetch_type == "first" and race_id not in fetched_first:
-                    if process_race_realtime(conn, api, race, "first"):
-                        fetched_first.add(race_id)
-                        conn.commit()  # レースごとにコミット
-                elif fetch_type == "second" and race_id not in fetched_second:
-                    # 異常検知のため、まず現在のオッズを取得してから更新
-                    if process_race_realtime(conn, api, race, "second"):
-                        fetched_second.add(race_id)
-                        # 異常検知を実行
-                        _detect_and_save_anomalies(conn, race_id)
-                        conn.commit()  # レースごとにコミット
+                    if fetch_type == "first" and race_id not in fetched_first:
+                        if process_race_realtime(conn, api, race, "first"):
+                            fetched_first.add(race_id)
+                            conn.commit()  # レースごとにコミット
+                    elif fetch_type == "second" and race_id not in fetched_second:
+                        # 異常検知のため、まず現在のオッズを取得してから更新
+                        if process_race_realtime(conn, api, race, "second"):
+                            fetched_second.add(race_id)
+                            # 異常検知を実行
+                            _detect_and_save_anomalies(conn, race_id)
+                            conn.commit()  # レースごとにコミット
 
-            # 全レース2回目完了チェック
-            if len(fetched_second) >= len(all_races):
-                logger.info("全レースの2回目取得完了")
+                conn.commit()
+        except SQLAlchemyError:
+            logger.warning(
+                "DB 接続エラーが発生しました。次のポーリングで再試行します。",
+                exc_info=True,
+            )
+
+        # 全レース2回目完了チェック
+        if len(fetched_second) >= len(all_races):
+            logger.info("全レースの2回目取得完了")
+            break
+
+        # 最終レースの発走時刻を過ぎているかチェック
+        last_race = all_races[-1]
+        last_start = last_race["start_time"]
+        if last_start:
+            if not isinstance(last_start, datetime):
+                last_start = datetime.combine(target_date, last_start)
+            if now > last_start + timedelta(minutes=30):
+                logger.info("最終レース発走後30分経過、終了")
                 break
 
-            # 最終レースの発走時刻を過ぎているかチェック
-            last_race = all_races[-1]
-            last_start = last_race["start_time"]
-            if last_start:
-                if not isinstance(last_start, datetime):
-                    last_start = datetime.combine(target_date, last_start)
-                if now > last_start + timedelta(minutes=30):
-                    logger.info("最終レース発走後30分経過、終了")
-                    break
-
-            # 次のポーリングまで待機
-            wait_sec = POLL_INTERVAL_MIN * 60
-            logger.info("次のポーリングまで %d 分待機", POLL_INTERVAL_MIN)
-            time.sleep(wait_sec)
-
-        conn.commit()
+        # 次のポーリングまで待機
+        wait_sec = POLL_INTERVAL_MIN * 60
+        logger.info("次のポーリングまで %d 分待機", POLL_INTERVAL_MIN)
+        time.sleep(wait_sec)
 
 
 def realtime(
@@ -831,12 +1094,28 @@ def realtime(
         return
 
     engine = create_engine_from_env()
+    _check_db_connection(engine)
 
     try:
         if race_id:
             # オンデマンド: 特定レースを取得
             race_ids = [r.strip() for r in race_id.split(",")]
             with engine.connect() as conn:
+                # 開催情報を取得（0B14: 天候・馬場・騎手変更等）
+                kaisai_key = dt.strftime("%Y%m%d")
+                return_code, records = fetch_realtime_data(
+                    api, DATASPEC_KAISAI, kaisai_key
+                )
+                if return_code >= 0:
+                    logger.info("開催情報取得: %d件", len(records))
+                    if records:
+                        counts = save_realtime_records(conn, records, "second")
+                        for spec, cnt in counts.items():
+                            logger.debug("  %s: %d件保存", spec, cnt)
+                        conn.commit()
+                else:
+                    logger.info("開催情報: 該当データなし")
+
                 for rid in race_ids:
                     jvlink_key = netkeiba_to_jvlink_key(conn, rid)
                     if jvlink_key is None:
@@ -870,6 +1149,22 @@ def realtime(
         elif once:
             # 1回実行モード
             with engine.connect() as conn:
+                # 開催情報を取得（0B14: 天候・馬場・騎手変更等）
+                kaisai_key = dt.strftime("%Y%m%d")
+                return_code, records = fetch_realtime_data(
+                    api, DATASPEC_KAISAI, kaisai_key
+                )
+                if return_code >= 0:
+                    logger.info("開催情報取得: %d件", len(records))
+                    if records:
+                        counts = save_realtime_records(conn, records, "second")
+                        for spec, cnt in counts.items():
+                            logger.debug("  %s: %d件保存", spec, cnt)
+                        conn.commit()
+                else:
+                    logger.info("開催情報: 該当データなし")
+
+                # レース単位の取得
                 all_races = get_races_for_date(conn, dt, course_list)
                 if races_list:
                     all_races = [r for r in all_races if r["race_number"] in races_list]
@@ -884,7 +1179,11 @@ def realtime(
             # ポーリングモード
             run_polling_loop(engine, api, dt, course_list, races_list)
 
-    except Exception as e:
-        logger.exception("realtime コマンドでエラー発生: %s", e)
+    except DatabaseConnectionError as e:
+        logger.error("%s", e)
+        raise SystemExit(1) from e
+    except Exception:
+        logger.exception("realtime コマンドで未処理の例外が発生したため終了する")
+        raise
     finally:
         logger.info("realtime コマンド終了")

@@ -32,6 +32,9 @@ htmlcov/
 pgdata/
 pglogs/
 
+# ブラウザセッション状態（Cookie/LocalStorage。認証情報を含む）
+sessions/
+
 # OS 生成ファイル
 .DS_Store
 Thumbs.db

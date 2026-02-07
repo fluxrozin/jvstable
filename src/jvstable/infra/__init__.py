@@ -8,8 +8,14 @@
     他のレイヤーから infra/ への依存は許可される
 """
 
-from jvstable.infra.jra_api import JRAVanAPI
+import platform
 
 __all__ = [
     "JRAVanAPI",
 ]
+
+# JRAVanAPIはWindows環境でのみインポート可能（32bit COM依存）
+if platform.system() == "Windows":
+    from jvstable.infra.jra_api import JRAVanAPI
+else:
+    JRAVanAPI = None

@@ -1,0 +1,279 @@
+"""Playwrightブラウザ管理.
+
+Playwright-Stealthを使用してブラウザを管理する。
+ボット検知を回避しつつ、Webサイトにアクセスする。
+セッション永続化（Cookie/LocalStorage）に対応。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, AsyncGenerator
+
+from playwright.async_api import Browser, BrowserContext, Page, async_playwright
+from playwright_stealth import Stealth
+
+if TYPE_CHECKING:
+    pass
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class BrowserConfig:
+    """ブラウザ設定."""
+
+    headless: bool = True
+    slow_mo: int = 0  # ミリ秒
+    viewport_width: int = 1920
+    viewport_height: int = 1080
+    user_agent: str | None = None
+    locale: str = "ja-JP"
+    timezone: str = "Asia/Tokyo"
+    extra_http_headers: dict[str, str] = field(default_factory=dict)
+    storage_state_dir: str | None = None
+    """セッション状態の保存先ディレクトリ.
+
+    設定するとCookie/LocalStorageをファイルに保存し、
+    次回起動時に復元する。Noneの場合は毎回新規セッション。
+    """
+
+    # モバイル / デバイスプロファイル用
+    is_mobile: bool = False
+    has_touch: bool = False
+    device_scale_factor: float = 1.0
+    session_name: str = "default"
+    """セッションファイルの識別名.
+
+    storage_state_dir と組み合わせて
+    ``{storage_state_dir}/{session_name}.json`` にセッションを保存する。
+    サイトごとに異なるセッションファイルを使い分けるために使用する。
+    """
+
+    @classmethod
+    def from_env(cls) -> "BrowserConfig":
+        """環境変数から設定を読み込む."""
+        return cls(
+            headless=os.environ.get("BROWSER_HEADLESS", "true").lower() == "true",
+            slow_mo=int(os.environ.get("BROWSER_SLOW_MO", "0")),
+            storage_state_dir=os.environ.get("BROWSER_STORAGE_STATE_DIR"),
+        )
+
+
+class BrowserManager:
+    """Playwrightブラウザマネージャー.
+
+    Playwright-Stealthを使用してボット検知を回避する。
+    セッション永続化（Cookie/LocalStorage）に対応する。
+    """
+
+    def __init__(self, config: BrowserConfig | None = None) -> None:
+        """初期化.
+
+        Args:
+            config: ブラウザ設定（省略時はデフォルト設定）
+        """
+        self.config = config or BrowserConfig.from_env()
+        self._playwright = None
+        self._browser: Browser | None = None
+        self._context: BrowserContext | None = None
+
+    @property
+    def _storage_state_path(self) -> Path | None:
+        """セッション状態ファイルのパスを返す.
+
+        ``{storage_state_dir}/{session_name}.json`` の形式で、
+        サイトごとに独立したセッションファイルを使用する。
+        """
+        if self.config.storage_state_dir is None:
+            return None
+        filename = f"{self.config.session_name}.json"
+        return Path(self.config.storage_state_dir) / filename
+
+    def _load_storage_state(self) -> str | None:
+        """保存済みセッション状態のパスを返す（存在する場合）.
+
+        Returns:
+            セッションファイルのパス文字列、または None
+        """
+        state_path = self._storage_state_path
+        if state_path is None or not state_path.exists():
+            return None
+
+        # ファイルの中身が有効なJSONか簡易チェック
+        try:
+            data = json.loads(state_path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                logger.warning("セッションファイルが不正な形式: %s", state_path)
+                return None
+        except (json.JSONDecodeError, OSError) as e:
+            logger.warning("セッションファイルの読み込みに失敗: %s (%s)", state_path, e)
+            return None
+
+        logger.info("保存済みセッションを読み込み: %s", state_path)
+        return str(state_path)
+
+    async def save_storage_state(self) -> None:
+        """現在のセッション状態（Cookie/LocalStorage）をファイルに保存する."""
+        state_path = self._storage_state_path
+        if state_path is None:
+            logger.debug("storage_state_dir が未設定のためセッション保存をスキップ")
+            return
+
+        if self._context is None:
+            logger.warning(
+                "ブラウザコンテキストが存在しないためセッション保存をスキップ"
+            )
+            return
+
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        await self._context.storage_state(path=str(state_path))
+        logger.info("セッション状態を保存: %s", state_path)
+
+    async def start(self) -> None:
+        """ブラウザを起動する."""
+        if self._browser is not None:
+            logger.warning("ブラウザは既に起動済み")
+            return
+
+        logger.info("Playwrightブラウザを起動中...")
+
+        self._playwright = await async_playwright().start()
+        self._browser = await self._playwright.chromium.launch(
+            headless=self.config.headless,
+            slow_mo=self.config.slow_mo,
+        )
+
+        # 保存済みセッション状態を読み込み（存在する場合）
+        storage_state = self._load_storage_state()
+
+        # ブラウザコンテキストを作成
+        self._context = await self._browser.new_context(
+            viewport={
+                "width": self.config.viewport_width,
+                "height": self.config.viewport_height,
+            },
+            user_agent=self.config.user_agent,
+            locale=self.config.locale,
+            timezone_id=self.config.timezone,
+            extra_http_headers=self.config.extra_http_headers or {},
+            storage_state=storage_state,
+            is_mobile=self.config.is_mobile,
+            has_touch=self.config.has_touch,
+            device_scale_factor=self.config.device_scale_factor,
+        )
+
+        logger.info("Playwrightブラウザ起動完了")
+
+    async def stop(self) -> None:
+        """ブラウザを停止する.
+
+        セッション永続化が有効な場合、停止前にセッション状態を保存する。
+        """
+        if self._context is not None:
+            await self.save_storage_state()
+            await self._context.close()
+            self._context = None
+
+        if self._browser is not None:
+            await self._browser.close()
+            self._browser = None
+
+        if self._playwright is not None:
+            await self._playwright.stop()
+            self._playwright = None
+
+        logger.info("Playwrightブラウザ停止完了")
+
+    async def new_page(self, stealth: bool = True) -> Page:
+        """新しいページを作成する.
+
+        Args:
+            stealth: Stealthモードを有効にするか
+
+        Returns:
+            新しいページ
+        """
+        if self._context is None:
+            await self.start()
+
+        assert self._context is not None  # noqa: S101
+
+        page = await self._context.new_page()
+
+        if stealth:
+            await Stealth().apply_stealth_async(page)
+            logger.debug("Stealthモードを適用")
+
+        return page
+
+    @asynccontextmanager
+    async def page(self, stealth: bool = True) -> AsyncGenerator[Page, None]:
+        """ページのコンテキストマネージャー.
+
+        Args:
+            stealth: Stealthモードを有効にするか
+
+        Yields:
+            ページオブジェクト
+        """
+        page = await self.new_page(stealth=stealth)
+        try:
+            yield page
+        finally:
+            await page.close()
+
+    async def __aenter__(self) -> "BrowserManager":
+        """非同期コンテキストマネージャーの開始."""
+        await self.start()
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:  # noqa: ANN001
+        """非同期コンテキストマネージャーの終了."""
+        await self.stop()
+
+
+async def take_screenshot(page: Page, path: str) -> None:
+    """スクリーンショットを保存する.
+
+    Args:
+        page: ページ
+        path: 保存先パス
+    """
+    await page.screenshot(path=path)
+    logger.info(f"スクリーンショットを保存: {path}")
+
+
+async def wait_and_click(page: Page, selector: str, timeout: int = 30000) -> None:
+    """要素を待機してクリックする.
+
+    Args:
+        page: ページ
+        selector: セレクター
+        timeout: タイムアウト（ミリ秒）
+    """
+    await page.wait_for_selector(selector, timeout=timeout)
+    await page.click(selector)
+
+
+async def wait_and_fill(
+    page: Page,
+    selector: str,
+    value: str,
+    timeout: int = 30000,
+) -> None:
+    """要素を待機して入力する.
+
+    Args:
+        page: ページ
+        selector: セレクター
+        value: 入力値
+        timeout: タイムアウト（ミリ秒）
+    """
+    await page.wait_for_selector(selector, timeout=timeout)
+    await page.fill(selector, value)

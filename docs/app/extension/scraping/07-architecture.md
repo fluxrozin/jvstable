@@ -214,9 +214,7 @@ services:
   # ... 既存の db, backups, pgadmin ...
 
   scraper:
-    build:
-      context: .
-      dockerfile: Dockerfile.scraper
+    build: .
     container_name: jvstable-scraper
     restart: "no"  # 手動実行またはタスクスケジューラで起動
     environment:

@@ -52,5 +52,38 @@ services:
     depends_on:
       - db
 
+  scraper:
+    build: .
+    container_name: jvstable-scraper
+    hostname: jvstable-scraper
+    restart: "no"
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+      - SYS_MODULE
+    sysctls:
+      - net.ipv6.conf.all.disable_ipv6=0
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-jvstable_db}
+      DB_USER: ${DB_USER:-myuser}
+      DB_PASSWORD: ${DB_PASSWORD:-mypassword}
+      NORDVPN_TOKEN: ${NORDVPN_TOKEN}
+      SCRAPE_SOURCE: ${SCRAPE_SOURCE:-all}
+      SCRAPE_RATE_LIMIT_SEC: ${SCRAPE_RATE_LIMIT_SEC:-2}
+      NETKEIBA_USERNAME: ${NETKEIBA_USERNAME}
+      NETKEIBA_PASSWORD: ${NETKEIBA_PASSWORD}
+      KEIBABOOK_USERNAME: ${KEIBABOOK_USERNAME}
+      KEIBABOOK_PASSWORD: ${KEIBABOOK_PASSWORD}
+      BROWSER_STORAGE_STATE_DIR: /app/sessions
+    volumes:
+      - ./logs:/app/logs
+      - ./sessions:/app/sessions
+    depends_on:
+      - db
+
 volumes:
   pgadmin_data:

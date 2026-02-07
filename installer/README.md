@@ -1,0 +1,92 @@
+# JVStable インストーラー
+
+JVStable の自動化（Windows サービス + タスクスケジューラ）を管理するスクリプト一式である。
+
+## スクリプト一覧
+
+| スクリプト | 管理者権限 | 説明 |
+|-----------|-----------|------|
+| `install.ps1` | 必要 | サービス・タスクを一括セットアップ |
+| `uninstall.ps1` | 必要 | サービス・タスクを一括削除（元に戻す） |
+| `status.ps1` | 不要 | 現在の状態を一覧表示 |
+
+## 前提条件
+
+- Windows 10/11
+- PowerShell 5.1 以上
+- [Scoop](https://scoop.sh/) がインストール済み（NSSM のインストールに使用）
+- `uv sync --link-mode=copy` で `.venv` が作成済み
+- `uv` がインストール済み（`%USERPROFILE%\.local\bin\uv.exe`）
+
+## 使い方
+
+### インストール
+
+管理者権限の PowerShell で実行する。
+
+```powershell
+cd C:\Users\aoki\Dropbox\Projects\jvstable
+.\installer\install.ps1
+```
+
+以下が自動的にセットアップされる:
+
+1. **NSSM** のインストール（未インストールの場合）
+2. **admin-ui** の Windows サービス登録（OS 起動時に自動開始）
+3. **JVStable-Realtime** タスク登録（毎日 8:00、ウィンドウ非表示）
+4. **JVStable-Night** タスク登録（毎日 20:25、ウィンドウ非表示）
+
+既に登録済みの項目がある場合は、再登録するかどうかを確認する。
+
+### 状態確認
+
+管理者権限は不要。
+
+```powershell
+.\installer\status.ps1
+```
+
+以下を一覧表示する:
+
+- サービスの稼働状態
+- タスクのスケジュール・前回/次回実行
+- ログファイルのサイズ・最終更新
+- 前提条件（.venv / uv / nssm）の確認
+
+### アンインストール
+
+管理者権限の PowerShell で実行する。
+
+```powershell
+.\installer\uninstall.ps1
+```
+
+以下がすべて削除される:
+
+- Windows サービス（jvstable-admin-ui）
+- タスクスケジューラ登録（JVStable-Realtime / JVStable-Night）
+- NSSM 自体（オプション、確認あり）
+
+以下は **削除されない**（手動で削除する）:
+
+- ログファイル（`logs/` 配下）
+- アプリケーション本体（`src/`、`.venv/`）
+- データベース（PostgreSQL）
+- 設定ファイル（`.env` 等）
+
+## セットアップ後の運用
+
+インストール完了後は手動操作は不要である。以下が自動で行われる:
+
+| タイミング | 動作 |
+|-----------|------|
+| PC 起動時 | admin-ui が自動開始 |
+| 毎日 8:00 | realtime が起動。開催日なら速報取得、非開催日なら即終了 |
+| 毎日 20:25 | night が起動。確定データを取得 |
+| admin-ui クラッシュ時 | NSSM が自動再起動 |
+
+## 関連ドキュメント
+
+- [起動方式と自動化](../docs/app/operations/07-startup-automation.md)
+- [リアルタイム速報コマンド設計](../docs/app/spec/10-realtime-command.md)
+- [運用シナリオ](../docs/app/operations/03-scenarios.md)

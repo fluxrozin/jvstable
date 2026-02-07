@@ -1,8 +1,8 @@
 """コマンドラインインターフェース."""
 
 import argparse
+import platform
 
-from jvstable.data_loader import DataLoader
 from jvstable.infra.database import (
     create_engine_from_env,
     init_database_schema,
@@ -18,8 +18,7 @@ from jvstable.orchestration.check_stubs import (
 from .audit import audit_load_cmd
 from .check_stubs import check_stubs_cmd
 from .init_db import init_db
-from .load_data import load_data
-from .realtime import realtime
+from .scrape import scrape
 from .seed import (
     apply_indexes_cmd,
     apply_views_cmd,
@@ -31,13 +30,20 @@ from .seed import (
     seed_code_masters_cmd,
 )
 
+# Windows専用コマンド（JV-Link COM依存）
+_IS_WINDOWS = platform.system() == "Windows"
+if _IS_WINDOWS:
+    from jvstable.data_loader import DataLoader
+
+    from .load_data import load_data
+    from .realtime import realtime
+
 __all__ = [
     # main
     "main",
     # コマンド関数
     "init_db",
-    "load_data",
-    "realtime",
+    "scrape",
     "seed_code_masters_cmd",
     "refresh_pedigree_cmd",
     "refresh_jockey_transfers_cmd",
@@ -54,8 +60,11 @@ __all__ = [
     "seed_code_masters",
     "run_check_stubs",
     "format_check_stubs_output",
-    "DataLoader",
 ]
+
+# Windows専用シンボルを__all__に追加
+if _IS_WINDOWS:
+    __all__ += ["load_data", "realtime", "DataLoader"]
 
 
 def main() -> None:
@@ -91,53 +100,55 @@ def main() -> None:
         )
     )
 
-    # load-dataコマンド
-    load_parser = subparsers.add_parser("load-data", help="データを取得して保存")
-    load_parser.add_argument(
-        "--start-date",
-        default=None,
-        help="開始日（YYYY-MM-DD形式）。省略時は実行日の3日前",
-    )
-    load_parser.add_argument(
-        "--end-date",
-        default=None,
-        help="終了日（YYYY-MM-DD形式）。省略時は実行日当日",
-    )
-    load_parser.add_argument(
-        "--courses",
-        help="競馬場コード（カンマ区切り）",
-    )
-    load_parser.add_argument(
-        "--log-file",
-        help="ログ出力先ファイルパス",
-    )
-    load_parser.add_argument(
-        "--phase",
-        choices=["masters", "races", "odds", "mining", "pedigree"],
-        default=None,
-        help="実行する段階: 省略時は一連実行（--setup でないときはマスタ増分→レース→オッズ→マイニング。--setup 時はレース→オッズ→マイニングのみ）, masters=マスタのみ, races=レース・出走馬のみ, odds=オッズ・払戻・票数のみ, mining=マイニング予想のみ, pedigree=血統（BLDN/HN→breeding_horses）",
-    )
-    load_parser.add_argument(
-        "--setup",
-        action="store_true",
-        help="RACE およびマスタ（DIFF/DIFN）をセットアップデータ（option=4）で取得する。初回構築時に推奨。全履歴を一括取得し、保持期間制限を避けつつ整合性を確保する",
-    )
-    load_parser.add_argument(
-        "--force",
-        action="store_true",
-        help="完了済みフェーズもスキップせず再実行する",
-    )
-    load_parser.set_defaults(
-        func=lambda args: load_data(
-            args.start_date,
-            args.end_date,
-            args.courses,
-            log_file=getattr(args, "log_file", None),
-            phase=getattr(args, "phase", None),
-            setup=getattr(args, "setup", False),
-            force=getattr(args, "force", False),
+    # load-dataコマンド（Windows専用: JV-Link COM依存）
+    if _IS_WINDOWS:
+        load_parser = subparsers.add_parser("load-data", help="データを取得して保存")
+        load_parser.add_argument(
+            "--start-date",
+            default=None,
+            help="開始日（YYYY-MM-DD形式）。省略時は実行日の3日前",
         )
-    )
+        load_parser.add_argument(
+            "--end-date",
+            default=None,
+            help="終了日（YYYY-MM-DD形式）。省略時は実行日の3日後",
+        )
+        load_parser.add_argument(
+            "--courses",
+            help="競馬場コード（カンマ区切り）",
+        )
+        load_parser.add_argument(
+            "--log-file",
+            default="logs/load-data.log",
+            help="ログ出力先ファイルパス（既定: logs/load-data.log）",
+        )
+        load_parser.add_argument(
+            "--phase",
+            choices=["masters", "races", "odds", "mining", "pedigree"],
+            default=None,
+            help="実行する段階: 省略時は一連実行（--setup でないときはマスタ増分→レース→オッズ→マイニング。--setup 時はレース→オッズ→マイニングのみ）, masters=マスタのみ, races=レース・出走馬のみ, odds=オッズ・払戻・票数のみ, mining=マイニング予想のみ, pedigree=血統（BLDN/HN→breeding_horses）",
+        )
+        load_parser.add_argument(
+            "--setup",
+            action="store_true",
+            help="RACE およびマスタ（DIFF/DIFN）をセットアップデータ（option=4）で取得する。初回構築時に推奨。全履歴を一括取得し、保持期間制限を避けつつ整合性を確保する",
+        )
+        load_parser.add_argument(
+            "--force",
+            action="store_true",
+            help="完了済みフェーズもスキップせず再実行する",
+        )
+        load_parser.set_defaults(
+            func=lambda args: load_data(
+                args.start_date,
+                args.end_date,
+                args.courses,
+                log_file=getattr(args, "log_file", None),
+                phase=getattr(args, "phase", None),
+                setup=getattr(args, "setup", False),
+                force=getattr(args, "force", False),
+            )
+        )
 
     # seed-code-mastersコマンド
     seed_cm_parser = subparsers.add_parser(
@@ -337,50 +348,99 @@ def main() -> None:
         ),
     )
 
-    # realtimeコマンド
-    realtime_parser = subparsers.add_parser(
-        "realtime",
-        help="リアルタイムデータを取得する（速報オッズ・馬体重等）",
+    # realtimeコマンド（Windows専用: JV-Link COM依存）
+    if _IS_WINDOWS:
+        realtime_parser = subparsers.add_parser(
+            "realtime",
+            help="リアルタイムデータを取得する（速報オッズ・馬体重等）",
+        )
+        realtime_parser.add_argument(
+            "--target-date",
+            help="対象日（YYYY-MM-DD形式）。省略時は実行日当日",
+        )
+        realtime_parser.add_argument(
+            "--courses",
+            help="競馬場コード（カンマ区切り）。省略時は当日開催の全競馬場",
+        )
+        realtime_parser.add_argument(
+            "--races",
+            help="レース番号（カンマ区切り）。省略時は全レース",
+        )
+        realtime_parser.add_argument(
+            "--race-id",
+            dest="race_id",
+            help="netkeiba形式のレースID（YYYYJJKKDDRR）を指定してオンデマンド取得",
+        )
+        realtime_parser.add_argument(
+            "--dataspec",
+            help="データ種別（カンマ区切り）。省略時はレース単位系全種別",
+        )
+        realtime_parser.add_argument(
+            "--log-file",
+            default="logs/real-time.log",
+            help="ログ出力先ファイルパス（既定: logs/real-time.log）",
+        )
+        realtime_parser.add_argument(
+            "--once",
+            action="store_true",
+            help="ポーリングせず1回だけ実行して終了",
+        )
+        realtime_parser.set_defaults(
+            func=lambda args: realtime(
+                target_date=getattr(args, "target_date", None),
+                courses=getattr(args, "courses", None),
+                races=getattr(args, "races", None),
+                race_id=getattr(args, "race_id", None),
+                dataspec=getattr(args, "dataspec", None),
+                log_file=getattr(args, "log_file", None),
+                once=getattr(args, "once", False),
+            ),
+        )
+
+    # scrapeコマンド
+    scrape_parser = subparsers.add_parser(
+        "scrape",
+        help="Webサイトからデータをスクレイピングする",
     )
-    realtime_parser.add_argument(
-        "--target-date",
-        help="対象日（YYYY-MM-DD形式）。省略時は実行日当日",
+    scrape_parser.add_argument(
+        "--source",
+        choices=["all", "netkeiba", "keibabook"],
+        default="all",
+        help="スクレイピング対象（既定: all）",
     )
-    realtime_parser.add_argument(
-        "--courses",
-        help="競馬場コード（カンマ区切り）。省略時は当日開催の全競馬場",
+    scrape_parser.add_argument(
+        "--rate-limit",
+        type=float,
+        default=2.0,
+        help="リクエスト間の待機秒数（既定: 2.0）",
     )
-    realtime_parser.add_argument(
-        "--races",
-        help="レース番号（カンマ区切り）。省略時は全レース",
+    scrape_parser.add_argument(
+        "--skip-vpn",
+        action="store_true",
+        help="VPN接続をスキップする（ローカル開発時に使用）",
     )
-    realtime_parser.add_argument(
-        "--race-id",
-        dest="race_id",
-        help="netkeiba形式のレースID（YYYYJJKKDDRR）を指定してオンデマンド取得",
+    scrape_parser.add_argument(
+        "--no-headless",
+        action="store_true",
+        help="ブラウザを表示する（ローカル開発時に目視確認用）",
     )
-    realtime_parser.add_argument(
-        "--dataspec",
-        help="データ種別（カンマ区切り）。省略時はレース単位系全種別",
+    scrape_parser.add_argument(
+        "--session-dir",
+        default=None,
+        help="セッション保存先ディレクトリ（省略時は環境変数 BROWSER_STORAGE_STATE_DIR）",
     )
-    realtime_parser.add_argument(
+    scrape_parser.add_argument(
         "--log-file",
         help="ログ出力先ファイルパス",
     )
-    realtime_parser.add_argument(
-        "--once",
-        action="store_true",
-        help="ポーリングせず1回だけ実行して終了",
-    )
-    realtime_parser.set_defaults(
-        func=lambda args: realtime(
-            target_date=getattr(args, "target_date", None),
-            courses=getattr(args, "courses", None),
-            races=getattr(args, "races", None),
-            race_id=getattr(args, "race_id", None),
-            dataspec=getattr(args, "dataspec", None),
+    scrape_parser.set_defaults(
+        func=lambda args: scrape(
+            source=getattr(args, "source", "all"),
+            rate_limit_sec=getattr(args, "rate_limit", 2.0),
             log_file=getattr(args, "log_file", None),
-            once=getattr(args, "once", False),
+            skip_vpn=getattr(args, "skip_vpn", False),
+            headless=not getattr(args, "no_headless", False),
+            session_dir=getattr(args, "session_dir", None),
         ),
     )
 

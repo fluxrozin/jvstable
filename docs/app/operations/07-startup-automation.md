@@ -23,6 +23,23 @@ JVStable の起動方式と、**Windowsサービス + タスクスケジュー�
 | **PC再起動後** | サービスは自動開始、タスクは次回スケジュールで実行 |
 | **ログ** | 各アプリのログファイルに出力 |
 
+### 1.3 インストーラースクリプト
+
+`installer/` フォルダに一括セットアップ・アンインストール・状態確認のスクリプトを用意している。手動で個別設定する代わりに、これらを使用することを推奨する。
+
+```powershell
+# インストール（管理者権限）
+.\installer\install.ps1
+
+# 状態確認（管理者権限不要）
+.\installer\status.ps1
+
+# アンインストール（管理者権限）
+.\installer\uninstall.ps1
+```
+
+詳細は [installer/README.md](../../../installer/README.md) を参照。
+
 ---
 
 ## 2. NSSM によるサービス化（admin-ui）
@@ -117,7 +134,7 @@ nssm set jvstable-admin-ui AppRestartDelay 5000
 | JVStable-Realtime | 毎日 8:00 | `uv run python -m jvstable.cli realtime` |
 | JVStable-Night | 毎日 20:25 | `uv run python -m jvstable.cli load-data --log-file logs/night.log` |
 
-### 3.2 GUI での登録手順
+### 3.2 GUI での登録手順（JVStable-Realtime）
 
 1. `taskschd.msc` を開く（または「タスク スケジューラ」で検索）
 2. 「タスクの作成」を選択（「基本タスクの作成」ではなく）
@@ -150,10 +167,46 @@ nssm set jvstable-admin-ui AppRestartDelay 5000
 
 | 項目 | 設定 |
 |------|------|
-| タスクを停止するまでの時間 | 12時間（realtime用）/ 1時間（night用） |
+| タスクを停止するまでの時間 | 12時間 |
 | 要求時に実行する | チェック |
 
-### 3.3 PowerShell での登録
+### 3.3 GUI での登録手順（JVStable-Night）
+
+1. `taskschd.msc` を開く（または「タスク スケジューラ」で検索）
+2. 「タスクの作成」を選択（「基本タスクの作成」ではなく）
+3. 以下の設定を行う
+
+#### 全般タブ
+
+| 項目 | 設定 |
+|------|------|
+| 名前 | `JVStable-Night` |
+| セキュリティオプション | 「ユーザーがログオンしているかどうかにかかわらず実行する」 |
+| 最上位の特権で実行する | チェック |
+
+#### トリガータブ
+
+| 項目 | 設定 |
+|------|------|
+| 開始 | 毎日 |
+| 開始時刻 | 20:25:00 |
+
+#### 操作タブ
+
+| 項目 | 設定 |
+|------|------|
+| プログラム/スクリプト | `C:\Users\aoki\.local\bin\uv.exe` |
+| 引数の追加 | `run python -m jvstable.cli load-data --log-file logs/night.log` |
+| 開始（オプション） | `C:\Users\aoki\Dropbox\Projects\jvstable` |
+
+#### 設定タブ
+
+| 項目 | 設定 |
+|------|------|
+| タスクを停止するまでの時間 | 1時間 |
+| 要求時に実行する | チェック |
+
+### 3.4 PowerShell での登録
 
 ```powershell
 # realtime タスク（毎日 8:00）
@@ -169,12 +222,18 @@ $settings = New-ScheduledTaskSettingsSet `
     -AllowStartIfOnBatteries `
     -DontStopIfGoingOnBatteries
 
+# S4U（Service for User）ログオンタイプ: パスワード保存不要・ウィンドウ非表示
+$principal = New-ScheduledTaskPrincipal `
+    -UserId $env:USERNAME `
+    -LogonType S4U `
+    -RunLevel Highest
+
 Register-ScheduledTask `
     -TaskName "JVStable-Realtime" `
     -Action $action `
     -Trigger $trigger `
     -Settings $settings `
-    -RunLevel Highest
+    -Principal $principal
 
 # night タスク（毎日 20:25）
 $action = New-ScheduledTaskAction `
@@ -189,15 +248,24 @@ $settings = New-ScheduledTaskSettingsSet `
     -AllowStartIfOnBatteries `
     -DontStopIfGoingOnBatteries
 
+$principal = New-ScheduledTaskPrincipal `
+    -UserId $env:USERNAME `
+    -LogonType S4U `
+    -RunLevel Highest
+
 Register-ScheduledTask `
     -TaskName "JVStable-Night" `
     -Action $action `
     -Trigger $trigger `
     -Settings $settings `
-    -RunLevel Highest
+    -Principal $principal
 ```
 
-### 3.4 タスク管理コマンド
+**ウィンドウ非表示の仕組み**: `LogonType S4U`（Service for User）を指定すると、タスクは「ユーザーがログオンしているかどうかにかかわらず実行する」モードで登録される。この場合、コンソールウィンドウは**表示されない**。`S4U` はパスワードの保存も不要であり、セキュリティ上も推奨される方式である。ただし、ネットワークリソースへのアクセスが必要な場合は `Password` ログオンタイプを使用する。
+
+**注意**: GUI で登録する場合は、「全般」タブで「ユーザーがログオンしているかどうかにかかわらず実行する」を選択すれば同等の動作となる（3.2節・3.3節参照）。
+
+### 3.5 タスク管理コマンド
 
 ```powershell
 # タスク一覧
@@ -522,10 +590,89 @@ npm uninstall -g pm2 pm2-windows-startup
 
 ---
 
-## 9. 関連ドキュメント
+## 9. 完全アンインストール手順
+
+自動化をすべて解除し、元の手動実行に戻す手順を示す。管理者権限の PowerShell で実行する。
+
+### 9.1 一括アンインストールスクリプト
+
+`installer/uninstall.ps1` を管理者権限の PowerShell で実行する。
+
+```powershell
+.\installer\uninstall.ps1
+```
+
+対話形式でサービス・タスク・NSSM の削除を行う。詳細は [installer/README.md](../../../installer/README.md) を参照。
+
+### 9.2 個別削除（手動）
+
+一括スクリプトを使わず個別に削除する場合の手順：
+
+```powershell
+# --- NSSM サービスの削除 ---
+nssm stop jvstable-admin-ui
+nssm remove jvstable-admin-ui confirm
+
+# --- タスクスケジューラのタスク削除 ---
+schtasks /delete /tn "JVStable-Realtime" /f
+schtasks /delete /tn "JVStable-Night" /f
+
+# --- NSSM 自体のアンインストール（オプション） ---
+scoop uninstall nssm
+```
+
+### 9.3 削除されるもの・残るもの
+
+| 項目 | 削除される | 残る |
+|------|-----------|------|
+| Windows サービス（jvstable-admin-ui） | ○ | - |
+| タスクスケジューラ登録（JVStable-*） | ○ | - |
+| NSSM 本体 | △（オプション） | - |
+| ログファイル（`logs/` 配下） | - | ○ |
+| アプリケーション本体（`src/`、`.venv/`） | - | ○ |
+| データベース（PostgreSQL） | - | ○ |
+| `.env`、`pyproject.toml` 等の設定 | - | ○ |
+
+**ログファイル**は自動削除しない。不要であれば手動で削除する：
+
+```powershell
+Remove-Item logs/admin-ui-out.log, logs/admin-ui-error.log, logs/realtime.log, logs/night.log -ErrorAction SilentlyContinue
+```
+
+### 9.4 アンインストール後の動作確認
+
+```powershell
+# サービスが存在しないことを確認
+nssm status jvstable-admin-ui
+# → "Can't open service!" と表示されれば OK
+
+# タスクが存在しないことを確認
+schtasks /query /tn "JVStable-Realtime" 2>&1
+schtasks /query /tn "JVStable-Night" 2>&1
+# → "エラー: 指定されたファイルが見つかりません" と表示されれば OK
+
+# 手動実行で正常動作を確認
+cd C:\Users\aoki\Dropbox\Projects\jvstable
+uv run python -m jvstable.admin_ui.app
+```
+
+---
+
+## 10. 関連ドキュメント
 
 - 管理 UI: [admin-ui.md](../extension/admin-ui.md)
 - リアルタイム速報コマンド設計: [10-realtime-command.md](../spec/10-realtime-command.md)
 - 運用シナリオ（初回構築・日次・障害時）: [03-scenarios.md](03-scenarios.md)
 - コマンド一覧: [02-commands.md](02-commands.md)
 - DevOps・監視・ログ: [06-devops.md](06-devops.md)
+
+---
+
+## 変更履歴
+
+| 日付 | 内容 |
+|------|------|
+| 2026-02-05 | 初版作成 |
+| 2026-02-07 | PowerShell タスク登録スクリプトに `-Principal`（S4U）を追加しウィンドウ非表示を保証 |
+| 2026-02-07 | 完全アンインストール手順（9節）を追加 |
+| 2026-02-07 | `installer/` フォルダにスクリプト一式を追加、ドキュメントから参照 |

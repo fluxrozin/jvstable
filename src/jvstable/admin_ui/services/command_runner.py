@@ -103,11 +103,13 @@ def _find_jvstable_processes(*, unique_only: bool = True) -> list[dict[str, Any]
     """
     # 検出対象のコマンドタイプ
     command_types = {
+        "realtime": "realtime",
         "load-data": "load-data",
         "check-stubs": "check-stubs",
         "refresh-statistics": "refresh-statistics",
         "refresh-derived": "refresh-derived",
         "refresh-pedigree": "refresh-pedigree",
+        "scrape": "scrape",
     }
 
     results: list[dict[str, Any]] = []
@@ -139,6 +141,10 @@ def _find_jvstable_processes(*, unique_only: bool = True) -> list[dict[str, Any]
                 if keyword in cmd_str:
                     detected_type = cmd_type
                     break
+
+            # night タスク判別: load-data で night.log を使用している場合
+            if detected_type == "load-data" and "night.log" in cmd_str:
+                detected_type = "night (load-data)"
 
             if detected_type:
                 # unique_onlyモードで同じコマンドタイプが既にある場合はスキップ

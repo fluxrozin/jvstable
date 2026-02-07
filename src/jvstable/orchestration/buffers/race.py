@@ -6,14 +6,19 @@ RA（レース詳細）と SE（馬毎レース情報）をバッファリング
 
 from __future__ import annotations
 
+import logging
 import time
 from typing import Any
 
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
 
+from jvstable.exceptions import DatabaseConnectionError
 from jvstable.loaders import masters as loaders_masters
 from jvstable.loaders import races as loaders_races
 from jvstable.orchestration.constants import RACES_BATCH_COMMIT_SIZE
+
+logger = logging.getLogger(__name__)
 
 
 class RaceBuffer:
@@ -58,6 +63,7 @@ class RaceBuffer:
         self._pending_race_ids: list[str] = []
         self._pending_race_params: list[dict[str, Any]] = []
         self._pending_se_lists: list[list[dict[str, Any]]] = []
+        self._conn_failed = False
 
     @property
     def has_buffered_race(self) -> bool:
@@ -140,9 +146,22 @@ class RaceBuffer:
 
         if self.use_batch_transaction:
             # バッチトランザクションモード: 接続がなければ作成
+            if self._conn_failed:
+                raise DatabaseConnectionError(
+                    "DB 接続は既に失敗しているため再試行しない"
+                )
             if self._conn is None:
-                self._conn = self.engine.connect()
-                self._trans = self._conn.begin()
+                try:
+                    self._conn = self.engine.connect()
+                    self._trans = self._conn.begin()
+                except SQLAlchemyError as e:
+                    self._conn_failed = True
+                    host = getattr(self.engine.url, "host", "?")
+                    port = getattr(self.engine.url, "port", "?")
+                    raise DatabaseConnectionError(
+                        f"データベースに接続できません（{host}:{port}）。"
+                        "PostgreSQL が起動しているか、接続設定を確認してください。"
+                    ) from e
 
             try:
                 # race_params を構築してペンディングに追加
@@ -257,6 +276,15 @@ class RaceBuffer:
 
     def close(self) -> None:
         """残りのバッファを flush し、接続をクローズする."""
+        if self._conn_failed:
+            logger.warning("DB 接続が失敗済みのため、未保存のレースレコードを破棄する")
+            self._conn = None
+            self._trans = None
+            self._flush_count = 0
+            self._pending_race_ids = []
+            self._pending_race_params = []
+            self._pending_se_lists = []
+            return
         if self._race_data is not None:
             self.flush()
         # 残りのペンディングをコミット

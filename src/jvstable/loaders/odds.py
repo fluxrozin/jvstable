@@ -8,11 +8,14 @@ from __future__ import annotations
 import io
 import json
 import logging
+from datetime import date as date_type
+from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Set
 
 from sqlalchemy import (
     Column,
     Date,
+    DateTime,
     Integer,
     MetaData,
     Numeric,
@@ -64,8 +67,8 @@ _odds_win_history_table = Table(
     Column("odds_value", Numeric(12, 2), nullable=False),
     Column("popularity", Integer),
     Column("announcement_time", String(8)),
-    Column("announcement_timestamp", String),  # timestamptz は String で扱う
-    Column("race_date", String),  # date は String で扱う
+    Column("announcement_timestamp", DateTime(timezone=True)),
+    Column("race_date", Date),
     Column("jv_created_date", Date),
 )
 
@@ -360,6 +363,16 @@ def _prepare_odds_win_history_rows(
         )
         if announcement_ts is None:
             continue
+        # race_date を date 型に変換（文字列の場合）
+        if isinstance(race_date, str):
+            try:
+                race_date_val = datetime.strptime(race_date, "%Y-%m-%d").date()
+            except ValueError:
+                continue
+        elif isinstance(race_date, date_type):
+            race_date_val = race_date
+        else:
+            continue
         valid_rows.append(
             {
                 "race_id": race_id,
@@ -368,7 +381,7 @@ def _prepare_odds_win_history_rows(
                 "popularity": row.get("popularity"),
                 "announcement_time": announcement_time,
                 "announcement_timestamp": announcement_ts,
-                "race_date": race_date,
+                "race_date": race_date_val,
                 "jv_created_date": row.get("jv_created_date"),
             }
         )
@@ -502,8 +515,13 @@ def _prepare_ticket_count_rows(
     rows: List[Dict[str, Any]],
     existing: Set[str],
 ) -> List[Dict[str, Any]]:
-    """ticket_counts 用の有効な行を準備する。"""
-    valid_rows: List[Dict[str, Any]] = []
+    """ticket_counts 用の有効な行を準備する。
+
+    exacta/trifecta は順序を保持し、それ以外はソートする。
+    同一バッチ内の重複キーは最後の値で上書きする（ON CONFLICT エラー回避）。
+    """
+    # 重複排除用: (race_id, ticket_type, horse_numbers_tuple) → row
+    dedup: Dict[tuple, Dict[str, Any]] = {}
     for row in rows:
         race_id = row.get("race_id")
         ticket_type = row.get("ticket_type")
@@ -515,16 +533,20 @@ def _prepare_ticket_count_rows(
             continue
         if race_id not in existing:
             continue
-        valid_rows.append(
-            {
-                "race_id": race_id,
-                "ticket_type": ticket_type,
-                "horse_numbers": sorted(horse_numbers),
-                "ticket_count": int(ticket_count),
-                "jv_created_date": row.get("jv_created_date"),
-            }
-        )
-    return valid_rows
+        # exacta/trifecta は順序を保持、それ以外はソート
+        if ticket_type in ("exacta", "trifecta"):
+            hn = horse_numbers
+        else:
+            hn = sorted(horse_numbers)
+        key = (race_id, ticket_type, tuple(hn))
+        dedup[key] = {
+            "race_id": race_id,
+            "ticket_type": ticket_type,
+            "horse_numbers": hn,
+            "ticket_count": int(ticket_count),
+            "jv_created_date": row.get("jv_created_date"),
+        }
+    return list(dedup.values())
 
 
 def _upsert_ticket_count_impl(

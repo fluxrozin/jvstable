@@ -13,48 +13,102 @@ logger = logging.getLogger(__name__)
 # プロジェクトルート
 _PROJECT_ROOT = Path(__file__).parent.parent.parent.parent.parent
 
-# ログファイルパス
-LOG_FILE_PATH = _PROJECT_ROOT / "logs" / "jvstable.log"
-PROGRESS_FILE_PATH = _PROJECT_ROOT / "logs" / "load_progress.json"
+# ログディレクトリ
+LOGS_DIR = _PROJECT_ROOT / "logs"
+
+# デフォルトログファイル名
+DEFAULT_LOG_FILE = "jvstable.log"
+
+PROGRESS_FILE_PATH = LOGS_DIR / "load_progress.json"
 
 # ログレベルの正規表現パターン
 LOG_LEVEL_PATTERN = re.compile(r"\b(DEBUG|INFO|WARNING|ERROR|CRITICAL)\b")
 
 
-def read_log_tail(lines: int = 100, level_filter: str | None = None) -> list[str]:
+def list_log_files() -> list[str]:
+    """logsフォルダ内の.logファイル一覧を取得する.
+
+    Returns:
+        ログファイル名のリスト（ソート済み）
+    """
+    if not LOGS_DIR.exists():
+        return []
+    return sorted(f.name for f in LOGS_DIR.glob("*.log") if f.is_file())
+
+
+def _resolve_log_path(filename: str | None = None) -> Path:
+    """ログファイル名をフルパスに解決する.
+
+    ディレクトリトラバーサルを防止するため、ファイル名のみ受け付ける。
+
+    Args:
+        filename: ログファイル名（Noneの場合デフォルト）
+
+    Returns:
+        ログファイルのフルパス
+    """
+    name = filename or DEFAULT_LOG_FILE
+    # ディレクトリトラバーサル防止: ファイル名部分のみ使用
+    safe_name = Path(name).name
+    return LOGS_DIR / safe_name
+
+
+def read_log_tail(
+    lines: int = 100,
+    level_filter: str | list[str] | None = None,
+    filename: str | None = None,
+) -> list[tuple[int, str]]:
     """ログファイルの末尾を読み込む.
 
     Args:
         lines: 読み込む行数
-        level_filter: フィルタするログレベル（INFO, WARNING, ERROR等）
+        level_filter: フィルタするログレベル（文字列または文字列リスト）
+        filename: ログファイル名（Noneの場合デフォルト）
 
     Returns:
-        ログ行のリスト（新しい順）
+        (元ファイルの行番号, テキスト) のリスト（新しい順）
     """
-    if not LOG_FILE_PATH.exists():
-        return ["ログファイルが見つかりません: " + str(LOG_FILE_PATH)]
+    log_path = _resolve_log_path(filename)
+
+    if not log_path.exists():
+        return [(0, "ログファイルが見つかりません: " + str(log_path))]
 
     try:
-        with open(LOG_FILE_PATH, encoding="utf-8", errors="replace") as f:
+        with open(log_path, encoding="utf-8", errors="replace") as f:
             all_lines = f.readlines()
     except Exception as e:
         logger.exception("ログファイル読み込みエラー: %s", e)
-        return [f"ログファイル読み込みエラー: {e}"]
+        return [(0, f"ログファイル読み込みエラー: {e}")]
 
-    # フィルタリング
-    if level_filter and level_filter != "all":
-        filtered = []
-        for line in all_lines:
-            match = LOG_LEVEL_PATTERN.search(line)
-            if match and match.group(1) == level_filter.upper():
-                filtered.append(line)
-        all_lines = filtered
+    # 行番号付きリスト（1-based）
+    numbered: list[tuple[int, str]] = [(i, line) for i, line in enumerate(all_lines, 1)]
+
+    # フィルタリング（複数レベル対応）
+    if level_filter:
+        if isinstance(level_filter, str):
+            if level_filter == "all":
+                levels: set[str] | None = None
+            else:
+                levels = {level_filter.upper()}
+        else:
+            # リストの場合
+            levels = {lv.upper() for lv in level_filter if lv != "all"}
+            if not levels:
+                levels = None
+
+        if levels is not None:
+            filtered = []
+            for lineno, line in numbered:
+                match = LOG_LEVEL_PATTERN.search(line)
+                if match and match.group(1) in levels:
+                    filtered.append((lineno, line))
+            numbered = filtered
 
     # 末尾から指定行数を取得（新しい順）
-    tail_lines = all_lines[-lines:] if len(all_lines) > lines else all_lines
-    tail_lines.reverse()
+    tail = numbered[-lines:] if len(numbered) > lines else numbered
+    tail.reverse()
 
-    return [line.rstrip() for line in tail_lines]
+    return [(lineno, text.rstrip()) for lineno, text in tail]
 
 
 def read_progress_json() -> dict[str, Any]:
@@ -74,13 +128,18 @@ def read_progress_json() -> dict[str, Any]:
         return {"error": str(e)}
 
 
-def get_log_stats() -> dict[str, int]:
+def get_log_stats(filename: str | None = None) -> dict[str, int]:
     """ログファイルの統計情報を取得.
+
+    Args:
+        filename: ログファイル名（Noneの場合デフォルト）
 
     Returns:
         ログレベル別の件数
     """
-    if not LOG_FILE_PATH.exists():
+    log_path = _resolve_log_path(filename)
+
+    if not log_path.exists():
         return {}
 
     stats: dict[str, int] = {
@@ -92,7 +151,7 @@ def get_log_stats() -> dict[str, int]:
     }
 
     try:
-        with open(LOG_FILE_PATH, encoding="utf-8", errors="replace") as f:
+        with open(log_path, encoding="utf-8", errors="replace") as f:
             for line in f:
                 match = LOG_LEVEL_PATTERN.search(line)
                 if match:

@@ -6,16 +6,21 @@ UM/KS/CH/BN/BR（馬/騎手/調教師/馬主/生産者）をバッファリン�
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
 
+from jvstable.exceptions import DatabaseConnectionError
 from jvstable.loaders import courses as loaders_courses
 from jvstable.loaders import masters as loaders_masters
 from jvstable.orchestration.constants import (
     MASTER_BATCH_COMMIT_SIZE,
     MASTER_BATCH_UPSERT_SIZE,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class MasterBuffer:
@@ -43,6 +48,7 @@ class MasterBuffer:
         self._conn: Any | None = None
         self._trans: Any | None = None
         self._total_count = 0
+        self._conn_failed = False
 
     def add(self, record_spec: str, record: dict[str, Any]) -> None:
         """マスタレコードをバッファに追加する."""
@@ -53,10 +59,25 @@ class MasterBuffer:
             self._flush_spec(record_spec)
 
     def _ensure_conn(self) -> None:
-        """接続がなければ作成する."""
+        """接続がなければ作成する.
+
+        Raises:
+            DatabaseConnectionError: DB に接続できない場合
+        """
+        if self._conn_failed:
+            raise DatabaseConnectionError("DB 接続は既に失敗しているため再試行しない")
         if self._conn is None:
-            self._conn = self.engine.connect()
-            self._trans = self._conn.begin()
+            try:
+                self._conn = self.engine.connect()
+                self._trans = self._conn.begin()
+            except SQLAlchemyError as e:
+                self._conn_failed = True
+                host = getattr(self.engine.url, "host", "?")
+                port = getattr(self.engine.url, "port", "?")
+                raise DatabaseConnectionError(
+                    f"データベースに接続できません（{host}:{port}）。"
+                    "PostgreSQL が起動しているか、接続設定を確認してください。"
+                ) from e
 
     def _flush_spec(self, record_spec: str) -> None:
         """指定レコード種別のバッファを DB に保存する."""
@@ -98,6 +119,12 @@ class MasterBuffer:
 
     def close(self) -> None:
         """残りのバッファを flush し、接続をクローズする."""
+        if self._conn_failed:
+            # 接続失敗済みなら flush を試みずクリーンアップのみ
+            logger.warning("DB 接続が失敗済みのため、未保存のマスタレコードを破棄する")
+            self._conn = None
+            self._trans = None
+            return
         self.flush_all()
         if self._trans is not None:
             try:

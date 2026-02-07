@@ -24,7 +24,8 @@ ODDS_PARALLEL_THRESHOLD = 5000
 ODDS_PARALLEL_MAX_WORKERS = 4
 
 # JVGets のバッファサイズ
-JV_GETS_BUFFER_SIZE = 60000
+# H6（3連単票数）が最大 102,890 バイトのため、余裕を持って 110,000 に設定
+JV_GETS_BUFFER_SIZE = 110000
 
 # オッズフェーズ: 一括投入のバッチサイズ（insertmanyvalues で効率化）
 ODDS_BATCH_SIZE = 10000

@@ -60,6 +60,7 @@ CREATE TABLE races (
     race_name_short_10 VARCHAR(20),    -- レース名略称10文字
     race_name_short_6 VARCHAR(12),     -- レース名略称6文字
     race_name_short_3 VARCHAR(6),      -- レース名略称3文字
+    race_name_netkeiba VARCHAR(24),    -- netkeiba由来レース名（全角12文字）
     race_type VARCHAR(1),              -- 競走名区分（Kubun: 0:初期値 1:本題 2:副題 3:カッコ内）
     grade_cd VARCHAR(1),               -- グレードコード（コード表 2003）
     grade_cd_before VARCHAR(1),        -- 変更前グレードコード

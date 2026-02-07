@@ -423,18 +423,13 @@ def test_handle_training_record_invalid_spec(ctx_races) -> None:
 
 
 def test_handle_training_record_hc(ctx_races) -> None:
-    """HC で phase=races のとき TrainingBuffer に add."""
-    mock_buf = MagicMock()
-    with patch.object(ctx_races, "ensure_training_buffer", return_value=mock_buf):
-        assert handle_training_record(ctx_races, "HC", {"horse_cd": "1"}) is True
-    assert ctx_races.record_count_by_spec.get("HC") == 1
-    mock_buf.add.assert_called_once_with({"horse_cd": "1"})
+    """HC はデータ量が莫大なため常にスキップ（False）."""
+    assert handle_training_record(ctx_races, "HC", {"horse_cd": "1"}) is False
 
 
 def test_handle_training_record_wc(ctx_races) -> None:
-    """WC で phase=races のとき TrainingBuffer に add."""
-    assert handle_training_record(ctx_races, "WC", {}) is True
-    assert ctx_races.record_count_by_spec.get("WC") == 1
+    """WC はデータ量が莫大なため常にスキップ（False）."""
+    assert handle_training_record(ctx_races, "WC", {}) is False
 
 
 # --- handle_courses_record ---

@@ -248,6 +248,8 @@ def test_main_load_data_parses_args() -> None:
                 "2025-01-31",
                 "--phase",
                 "masters",
+                "--log-file",
+                "logs/test_load-data.log",
             ],
         ),
         patch("jvstable.cli.load_data.DataLoader") as mock_loader_class,
@@ -268,13 +270,15 @@ def test_main_load_data_parses_args() -> None:
     assert call_kw.get("phase") == "masters"
 
 
-def test_main_load_data_default_dates_to_today(
+def test_main_load_data_default_dates(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """main load-data: --start-date / --end-date 省略時は実行日当日をデフォルトとする."""
-    from datetime import date
+    """main load-data: --start-date 省略時は3日前、--end-date 省略時は3日後をデフォルトとする."""
+    from datetime import date, timedelta
 
     today = date.today()
+    three_days_ago = today - timedelta(days=3)
+    three_days_later = today + timedelta(days=3)
     with (
         patch.object(
             sys,
@@ -284,6 +288,8 @@ def test_main_load_data_default_dates_to_today(
                 "load-data",
                 "--phase",
                 "masters",
+                "--log-file",
+                "logs/test_load-data.log",
             ],
         ),
         patch("jvstable.cli.load_data.DataLoader") as mock_loader_class,
@@ -295,17 +301,18 @@ def test_main_load_data_default_dates_to_today(
             "phase": "masters",
             "elapsed_sec": 1.0,
             "record_count_by_spec": {},
-            "start_date": str(today),
-            "end_date": str(today),
+            "start_date": str(three_days_ago),
+            "end_date": str(three_days_later),
         }
         cli.main()
     # デフォルト日付が使用されたログが出力される
-    assert "省略のため実行日当日" in caplog.text
-    # load_race_data に当日日付が渡される
+    assert "省略のため実行日の3日前" in caplog.text
+    assert "省略のため実行日の3日後" in caplog.text
+    # load_race_data に 3日前〜3日後 が渡される
     mock_loader.load_race_data.assert_called_once()
     call_args = mock_loader.load_race_data.call_args[0]
-    assert call_args[0] == today  # start
-    assert call_args[1] == today  # end
+    assert call_args[0] == three_days_ago  # start
+    assert call_args[1] == three_days_later  # end
 
 
 def test_main_load_data_invalid_date_format_logs_error(
@@ -323,6 +330,8 @@ def test_main_load_data_invalid_date_format_logs_error(
                 "2025/01/01",  # 不正な形式（ハイフンではなくスラッシュ）
                 "--end-date",
                 "2025-01-31",
+                "--log-file",
+                "logs/test_load-data.log",
             ],
         ),
     ):
@@ -346,6 +355,8 @@ def test_main_load_data_invalid_date_value_logs_error(
                 "2025-02-30",  # 存在しない日付
                 "--end-date",
                 "2025-03-01",
+                "--log-file",
+                "logs/test_load-data.log",
             ],
         ),
     ):
@@ -371,6 +382,8 @@ def test_main_load_data_courses_option() -> None:
                 "05,06",
                 "--phase",
                 "races",  # 単一フェーズを指定してテストを明確にする
+                "--log-file",
+                "logs/test_load-data.log",
             ],
         ),
         patch("jvstable.cli.load_data.DataLoader") as mock_loader_class,
@@ -404,6 +417,8 @@ def test_main_load_data_default_phases() -> None:
                 "2025-01-01",
                 "--end-date",
                 "2025-01-31",
+                "--log-file",
+                "logs/test_load-data.log",
             ],
         ),
         patch("jvstable.cli.load_data.DataLoader") as mock_loader_class,
@@ -440,6 +455,8 @@ def test_main_load_data_default_phases_with_setup() -> None:
                 "--end-date",
                 "2025-12-31",
                 "--setup",
+                "--log-file",
+                "logs/test_load-data.log",
             ],
         ),
         patch("jvstable.cli.load_data.DataLoader") as mock_loader_class,

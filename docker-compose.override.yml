@@ -1,0 +1,26 @@
+# 開発用オーバーライド設定
+# docker-compose up で自動的にマージされる
+#
+# 使い方:
+#   docker-compose up -d db              # DBのみ起動
+#   docker-compose run --rm scraper bash # シェルに入る
+#   docker-compose run --rm scraper      # スクレイピング実行
+
+services:
+  scraper:
+    # 開発時: ソースコードをマウント（コンテナ再ビルド不要）
+    volumes:
+      - ./src:/app/src:ro
+      - ./scripts:/app/scripts:ro
+      - ./logs:/app/logs
+    # 開発時: 環境変数でデバッグ設定
+    environment:
+      # VPNをスキップ（ローカルデバッグ用）
+      SCRAPE_SKIP_VPN: ${SCRAPE_SKIP_VPN:-false}
+      # ブラウザを表示（デバッグ用）
+      BROWSER_HEADLESS: ${BROWSER_HEADLESS:-true}
+      # ログレベル
+      LOG_LEVEL: ${LOG_LEVEL:-DEBUG}
+    # インタラクティブモード用
+    stdin_open: true
+    tty: true

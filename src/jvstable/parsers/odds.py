@@ -474,6 +474,9 @@ def parse_h1(data: bytes) -> Optional[dict[str, Any]]:
     """H1（票数・全賭式）をパースし、ticket_counts 用の行リストを返す.
 
     JV_H1_HYOSU_ZENKAKE: HyoTansyo[28] at 84+15*i, HyoFukusyo[28] at 504+15*i.
+    HyoTotal[14] at 28800+11*i (1-based) → 0-based 28799:
+      [0-6] 票数合計（単勝, 複勝, 枠連, 馬連, ワイド, 馬単, 3連複）
+      [7-13] 返還票数合計（同順）
     """
     if len(data) < 924:
         return None
@@ -505,11 +508,36 @@ def parse_h1(data: bytes) -> Optional[dict[str, Any]]:
                     "jv_created_date": jv_created_date,
                 }
             )
+
+    # HyoTotal[14]: 券種別の票数合計・返還票数合計（1-based 28800 → 0-based 28799）
+    totals: dict[str, int] = {}
+    refunds: dict[str, int] = {}
+    _h1_ticket_types = [
+        "win",
+        "place",
+        "quinella_bracket",
+        "quinella",
+        "wide",
+        "exacta",
+        "trio",
+    ]
+    hyo_total_offset = 28799  # 1-based 28800 → 0-based
+    if len(data) >= hyo_total_offset + 14 * 11:
+        for i, tt in enumerate(_h1_ticket_types):
+            raw_total = extract_string(data, hyo_total_offset + i * 11, 11).strip()
+            raw_refund = extract_string(
+                data, hyo_total_offset + (i + 7) * 11, 11
+            ).strip()
+            totals[tt] = parse_int(raw_total) or 0
+            refunds[tt] = parse_int(raw_refund) or 0
+
     return {
         "record_spec": "H1",
         "race_id": race_id,
         "jv_created_date": jv_created_date,
         "rows": rows,
+        "totals": totals,
+        "refunds": refunds,
     }
 
 
@@ -517,6 +545,8 @@ def parse_h6(data: bytes) -> Optional[dict[str, Any]]:
     """H6（3連単票数）をパースし、ticket_counts 用の行リストを返す.
 
     JV_H6_HYOSU_SANRENTAN: HyoSanrentan[4896] at 51+21*i.
+    HyoTotal[2] at 102867+11*i (1-based) → 0-based 102866:
+      [0] 3連単票数合計, [1] 3連単返還票数合計
     """
     if len(data) < 71:
         return None
@@ -550,9 +580,22 @@ def parse_h6(data: bytes) -> Optional[dict[str, Any]]:
                 "jv_created_date": jv_created_date,
             }
         )
+
+    # HyoTotal[2]: 3連単の票数合計・返還票数合計（1-based 102867 → 0-based 102866）
+    totals: dict[str, int] = {}
+    refunds: dict[str, int] = {}
+    hyo_total_offset = 102866  # 1-based 102867 → 0-based
+    if len(data) >= hyo_total_offset + 2 * 11:
+        raw_total = extract_string(data, hyo_total_offset, 11).strip()
+        raw_refund = extract_string(data, hyo_total_offset + 11, 11).strip()
+        totals["trifecta"] = parse_int(raw_total) or 0
+        refunds["trifecta"] = parse_int(raw_refund) or 0
+
     return {
         "record_spec": "H6",
         "race_id": race_id,
         "jv_created_date": jv_created_date,
         "rows": rows,
+        "totals": totals,
+        "refunds": refunds,
     }

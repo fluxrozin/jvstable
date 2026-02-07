@@ -8,9 +8,11 @@ from typing import Any, Dict, List, Literal, Optional
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
 
 from jvstable.core.models import ReadAndSaveOptions
 from jvstable.core.retry import with_retry
+from jvstable.exceptions import DatabaseConnectionError
 from jvstable.infra import JRAVanAPI
 from jvstable.infra.database import (
     create_engine_from_env,
@@ -59,10 +61,33 @@ class DataLoader:
             jra_api: JV-Link APIインスタンス（Noneの場合は新規作成）
         """
         self.engine = db_engine or create_engine_from_env()
-        self.api = jra_api or JRAVanAPI()
+        if jra_api is not None:
+            self.api = jra_api
+        elif JRAVanAPI is not None:
+            self.api = JRAVanAPI()
+        else:
+            msg = "JRAVanAPI は Windows 環境でのみ利用可能である（32-bit COM 依存）"
+            raise RuntimeError(msg)
         # race_id 存在チェックのキャッシュ（パフォーマンス最適化・並列時は Lock で保護）
         self._race_id_cache: set[str] = set()
         self._race_id_cache_lock = threading.Lock()
+
+    def check_db_connection(self) -> None:
+        """DB に接続可能か事前確認する.
+
+        Raises:
+            DatabaseConnectionError: DB に接続できない場合
+        """
+        try:
+            with self.engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+        except SQLAlchemyError as e:
+            host = getattr(self.engine.url, "host", "?")
+            port = getattr(self.engine.url, "port", "?")
+            raise DatabaseConnectionError(
+                f"データベースに接続できません（{host}:{port}）。"
+                "PostgreSQL が起動しているか、接続設定を確認してください。"
+            ) from e
 
     def _compute_fromtime_pedigree(self) -> str:
         """pedigree フェーズ用の fromtime を計算する.
@@ -172,6 +197,9 @@ class DataLoader:
             phase 完了時のメトリクス辞書（CLI の run サマリ用）。早期終了時も返す。
         """
         started_at = time.monotonic()
+
+        # DB 接続を事前確認（JV-Link 読み込み前に失敗させる）
+        self.check_db_connection()
 
         # 設定の準備（fromtime 計算など）
         config = self._prepare_load_config(

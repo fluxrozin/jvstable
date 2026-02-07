@@ -210,6 +210,7 @@ CREATE TABLE IF NOT EXISTS races (
     race_name_short_10 VARCHAR(20),
     race_name_short_6 VARCHAR(12),
     race_name_short_3 VARCHAR(6),
+    race_name_netkeiba VARCHAR(24),
     race_type VARCHAR(1),
     grade_cd VARCHAR(1),
     grade_cd_before VARCHAR(1),

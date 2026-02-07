@@ -11,7 +11,9 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
 
+from jvstable.exceptions import DatabaseConnectionError
 from jvstable.loaders import odds as loaders_odds
 from jvstable.orchestration.constants import (
     ODDS_BATCH_SIZE,
@@ -62,12 +64,28 @@ class OddsBuffer:
         self._ticket_count_buffer: list[dict[str, Any]] = []
         self._connections: list[tuple[Any, Any]] = []
         self._batches_since_commit = 0
+        self._conn_failed = False
 
     def _get_conn(self, i: int) -> Any:
-        """i 番目の接続を返す。未作成なら遅延作成する。"""
+        """i 番目の接続を返す。未作成なら遅延作成する。
+
+        Raises:
+            DatabaseConnectionError: DB に接続できない場合
+        """
+        if self._conn_failed:
+            raise DatabaseConnectionError("DB 接続は既に失敗しているため再試行しない")
         while len(self._connections) <= i:
-            c = self.engine.connect()
-            t = c.begin()
+            try:
+                c = self.engine.connect()
+                t = c.begin()
+            except SQLAlchemyError as e:
+                self._conn_failed = True
+                host = getattr(self.engine.url, "host", "?")
+                port = getattr(self.engine.url, "port", "?")
+                raise DatabaseConnectionError(
+                    f"データベースに接続できません（{host}:{port}）。"
+                    "PostgreSQL が起動しているか、接続設定を確認してください。"
+                ) from e
             self._connections.append((c, t))
             if len(self._connections) == 1:
                 self._batches_since_commit = 0
@@ -173,6 +191,15 @@ class OddsBuffer:
 
     def close(self) -> None:
         """残りのバッファを flush し、接続をクローズする。"""
+        if self._conn_failed:
+            logger.warning("DB 接続が失敗済みのため、未保存のオッズレコードを破棄する")
+            for c, _t in self._connections:
+                try:
+                    c.close()
+                except Exception:
+                    pass
+            self._connections.clear()
+            return
         first_error: Exception | None = None
         self.flush_all()
         for c, t in self._connections:
