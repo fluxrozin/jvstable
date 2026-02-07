@@ -650,6 +650,7 @@ CREATE TABLE IF NOT EXISTS race_entries_extra (
     stable_comment TEXT,
     stable_comment_source VARCHAR(20),
     stable_comment_date DATE,
+    discourse_evaluation VARCHAR(20),
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT uk_race_entries_extra_unique UNIQUE (race_id, horse_number),

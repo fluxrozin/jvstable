@@ -139,7 +139,7 @@ def main() -> None:
             help="完了済みフェーズもスキップせず再実行する",
         )
         load_parser.set_defaults(
-            func=lambda args: load_data(
+            func=lambda args: load_data(  # ty: ignore[call-non-callable]
                 args.start_date,
                 args.end_date,
                 args.courses,
@@ -386,7 +386,7 @@ def main() -> None:
             help="ポーリングせず1回だけ実行して終了",
         )
         realtime_parser.set_defaults(
-            func=lambda args: realtime(
+            func=lambda args: realtime(  # ty: ignore[call-non-callable]
                 target_date=getattr(args, "target_date", None),
                 courses=getattr(args, "courses", None),
                 races=getattr(args, "races", None),
@@ -430,6 +430,22 @@ def main() -> None:
         help="セッション保存先ディレクトリ（省略時は環境変数 BROWSER_STORAGE_STATE_DIR）",
     )
     scrape_parser.add_argument(
+        "--date",
+        default=None,
+        help="指定日のレース名を取得する（YYYY-MM-DD 形式）。省略時は DB の未取得日を自動検出",
+    )
+    scrape_parser.add_argument(
+        "--race-id",
+        dest="race_id",
+        default=None,
+        help="指定レースの談話を取得する（12桁のレースID）。--source keibabook と併用推奨",
+    )
+    scrape_parser.add_argument(
+        "--setup",
+        action="store_true",
+        help="DB 内の全未取得分を対象とする（初回バックフィル用）。省略時は直近 7 日間のみ対象",
+    )
+    scrape_parser.add_argument(
         "--log-file",
         help="ログ出力先ファイルパス",
     )
@@ -441,6 +457,9 @@ def main() -> None:
             skip_vpn=getattr(args, "skip_vpn", False),
             headless=not getattr(args, "no_headless", False),
             session_dir=getattr(args, "session_dir", None),
+            target_date=getattr(args, "date", None),
+            race_id=getattr(args, "race_id", None),
+            setup=getattr(args, "setup", False),
         ),
     )
 

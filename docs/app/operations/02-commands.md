@@ -342,28 +342,56 @@ uv run jvstable scrape [オプション]
 | `--skip-vpn` | VPN 接続をスキップする（ローカル開発時に使用） |
 | `--no-headless` | ブラウザを表示する（ログイン挙動の目視確認用） |
 | `--session-dir DIR` | セッション保存先ディレクトリ。指定すると Cookie を保存し、次回はログインをスキップ。省略時は環境変数 `BROWSER_STORAGE_STATE_DIR` を参照 |
+| `--date YYYY-MM-DD` | 指定日のデータを取得する。省略時は DB の未取得分を自動検出 |
+| `--race-id RACE_ID` | 指定レース（12桁）の談話を取得する。`--source keibabook` と併用推奨 |
+| `--setup` | DB 内の全未取得分を対象とする（初回バックフィル用）。省略時は ±3 日間のみ対象 |
 | `--log-file PATH` | ログ出力先ファイル |
 
-### 12.2 実行例
+**取得対象の優先順位**: `--race-id` > `--date` > 自動検出（`--setup` の有無で対象範囲が変わる）。
+
+**モード**: `load-data` と同様に、初回バックフィル（`--setup`）と日次更新（デフォルト）を使い分ける。
+
+| モード | 対象範囲 | 用途 |
+|--------|---------|------|
+| デフォルト | ±3 日間の未取得分 | 日次更新（NAS タスクスケジューラ） |
+| `--setup` | 全期間の未取得分 | 初回バックフィル（手動実行） |
+
+### 12.2 取得データ
+
+| ソース | 取得内容 | 保存先 |
+|--------|---------|--------|
+| netkeiba | レース名 | `races.race_name_netkeiba` |
+| 競馬ブック | 厩舎の話（談話） | `race_entries_extra`（`discourse_evaluation`, `stable_comment_source`, `stable_comment`, `stable_comment_date`） |
+
+### 12.3 実行例
 
 ```bash
-# ローカル開発（ブラウザ表示、VPN なし、セッション保存）
-uv run jvstable scrape --skip-vpn --no-headless --session-dir ./sessions
+# --- 初回バックフィル（--setup: 全期間の未取得分） ---
+uv run jvstable scrape --setup --skip-vpn --session-dir ./sessions
+docker-compose run --rm -e SCRAPE_SETUP=1 scraper
 
-# netkeiba のみ（ローカル）
-uv run jvstable scrape --source netkeiba --skip-vpn --no-headless --session-dir ./sessions
-
-# Docker での実行
+# --- 日次更新（デフォルト: ±3日の未取得分） ---
+uv run jvstable scrape --skip-vpn --session-dir ./sessions
 docker-compose run --rm scraper
+
+# --- 指定日・指定レース ---
+# ローカル開発（ブラウザ表示、VPN なし）
+uv run jvstable scrape --source netkeiba --date 2021-06-12 --skip-vpn --no-headless
+
+# 競馬ブック：特定レースの談話を取得
+uv run jvstable scrape --source keibabook --race-id 202101010101 --skip-vpn --no-headless --session-dir ./sessions
+
+# 競馬ブック：指定日の全レースの談話を取得
+uv run jvstable scrape --source keibabook --date 2021-02-13 --skip-vpn --no-headless --session-dir ./sessions
 ```
 
-### 12.3 セッション永続化
+### 12.4 セッション永続化
 
 `--session-dir` を指定すると、ログイン後の Cookie/LocalStorage を `session.json` に保存する。次回実行時にセッションが有効であればログインをスキップし、無効であれば再ログインして保存し直す。
 
 セッション永続化が有効な場合、終了時にログアウトを行わない（ログアウトするとセッションが無効化されるため）。
 
-### 12.4 前提条件
+### 12.5 前提条件
 
 - **初回のみ**: Playwright の Chromium をインストールする。
 

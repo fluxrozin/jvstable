@@ -37,11 +37,12 @@ JV-Data（SE / WH 等）で主要カラムはすべて投入可能。**スクレ
 
 | カラム | 必要性 | 理由・補足 |
 |--------|--------|------------|
-| `stable_comment` | **必須** | 厩舎コメント（調教コメント等の自由文）。JV-Data に該当フィールドなし。調教映像・記者コメント・netkeiba 等のスクレイピングで補完する想定。 |
-| `stable_comment_source` | **必須** | 厩舎コメントの出典（例: 調教映像、記者コメント、外部 API）。同上。 |
-| `stable_comment_date` | **必須** | 厩舎コメントの日付（取得日または発表日）。同上。 |
+| `stable_comment` | **実装済み** | 厩舎コメント（調教コメント等の自由文）。JV-Data に該当フィールドなし。**競馬ブック「厩舎の話」ページからスクレイピングで取得する実装が完了**している。`scrape --source keibabook` で投入する。 |
+| `stable_comment_source` | **実装済み** | 厩舎コメントの出典（例: 矢野助手、中舘師）。同上。談話テキストの【】内から抽出する。 |
+| `stable_comment_date` | **実装済み** | 厩舎コメントの日付（取得日）。同上。スクレイピング実行日を `CURRENT_DATE` で設定する。 |
+| `discourse_evaluation` | **実装済み** | 談話評価（関係者談話に基づく評価記号: ◎○▲△× 等）。JV-Data に該当フィールドなし。**競馬ブック「厩舎の話」ページから談話テキストの先頭記号を抽出**する。 |
 
-※ 現行 ETL では本テーブルは投入対象外（設計上の将来拡張・手動投入用）。投入する場合は上記をスクレイピング等で埋める必要がある。
+**実装状況**: `scrape --source keibabook` コマンドで競馬ブックの「厩舎の話」ページから取得する。`--race-id`（レース単位）、`--date`（日単位）、自動検出（未取得分一括）の 3 モードに対応する。詳細は [scraping/07-architecture.md §7](../app/extension/scraping/07-architecture.md) を参照。
 
 ---
 
@@ -161,7 +162,7 @@ JV-Data または DB 内計算・プロシージャ・シードで賄う。**ス
 | テーブル | カラム（または備考） | 補完想定ソース |
 |----------|----------------------|----------------|
 | **courses** | course_name, straight_distance, slope_max, rotation_direction, full_gate | JRA 公式・netkeiba 等（41-etl-records Phase 2） |
-| **race_entries_extra** | stable_comment, stable_comment_source, stable_comment_date | 調教映像・記者コメント・netkeiba 等 |
+| **race_entries_extra** | stable_comment, stable_comment_source, stable_comment_date, discourse_evaluation | **実装済み**: 競馬ブック「厩舎の話」（`scrape --source keibabook`） |
 | **jockey_transfers** | テーブル全体 | **race_entries から派生構築**（決定）。公式日付が必要な場合のみ JRA 発表・netkeiba 等で補完可能 |
 | **training_records** | evaluation_rank, training_comment, race_id；場合により track_condition の詳細 | 調教評価・コメントは netkeiba 等；race_id は推論または外部情報 |
 | **races**（任意・過去分） | weather_cd_before, track_condition_cd_before, track_moisture_before | WE は速報時のみのため、過去分は JRA 等で補完 |

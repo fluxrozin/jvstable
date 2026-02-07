@@ -414,6 +414,7 @@ CREATE TABLE race_entries_extra (
     stable_comment TEXT,                 -- 厩舎コメント（調教コメント等の自由文。長文テキスト）
     stable_comment_source VARCHAR(20),   -- 厩舎コメントの出典（例: 調教映像、記者コメント、外部API等）
     stable_comment_date DATE,            -- 厩舎コメントの日付（取得日または発表日）
+    discourse_evaluation VARCHAR(20),    -- 談話評価（関係者談話に基づく評価。スクレイピングで取得）
     
     -- メタデータ
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,  -- レコード作成日時
@@ -434,7 +435,8 @@ SELECT
     re.*,
     rex.stable_comment,
     rex.stable_comment_source,
-    rex.stable_comment_date
+    rex.stable_comment_date,
+    rex.discourse_evaluation
 FROM race_entries re
 LEFT JOIN race_entries_extra rex 
     ON re.race_id = rex.race_id AND re.horse_number = rex.horse_number;

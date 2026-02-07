@@ -10,12 +10,15 @@ import asyncio
 import logging
 import os
 import random
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ..browser import BrowserManager, wait_and_click, wait_and_fill
 
 if TYPE_CHECKING:
+    from datetime import date
+
     from playwright.async_api import Page
 
 logger = logging.getLogger(__name__)
@@ -25,6 +28,12 @@ logger = logging.getLogger(__name__)
 NETKEIBA_BASE_URL = "https://www.netkeiba.com"
 NETKEIBA_LOGIN_URL = "https://regist.netkeiba.com/account/?pid=login"
 NETKEIBA_MYPAGE_URL = "https://regist.netkeiba.com/?rf=navi"
+NETKEIBA_RACE_LIST_URL = (
+    "https://race.netkeiba.com/top/race_list.html?kaisai_date={date}"
+)
+
+# race_id 抽出用正規表現（href から race_id=XXXXXXXXXXXX を取得）
+_RE_RACE_ID = re.compile(r"race_id=(\d{12})")
 
 
 @dataclass
@@ -57,6 +66,17 @@ class LoginResult:
     success: bool
     message: str
     username: str | None = None
+
+
+@dataclass
+class RaceNameEntry:
+    """レース名エントリー.
+
+    1 つのレースに対応する race_id とレース名のペア。
+    """
+
+    race_id: str
+    race_name: str
 
 
 class NetkeibaScraper:
@@ -350,3 +370,88 @@ class NetkeibaScraper:
         else:
             await self.logout()
         await self.close()
+
+    # -----------------------------------------------------------------
+    # レース名スクレイピング
+    # -----------------------------------------------------------------
+
+    async def scrape_race_names(
+        self,
+        target_date: date,
+    ) -> list[RaceNameEntry]:
+        """指定日のレース一覧ページからレース名を取得する.
+
+        ``race_list.html?kaisai_date=YYYYMMDD`` にアクセスし、
+        各レースの ``race_id`` と ``ItemTitle`` を抽出する。
+
+        ログイン不要（公開ページ）。
+
+        Args:
+            target_date: 取得対象の開催日
+
+        Returns:
+            レース名エントリーのリスト
+        """
+        date_str = target_date.strftime("%Y%m%d")
+        url = NETKEIBA_RACE_LIST_URL.format(date=date_str)
+
+        if self._page is None:
+            self._page = await self.browser.new_page(stealth=True)
+
+        logger.info("レース一覧を取得: %s", url)
+        response = await self._page.goto(url, wait_until="load")
+        await self._wait_rate_limit()
+
+        # HTTP ステータスチェック
+        if response is not None and response.status >= 400:
+            logger.warning(
+                "レース一覧ページが取得できない (HTTP %d): date=%s, url=%s",
+                response.status,
+                date_str,
+                url,
+            )
+            return []
+
+        # #RaceTopRace 内のレースリンクのみを対象にする
+        # <a href="...race_id=XXXXXXXXXXXX..."> 内の
+        #   <span class="ItemTitle">レース名</span>
+        links = await self._page.query_selector_all('#RaceTopRace a[href*="race_id="]')
+
+        entries: list[RaceNameEntry] = []
+        seen_ids: set[str] = set()
+
+        for link in links:
+            href = await link.get_attribute("href")
+            if href is None:
+                continue
+
+            m = _RE_RACE_ID.search(href)
+            if m is None:
+                continue
+
+            race_id = m.group(1)
+
+            # 同一ページ内で重複するリンクを除外
+            if race_id in seen_ids:
+                continue
+            seen_ids.add(race_id)
+
+            # ItemTitle からレース名を取得
+            title_el = await link.query_selector("span.ItemTitle")
+            if title_el is None:
+                logger.debug("ItemTitle が見つからない: race_id=%s", race_id)
+                continue
+
+            race_name = (await title_el.text_content() or "").strip()
+            if not race_name:
+                logger.debug("レース名が空: race_id=%s", race_id)
+                continue
+
+            entries.append(RaceNameEntry(race_id=race_id, race_name=race_name))
+
+        if not entries:
+            logger.warning("レース名が 0 件: date=%s, url=%s", date_str, url)
+        else:
+            logger.info("レース名を %d 件取得: date=%s", len(entries), date_str)
+
+        return entries

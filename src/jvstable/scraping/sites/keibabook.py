@@ -10,8 +10,11 @@ import asyncio
 import logging
 import os
 import random
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+
+from bs4 import BeautifulSoup
 
 from ..browser import BrowserManager, wait_and_click, wait_and_fill
 
@@ -25,6 +28,82 @@ logger = logging.getLogger(__name__)
 KEIBABOOK_BASE_URL = "https://s.keibabook.co.jp"
 KEIBABOOK_LOGIN_URL = "https://s.keibabook.co.jp/login/login"
 KEIBABOOK_MYPAGE_URL = "https://s.keibabook.co.jp/mypage/top"
+KEIBABOOK_DANWA_URL = "https://s.keibabook.co.jp/cyuou/danwa/0/{kb_race_id}"
+
+# -----------------------------------------------------------------------
+# JV-Data race_id ↔ 競馬ブック race_id 変換
+# -----------------------------------------------------------------------
+# JV-Data race_id (12桁): YYYY + KK(course_cd) + JJ(回次) + RR(日次) + NN(レース番号)
+# 競馬ブック race_id (12桁): YYYY + KK(回次) + PP(場所コード) + DD(日次) + RR(レース番号)
+#
+# 2 つの違い:
+#   1. フィールド順: JV-Data は course_cd が先、競馬ブックは回次が先
+#   2. 競馬場コード体系が異なる
+
+# JV-Data course_cd → 競馬ブック場所コード
+_COURSE_CD_TO_KB: dict[str, str] = {
+    "01": "08",  # 札幌
+    "02": "09",  # 函館
+    "03": "06",  # 福島
+    "04": "07",  # 新潟
+    "05": "04",  # 東京
+    "06": "05",  # 中山
+    "07": "02",  # 中京
+    "08": "00",  # 京都
+    "09": "01",  # 阪神
+    "10": "03",  # 小倉
+}
+
+# 逆引き: 競馬ブック場所コード → JV-Data course_cd
+_KB_TO_COURSE_CD: dict[str, str] = {v: k for k, v in _COURSE_CD_TO_KB.items()}
+
+
+def race_id_to_keibabook(race_id: str) -> str:
+    """JV-Data の race_id を競馬ブック形式に変換する.
+
+    JV-Data:    YYYY + KK(course_cd) + JJ(回次) + RR(日次) + NN(レース番号)
+    競馬ブック: YYYY + KK(回次) + PP(場所コード) + DD(日次) + RR(レース番号)
+
+    例: ``202109010101`` (阪神09, 1回, 1日, 1R)
+      → ``202101010101`` (1回, 阪神01, 1日, 1R)
+
+    Args:
+        race_id: JV-Data 形式のレースID（12桁）
+
+    Returns:
+        競馬ブック形式のレースID（12桁）
+
+    Raises:
+        ValueError: race_id の長さが 12 でない場合、
+                    または course_cd が JRA 中央競馬のコードでない場合
+    """
+    if len(race_id) != 12:
+        msg = f"race_id は 12 桁である必要がある: {race_id!r}"
+        raise ValueError(msg)
+
+    yyyy = race_id[0:4]
+    course_cd = race_id[4:6]
+    kai = race_id[6:8]
+    nichi = race_id[8:10]
+    race_no = race_id[10:12]
+
+    kb_place = _COURSE_CD_TO_KB.get(course_cd)
+    if kb_place is None:
+        msg = f"未対応の course_cd: {course_cd!r} (race_id={race_id!r})"
+        raise ValueError(msg)
+
+    return f"{yyyy}{kai}{kb_place}{nichi}{race_no}"
+
+
+# 談話テキストのパース用正規表現
+# 先頭記号（◎○▲△×☆★◇♦●▼ 等）、【出典】、本文
+_RE_DANWA = re.compile(
+    r"^([◎○▲△×☆★◇♦●▼\u25A0-\u25FF]?)"  # 先頭の評価記号（0 or 1 文字）
+    r"[^\u3010]*"  # 馬名（【 の手前まで読み飛ばす）
+    r"\u3010(.+?)\u3011"  # 【出典】
+    r"(.+)$",  # 本文
+    re.DOTALL,
+)
 
 
 @dataclass
@@ -57,6 +136,49 @@ class LoginResult:
     success: bool
     message: str
     username: str | None = None
+
+
+@dataclass
+class DanwaEntry:
+    """厩舎の話（談話）エントリー.
+
+    1 頭分の談話データ。race_entries_extra テーブルに保存する。
+    """
+
+    race_id: str
+    horse_number: int
+    discourse_evaluation: str | None
+    stable_comment_source: str | None
+    stable_comment: str | None
+
+
+def _parse_danwa_text(text: str) -> tuple[str | None, str | None, str | None]:
+    """談話テキストを評価記号・出典・コメントに分解する.
+
+    例: ``○ローラズウィシュ【矢野助手】大型で叩いた上積みは…``
+    → (``"○"``, ``"矢野助手"``, ``"大型で叩いた上積みは…"``)
+
+    Args:
+        text: 談話テキスト（<p> 内のテキスト）
+
+    Returns:
+        (discourse_evaluation, stable_comment_source, stable_comment)
+        パースできない場合は ``(None, None, text)``
+    """
+    text = text.strip()
+    if not text:
+        return None, None, None
+
+    m = _RE_DANWA.match(text)
+    if m is None:
+        # 【】が含まれないケース → コメント全体を stable_comment に
+        return None, None, text
+
+    evaluation = m.group(1) or None
+    source = m.group(2).strip()
+    comment = m.group(3).strip()
+
+    return evaluation, source, comment
 
 
 class KeibabookScraper:
@@ -359,6 +481,116 @@ class KeibabookScraper:
         if self._page is None:
             return ""
         return await self._page.content()
+
+    # -----------------------------------------------------------------
+    # 厩舎の話（談話）スクレイピング
+    # -----------------------------------------------------------------
+
+    async def scrape_danwa(self, race_id: str) -> list[DanwaEntry]:
+        """指定レースの「厩舎の話」ページから談話を取得する.
+
+        JV-Data の race_id を競馬ブック形式に変換してアクセスし、
+        ``<table class="default danwa">`` をパースして
+        馬番ごとの談話データを返す。
+
+        返却される DanwaEntry の race_id は JV-Data 形式（DB 保存用）である。
+
+        Args:
+            race_id: JV-Data 形式のレースID（12桁）
+
+        Returns:
+            談話エントリーのリスト
+        """
+        kb_race_id = race_id_to_keibabook(race_id)
+        url = KEIBABOOK_DANWA_URL.format(kb_race_id=kb_race_id)
+
+        if self._page is None:
+            self._page = await self.browser.new_page(stealth=True)
+
+        logger.info("厩舎の話を取得: %s (race_id=%s → kb=%s)", url, race_id, kb_race_id)
+        response = await self._page.goto(url, wait_until="domcontentloaded")
+        await self._wait_rate_limit()
+
+        # HTTP ステータスチェック
+        if response is not None and response.status >= 400:
+            logger.warning(
+                "談話ページが取得できない (HTTP %d): race_id=%s, url=%s",
+                response.status,
+                race_id,
+                url,
+            )
+            return []
+
+        html = await self._page.content()
+        # DanwaEntry には JV-Data の race_id を格納する（DB 保存時のキー）
+        return self._parse_danwa_html(race_id, html)
+
+    @staticmethod
+    def _parse_danwa_html(race_id: str, html: str) -> list[DanwaEntry]:
+        """談話ページの HTML をパースして DanwaEntry のリストを返す.
+
+        テーブル構造:
+        - ``<table class="default danwa">`` 内の ``<tr>`` が馬情報行と談話行で交互に並ぶ
+        - 馬情報行: 枠番 / 馬番 / 馬名
+        - 談話行: ``<td class="danwa">`` 内の ``<p>`` に談話テキスト
+
+        Args:
+            race_id: レースID
+            html: ページHTML
+
+        Returns:
+            DanwaEntry のリスト
+        """
+        soup = BeautifulSoup(html, "lxml")
+        table = soup.find("table", class_="danwa")
+        if table is None:
+            logger.warning("談話テーブルが見つからない: race_id=%s", race_id)
+            return []
+
+        entries: list[DanwaEntry] = []
+        current_horse_number: int | None = None
+
+        for tr in table.find_all("tr"):
+            # 談話行の判定: <td class="danwa"> が含まれる
+            danwa_td = tr.find("td", class_="danwa")
+            if danwa_td is not None:
+                # 談話行
+                if current_horse_number is None:
+                    logger.debug("馬番未確定で談話行を検出（スキップ）")
+                    continue
+
+                p_tag = danwa_td.find("p")
+                raw_text = (p_tag.get_text() if p_tag else danwa_td.get_text()).strip()
+                if not raw_text:
+                    current_horse_number = None
+                    continue
+
+                evaluation, source, comment = _parse_danwa_text(raw_text)
+
+                entries.append(
+                    DanwaEntry(
+                        race_id=race_id,
+                        horse_number=current_horse_number,
+                        discourse_evaluation=evaluation,
+                        stable_comment_source=source,
+                        stable_comment=comment,
+                    )
+                )
+                current_horse_number = None
+            else:
+                # 馬情報行: 2 列目（馬番）を取得
+                tds = tr.find_all("td")
+                if len(tds) >= 2:
+                    umaban_text = tds[1].get_text(strip=True)
+                    if umaban_text.isdigit():
+                        current_horse_number = int(umaban_text)
+
+        if not entries:
+            logger.warning("談話が 0 件: race_id=%s", race_id)
+        else:
+            logger.info("談話を %d 件取得: race_id=%s", len(entries), race_id)
+
+        return entries
 
     async def __aenter__(self) -> "KeibabookScraper":
         """非同期コンテキストマネージャーの開始."""

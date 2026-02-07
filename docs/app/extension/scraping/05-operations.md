@@ -4,15 +4,24 @@
 
 ---
 
-## 1. 実行タイミング
+## 1. 実行タイミングと役割分担
 
-### 1.1 推奨スケジュール
+### 1.1 初回スクレイピングと日次スクレイピング
 
-| 対象 | タイミング | 理由 |
-|------|-----------|------|
-| コース物理特性 | 年1回（または改修時） | 頻繁に変わらない |
-| 馬場指数 | 毎日（開催日前日〜当日） | 開催日に必要 |
-| 他社指数 | 毎日（開催日前日〜当日） | 開催日に必要 |
+`load-data` と同様に、スクレイピングにも **初回（バックフィル）** と **日次（増分更新）** の2つのモードがある。
+
+| モード | オプション | 対象範囲 | 用途 | 実行頻度 |
+|--------|----------|---------|------|---------|
+| **日次**（デフォルト） | なし | ±3 日間の未取得分 | 日次更新 | 毎日 21:00（NAS タスクスケジューラ） |
+| **初回** | `--setup` | DB 内の**全未取得分** | 初回バックフィル | 1回（手動実行、数時間〜数日） |
+
+**`load-data` との対比**:
+
+| | load-data | scrape |
+|---|---|---|
+| 初回 | `--setup`（全期間、option=4） | `--setup`（全未取得分） |
+| 日次 | デフォルト（±3日） | デフォルト（±3日） |
+| 環境変数（Docker） | — | `SCRAPE_SETUP=1` |
 
 ### 1.2 メイン処理との分離
 
@@ -49,38 +58,101 @@ uv run playwright install chromium
 
 NordVPN 経由でスクレイピングを実行する。詳細は [07-architecture.md](07-architecture.md) 参照。
 
-```powershell
-# 手動実行
+```bash
+# 日次（デフォルト: ±3日の未取得分）
 docker-compose run --rm scraper
+
+# 初回バックフィル（全未取得分）
+docker-compose run --rm -e SCRAPE_SETUP=1 scraper
 
 # 特定のソースのみ実行
 docker-compose run --rm -e SCRAPE_SOURCE=netkeiba scraper
 ```
 
-### 2.3 タスクスケジューラでの定期実行
+### 2.3 NAS タスクスケジューラでの定期実行（日次）
 
-Windows タスクスケジューラで定期実行する場合：
+スクレイピングコンテナは Synology NAS 上で動作するため、**DSM のタスクスケジューラ**で定期実行する。Windows タスクスケジューラではない点に注意すること。
 
-```powershell
-# 毎日8:00に実行
-$action = New-ScheduledTaskAction -Execute "docker-compose" `
-    -Argument "run --rm scraper" `
-    -WorkingDirectory "C:\Users\aoki\Dropbox\Projects\jvstable"
-$trigger = New-ScheduledTaskTrigger -Daily -At 8:00AM
-Register-ScheduledTask -TaskName "jvstable-scraper" `
-    -Action $action -Trigger $trigger
+NAS タスクスケジューラで実行する場合は**日次モード（デフォルト）**となり、±3 日間の未取得分のみを対象とする（`load-data` のデフォルト範囲と一致）。初回バックフィルは `SCRAPE_SETUP=1` を付けて手動実行すること。
+
+#### DSM での設定手順
+
+1. DSM にログイン → 「コントロールパネル」→「タスクスケジューラ」
+2. 「作成」→「予約タスク」→「ユーザー指定のスクリプト」
+3. 以下を設定する
+
+| タブ | 項目 | 設定値 |
+|------|------|--------|
+| 全般 | タスク名 | `jvstable-scraper` |
+| 全般 | ユーザー | `root` |
+| スケジュール | 実行日 | 毎日 |
+| スケジュール | 時刻 | 21:00（`load-data` 完了後を想定） |
+| タスク設定 | スクリプト | 下記参照 |
+
+#### スクリプト
+
+```bash
+cd /volume1/docker/jvstable
+docker-compose run --rm scraper >> /volume1/docker/jvstable/logs/scraper-cron.log 2>&1
 ```
+
+**パスは NAS の環境に合わせて変更すること。** `docker-compose.yml` と `.env` が配置されているディレクトリを指定する。
+
+#### 時刻の考え方
+
+| タスク | 実行場所 | 時刻 | 説明 |
+|--------|---------|------|------|
+| `load-data` | Windows | 20:25 | JV-Link から当日データを取り込み |
+| `scraper` | NAS | 21:00 | DB の未取得分を検出してスクレイピング |
+
+`load-data` が新しいレースデータを PostgreSQL に書き込んだ後にスクレイピングが動くことで、当日分のデータが補完対象に含まれる。
 
 ### 2.4 CLI オプション一覧
 
 | オプション | 説明 | 既定値 |
 |-----------|------|--------|
 | `--source` | 対象サイト（`all` / `netkeiba` / `keibabook`） | `all` |
-| `--rate-limit` | リクエスト間の待機秒数 | `2.0` |
+| `--rate-limit` | リクエスト間の待機秒数（±50% のランダムジッター付き） | `2.0` |
 | `--skip-vpn` | VPN 接続をスキップ（ローカル開発時に使用） | `false` |
 | `--no-headless` | ブラウザを表示する（目視確認用） | `false`（ヘッドレス） |
 | `--session-dir DIR` | セッション保存先ディレクトリ | 環境変数 `BROWSER_STORAGE_STATE_DIR` |
+| `--date YYYY-MM-DD` | 指定日のデータを取得する（省略時は DB の未取得分を自動検出） | なし（自動検出） |
+| `--race-id RACE_ID` | 指定レース（12桁）の談話を取得する。`--source keibabook` と併用推奨 | なし |
+| `--setup` | 全期間の未取得分を対象とする（初回バックフィル用） | `false`（±3日のみ） |
 | `--log-file PATH` | ログ出力先ファイル | なし |
+
+**取得対象の優先順位**: `--race-id` > `--date` > 自動検出（`--setup` の有無で対象範囲が変わる）。
+
+### 2.5 使用例
+
+```powershell
+# --- 初回バックフィル（--setup: 全期間の未取得分） ---
+
+# 全サイトの全未取得分を一括取得（Docker）
+docker-compose run --rm -e SCRAPE_SETUP=1 scraper
+
+# ローカルで初回バックフィル
+uv run jvstable scrape --setup --skip-vpn --session-dir ./sessions
+
+# --- 日次（デフォルト: ±3日の未取得分） ---
+
+# 日次更新（Docker / NAS タスクスケジューラから実行）
+docker-compose run --rm scraper
+
+# ローカルで日次更新
+uv run jvstable scrape --skip-vpn --session-dir ./sessions
+
+# --- 指定日・指定レース ---
+
+# 指定日のレース名だけ取得（ローカル開発）
+uv run jvstable scrape --source netkeiba --date 2021-06-12 --skip-vpn --no-headless
+
+# 競馬ブック：特定レースの談話を取得
+uv run jvstable scrape --source keibabook --race-id 202101010101 --skip-vpn --no-headless --session-dir ./sessions
+
+# 競馬ブック：指定日の全レースの談話を取得
+uv run jvstable scrape --source keibabook --date 2021-02-13 --skip-vpn --no-headless --session-dir ./sessions
+```
 
 ---
 
@@ -90,14 +162,16 @@ Register-ScheduledTask -TaskName "jvstable-scraper" `
 
 Playwright の `storage_state` 機能を使用し、Cookie/LocalStorage をファイルに保存する。次回起動時に復元することで、ログイン済みセッションを再利用する。
 
+セッションファイルはサイトごとに独立して管理される。
+
 ```text
 初回:
-  session.json なし → フォームログイン → session.json 保存
+  {site}.json なし → フォームログイン → {site}.json 保存
 
 2回目以降:
-  session.json あり → Cookie 復元 → セッション有効性チェック
+  {site}.json あり → Cookie 復元 → セッション有効性チェック
     → 有効: ログインスキップ（高速）
-    → 無効: フォームログイン → session.json 再保存
+    → 無効: フォームログイン → {site}.json 再保存
 ```
 
 ### 3.2 設定
@@ -108,7 +182,15 @@ Playwright の `storage_state` 機能を使用し、Cookie/LocalStorage をフ�
 | 環境変数 | `BROWSER_STORAGE_STATE_DIR=./sessions` |
 | Docker | `docker-compose.yml` で `/app/sessions` に自動設定 |
 
-ローカルのセッションファイルは `./sessions/session.json` に保存される。このファイルには Cookie が含まれるため `.gitignore` に追加済みである。
+セッションファイルはサイトごとに分離される。これは各サイトで異なるブラウザプロファイル（UA・viewport 等）を使用するためである。
+
+```text
+./sessions/
+  netkeiba.json    ← netkeiba 用 Cookie/LocalStorage
+  keibabook.json   ← 競馬ブック用 Cookie/LocalStorage
+```
+
+これらのファイルには Cookie が含まれるため `.gitignore` に追加済みである。
 
 ### 3.3 セッション有効性チェック
 
@@ -150,6 +232,7 @@ Playwright の `storage_state` 機能を使用し、Cookie/LocalStorage をフ�
 | トップページ | `https://s.keibabook.co.jp` |
 | ログインページ | `https://s.keibabook.co.jp/login/login` |
 | マイページ | `https://s.keibabook.co.jp/mypage/top` |
+| 厩舎の話（談話） | `https://s.keibabook.co.jp/cyuou/danwa/0/{race_id}` |
 
 ---
 
@@ -218,6 +301,7 @@ SCRAPE_METRICS {"source": "jra_course", "fetched": 100, "errors": 2, "elapsed_se
 | `KEIBABOOK_PASSWORD` | 競馬ブック パスワード | （必須） |
 | `SCRAPE_SOURCE` | 対象サイト（Docker 用） | `all` |
 | `SCRAPE_RATE_LIMIT_SEC` | レート制限秒数（Docker 用） | `2` |
+| `SCRAPE_SETUP` | `1` / `true` で全期間を対象とする（Docker 用、初回バックフィル） | なし（±3日） |
 
 ---
 

@@ -263,11 +263,11 @@ def main() -> int:
         raw_records: list[bytes] = []
         while True:
             buff = win32com.client.VARIANT(
-                pythoncom.VT_BYREF | pythoncom.VT_BSTR,
+                pythoncom.VT_BYREF | pythoncom.VT_BSTR,  # ty: ignore[unresolved-attribute]
                 "",
             )
             filename = win32com.client.VARIANT(
-                pythoncom.VT_BYREF | pythoncom.VT_BSTR,
+                pythoncom.VT_BYREF | pythoncom.VT_BSTR,  # ty: ignore[unresolved-attribute]
                 "",
             )
             ret = api.JVRead(buff, 60000, filename)
