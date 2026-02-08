@@ -45,12 +45,16 @@ SELECT
     re.weight_diff,
     re.odds,
     re.popularity,
+    re.interval_days,
+    re.running_style_type,
     re.post_final_position,
     re.post_time_sec,
     re.post_margin_length,
     re.post_position_3c,
     re.post_position_4c,
     re.post_last_3f_time,
+    re.post_speed_figure,
+    re.post_pace_position_4c_ratio,
     re.exception_cd
 FROM race_entries re
 JOIN races r ON re.race_id = r.race_id
@@ -123,12 +127,16 @@ SELECT
             'weight_diff', weight_diff,
             'odds', odds,
             'popularity', popularity,
+            'interval_days', interval_days,
+            'running_style_type', running_style_type,
             'post_final_position', post_final_position,
             'post_time_sec', post_time_sec,
             'post_margin_length', post_margin_length,
             'post_position_3c', post_position_3c,
             'post_position_4c', post_position_4c,
-            'post_last_3f_time', post_last_3f_time
+            'post_last_3f_time', post_last_3f_time,
+            'post_speed_figure', post_speed_figure,
+            'post_pace_position_4c_ratio', post_pace_position_4c_ratio
         ) ORDER BY race_date ASC
     ) AS race_history
 FROM v_horse_previous_races
@@ -348,6 +356,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_horse_statistics_pk ON mv_horse_statist
 CREATE INDEX IF NOT EXISTS idx_mv_horse_statistics_wins ON mv_horse_statistics(total_wins DESC);
 
 -- 6-2. mv_jockey_statistics（騎手統計情報）
+-- race_entries の非正規化カラム（race_date 等）のみ使用するため races との JOIN は不要
 CREATE MATERIALIZED VIEW IF NOT EXISTS mv_jockey_statistics AS
 SELECT 
     jockey_cd,
@@ -359,8 +368,7 @@ SELECT
     ROUND(COUNT(*) FILTER (WHERE post_final_position <= 2)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS place_rate,
     ROUND(COUNT(*) FILTER (WHERE post_final_position <= 3)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS show_rate,
     MAX(race_date) AS last_race_date
-FROM race_entries re
-JOIN races r ON re.race_id = r.race_id
+FROM race_entries
 WHERE post_final_position IS NOT NULL
 GROUP BY jockey_cd;
 
@@ -368,6 +376,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_jockey_statistics_pk ON mv_jockey_stati
 CREATE INDEX IF NOT EXISTS idx_mv_jockey_statistics_wins ON mv_jockey_statistics(total_wins DESC);
 
 -- 6-3. mv_trainer_statistics（調教師統計情報）
+-- race_entries の非正規化カラムのみ使用するため races との JOIN は不要
 CREATE MATERIALIZED VIEW IF NOT EXISTS mv_trainer_statistics AS
 SELECT 
     trainer_cd,
@@ -377,14 +386,14 @@ SELECT
     ROUND(COUNT(*) FILTER (WHERE post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
     ROUND(COUNT(*) FILTER (WHERE post_final_position <= 3)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS show_rate,
     MAX(race_date) AS last_race_date
-FROM race_entries re
-JOIN races r ON re.race_id = r.race_id
+FROM race_entries
 WHERE post_final_position IS NOT NULL
 GROUP BY trainer_cd;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_trainer_statistics_pk ON mv_trainer_statistics(trainer_cd);
 
 -- 6-4. mv_jockey_trainer_statistics（騎手×調教師コンビ統計）
+-- race_entries の非正規化カラムのみ使用するため races との JOIN は不要
 CREATE MATERIALIZED VIEW IF NOT EXISTS mv_jockey_trainer_statistics AS
 SELECT 
     jockey_cd,
@@ -394,8 +403,7 @@ SELECT
     COUNT(*) FILTER (WHERE post_final_position <= 3) AS total_top3,
     ROUND(COUNT(*) FILTER (WHERE post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
     MAX(race_date) AS last_race_date
-FROM race_entries re
-JOIN races r ON re.race_id = r.race_id
+FROM race_entries
 WHERE post_final_position IS NOT NULL
 GROUP BY jockey_cd, trainer_cd;
 
@@ -421,6 +429,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_jockey_course_statistics_pk ON mv_jocke
 
 -- 6-6. mv_jockey_statistics_period（騎手期間別統計）
 -- 騎手の直近30日/90日/365日の期間別統計を提供する。
+-- race_entries の非正規化カラム（race_date）のみ使用するため races との JOIN は不要。
+-- race_date はパーティションキーでもあり、期間フィルタでパーティションプルーニングが効く。
 CREATE MATERIALIZED VIEW IF NOT EXISTS mv_jockey_statistics_period AS
 SELECT 
     jockey_cd,
@@ -431,10 +441,9 @@ SELECT
     ROUND(COUNT(*) FILTER (WHERE post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
     ROUND(COUNT(*) FILTER (WHERE post_final_position <= 3)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS show_rate,
     MAX(race_date) AS last_race_date
-FROM race_entries re
-JOIN races r ON re.race_id = r.race_id
+FROM race_entries
 WHERE post_final_position IS NOT NULL
-  AND re.race_date >= CURRENT_DATE - INTERVAL '30 days'
+  AND race_date >= CURRENT_DATE - INTERVAL '30 days'
 GROUP BY jockey_cd
 
 UNION ALL
@@ -448,10 +457,9 @@ SELECT
     ROUND(COUNT(*) FILTER (WHERE post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
     ROUND(COUNT(*) FILTER (WHERE post_final_position <= 3)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS show_rate,
     MAX(race_date) AS last_race_date
-FROM race_entries re
-JOIN races r ON re.race_id = r.race_id
+FROM race_entries
 WHERE post_final_position IS NOT NULL
-  AND re.race_date >= CURRENT_DATE - INTERVAL '90 days'
+  AND race_date >= CURRENT_DATE - INTERVAL '90 days'
 GROUP BY jockey_cd
 
 UNION ALL
@@ -465,10 +473,9 @@ SELECT
     ROUND(COUNT(*) FILTER (WHERE post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
     ROUND(COUNT(*) FILTER (WHERE post_final_position <= 3)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS show_rate,
     MAX(race_date) AS last_race_date
-FROM race_entries re
-JOIN races r ON re.race_id = r.race_id
+FROM race_entries
 WHERE post_final_position IS NOT NULL
-  AND re.race_date >= CURRENT_DATE - INTERVAL '365 days'
+  AND race_date >= CURRENT_DATE - INTERVAL '365 days'
 GROUP BY jockey_cd;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_jockey_statistics_period_pk ON mv_jockey_statistics_period(jockey_cd, period_type);

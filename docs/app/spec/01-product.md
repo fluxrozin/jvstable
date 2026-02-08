@@ -92,7 +92,7 @@ JRA-VAN Data Lab. SDK（JV-Link）および補完的な外部ソースから競�
 |------------|--------------|----------------|
 | マスタ（masters） | UM, KS, CH, BN, BR | horses, jockeys, trainers, owners, breeders |
 | レース（races） | RA, SE, CS, HC, WC | races, race_entries, courses, training_records |
-| オッズ・払戻（odds） | O1〜O4, HR, H1 | odds, odds_win_history, payouts, ticket_counts |
+| オッズ・払戻（odds） | O1〜O4, HR, H1, H6 | odds, odds_win_history, payouts |
 | マイニング予想（mining） | DM, TM | dm_mining_predictions, tm_mining_predictions |
 
 ---

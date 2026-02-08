@@ -41,7 +41,9 @@ def load_odds_phase(
         readcount,
         downloadcount,
     )
-    logger.info("  → レコード種別 O1～O4/HR/H1 等 → odds/payouts/ticket_counts")
+    logger.info(
+        "  → レコード種別 O1～O4/HR/H1/H6 等 → odds/payouts/races.post_ticket_pools"
+    )
 
     if downloadcount > 0 and config.wait_for_download:
         config.wait_for_download(downloadcount)

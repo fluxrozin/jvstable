@@ -1,0 +1,13 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Eligibility Codes",
+  "description": "競走条件コード配列のJSON Schema。JV-Data の JyokenCD（3バイト×5要素: 2歳/3歳/4歳/5歳以上/最若年）に準拠する。",
+  "type": "array",
+  "items": {
+    "type": ["string", "null"],
+    "description": "競走条件コード（3文字、例: '005'=1勝クラス, '010'=2勝クラス, '701'=新馬, '703'=未勝利, '999'=オープン）",
+    "maxLength": 3
+  },
+  "minItems": 5,
+  "maxItems": 5
+}

@@ -238,8 +238,117 @@ FastAPI、uvicorn、jinja2、python-multipartは既に `pyproject.toml` の依�
 
 ---
 
-## 11. 関連ドキュメント
+## 11. 実装 SQL パターン
+
+管理 UI のダッシュボード・統計画面で使用されている DB クエリパターンを示す。実装は `admin_ui/services/db_stats.py` にある。
+
+### 11.1 テーブル詳細統計
+
+`pg_class`, `pg_stat_user_tables`, `pg_attribute` を結合して1クエリで取得する。
+
+```sql
+WITH base_tables AS (
+    SELECT
+        c.oid, c.relname,
+        c.reltuples::bigint AS row_count,
+        c.relkind = 'p' AS is_partitioned,
+        pg_total_relation_size(c.oid) AS size_bytes
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+),
+column_counts AS (
+    SELECT attrelid, COUNT(*) AS cnt
+    FROM pg_attribute
+    WHERE attnum > 0 AND NOT attisdropped
+    GROUP BY attrelid
+)
+SELECT
+    t.relname AS table_name, t.row_count,
+    COALESCE(cc.cnt, 0) AS column_count,
+    pg_size_pretty(t.size_bytes) AS table_size,
+    COALESCE(s.n_dead_tup, 0) AS dead_tuples,
+    COALESCE(s.seq_scan, 0) AS seq_scan,
+    COALESCE(s.idx_scan, 0) AS idx_scan,
+    s.last_analyze, s.last_autovacuum AS last_vacuum,
+    t.is_partitioned
+FROM base_tables t
+LEFT JOIN pg_stat_user_tables s ON s.relid = t.oid
+LEFT JOIN column_counts cc ON cc.attrelid = t.oid
+ORDER BY t.size_bytes DESC;
+```
+
+### 11.2 データベースサマリ
+
+パーティション子テーブルを除外してレコード数の二重カウントを防ぐ。
+
+```sql
+WITH all_tables AS (
+    SELECT c.oid, c.relname, c.reltuples, c.relkind,
+        pg_total_relation_size(c.oid) AS size_bytes,
+        EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = c.oid) AS is_partition_child
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+),
+non_partition_tables AS (SELECT * FROM all_tables WHERE NOT is_partition_child),
+largest AS (SELECT relname, size_bytes FROM non_partition_tables ORDER BY size_bytes DESC LIMIT 1)
+SELECT
+    (SELECT COUNT(*) FROM non_partition_tables) AS table_count,
+    (SELECT SUM(GREATEST(reltuples, 0))::bigint FROM non_partition_tables) AS total_rows,
+    (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public') AS column_count,
+    (SELECT COUNT(*) FROM pg_indexes WHERE schemaname = 'public') AS index_count,
+    pg_size_pretty(pg_database_size(current_database())) AS db_size,
+    (SELECT relname FROM largest) AS largest_table,
+    (SELECT pg_size_pretty(size_bytes) FROM largest) AS largest_size;
+```
+
+### 11.3 DB パフォーマンスメトリクス
+
+```sql
+-- キャッシュヒット率
+SELECT CASE WHEN sum(heap_blks_hit) + sum(heap_blks_read) = 0 THEN 100
+       ELSE sum(heap_blks_hit)::numeric / (sum(heap_blks_hit) + sum(heap_blks_read)) * 100 END
+FROM pg_statio_user_tables;
+
+-- 接続率
+SELECT count(*)::float / current_setting('max_connections')::float * 100,
+       count(*), current_setting('max_connections')::int
+FROM pg_stat_activity;
+
+-- デッドタプル率
+SELECT sum(n_dead_tup)::float / (sum(n_live_tup) + sum(n_dead_tup) + 1) * 100,
+       sum(n_dead_tup), sum(n_live_tup)
+FROM pg_stat_user_tables;
+```
+
+### 11.4 エラーログの取得・解決
+
+```sql
+-- 未解決エラーログの取得（フィルタリング対応）
+SELECT id, process_name, error_type, severity_level,
+       error_message, source_table, source_record_id,
+       error_data, occurred_at, resolved_at
+FROM error_logs
+WHERE resolved_at IS NULL AND severity_level = :severity
+ORDER BY occurred_at DESC LIMIT :limit;
+
+-- エラーログの解決
+UPDATE error_logs SET resolved_at = NOW()
+WHERE id = :id AND resolved_at IS NULL;
+
+-- 未解決件数サマリ
+SELECT severity_level, COUNT(*)
+FROM error_logs WHERE resolved_at IS NULL
+GROUP BY severity_level;
+```
+
+---
+
+## 12. 関連ドキュメント
 
 - コマンド一覧: [../operations/02-commands.md](../operations/02-commands.md)
 - 起動方式・自動化: [../operations/07-startup-automation.md](../operations/07-startup-automation.md)
 - DevOps: [../operations/06-devops.md](../operations/06-devops.md)
+- データ品質監査: [../operations/08-data-quality-audit.md](../operations/08-data-quality-audit.md)
+- ETL SQL パターン: [../../database/40-etl-overview.md](../../database/40-etl-overview.md)（§7）

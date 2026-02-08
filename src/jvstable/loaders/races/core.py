@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
+from jvstable.infra.error_logging import log_etl_error
 from jvstable.loaders import _common as loaders_common
 from jvstable.loaders import masters as loaders_masters
 from jvstable.loaders.races._common import _hhmm_to_time
@@ -70,31 +71,43 @@ def build_race_context(
             ]
             if not v
         ]
-        logger.debug(
-            "RA スキップ: race_id 必須要素が空 year=%r month_day=%r jyo_cd=%r kaiji=%r nichiji=%r race_num=%r → 不足キー=%s",
-            year,
-            month_day,
-            jyo_cd,
-            kaiji,
-            nichiji,
-            race_num,
-            missing,
+        log_etl_error(
+            None,
+            process_name="build_race_context",
+            error_type="ValidationFailure",
+            error_message=f"race_id 必須要素が空: 不足キー={missing}",
+            source_table="races",
+            error_data={
+                "year": year,
+                "month_day": month_day,
+                "jyo_cd": jyo_cd,
+                "kaiji": kaiji,
+                "nichiji": nichiji,
+                "race_num": race_num,
+            },
         )
         return None
     race_id = f"{year}{jyo_cd}{kaiji}{nichiji}{race_num}"
     if len(race_id) != 12:
-        logger.debug(
-            "RA スキップ: race_id 長さが12でない len=%d race_id=%r",
-            len(race_id),
-            race_id,
+        log_etl_error(
+            None,
+            process_name="build_race_context",
+            error_type="ValidationFailure",
+            error_message=f"race_id 長さが12でない: len={len(race_id)}",
+            source_table="races",
+            source_record_id=race_id,
         )
         return None
     date_str = f"{year}{month_day}"
     if len(date_str) != 8:
-        logger.debug(
-            "RA スキップ: 日付文字列が8桁でない len=%d date_str=%r",
-            len(date_str),
-            date_str,
+        log_etl_error(
+            None,
+            process_name="build_race_context",
+            error_type="ValidationFailure",
+            error_message=f"日付文字列が8桁でない: len={len(date_str)}",
+            source_table="races",
+            source_record_id=race_id,
+            error_data={"date_str": date_str},
         )
         return None
     race_date = f"{date_str[:4]}-{date_str[4:6]}-{date_str[6:8]}"
@@ -103,10 +116,13 @@ def build_race_context(
     except (ValueError, TypeError):
         race_number = 0
     if race_number < 1 or race_number > 14:
-        logger.debug(
-            "RA スキップ: レース番号が1～14の範囲外 race_number=%s race_num=%r",
-            race_number,
-            race_num,
+        log_etl_error(
+            None,
+            process_name="build_race_context",
+            error_type="ValidationFailure",
+            error_message=f"レース番号が1～14の範囲外: race_number={race_number}",
+            source_table="races",
+            source_record_id=race_id,
         )
         return None
     race_info_data = race_data.get("race_info", {})

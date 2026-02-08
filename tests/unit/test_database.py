@@ -11,7 +11,6 @@ from jvstable.infra.database import (
     get_etl_watermark,
     get_max_race_date,
     get_test_database_name,
-    refresh_jockey_transfers,
     refresh_pedigree_closure,
     refresh_training_record_race_ids,
     set_etl_watermark,
@@ -91,25 +90,6 @@ def test_refresh_pedigree_closure_calls_procedure_with_3_generations() -> None:
     refresh_pedigree_closure(engine, generations=3)
 
     assert conn.execute.call_args_list[1][0][1] == {"gen": 3}
-
-
-def test_refresh_jockey_transfers_calls_procedure() -> None:
-    """refresh_jockey_transfers: プロシージャ定義を適用したうえで CALL する."""
-    engine = MagicMock()
-    conn = MagicMock()
-    cm = MagicMock()
-    cm.__enter__.return_value = conn
-    cm.__exit__.return_value = None
-    engine.begin.return_value = cm
-
-    refresh_jockey_transfers(engine)
-
-    engine.begin.assert_called_once()
-    assert conn.execute.call_count == 2
-    first_sql = str(conn.execute.call_args_list[0][0][0])
-    second_sql = str(conn.execute.call_args_list[1][0][0])
-    assert "CREATE OR REPLACE PROCEDURE refresh_jockey_transfers()" in first_sql
-    assert "CALL refresh_jockey_transfers()" in second_sql
 
 
 def test_refresh_training_record_race_ids_batch_update() -> None:

@@ -1,0 +1,14 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Finish Count by Condition",
+  "description": "馬場状態別着回数配列のJSON Schema。12条件分の着回数を CHAKUKAISU3_INFO（18バイト×12）で保持する。各要素は [1着, 2着, 3着, 4着, 5着, 着外] の配列。条件順は JV-Data の CHAKUKAISU_JYOTAI_INFO に準拠（芝良, 芝稍重, 芝重, 芝不良, ダート良, …, 障害不良）。",
+  "type": "array",
+  "items": {
+    "type": "array",
+    "description": "条件ごとの着回数 [1着, 2着, 3着, 4着, 5着, 着外]",
+    "items": { "type": "integer", "minimum": 0 },
+    "minItems": 6,
+    "maxItems": 6
+  },
+  "maxItems": 12
+}

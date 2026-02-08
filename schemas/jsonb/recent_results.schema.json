@@ -1,0 +1,57 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Recent Results",
+  "description": "騎手・調教師の最近重賞勝利情報配列（最大3件）のJSON Schema。JVData_Struct.cs の SAIKIN_JYUSYO（163バイト×3）に準拠する。",
+  "type": "array",
+  "maxItems": 3,
+  "items": {
+    "type": "object",
+    "properties": {
+      "race_id": {
+        "type": ["string", "null"],
+        "description": "レース識別子（12文字、YYYYKKJJRRNN形式）",
+        "maxLength": 12
+      },
+      "race_name": {
+        "type": ["string", "null"],
+        "description": "競走名本題（全角30文字）",
+        "maxLength": 60
+      },
+      "race_name_short_10": {
+        "type": ["string", "null"],
+        "description": "競走名略称10文字（全角10文字）",
+        "maxLength": 20
+      },
+      "race_name_short_6": {
+        "type": ["string", "null"],
+        "description": "競走名略称6文字（全角6文字）",
+        "maxLength": 12
+      },
+      "race_name_short_3": {
+        "type": ["string", "null"],
+        "description": "競走名略称3文字（全角3文字）",
+        "maxLength": 6
+      },
+      "grade_cd": {
+        "type": ["string", "null"],
+        "description": "グレードコード（1文字、A:G1, B:G2, C:G3 等）",
+        "maxLength": 1
+      },
+      "starter_count": {
+        "type": ["string", "null"],
+        "description": "出走頭数（2バイト文字列）",
+        "maxLength": 2
+      },
+      "horse_cd": {
+        "type": ["string", "null"],
+        "description": "血統登録番号（10文字）",
+        "maxLength": 10
+      },
+      "horse_name": {
+        "type": ["string", "null"],
+        "description": "馬名（全角18文字）",
+        "maxLength": 36
+      }
+    }
+  }
+}

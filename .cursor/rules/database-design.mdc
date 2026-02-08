@@ -196,14 +196,24 @@ alwaysApply: true
 
 ### 11. パーティショニング戦略
 
-**データ量が膨大になるテーブルは年単位でパーティショニングする。**
+**データ量が膨大になるテーブルは年単位でパーティショニングし、`pg_partman` で自動管理する。**
 
-**パーティショニング対象**:
+**パーティショニング対象（pg_partman 管理、2020年〜）**:
 
-- `races`: 年単位（`date`カラム）
 - `race_entries`: 年単位（`race_date`カラム）
+- `odds`: 年単位（`race_date`カラム）
 - `odds_win_history`: 年単位（`race_date`カラム）
 - `training_records`: 年単位（`training_date`カラム）
+- `race_events`: 年単位（`happened_at`カラム）
+- `race_entry_snapshots`: 年単位（`snapshot_time`カラム）
+
+**パーティション管理**:
+
+- `init.sql` で `partman.create_parent()` を呼び出してパーティションセットを登録する
+- `pg_cron`（毎月1日 02:00）で `run_maintenance_proc()` を実行し、新年度パーティションを自動追加する
+- `pg_jobmon` でメンテナンスの成否・所要時間を `jobmon.job_log` に記録する
+- DEFAULT パーティションにデータが入った場合は `partition_data_proc()` で再配置する
+- 年次メンテナンスでの手動パーティション追加は不要である
 
 **パーティションキー**:
 

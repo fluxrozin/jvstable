@@ -38,7 +38,7 @@ NordVPN を Docker コンテナ内で動作させるには、以下の3つが全
 │  └────────────────────────────────────────────────────┘  │
 │                         ▼                                 │
 │  ┌────────────────────────────────────────────────────┐  │
-│  │ Dockerfile                                         │  │
+│  │ Dockerfile.scraper                                  │  │
 │  │ ・iptables, iproute2, kmod 等のパッケージ         │  │
 │  │ ・iptables-legacy への切り替え ← 最重要           │  │
 │  │ ・NordVPN CLI のインストール                       │  │
@@ -78,7 +78,7 @@ scraper:
 
 **重要**: `cap_add` と `devices` の設定がないと、VPN トンネルの作成やルーティング設定ができず接続に失敗する。
 
-### 2.3 Dockerfile（NordVPN 関連部分）
+### 2.3 Dockerfile.scraper（NordVPN 関連部分）
 
 ```dockerfile
 FROM ubuntu:24.04
@@ -202,7 +202,7 @@ and try again.
 **日時**: 2026-02-07 02:11 UTC
 
 **変更内容**:
-1. `Dockerfile` に `iptables`, `iproute2`, `iputils-ping` を追加
+1. `Dockerfile.scraper` に `iptables`, `iproute2`, `iputils-ping` を追加
 2. `entrypoint.sh` に以下の NordVPN 設定を追加:
    ```bash
    nordvpn set technology openvpn
@@ -237,7 +237,7 @@ We couldn't connect you to the VPN.
 **日時**: 2026-02-07 03:08 UTC
 
 **変更内容**:
-1. `Dockerfile` に `kmod`（modprobe 用）、`dnsutils`（nslookup 用）を追加
+1. `Dockerfile.scraper` に `kmod`（modprobe 用）、`dnsutils`（nslookup 用）を追加
 2. `entrypoint.sh` に以下の診断ステップを追加:
    - `/dev/net/tun` の存在確認、なければ `mknod` で作成
    - `modprobe tun` の試行
@@ -269,7 +269,7 @@ NordVPN（OpenVPN）が VPN トンネルのルーティングルールを設定�
 **日時**: 2026-02-07 04:11 UTC
 
 **変更内容**:
-`Dockerfile` に以下を追加:
+`Dockerfile.scraper` に以下を追加:
 ```dockerfile
 update-alternatives --set iptables /usr/sbin/iptables-legacy && \
 update-alternatives --set ip6tables /usr/sbin/ip6tables-legacy
@@ -330,7 +330,7 @@ iptables v1.8.10 (nf_tables): Could not fetch rule set generation id: Invalid ar
 
 **原因**: コンテナ内の iptables が nf_tables バックエンドを使用しているが、ホストカーネルは iptables-legacy を使用している。
 
-**対処**: Dockerfile で iptables-legacy に切り替える。
+**対処**: `Dockerfile.scraper` で iptables-legacy に切り替える。
 ```dockerfile
 update-alternatives --set iptables /usr/sbin/iptables-legacy
 update-alternatives --set ip6tables /usr/sbin/ip6tables-legacy

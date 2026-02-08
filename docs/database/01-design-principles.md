@@ -2,6 +2,8 @@
 
 本ドキュメントでは、JVStable データベースの設計原則、キー設計方針、正規化方針、JSONB最適化、グラフ構造対応を定義する。
 
+正本は `schemas/init.sql`（テーブル定義）、`schemas/indexes.sql`（インデックス）、`schemas/views.sql`（ビュー・MV）である。
+
 ---
 
 ## 目次
@@ -13,13 +15,14 @@
 5. [出馬表中心の設計](#出馬表中心の設計)
 6. [適度な正規化](#適度な正規化)
 7. [JV-Data構造体の統合方針](#jv-data構造体の統合方針)
-8. [JSONBと検索パフォーマンスの最適化](#jsonbと検索パフォーマンスの最適化)
-9. [グラフ構造への対応](#グラフ構造への対応)
-10. [NULL許容性の方針](#null許容性の方針)
-11. [コード値管理ポリシー](#コード値管理ポリシー)
-12. [確定値と速報値の上書きルール](#確定値と速報値の上書きルール)
-13. [監査証跡の方針](#監査証跡の方針)
-14. [推奨テーブル構成](#推奨テーブル構成)
+8. [パーティショニング戦略](#パーティショニング戦略)
+9. [JSONBと検索パフォーマンスの最適化](#jsonbと検索パフォーマンスの最適化)
+10. [グラフ構造への対応](#グラフ構造への対応)
+11. [NULL許容性の方針](#null許容性の方針)
+12. [コード値管理ポリシー](#コード値管理ポリシー)
+13. [確定値と速報値の上書きルール](#確定値と速報値の上書きルール)
+14. [監査証跡の方針](#監査証跡の方針)
+15. [テーブル構成](#テーブル構成)
 
 ---
 
@@ -39,7 +42,10 @@
 | 最新マスタ正の方針 | 名称変更履歴を持たず、常に最新情報を正とする（YAGNI適用） |
 | ゴーストレコードパターン | データロード順序依存を解消しつつFK制約を維持する |
 | データ品質モニタリング | 残留ゴースト検知など、システムの健全性を維持する |
-| 拡張性 | パーティショニング対応、JV-Data構造体追加に対応する |
+| パーティショニング | 6テーブルを年単位でレンジパーティション（pg_partman + pg_jobmon 自動管理） |
+| 速報データ統合 | 6種の速報（WH/WE/AV/JC/TC/CC）を既存テーブルに統合する |
+| グラフ分析対応 | 血統・人脈・異質・競走関係のVIEWを提供する |
+| 機械学習対応 | MV によるフラットビュー、時系列JSON、統計の事前計算を行う |
 
 ---
 
@@ -48,10 +54,13 @@
 **PostgreSQL 18**を採用する。以下のPostgreSQL固有機能を使用するためである。
 
 - `JSONB`型による柔軟なデータ構造
-- 宣言的レンジパーティショニング
+- 宣言的レンジパーティショニング（パーティションテーブルに対するFK制約のサポート）
 - GINインデックスによるJSONB検索最適化
-- `pg_partman`による自動パーティション管理
-- `pg_cron`によるデータベースタスクスケジューリング
+- `GENERATED ALWAYS AS ... STORED` による導出カラム
+- マテリアライズドビューの `CONCURRENTLY` リフレッシュ
+- PL/pgSQL によるストアドプロシージャ
+
+`pg_partman`（自動パーティション管理）、`pg_jobmon`（パーティションメンテナンスの監視・ログ）、および `pg_cron`（タスクスケジューリング）を使用している。`init.sql` 内で `partman.create_parent()` を呼び出してパーティションセットを登録し、`pg_cron`（毎月1日 02:00）で `run_maintenance_proc()` を実行して新年度パーティションを自動作成する。pg_jobmon はメンテナンスの成否・所要時間を `jobmon.job_log` テーブルに記録し、3回連続失敗時にアラートを発する。
 
 ---
 
@@ -59,55 +68,62 @@
 
 テーブルの性質に応じて**ナチュラルキー**と**サロゲートキー**を使い分ける。
 
-| テーブル | 主キー | キータイプ | 理由 |
-|---------|-------|-----------|------|
-| `races` | `race_id` | ナチュラルキー | 複合キー（YYYYKKJJRRNN）を文字列結合、検索効率とJOINの簡素化、型はVARCHAR(12) |
-| `horses` | `horse_cd` | ナチュラルキー | 血統登録番号（JV-Dataで一意） |
-| `jockeys` | `jockey_cd` | ナチュラルキー | 騎手コード（JV-Dataで一意） |
-| `trainers` | `trainer_cd` | ナチュラルキー | 調教師コード（JV-Dataで一意） |
-| `breeders` | `breeder_cd` | ナチュラルキー | 生産者コード（JV-Dataで一意） |
-| `owners` | `owner_cd` | ナチュラルキー | 馬主コード（JV-Dataで一意） |
-| `race_entries` | `(id, race_date)` | サロゲートキー＋パーティションキー | 主キーに race_date を含む（パーティション必須）。複合ユニーク: (race_id, horse_number, race_date) |
-| `odds` | `id` (SERIAL) | サロゲートキー | 複合ユニーク制約で一意性を保証 |
-| `odds_win_history` | `id` (SERIAL) | サロゲートキー | 履歴データ、複合ユニーク制約で一意性を保証 |
-| `payouts` | `id` (SERIAL) | サロゲートキー | 複合ユニーク制約で一意性を保証 |
-| `ticket_counts` | `id` (SERIAL) | サロゲートキー | 複合ユニーク制約で一意性を保証 |
-| `training_records` | `id` (SERIAL) | サロゲートキー | 時系列データ、複合ユニーク制約で一意性を保証 |
+### マスタテーブル（ナチュラルキー）
+
+JV-Dataで定義された一意識別子をそのまま主キーとして使用する。
+
+| テーブル | 主キー | 型 | 説明 |
+|---------|-------|------|------|
+| `races` | `race_id` | VARCHAR(12) | 複合キー（YYYYKKJJRRNN）を文字列結合 |
+| `horses` | `horse_cd` | VARCHAR(10) | 血統登録番号 |
+| `jockeys` | `jockey_cd` | VARCHAR(5) | 騎手コード |
+| `trainers` | `trainer_cd` | VARCHAR(5) | 調教師コード |
+| `breeders` | `breeder_cd` | VARCHAR(5) | 生産者コード |
+| `owners` | `owner_cd` | VARCHAR(6) | 馬主コード |
+| `breeding_horses` | `breeding_reg_no` | VARCHAR(10) | 繁殖登録番号 |
+| `etl_watermarks` | `phase` | VARCHAR(20) | ETLフェーズ名 |
+
+### マスタテーブル（複合ナチュラルキー）
+
+| テーブル | 主キー | 説明 |
+|---------|-------|------|
+| `code_masters` | `(code_type, code_value)` | コード種別＋コード値 |
+| `courses` | `(course_cd, track_cd, distance)` | 競馬場＋トラック＋距離 |
+| `course_records` | `(course_cd, track_cd, distance, record_type)` | コース＋レコード種別 |
+| `pedigree_closure` | `(ancestor_cd, descendant_cd, generation)` | 祖先＋子孫＋世代 |
+| `dm_mining_predictions` | `(race_id, horse_number, record_type)` | レース＋馬番＋データ区分 |
+| `tm_mining_predictions` | `(race_id, horse_number, record_type)` | レース＋馬番＋データ区分 |
+
+### トランザクション・履歴テーブル（サロゲートキー）
+
+SERIAL/BIGSERIAL を主キーとし、複合ユニーク制約で一意性を保証する。パーティションテーブルはパーティションキーを主キーに含める。
+
+| テーブル | 主キー | パーティションキー | ユニーク制約 |
+|---------|-------|-----------------|------------|
+| `race_entries` | `(id, race_date)` | `race_date` | `(race_id, horse_number, race_date)` |
+| `odds` | `(id, race_date)` | `race_date` | `(race_id, odds_type, horse_numbers, race_date)` |
+| `odds_win_history` | `(id, race_date)` | `race_date` | `(race_id, horse_number, announcement_timestamp, race_date)` |
+| `payouts` | `id` | — | `(race_id, payout_type, horse_numbers)` |
+| `training_records` | `(id, training_date)` | `training_date` | `(horse_cd, training_date, training_time, course_type, training_course_cd)` |
+| `race_entries_extra` | `id` | — | `(race_id, horse_number)` |
+| `race_events` | `(id, happened_at)` | `happened_at` | — |
+| `race_entry_snapshots` | `(id, snapshot_time)` | `snapshot_time` | `(race_id, horse_number, snapshot_timing, snapshot_time)` |
+| `error_logs` | `id` | — | — |
+| `audit_logs` | `id` | — | — |
 
 ### 設計理由
 
-- **マスターデータ**: JV-Dataで定義された一意識別子をそのまま使用する（ナチュラルキー）
+- **マスターデータ**: JV-Dataで定義された一意識別子をそのまま使用する（ナチュラルキー）。マスターデータとの結合が自然であり、JV-Dataとの対応が明確である
 - **トランザクションデータ**: サロゲートキー（SERIAL）を使用し、複合ユニーク制約で一意性を保証する
-- **メリット**: マスターデータとの結合が自然であり、JV-Dataとの対応が明確である
+- **パーティションテーブル**: PostgreSQLの制約により、主キーにパーティションキーを含める必要がある
 
 ---
 
 ## 名称管理の方針
 
-**方針**: 一意なIDによる最新名称管理（Current Master Policy）
+名称変更履歴テーブル（History Table）は作成しない。すべての名称は一意のコード（`jockey_cd`, `trainer_cd`, `horse_cd`）に基づいて管理し、マスタテーブル上の**「最新の名称」のみを正**とする（Current Master Policy）。ETL では UPSERT で最新化する。
 
-騎手・調教師・馬の名称変更履歴テーブル（History Table）は作成しない。すべての名称は、一意のコード（`jockey_cd`, `trainer_cd`, `horse_cd`）に基づいて管理し、マスタテーブル上の**「最新の名称」のみを正**とする。
-
-過去のレース結果を表示する際も、当時の名称ではなく、現在（最新）の名称を表示する仕様とする。
-
-### 採用理由
-
-1. **分析・予測における一貫性の担保**:
-   - 本システムの主目的は競馬データの分析と予測である
-   - 分析において重要なのは「誰が乗ったか（同一人物性の特定）」であり、「当時どう呼ばれていたか（ラベル）」ではない
-   - IDによる管理を徹底することで、改名前後のデータを分断することなく、通算成績や傾向分析を正確かつ高速に行うことができる
-
-2. **ユーザーの認知負荷軽減**:
-   - データ利用者（分析者）にとって、過去のレース表を見た際に「旧姓」や「改名前の馬名」で表示されることは、現在の知識との脳内変換を強いるため、ノイズとなる
-   - 「現在の名称」で統一されている方が、直感的な人物・馬の特定が容易である
-
-3. **クエリパフォーマンスと保守性（YAGNI）**:
-   - 「3回以上の改名」や「特定時点の厳密な再現」は極めて稀なユースケースである
-   - これに対応するために、すべてのクエリで「日付範囲結合（Date Range Join）」を強制するのは、システム全体のパフォーマンスを著しく低下させる
-
-### 実装方針
-
-データの取り込み（ETL）においては、**UPSERT (INSERT ON CONFLICT)** を使用し、常にマスタデータを最新の状態に自動更新する。
+→ 採用理由の詳細: [decisions.md](../app/decisions.md) C24
 
 ---
 
@@ -121,77 +137,98 @@
 - 前走データ、血統データの取得を高速化する
 - JOINの回数を最小化する
 
+### 実装方法
+
+- `race_entries`から`horse_cd`で馬の前走データを取得可能（インデックス: `idx_race_entries_horse_date`）
+- `race_entries`から`jockey_cd`で騎手の前走データを取得可能（インデックス: `idx_race_entries_jockey_date`）
+- `race_entries`から`trainer_cd`で調教師の前走データを取得可能（インデックス: `idx_race_entries_trainer_date`）
+- `race_entries`から`owner_cd`で馬主の前走データを取得可能（インデックス: `idx_race_entries_owner_date`）
+- `race_entries`から`horse_cd`で血統データを取得可能（`horses`テーブルから3代血統まで直接取得、JOIN 1回のみ）
+- 冗長化カラム（`race_date`, `course_cd`, `track_cd`, `distance`, `track_condition_cd`）によりJOIN不要で検索条件を指定可能
+
 ---
 
 ## 適度な正規化
 
 過度な正規化を避け、実用的なバランスを取る。
 
-**正規化するもの**:
+### 正規化するもの
 
 - マスターデータ（`horses`, `jockeys`, `trainers`, `breeders`, `owners`）
 - 理由: データの整合性と更新の容易さを確保するため
 
-**正規化しないもの**:
+### 非正規化するもの
 
-- `race_entries`に冗長なフィールドを含める（`race_date`, 騎手名、調教師名など）
-- 理由: 頻繁なJOINを避け、パフォーマンスを向上させるため
+**`race_entries`への冗長化**:
+
+| カラム | 同期元 | 理由 |
+|--------|--------|------|
+| `race_date` | `races.date` | 前走データ取得時のJOIN回避、パーティションキー |
+| `course_cd` | `races.course_cd` | 条件検索用 |
+| `track_cd` | `races.track_cd` | 条件検索用 |
+| `distance` | `races.distance` | 条件検索用 |
+| `track_condition_cd` | `races.track_condition_cd` | 条件検索用 |
+| `jockey_name` | `jockeys.jockey_name` | 表示用スナップショット |
+| `trainer_name` | `trainers.trainer_name` | 表示用スナップショット |
+| `owner_name` | `owners.owner_name` | 表示用スナップショット |
+| `horse_name` | `horses.horse_name` | 表示用スナップショット |
+
+**`horses`への血統データ非正規化**:
+
+- 3代血統まで完全に非正規化して保持（`sire_cd`/`sire_name` ～ `dam_dam_dam_cd`/`dam_dam_dam_name`、計30カラム）
+- 血統取得時のJOINが不要（`horses`テーブルから直接取得可能）
+- 馬名更新時はトリガー（`trg_update_descendant_pedigree`）で子孫馬の血統名称を自動更新
+
+**`horses`への統計データ非正規化**:
+
+- 累計賞金・着回数統計はJV-Data由来カラム（`total_*_prize`, `finish_total` JSONB等）で`horses`テーブルに直接保持
 
 ---
 
 ## JV-Data構造体の統合方針
 
-### racesテーブルに統合（5構造体）
+JV-Dataの30以上の構造体を27テーブル + 8MV + 8VIEW に統合している。各構造体がどのテーブルに対応するかのマッピングは、アプリケーション設計書を参照する。
 
-| JV-Data構造体 | 用途 | 統合フィールド | 情報区分 |
-|--------------|------|---------------|---------|
-| **JV_RC_RECORD** | レースのレコードタイム情報 | `post_record_type`, `post_record_time`, `post_record_horse_info`, `post_record_update_type` | 事後情報 |
-| **JV_WE_WEATHER** | 天候・馬場状態の変更情報 | `weather_cd_before`, `track_condition_cd_before`, `track_moisture_before` | 事前情報 |
-| **JV_CC_INFO** | コース（距離・トラック）の変更情報 | `distance_before`, `track_cd_before`, `course_type_cd_before` | 事前情報 |
-| **JV_TC_INFO** | 発走時刻の変更情報 | `start_time_before` | 事前情報 |
-| **JV_YS_SCHEDULE** | 開催スケジュール情報 | `weekday_cd`, `qualification_cd`, `weight_class_cd`, `graded_race_info`（重賞情報の配列） | 事前情報 |
+→ 詳細: [03-data-sources.md](../app/spec/03-data-sources.md) セクション 5「JV-Data構造体のテーブルマッピング」
 
-### race_entriesテーブルに統合（4構造体）
+---
 
-| JV-Data構造体 | 用途 | 統合フィールド | 情報区分 |
-|--------------|------|---------------|---------|
-| **JV_JC_INFO** | 騎手変更の情報 | `jockey_cd_before`, `jockey_name_before`, `jockey_short_name_before`, `apprentice_cd_before` | 事前情報 |
-| **JV_WH_BATAIJYU** | レース前の馬体重情報 | `body_weight`, `weight_diff_sign`, `weight_diff` | 事前情報 |
-| **JV_AV_INFO** | 出走取消や競走除外の情報 | `exception_cd` | 事前情報 |
-| **JV_DM_INFO** | データマイニングによる予想情報 | `dm_type`, `dm_time`, `dm_error_plus`, `dm_error_minus`, `dm_rank`, `running_style_type` | 事前情報 |
+## パーティショニング戦略
 
-### race_entries_extraテーブルに分離
+データ量が大きいテーブルは年単位でレンジパーティショニングする。
 
-| データ | 用途 | 統合フィールド | 情報区分 |
-|--------|------|---------------|---------|
-| **厩舎コメント** | 厩舎コメント | `stable_comment`, `stable_comment_source`, `stable_comment_date` | 事前情報 |
-| **談話評価** | 関係者談話に基づく評価 | `discourse_evaluation` | 事前情報 |
+### パーティション対象テーブル
 
-**分離理由**: 長文テキストである厩舎コメントや使用頻度が低い談話評価はサイズが大きく使用頻度が低いため、`race_entries`のテーブルスキャン効率を維持するために分離する。
+| テーブル | パーティションキー | 型 | 範囲 |
+|---------|-----------------|------|------|
+| `race_entries` | `race_date` | DATE | 2020～現在年+2 + DEFAULT |
+| `odds` | `race_date` | DATE | 2020～現在年+2 + DEFAULT |
+| `odds_win_history` | `race_date` | DATE | 2020～現在年+2 + DEFAULT |
+| `training_records` | `training_date` | DATE | 2020～現在年+2 + DEFAULT |
+| `race_events` | `happened_at` | TIMESTAMP WITH TIME ZONE | 2020～現在年+2 + DEFAULT |
+| `race_entry_snapshots` | `snapshot_time` | TIMESTAMP WITH TIME ZONE | 2020～現在年+2 + DEFAULT |
 
-### 別テーブルとして管理
+### パーティション管理方式
 
-| JV-Data構造体 | 用途 | テーブル名 | 備考 |
-|--------------|------|----------|------|
-| **JV_O1_ODDS_TANFUKUWAKU** | 単勝オッズ（履歴） | `odds_win_history` | 履歴として保存 |
-| **JV_O1_ODDS_TANFUKUWAKU** | 単勝・複勝・枠連オッズ（確定値） | `odds` | 単複枠の確定値（事後情報）を odds に保存。単勝履歴は odds_win_history |
-| **JV_O2_ODDS_UMAREN** など | 馬連・ワイド・馬単（最終値） | `odds` | O2/O3/O4 のみ。O5/O6 は投入しない |
-| **JV_HR_PAY** | 払戻金情報 | `payouts` | 最新値のみ保存 |
-| **JV_H1_HYOSU_ZENKAKE** | 票数（単勝・複勝） | `ticket_counts` | H1 のみ。H6 は投入しない |
-| **JV_BR_BREEDER** | 生産者情報 | `breeders` | マスターテーブル |
-| **JV_BN_BANUSI** | 馬主情報 | `owners` | マスターテーブル |
-| **JV_UM_UMA** | 馬マスタ（賞金・着回数・3代血統含む） | `horses` | マスターテーブル |
-| **JV_HC_HANRO** | 走路調教の情報 | `training_records` | 独立テーブル、時系列データ |
-| **JV_CK_UMA** | 出走別着度数（馬） | `mv_horse_statistics` | マテリアライズドビュー |
-| **JV_CK_KISYU** | 出走別着度数（騎手） | `mv_jockey_statistics` | マテリアライズドビュー |
-| **JV_CK_CHOKYOSI** | 出走別着度数（調教師） | `mv_trainer_statistics` | マテリアライズドビュー |
+- **pg_partman 自動管理**: `init.sql` 内で `partman.create_parent()` を呼び出し、パーティションセットを pg_partman に登録する
+- `p_start_partition => '2020-01-01'`、`p_premake => 2` で、2020年から現在年+2年先まで自動作成する
+- 新年度パーティションは `pg_cron`（毎月1日 02:00）で `run_maintenance_proc()` を実行して自動追加される
+- `pg_jobmon` でメンテナンスの成否・所要時間を `jobmon.job_log` に記録し、3回連続失敗時にアラートを発する
+- パーティション命名規則は pg_partman の標準形式（`{table}_p{YYYYMMDD}`）に従う
 
-### 統合のメリット
+### パーティションキーの制約
 
-1. **テーブル数の削減**: 統合前37テーブル → 統合後15テーブル（コアテーブル6 + オッズ・払戻金4 + 追加5）+ マテリアライズドビュー3
-2. **クエリの簡素化**: JOINの回数を削減、関連データを1つのテーブルから取得可能
-3. **データの整合性**: 関連データを同じテーブルに保存することで整合性を確保
-4. **I/O効率の向上**: 使用頻度の低いデータを分離し、テーブルスキャン効率を改善
+PostgreSQLの制約により、パーティションテーブルの主キーにはパーティションキーを含める必要がある。
+
+- 例: `race_entries` の主キーは `(id, race_date)` であり、`id` だけでは不可
+- ユニーク制約にもパーティションキーを含める: `UNIQUE(race_id, horse_number, race_date)`
+
+### パーティション対象外
+
+以下のテーブルはデータ量が比較的小さいか、パーティション化のメリットが薄いため、通常テーブルとする。
+
+- `races`（レース数は年間数千件程度）
+- `odds`, `payouts`（レース単位のデータ量が限定的）
 
 ---
 
@@ -216,50 +253,43 @@ JSONB型は柔軟性が高いが、数千万件規模のデータに対してJSO
 
 **具体例**:
 
-- **上がり3ハロン（post_last_3f_time）**: JV-Dataの文字列（例: '345'）ではなく、`DECIMAL`（34.5）として保持し、数値範囲検索（例: `<= 34.0`）を高速化する
+- **上がり3ハロン（post_last_3f_time）**: JV-Dataの文字列（例: '345'）ではなく、`DECIMAL(4,1)`（34.5）として保持し、数値範囲検索（例: `<= 34.0`）を高速化する
 - **4コーナー通過順位（post_position_4c）**: `INTEGER`として保持し、位置取りによるフィルタリングを容易にする
+- **走破タイム（post_time_sec）**: 文字列 `post_time` とは別に `DECIMAL(5,1)` として秒数を保持し、タイム比較を高速化する
+- **着差（post_margin_length）**: コード値 `post_margin_cd` とは別に `DECIMAL(4,2)` として馬身数を保持し、数値フィルタリングを可能にする
+
+### JSONB使用箇所の一覧
+
+| テーブル | カラム | 内容 |
+|---------|--------|------|
+| `races` | `graded_race_info` | 重賞情報（グレード・距離等） |
+| `races` | `eligibility_codes` | 出走条件コード配列 |
+| `races` | `post_corner_info` | コーナー通過順位 |
+| `races` | `post_prize_money` / `post_prize_money_additional` | 着順別賞金 |
+| `race_entries` | `post_winner_info` | 勝ち馬情報 |
+| `horses` | `finish_total`, `finish_jra` 等 | 着回数統計 |
+| `jockeys`, `trainers` | `career_record`, `current_season_record` 等 | 成績統計 |
+| `odds` | `horse_numbers` | 馬番組合せ |
+| `payouts` | `horse_numbers` | 馬番組合せ |
+| `training_records` | `lap_times` | ラップタイム配列 |
+| `race_events` | `payload` | イベント詳細 |
+| `race_entry_snapshots` | `payload` | スナップショットデータ |
 
 ---
 
 ## グラフ構造への対応
 
-Graph Neural Networks (GNN) やEmbedding（Node2Vec等）の適用を見据え、リレーショナルデータから「グラフのエッジリスト」を抽出する仕組みを整備する。
+GNN・Embedding 向けにリレーショナルデータからエッジリストを抽出する VIEW を提供する。専用テーブルは作成しない。
 
-### グラフ構造化の対象
+| VIEW | 内容 |
+|------|------|
+| `v_graph_pedigree_edges` | 血統グラフ（子→父/母） |
+| `v_graph_human_edges` | 人脈グラフ（騎手×調教師×馬主） |
+| `v_graph_hetero_edges` | 異質グラフ（馬×騎手×調教師×コース） |
+| `v_graph_competition_edges` | 競走関係グラフ（対戦勝利） |
 
-1. **血統グラフ（Pedigree Graph）**:
-   - **ノード**: 馬
-   - **エッジ**: 子 → 父 (sire), 子 → 母 (dam)
-   - **用途**: 血統背景の埋め込み、遺伝的影響の伝播分析
-
-2. **人脈・関係グラフ（Human Relations Graph）**:
-   - **ノード**: 騎手、調教師、馬主
-   - **エッジ**:
-     - 騎手 → 所属調教師 (affiliation)
-     - 騎手 → 調教師 (collaboration: レースでの騎乗依頼頻度)
-     - 馬主 → 調教師 (entrust: 預託頻度)
-   - **用途**: 「勝てるライン（騎手×調教師）」の発見、厩舎の主戦騎手判定
-
-3. **異質グラフ（Heterogeneous Graph）**:
-   - **ノード**: 馬、騎手、調教師、コース（競馬場・トラック・距離の複合）
-   - **エッジ**:
-     - Horse --[ridden_by]--> Jockey
-     - Horse --[trained_by]--> Trainer
-     - Horse --[raced_at]--> Course
-   - **用途**: GNNによる「相性」の埋め込み（メタパス学習）、コールドスタート対策
-
-4. **競走関係グラフ（Competition Graph）**:
-   - **ノード**: 馬
-   - **エッジ**: Horse A --[beat]--> Horse B (対戦勝利)
-   - **属性**: 着差、レースグレード、馬場状態
-   - **用途**: 対戦成績の相対評価、推移律による強さの推定
-
-### 実装方針
-
-- 専用のテーブルは作成せず、分析用VIEW (`v_graph_xxx_edges`) を定義する
-- 出力フォーマットは一般的なグラフライブラリ（NetworkX, PyG）で読み込みやすい `source_id`, `target_id`, `relation_type`, `weight` 形式とする
-
-→ 参照: [31-views-graph.md](31-views-graph.md)
+→ VIEW 定義の詳細: [31-views-graph.md](31-views-graph.md)
+→ 設計判断の詳細: [decisions.md](../app/decisions.md) C09
 
 ---
 
@@ -281,6 +311,10 @@ Graph Neural Networks (GNN) やEmbedding（Node2Vec等）の適用を見据え�
    - 出走取消や競走除外となった馬の着順やタイムは `NULL` となる
    - これは「適用外」を意味する
 
+4. **仮登録（馬番未定）**:
+   - `race_entries.horse_number` は仮登録段階では `NULL` を許容する
+   - 枠順確定後に上書きされる
+
 ### 具体的な適用ルール
 
 - **主キー・外部キー相当のカラム**: 原則 `NOT NULL`。ただし、外部キー制約を緩和しているカラム（`trainer_cd`など）については、地方・海外データの場合に限り `NULL` を許容する場合がある
@@ -291,31 +325,21 @@ Graph Neural Networks (GNN) やEmbedding（Node2Vec等）の適用を見据え�
 
 ## コード値管理ポリシー
 
-JV-Data仕様書に定義される多種多様な区分コード（天候、馬場状態、トラックコード、所属等）は、汎用コードマスタ（code_masters）テーブルにて一元管理する。
+区分コードは汎用コードマスタ（`code_masters`）テーブルで一元管理する。トランザクションテーブルから `code_masters` への FK 制約は設定しない（Fail-Soft 設計）。
 
-- トランザクションテーブル（races, race_entries 等）から code_masters への外部キー制約（FK）は設定しない
-- アプリケーションレベルでは、これらコード値を定数（Enum）として定義し、可読性と保守性を担保する
-
-### 採用理由
-
-- 速報系・訂正系のETLで、未知コードや追加コードが出現してもロードを継続するため（Fail-Soft）
-- 大量データのロードでFK検証がボトルネックになることを回避するため
-- 画面表示や検証はアプリ側のEnumと code_masters の同期により担保する
+→ 採用理由の詳細: [decisions.md](../app/decisions.md) C25
 
 ### 地方・海外対応
 
-- `belonging_cd` は全マスタ（horses, jockeys, trainers, owners）に存在するが**NULL許容**である。NAR/海外や未確定時は未設定でよい
-- `tresen_kubun_cd`（トレセン区分）は中央限定の概念であり、**NULL許容**である。NAR/海外のデータでは未提供を正として扱う
-- `training_records.race_id` は任意（**NULL許容**）である。紐付けできない開催は未設定で問題ない
-- FKは厳密整合性よりロード継続性を優先し、欠損時は**Ghost Record**（is_stub=TRUE）で暫定登録する
+- `belonging_cd` は全マスタで **NULL許容**である。NAR/海外・未確定時は未設定でよい
+- `training_records.race_id` は任意（**NULL許容**）である。プロシージャ `refresh_training_record_race_ids()` で後方から推定更新する
+- FK は厳密整合性よりロード継続性を優先し、欠損時は **Ghost Record**（`is_stub=TRUE`）で暫定登録する
 
 **外国馬・地方馬の扱い**:
 
 - **中央競馬所属外の馬**: `belonging_cd = '3'`（地方）または`'4'`（外国）として管理
 - **horse_cd体系**: JV-Dataの血統登録番号体系に準拠（中央・地方・外国で統一）
-- **データ取得方針**:
-  - 中央競馬のレースに出走した地方・外国馬のみを対象とする
-  - 地方競馬のみのレースデータは対象外（将来対応の可能性あり）
+- **データ取得方針**: 中央競馬のレースに出走した地方・外国馬のみを対象とする
 
 → 参照: [20-relationships.md#ゴーストレコードパターン](20-relationships.md#ゴーストレコードパターン)
 
@@ -323,87 +347,104 @@ JV-Data仕様書に定義される多種多様な区分コード（天候、馬�
 
 ## 確定値と速報値の上書きルール
 
-**原則: 確定値を速報値で上書きしてはならない。**
+確定値を速報値で上書きしてはならない。詳細なルール（許容する更新パターン、データ区分の扱い、現在の運用）は ETL 設計書を参照する。
 
-JV-Data では同一キーに対して速報（中間・前日売最終・最終）と確定（4:確定, 5:確定(月曜)）の両方が配信される。**既に確定値が格納されている行を、後から届いた速報値で上書きしてはならない。** 対象は、速報と確定の両方を受け取り得るテーブル（odds, odds_win_history, dm_mining_predictions, tm_mining_predictions。races / race_entries の事後情報が速報成績・確定成績の両方で提供される場合も同様）とする。
-
-- **許容する更新**: 速報→速報（新しい速報で上書き）、速報→確定（確定で上書き）、未登録→速報、未登録→確定。
-- **禁止する更新**: 確定→速報（確定を速報で上書きしない）。
-
-**データ区分が意味を持つテーブルと持たないテーブル**: 行単位の `data_kbn` が意味を持つのは、**1 件の JV レコードが 1 DB 行（または同一データ区分の複数行）に対応する**テーブルに限る。例: odds（1 行 = O1/O2/O3/O4 の 1 セル）、odds_win_history（1 行 = O1 の 1 発表時点）、dm_mining_predictions / tm_mining_predictions（1 行 = DM/TM の 1 馬分）。これらでは「この行の値は速報か確定か」を行単位で一意に表せる。
-
-これに対し、**1 行が複数の JV レコード種別・複数回の更新の複合体**であるテーブル（races, race_entries）では、行単位の 1 個の data_kbn では意味がない。1 行が SE（出馬表・速報成績・確定成績）、WH（馬体重）、JC（騎手変更）等多様なソースで更新されるため、「どの列が速報か確定か」を 1 列では表せない。そのようなテーブルで上書き禁止を保証するには、**列単位または論理グループ単位**の区別（例: 事後情報用の data_kbn を別カラムで持つ、または「確定成績の SE でない限り post_* を更新しない」と ETL で制御する）が必要である。
-
-**現実的な運用（推奨）**: **過去の日付のデータに対して、速報データによる更新をかけない。** option=2（速報系）で取得したデータは、対象の日付が「当日」または「今週の開催日」に限り DB に反映し、過去日付には適用しない。これにより、データ区分を投入せずとも「確定を速報で上書きしない」を保証できる。詳細は [40-etl-overview.md](40-etl-overview.md) の「データ更新ルール」を参照する。
-
-現設計ではデータ区分を投入しておらず、実装では単純な ON CONFLICT DO UPDATE のため、**運用で上記を守らない場合は確定値が速報値で上書きされるリスクがある**。区別の投入と条件付き更新（data_kbn による条件付き UPDATE）は [12-tables-odds.md](12-tables-odds.md) の「確定値と速報値の区別」を参照する。
+→ 詳細: [40-etl-overview.md](40-etl-overview.md) セクション 3「データ更新ルール」
+→ 設計判断: [decisions.md](../app/decisions.md) C26
+→ 将来課題（区別カラム導入）: [12-tables-odds.md](12-tables-odds.md)
 
 ---
 
 ## 監査証跡の方針
 
-**現時点での方針**: 監査証跡（誰がいつ更新したか）は**対象外**とする。
+現時点では監査証跡は対象外である。将来必要になった場合は `audit_logs` テーブル（[13-tables-auxiliary.md](13-tables-auxiliary.md) に定義済み）を活用する。
 
-**理由**:
-
-- 本システムの主目的は競馬データの分析と予測であり、データの変更履歴の追跡は必須ではない
-- データ更新はETLプロセスによる自動更新が主であり、手動更新は想定していない
-- 監査証跡の実装は、ストレージ容量とパフォーマンスに影響を与える
-
-**将来の対応**:
-
-- 手動データ修正機能を追加する場合は、`audit_logs`テーブル（[13-tables-auxiliary.md](13-tables-auxiliary.md)に定義済み）を活用する
-- マスタデータの変更履歴が必要になった場合は、`audit_logs`テーブルに記録する
+→ 設計判断の詳細: [decisions.md](../app/decisions.md) C27
 
 ---
 
-## 推奨テーブル構成
+## テーブル構成
 
-### マスタテーブル
+### マスタテーブル（9テーブル）
 
-1. **courses (コース情報)**: 競馬場・コースの物理特性（外部データで補完）
-2. **horses (馬情報)**: 馬の基本情報と3代血統情報（非正規化設計）
-3. **jockeys (騎手情報)**: 騎手の基本情報（所属調教師との関連）
-4. **jockey_transfers (騎手所属履歴)**: 騎手の所属変更履歴
-5. **trainers (調教師情報)**: 調教師の基本情報（東西所属情報）
-6. **breeders (生産者情報)**: 生産者の基本情報
-7. **owners (馬主情報)**: 馬主の基本情報
-8. **code_masters (コードマスター)**: 各種コード値の意味を管理
+| # | テーブル | 説明 | 主キー |
+|---|---------|------|-------|
+| 1 | `horses` | 馬情報（3代血統・統計データ含む） | `horse_cd` |
+| 2 | `jockeys` | 騎手情報（成績統計JSONB含む） | `jockey_cd` |
+| 3 | `trainers` | 調教師情報（成績統計JSONB含む） | `trainer_cd` |
+| 4 | `breeders` | 生産者情報 | `breeder_cd` |
+| 5 | `owners` | 馬主情報 | `owner_cd` |
+| 6 | `courses` | コース物理特性 | `(course_cd, track_cd, distance)` |
+| 7 | `course_records` | コースレコードタイム | `(course_cd, track_cd, distance, record_type)` |
+| 8 | `breeding_horses` | 繁殖馬マスタ（血統閉包4・5代用） | `breeding_reg_no` |
+| 9 | `code_masters` | 各種コード値の意味を管理 | `(code_type, code_value)` |
 
 → 参照: [10-tables-master.md](10-tables-master.md)
 
-### レース系テーブル
+### レース系テーブル（5テーブル）
 
-1. **races (レース情報)**: レースの基本情報とレースレベルの変更情報（パーティショニング対応）
-2. **race_entries (出走馬情報)**: 出馬表の中心テーブル（パーティショニング対応）
-3. **race_entries_extra (出走馬追加情報)**: 厩舎コメント
-4. **race_events (レース変更イベントログ)**: 速報情報の時系列記録
+| # | テーブル | 説明 | パーティション |
+|---|---------|------|-------------|
+| 1 | `races` | レース情報（天候・コース変更統合） | — |
+| 2 | `race_entries` | 出馬表の中心テーブル | `race_date` |
+| 3 | `race_entries_extra` | 厩舎コメント等 | — |
+| 4 | `race_events` | レース変更イベントログ | `happened_at` |
+| 5 | `race_entry_snapshots` | 出走馬スナップショット履歴 | `snapshot_time` |
 
 → 参照: [11-tables-races.md](11-tables-races.md)
 
-### オッズ・払戻金テーブル
+### オッズ・払戻金テーブル（4テーブル）
 
-1. **odds (オッズ情報 - 最新値)**: すべてのオッズタイプの最新値
-2. **odds_win_history (単勝オッズ履歴)**: 単勝オッズの履歴データ（パーティショニング対応）
-3. **payouts (払戻金情報)**: 各種払戻金情報
-4. **ticket_sales_history (券種別売上履歴)**: 券種別合計票数の履歴
+| # | テーブル | 説明 | パーティション |
+|---|---------|------|-------------|
+| 1 | `odds` | オッズ確定値（単複枠馬連ワイド馬単） | — |
+| 2 | `odds_win_history` | 単勝オッズ履歴 | `race_date` |
+| 3 | `payouts` | 払戻金情報 | — |
 
 → 参照: [12-tables-odds.md](12-tables-odds.md)
 
-### 補助テーブル
+### 補助テーブル（8テーブル）
 
-1. **pedigree_closure (血統閉包テーブル)**: 5代血統のクロス判定用
-2. **horses (馬情報)**: JV_UM_UMA 由来の賞金・着回数・3代血統まで保持。horses_detail は廃止
-3. **training_records (調教記録)**: 走路調教の情報（時系列データ）
+| # | テーブル | 説明 |
+|---|---------|------|
+| 1 | `training_records` | 調教記録（坂路・ウッド）、`training_date` でパーティション |
+| 2 | `dm_mining_predictions` | タイム型データマイニング予想 |
+| 3 | `tm_mining_predictions` | 対戦型データマイニング予想 |
+| 4 | `pedigree_closure` | 血統閉包テーブル（5代対応） |
+| 5 | `error_logs` | エラーログ |
+| 6 | `audit_logs` | データ監査ログ |
+| 7 | `etl_watermarks` | 増分取得用水準 |
 
 → 参照: [13-tables-auxiliary.md](13-tables-auxiliary.md)
 
-### 統計マテリアライズドビュー
+### 分析用ビュー（8ビュー）
 
-1. **mv_horse_statistics**: 馬の出走別着度数統計
-2. **mv_jockey_statistics**: 騎手の出走別着度数統計
-3. **mv_trainer_statistics**: 調教師の出走別着度数統計
-4. **mv_jockey_trainer_statistics**: 騎手×調教師コンビ統計
-5. **mv_jockey_course_statistics**: 騎手別コース成績統計
+| # | ビュー | 説明 |
+|---|--------|------|
+| 1 | `v_race_entries_valid` | 正常な出走のみフィルタ（exception_cd='0'） |
+| 2 | `v_horse_previous_races` | 前走データフィルタ（取消除外を除外） |
+| 3 | `v_race_entries_with_pedigree` | 出馬表+3代血統（JOIN 1回） |
+| 4 | `v_horse_race_sequence` | 馬の全レース履歴を時系列JSON配列に集約（Transformer/RNN用） |
+| 5 | `v_graph_pedigree_edges` | 血統グラフエッジリスト |
+| 6 | `v_graph_human_edges` | 人脈グラフエッジリスト |
+| 7 | `v_graph_hetero_edges` | 異質グラフエッジリスト |
+| 8 | `v_graph_competition_edges` | 競走関係グラフエッジリスト |
 
-→ 参照: [13-tables-auxiliary.md#統計マテリアライズドビュー](13-tables-auxiliary.md#統計マテリアライズドビュー)
+→ 参照: [30-views-analysis.md](30-views-analysis.md)、[31-views-graph.md](31-views-graph.md)
+
+### 統計マテリアライズドビュー（8MV）
+
+| # | MV | 説明 |
+|---|------|------|
+| 1 | `mv_ml_features` | ML用フラットビュー（JSONB→数値展開） |
+| 2 | `mv_horse_statistics` | 馬の着度数統計 |
+| 3 | `mv_jockey_statistics` | 騎手の着度数統計 |
+| 4 | `mv_trainer_statistics` | 調教師の着度数統計 |
+| 5 | `mv_jockey_trainer_statistics` | 騎手×調教師コンビ統計 |
+| 6 | `mv_jockey_course_statistics` | 騎手別コース成績統計 |
+| 7 | `mv_jockey_statistics_period` | 騎手期間別統計（30/90/365日） |
+| 8 | `mv_broodmare_sire_statistics` | 母父（BMS）統計 |
+
+一括更新: `CALL refresh_all_statistics()`
+
+→ 参照: [13-tables-auxiliary.md](13-tables-auxiliary.md)、`schemas/views.sql`

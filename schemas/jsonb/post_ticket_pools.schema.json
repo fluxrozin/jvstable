@@ -1,0 +1,25 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Post Ticket Pools",
+  "description": "券種別プール・返還票数合計のJSON Schema。H1（7券種）と H6（3連単）の HyoTotal を JSONB マージで統合する。金額は JV-Data の百円単位を円に変換して格納する。",
+  "type": "object",
+  "propertyNames": {
+    "enum": ["win", "place", "quinella_bracket", "quinella", "wide", "exacta", "trio", "trifecta"]
+  },
+  "additionalProperties": {
+    "type": "object",
+    "required": ["total", "refund"],
+    "properties": {
+      "total": {
+        "type": "integer",
+        "description": "券種別の票数合計（円）",
+        "minimum": 0
+      },
+      "refund": {
+        "type": "integer",
+        "description": "券種別の返還票数合計（円）",
+        "minimum": 0
+      }
+    }
+  }
+}

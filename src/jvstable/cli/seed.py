@@ -7,7 +7,6 @@ from jvstable.cli._common import PROJECT_ROOT, add_log_file_handler
 from jvstable.infra.database import (
     create_engine_from_env,
     refresh_all_statistics,
-    refresh_jockey_transfers,
     refresh_pedigree_closure,
     refresh_training_record_race_ids,
     run_indexes_with_progress,
@@ -39,13 +38,6 @@ def refresh_pedigree_cmd(
     add_log_file_handler(log_file)
     engine = create_engine_from_env()
     refresh_pedigree_closure(engine, generations=generations)
-
-
-def refresh_jockey_transfers_cmd(log_file: str | None = None) -> None:
-    """jockey_transfers テーブルを再構築する（race_entries から騎手所属期間を推定）。"""
-    add_log_file_handler(log_file)
-    engine = create_engine_from_env()
-    refresh_jockey_transfers(engine)
 
 
 def refresh_training_record_race_ids_cmd(log_file: str | None = None) -> None:

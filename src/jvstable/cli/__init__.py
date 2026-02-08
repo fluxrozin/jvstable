@@ -15,7 +15,7 @@ from jvstable.orchestration.check_stubs import (
     run_check_stubs,
 )
 
-from .audit import audit_load_cmd
+from .audit import check_integrity_cmd
 from .check_stubs import check_stubs_cmd
 from .init_db import init_db
 from .scrape import scrape
@@ -23,7 +23,6 @@ from .seed import (
     apply_indexes_cmd,
     apply_views_cmd,
     refresh_derived_cmd,
-    refresh_jockey_transfers_cmd,
     refresh_pedigree_cmd,
     refresh_statistics_cmd,
     refresh_training_record_race_ids_cmd,
@@ -46,14 +45,13 @@ __all__ = [
     "scrape",
     "seed_code_masters_cmd",
     "refresh_pedigree_cmd",
-    "refresh_jockey_transfers_cmd",
     "refresh_training_record_race_ids_cmd",
     "refresh_derived_cmd",
     "apply_views_cmd",
     "apply_indexes_cmd",
     "refresh_statistics_cmd",
     "check_stubs_cmd",
-    "audit_load_cmd",
+    "check_integrity_cmd",
     # テスト互換性のための再エクスポート
     "create_engine_from_env",
     "init_database_schema",
@@ -190,21 +188,6 @@ def main() -> None:
         ),
     )
 
-    # refresh-jockey-transfersコマンド
-    refresh_jockey_transfers_parser = subparsers.add_parser(
-        "refresh-jockey-transfers",
-        help="jockey_transfers を再構築する（race_entries から騎手所属期間を推定）。手動または日次バッチで実行",
-    )
-    refresh_jockey_transfers_parser.add_argument(
-        "--log-file",
-        help="ログ出力先ファイルパス",
-    )
-    refresh_jockey_transfers_parser.set_defaults(
-        func=lambda args: refresh_jockey_transfers_cmd(
-            log_file=getattr(args, "log_file", None)
-        ),
-    )
-
     # refresh-training-race-idsコマンド
     refresh_training_race_ids_parser = subparsers.add_parser(
         "refresh-training-race-ids",
@@ -321,30 +304,30 @@ def main() -> None:
         func=lambda args: check_stubs_cmd(log_file=getattr(args, "log_file", None)),
     )
 
-    # audit-loadコマンド
-    audit_parser = subparsers.add_parser(
-        "audit-load",
-        help="直近の指定 phase ロードの処理件数とDB件数を照合する（races/odds/masters/mining）",
+    # check-integrityコマンド
+    integrity_parser = subparsers.add_parser(
+        "check-integrity",
+        help="DB 内部の整合性チェック（race_date 不一致・重複検知）。--start-date / --end-date 指定時は期間別件数サマリも出力",
     )
-    audit_parser.add_argument(
+    integrity_parser.add_argument(
         "--log-file",
         help="ログ出力先ファイルパス",
     )
-    audit_parser.add_argument(
-        "--progress-key",
-        help="進捗キーを指定（未指定時は直近の指定 phase 完了 run を照合）",
+    integrity_parser.add_argument(
+        "--start-date",
+        default=None,
+        help="期間別件数サマリの開始日（YYYY-MM-DD）。--end-date と併用",
     )
-    audit_parser.add_argument(
-        "--phase",
-        choices=["races", "odds", "masters", "mining"],
-        default="races",
-        help="照合対象の phase（既定: races）",
+    integrity_parser.add_argument(
+        "--end-date",
+        default=None,
+        help="期間別件数サマリの終了日（YYYY-MM-DD）。--start-date と併用",
     )
-    audit_parser.set_defaults(
-        func=lambda args: audit_load_cmd(
+    integrity_parser.set_defaults(
+        func=lambda args: check_integrity_cmd(
             log_file=getattr(args, "log_file", None),
-            progress_key=getattr(args, "progress_key", None),
-            phase=getattr(args, "phase", "races"),
+            start_date=getattr(args, "start_date", None),
+            end_date=getattr(args, "end_date", None),
         ),
     )
 

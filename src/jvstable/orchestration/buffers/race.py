@@ -14,6 +14,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from jvstable.exceptions import DatabaseConnectionError
+from jvstable.infra.error_logging import log_etl_error
 from jvstable.loaders import masters as loaders_masters
 from jvstable.loaders import races as loaders_races
 from jvstable.orchestration.constants import RACES_BATCH_COMMIT_SIZE
@@ -278,6 +279,14 @@ class RaceBuffer:
         """残りのバッファを flush し、接続をクローズする."""
         if self._conn_failed:
             logger.warning("DB 接続が失敗済みのため、未保存のレースレコードを破棄する")
+            log_etl_error(
+                None,
+                process_name="RaceBuffer.close",
+                error_type="DatabaseConnectionFailure",
+                error_message="DB 接続が失敗済みのため、未保存のレースレコードを破棄",
+                severity_level="ERROR",
+                source_table="races",
+            )
             self._conn = None
             self._trans = None
             self._flush_count = 0

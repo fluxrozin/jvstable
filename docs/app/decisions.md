@@ -8,7 +8,7 @@ JVStable の設計・実装における重要な決定事項の要約である�
 
 | ID | 決定 | 詳細 |
 |----|------|------|
-| C01 | 初回フルロードは 5 年ずつとする | 5 年を超える期間は分割実行を推奨 |
+| C01 | 初回フルロードは 10 年ずつとする | 10 年を超える期間は分割実行を推奨 |
 | C02 | 受け入れ条件をチェックリスト化する | [acceptance-checklist.md](acceptance-checklist.md) 参照 |
 | C03 | README + TROUBLESHOOTING で十分 | 運用手順は [operations/](operations/) に記載 |
 
@@ -22,6 +22,7 @@ JVStable の設計・実装における重要な決定事項の要約である�
 | C06 | パーサは `parsers` パッケージでサブモジュール化済み | `races`, `masters`, `training`, `courses`, `odds`, `mining` に分割。`jv_data_parser` は `parse_record` ディスパッチャのみ |
 | C07 | 並列取得は不可 | JV-Link（COM）が並列非対応のため |
 | C08 | スキーマは新規作成のみ | データ移行は行わず、初回フルロードで取り直す |
+| C09 | グラフ構造は VIEW で提供する | GNN・Embedding（Node2Vec等）向けのエッジリストは分析用 VIEW（`v_graph_*_edges`）で定義し、専用テーブルは作成しない。出力は NetworkX・PyG で読み込みやすい `source_cd`, `target_cd`, `relation_type`, `weight` 形式とする |
 
 ---
 
@@ -56,6 +57,10 @@ JVStable の設計・実装における重要な決定事項の要約である�
 | C20 | スクレイピングは将来拡張 | [extension/scraping/](extension/scraping/) 参照 |
 | C21 | リトライは 3 回・指数バックオフ | 1s / 2s / 4s |
 | C22 | 残留ゴースト検知は CLI サブコマンド | check-stubs で定期実行 |
+| C24 | 名称管理は「最新マスタ正」方針（Current Master Policy）とする | 名称変更履歴テーブルは作成しない。一意コード（`jockey_cd` 等）で管理し、マスタの最新名称のみを正とする。ETL では UPSERT で最新化する。理由: (1) 分析・予測では「誰か」の特定が重要であり名称ラベルの履歴は不要、(2) 現在の名称で統一する方がユーザーの認知負荷が低い、(3) 日付範囲 JOIN の強制はパフォーマンスを著しく低下させる（YAGNI） |
+| C25 | `code_masters` への FK 制約は設定しない | 速報系・訂正系 ETL で未知コードが出現してもロードを継続する（Fail-Soft 設計）。FK 検証が大量データロードのボトルネックになることも回避する。画面表示や検証はアプリ側の Enum と `code_masters` の同期で担保する |
+| C26 | 確定値を速報値で上書きしない | 速報→速報、速報→確定、未登録→速報/確定は許可するが、確定→速報は禁止。現在の運用では過去日付に速報データを適用しないことで保証している。詳細は [../../database/40-etl-overview.md](../../database/40-etl-overview.md) セクション 3 を参照 |
+| C27 | 監査証跡は対象外とする | データ更新は ETL 自動更新が主であり手動更新は想定しない。将来必要になった場合は `audit_logs` テーブル（[../../database/13-tables-auxiliary.md](../../database/13-tables-auxiliary.md) に定義済み）を活用する |
 
 ---
 
@@ -66,11 +71,16 @@ JVStable の設計・実装における重要な決定事項の要約である�
 | C02 | [acceptance-checklist.md](acceptance-checklist.md) |
 | C05 | `schemas/init.sql`, `database.init_database_schema` |
 | C06 | `parsers` パッケージ（`races`, `masters`, `training`, `courses`, `odds`, `mining`）、`jv_data_parser.parse_record` |
+| C09 | `schemas/views.sql`（`v_graph_*_edges`）、[../../database/31-views-graph.md](../../database/31-views-graph.md) |
 | C11 | `tests/integration/test_data_loader_integration.py` |
 | C12 | `tests/conftest.py`（create_test_database / drop_test_database） |
 | C21 | `retry.with_retry`（delays=(1.0, 2.0, 4.0)） |
 | C22 | `cli` サブコマンド `check-stubs` |
 | C23 | `_build_ra_fixture` / `_build_se_fixture` |
+| C24 | マスタ loaders の UPSERT（`INSERT ... ON CONFLICT DO UPDATE`） |
+| C25 | [../../database/01-design-principles.md](../../database/01-design-principles.md)「コード値管理ポリシー」 |
+| C26 | [../../database/40-etl-overview.md](../../database/40-etl-overview.md) セクション 3 |
+| C27 | `audit_logs` テーブル（`schemas/init.sql`） |
 
 ---
 

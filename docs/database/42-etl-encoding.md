@@ -1,124 +1,276 @@
-# 文字コード変換・正規化ポリシー（Shift_JIS → UTF-8）
+# 文字コード変換・データ型変換（Shift_JIS → UTF-8）
 
-JV-Dataは `Encoding.GetEncoding("Shift_JIS")`（CP932/Windows-31J）で提供される。PostgreSQLはUTF-8運用のため、ETLで以下の変換と正規化を行う。
+JV-Dataは `Encoding.GetEncoding("Shift_JIS")`（CP932/Windows-31J）で提供される。PostgreSQLはUTF-8運用のため、ETLで以下の変換を行う。
 
 ---
 
 ## 目次
 
-1. [変換エラー処理の詳細定義](#1-変換エラー処理の詳細定義)
-2. [Unicode正規化](#2-unicode正規化)
-3. [機種依存文字の扱い](#3-機種依存文字の扱い)
-4. [長さ制約の遵守](#4-長さ制約の遵守)
-5. [クライアント設定](#5-クライアント設定)
-6. [実装例（Python）](#6-実装例python)
+1. [デコード処理の中核関数](#1-デコード処理の中核関数)
+2. [エラー処理方針](#2-エラー処理方針)
+3. [空白・NULLバイトの除去](#3-空白nullバイトの除去)
+4. [数値パース](#4-数値パース)
+5. [日付・時刻パース](#5-日付時刻パース)
+6. [オフセット変換（1-based → 0-based）](#6-オフセット変換1-based--0-based)
+7. [コード値の正規化（Fail-Soft）](#7-コード値の正規化fail-soft)
+8. [レコードヘッダのデコード](#8-レコードヘッダのデコード)
+9. [リアルタイムデータのエンコード](#9-リアルタイムデータのエンコード)
+10. [クライアント設定](#10-クライアント設定)
+11. [データ型対応表](#11-データ型対応表)
+12. [Unicode正規化に関する注記](#12-unicode正規化に関する注記)
 
 ---
 
-## 1. 変換エラー処理の詳細定義
+## 1. デコード処理の中核関数
 
-### 入力デコード
-
-- 受信バイト列をCP932（Windows-31J）として厳密デコード
-- 不正シーケンス（変換不能文字）の処理:
-  - 代替文字（U+FFFD: REPLACEMENT CHARACTER）に置換
-  - `error_logs`テーブルに記録（`error_type = 'CharacterEncoding'`, `severity_level = 'WARNING'`）
-  - 元のバイト列を`error_data`（JSONB）に保存
-- 例: `'0x81 0x00'`（不正なShift_JISシーケンス）→ `'\uFFFD'` + エラーログ記録
-
----
-
-## 2. Unicode正規化
-
-- **適用タイミング**: 文字コード変換後、データベース保存前
-- **適用対象**: 全文字列フィールド（`VARCHAR`, `TEXT`型の全フィールド）
-- **正規化方式**: Unicode NFKC（Normalization Form Compatibility Composition）
-- **正規化内容**:
-  - 半角カナ → 全角カナ（例: `'ﾊﾝｼﾝ'` → `'ハンシン'`）
-  - 丸数字・括弧付き記号 → 正規形（例: `'①'` → `'1'`, `'㈱'` → `'株式会社'`）
-  - 互換文字 → 正規形（例: `'①'` → `'1'`）
-- **例**: 「ﾊﾝｼﾝ」「㈱」「①」等はNFKCで正規形に統一
-
----
-
-## 3. 機種依存文字の扱い
-
-- Unicodeに定義済みの記号（例: ㈱ U+3231）はそのまま保存可能
-- 検索の互換性確保のため、正規化後の文字列を保存する
-
----
-
-## 4. 長さ制約の遵守
-
-- JV-Dataの「36バイト」等の制約はSJIS基準であるため、保存時はUTF-8の文字数で制約を適用
-- 超過時はグラフェム境界で安全に切り詰め、`error_logs` に記録
-
----
-
-## 5. クライアント設定
-
-- DB接続は `client_encoding = 'UTF8'` を徹底
-- アプリケーション層でCP932→UTF-8変換を完了してからINSERT/UPDATEする
-
----
-
-## 6. 実装例（Python）
+すべてのパーサーは `parsers/_common.py` の **`extract_string()`** を使用してバイト列を文字列に変換する。
 
 ```python
-import unicodedata
-from typing import Optional
-
-def convert_shiftjis_to_utf8(byte_data: bytes) -> tuple[str, Optional[dict]]:
-    """
-    Shift_JIS → UTF-8 変換（エラーハンドリング付き）
-    
-    Returns:
-        (converted_string, error_info): 変換後の文字列とエラー情報（エラー時のみ）
-    """
+def extract_string(data: bytes, offset: int, length: int) -> str:
+    if offset + length > len(data):
+        return ""
     try:
-        # CP932としてデコード
-        text = byte_data.decode('cp932')
-    except UnicodeDecodeError as e:
-        # 不正シーケンスを代替文字に置換
-        text = byte_data.decode('cp932', errors='replace')
-        error_info = {
-            'error_type': 'CharacterEncoding',
-            'severity': 'WARNING',
-            'message': f'Invalid Shift_JIS sequence: {e.reason}',
-            'byte_data': byte_data.hex(),
-            'position': e.start
-        }
-        return text, error_info
-    
-    # Unicode正規化（NFKC）
-    normalized_text = unicodedata.normalize('NFKC', text)
-    
-    return normalized_text, None
+        text = data[offset : offset + length].decode("shift_jis", errors="ignore")
+        return text.rstrip("\x00").rstrip()
+    except Exception:
+        return ""
+```
+
+### 動作仕様
+
+| 項目 | 内容 |
+|------|------|
+| エンコーディング | `shift_jis`（Python での CP932/Windows-31J エイリアス） |
+| エラーモード | `errors="ignore"`（不正シーケンスを無視） |
+| 境界チェック | `offset + length > len(data)` の場合は空文字列を返す |
+| 後処理 | NULLバイト除去 → 末尾空白除去 |
+| 例外処理 | すべての例外を捕捉し空文字列を返す |
+
+### 利用箇所
+
+以下の全パーサーが `extract_string()` を使用する。
+
+- `parsers/races.py` — レースレコード（RA, SE, JG）
+- `parsers/masters.py` — マスタレコード（UM, KS, CH, BN, BR）
+- `parsers/odds.py` — オッズレコード（O1–O6, HR, H1, H6）
+- `parsers/training.py` — 調教レコード（DM, TM, HC, WC）
+- `parsers/courses.py` — コースレコード（CS）
+- `parsers/mining.py` — マイニングレコード（DM, TM）
+- `parsers/breeding.py` — 繁殖レコード（HN）
+- `parsers/speed_report.py` — スピード指数レコード
+
+---
+
+## 2. エラー処理方針
+
+### デコードエラー
+
+- `errors="ignore"` を採用しており、不正な Shift_JIS シーケンスは**無視（削除）**される
+- U+FFFD（REPLACEMENT CHARACTER）への置換は行わない
+- デコードエラーの個別ログ記録は行わない
+
+### パースエラー
+
+- 数値パース関数（`parse_int()`, `odds_jv_to_float()`）は変換失敗時に `None` を返す
+- 未知のコード値は `None`（NULL）に正規化する（Fail-Soft）
+- `extract_string()` のバイト境界超過は空文字列を返す
+
+---
+
+## 3. 空白・NULLバイトの除去
+
+JV-Data は固定長フィールドであり、未使用部分はスペースまたは NULL バイトで埋められる。
+
+### `extract_string()` による処理
+
+1. `rstrip("\x00")` — 末尾の NULL バイト（`\x00`）を除去
+2. `rstrip()` — 末尾の空白文字を除去
+
+### パーサーでの追加処理
+
+各パーサーはフィールドごとに必要に応じて `.strip()` を追加で呼び出す。
+
+```python
+# 例: parsers/races.py
+grade_cd = extract_string(data, offset, 1).strip()
+track_cd = extract_string(data, offset, 2).strip()
+```
+
+### ゼロ埋め
+
+一部のコードフィールドは `.zfill()` で先頭ゼロ埋めを行う。
+
+```python
+# 例: parsers/_common.py — race_id_from_data()
+kaiji = extract_string(data, offset + 10, 2).zfill(2)
+nichiji = extract_string(data, offset + 12, 2).zfill(2)
+race_num = extract_string(data, offset + 14, 2).zfill(2)
 ```
 
 ---
 
-## データ型対応表
+## 4. 数値パース
 
-JV-Dataは**Shift_JIS（全角2バイト、半角1バイト）**で提供されるが、データベースは**UTF-8**で運用する。
+### `parse_int()` — 整数変換
+
+```python
+def parse_int(s: Optional[str]) -> Optional[int]:
+    if s is None or not str(s).strip():
+        return None
+    try:
+        return int(str(s).strip())
+    except (ValueError, TypeError):
+        return None
+```
+
+- 空文字列・None → `None`
+- 先頭/末尾の空白は除去してから変換
+- 変換不能な値 → `None`
+
+### `odds_jv_to_float()` — オッズ変換
+
+JV-Data のオッズは 10 倍値の整数として格納されている（例: `3521` = 352.1倍）。
+
+```python
+def odds_jv_to_float(s: Optional[str]) -> Optional[float]:
+    if s is None or not str(s).strip():
+        return None
+    try:
+        v = float(str(s).strip())
+        return round(v / 10.0, 2) if v >= 0 else None
+    except (ValueError, TypeError):
+        return None
+```
+
+### `odds_from_jv_data()` — 汎用オッズ変換
+
+`loaders/_common.py` に定義。文字列・int・float のいずれの入力にも対応する。
+
+### 着回数配列パース
+
+固定長バイト列から着回数を整数リストに変換する。
+
+```python
+# 18バイト（6要素×3バイト）
+chakukaisu3_from_bytes(data, offset) -> list[int]  # [1着,2着,3着,4着,5着,着外]
+
+# 36バイト（6要素×6バイト）
+chakukaisu6_from_bytes(data, offset) -> list[int]  # [1着,2着,3着,4着,5着,着外]
+```
+
+---
+
+## 5. 日付・時刻パース
+
+### `ymd_to_date()` — 日付文字列変換
+
+YYYYMMDD 形式の文字列を `YYYY-MM-DD` に変換する。不正な値は `None` を返す。
+
+```python
+def ymd_to_date(ymd_str: str) -> Optional[str]:
+    if not ymd_str or len(ymd_str) != 8:
+        return None
+    y, m, d = ymd_str[:4], ymd_str[4:6], ymd_str[6:8]
+    # 月: 1-12、日: 1-31 の範囲チェック
+    return f"{y}-{m}-{d}"
+```
+
+### 構造体クラス
+
+| クラス | バイト数 | 内容 |
+|--------|---------|------|
+| `YMD` | 8 | 年(4) + 月(2) + 日(2) |
+| `HMS` | 6 | 時(2) + 分(2) + 秒(2) |
+| `RECORD_ID` | 11 | レコード種別(2) + データ区分(1) + 作成日(8) |
+| `RACE_ID` | 16 | 年(4) + 月日(4) + 場(2) + 回次(2) + 日次(2) + R番(2) |
+
+すべて `from_bytes(data, offset)` クラスメソッドで生成する。
+
+---
+
+## 6. オフセット変換（1-based → 0-based）
+
+JV-Data の C# 構造体（`JVData_Struct.cs`）は `MidB2S(ref bBuff, bSt, bLen)` の開始位置を **1-based** で定義している。Python での 0-based オフセットは **bSt - 1** で計算する。
+
+```
+C# 構造体: MidB2S(ref bBuff, 12, 4)  → 開始位置 12（1-based）
+Python:    extract_string(data, 11, 4)  → 開始位置 11（0-based = 12 - 1）
+```
+
+---
+
+## 7. コード値の正規化（Fail-Soft）
+
+未知のコード値はシステムを停止させず、`None`（NULL）に正規化する。
+
+```python
+# loaders/_common.py
+_ALLOWED_GRADE_CD = frozenset(("A", "B", "C", "D", "E", "F", "G", "H", "L", " "))
+
+def normalize_grade_cd(grade_cd: Optional[str]) -> Optional[str]:
+    v = grade_cd.strip()
+    if v and v not in _ALLOWED_GRADE_CD:
+        log_etl_error(...)  # error_logs テーブルに記録
+        return None
+    return v if v in _ALLOWED_GRADE_CD else None
+```
+
+- DB の CHECK 制約に合致しない値を事前に正規化する
+- 正規化時は `error_logs` テーブルにログを記録する
+
+---
+
+## 8. レコードヘッダのデコード
+
+`orchestration/read_loop.py` ではレコードヘッダ（先頭2バイト）のデコードに `errors="replace"` を使用する。これはルーティング判定のみに使用するものであり、データパースとは独立している。
+
+```python
+# read_loop.py
+head_key = data[:2].decode("shift_jis", errors="replace")
+```
+
+---
+
+## 9. リアルタイムデータのエンコード
+
+リアルタイムコマンド（`cli/realtime.py`）では、JV-Link API から受け取った文字列レコードを CP932 バイト列に変換してからパーサーに渡す。
+
+```python
+# cli/realtime.py
+data = record.encode("cp932", errors="replace")
+```
+
+---
+
+## 10. クライアント設定
+
+- DB 接続は `client_encoding = 'UTF8'` を徹底する
+- アプリケーション層で Shift_JIS → Python str（UTF-8 内部表現）への変換を完了してから INSERT/UPDATE する
+- PostgreSQL のドライバ（psycopg2）が Python str を UTF-8 としてサーバーに送信する
+
+---
+
+## 11. データ型対応表
+
+JV-Data は **Shift_JIS（全角2バイト、半角1バイト）** で提供されるが、データベースは **UTF-8** で運用する。
 
 ### 主要な対応関係
 
 | JV-Data型 | データベース型 | 変換ルール | 例 |
 |-----------|--------------|----------|-----|
 | 文字列（バイト長指定、Shift_JIS） | VARCHAR(n) | UTF-8の文字数で制約 | 36バイト → VARCHAR(36) |
-| 数値（整数、2バイト） | INTEGER | そのまま | `race_number INTEGER` |
-| 数値（整数、4バイト） | INTEGER | そのまま | `distance INTEGER` |
-| 数値（整数、8バイト） | BIGINT | そのまま | `ticket_count BIGINT` |
-| 数値（小数） | DECIMAL(精度, スケール) | そのまま | `odds DECIMAL(12, 2)` |
-| 日付（YYYYMMDD、8バイト） | DATE | 文字列からDATE型に変換 | `'20260128'` → `DATE '2026-01-28'` |
-| 時刻（HHMM、4バイト） | VARCHAR(4) / TIME | 元データ保持用はVARCHAR、分析用はTIME | `start_time VARCHAR(4)` |
-| 数値配列 | NUMERIC[] | 数値配列はNUMERIC[]型 | `post_lap_time NUMERIC[]` |
-| 可変長配列 | JSONB | 配列データ、可変長データ、疎なデータはJSONB | `graded_race_info JSONB` |
+| 数値（整数、2バイト） | INTEGER | `parse_int()` で変換 | `race_number INTEGER` |
+| 数値（整数、4バイト） | INTEGER | `parse_int()` で変換 | `distance INTEGER` |
+| 数値（整数、8バイト） | BIGINT | `parse_int()` で変換 | `payout_amount BIGINT` |
+| 数値（小数） | DECIMAL(精度, スケール) | `odds_jv_to_float()` 等で変換 | `odds DECIMAL(12, 2)` |
+| 日付（YYYYMMDD、8バイト） | DATE | `ymd_to_date()` で変換 | `'20260128'` → `DATE '2026-01-28'` |
+| 時刻（HHMM、4バイト） | VARCHAR(4) / TIME | 元データ保持用はVARCHAR | `start_time VARCHAR(4)` |
+| 数値配列 | NUMERIC[] | 要素ごとに `parse_int()` | `post_lap_time NUMERIC[]` |
+| 可変長配列 | JSONB | JSON にシリアライズ | `graded_race_info JSONB` |
 
 ### 文字列長の扱い
 
-JV-Dataの「36バイト（Shift_JIS）」等の制約は、UTF-8の文字数で制約を適用する。
+JV-Data の「36バイト（Shift_JIS）」等の制約は、UTF-8 の文字数で制約を適用する。
 
 | JV-Data仕様 | データベース型 | 理由 |
 |------------|--------------|------|
@@ -130,7 +282,14 @@ JV-Dataの「36バイト（Shift_JIS）」等の制約は、UTF-8の文字数で
 
 ---
 
+## 12. Unicode正規化に関する注記
+
+現在の実装では **Unicode 正規化（NFKC 等）は適用していない**。Shift_JIS → Python str への変換のみを行い、半角カナや互換文字はそのまま保持される。将来的に検索の一貫性が問題となる場合は、NFKC 正規化の導入を検討する。
+
+---
+
 ## 関連ドキュメント
 
-- [40-etl-overview.md](40-etl-overview.md): ETL概要
+- [40-etl-overview.md](40-etl-overview.md): ETL データルール・SQL パターン
 - [02-naming-conventions.md](02-naming-conventions.md): 命名規則・データ型変換
+- [90-code-reference.md](90-code-reference.md): コードリファレンス

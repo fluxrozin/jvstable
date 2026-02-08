@@ -24,7 +24,12 @@ CREATE INDEX IF NOT EXISTS idx_horses_birth_date ON horses(birth_date);
 CREATE INDEX IF NOT EXISTS idx_horses_sire_cd ON horses(sire_cd);
 CREATE INDEX IF NOT EXISTS idx_horses_dam_cd ON horses(dam_cd);
 CREATE INDEX IF NOT EXISTS idx_horses_dam_sire_cd ON horses(dam_sire_cd);
+CREATE INDEX IF NOT EXISTS idx_horses_sire_sire_cd ON horses(sire_sire_cd);
+CREATE INDEX IF NOT EXISTS idx_horses_sire_dam_cd ON horses(sire_dam_cd);
+CREATE INDEX IF NOT EXISTS idx_horses_dam_dam_cd ON horses(dam_dam_cd);
 CREATE INDEX IF NOT EXISTS idx_horses_breeder_cd ON horses(breeder_cd);
+CREATE INDEX IF NOT EXISTS idx_horses_trainer_cd ON horses(trainer_cd);
+CREATE INDEX IF NOT EXISTS idx_horses_owner_cd ON horses(owner_cd);
 CREATE INDEX IF NOT EXISTS idx_horses_breeding_num ON horses(breeding_num);
 CREATE INDEX IF NOT EXISTS idx_horses_stub ON horses(is_stub) WHERE is_stub = TRUE;
 -- pedigree_closure 再構築時の再帰 JOIN 用（正規化 horse_cd で検索）
@@ -68,16 +73,19 @@ CREATE INDEX IF NOT EXISTS idx_course_records_set_race_id ON course_records(set_
 
 -- 3.2 odds
 CREATE INDEX IF NOT EXISTS idx_odds_race_id ON odds(race_id);
+CREATE INDEX IF NOT EXISTS idx_odds_race_date ON odds(race_date);
 CREATE INDEX IF NOT EXISTS idx_odds_type ON odds(odds_type);
 CREATE INDEX IF NOT EXISTS idx_odds_race_type ON odds(race_id, odds_type);
 CREATE INDEX IF NOT EXISTS idx_odds_horse_number_1 ON odds(horse_number_1);
+CREATE INDEX IF NOT EXISTS idx_odds_horse_number_2 ON odds(horse_number_2);
+CREATE INDEX IF NOT EXISTS idx_odds_horse_number_3 ON odds(horse_number_3);
+CREATE INDEX IF NOT EXISTS idx_odds_horse_numbers ON odds USING GIN (horse_numbers);
 
 -- 3.3 odds_win_history
 CREATE INDEX IF NOT EXISTS idx_odds_win_race_id ON odds_win_history(race_id);
 CREATE INDEX IF NOT EXISTS idx_odds_win_race_date ON odds_win_history(race_date);
 CREATE INDEX IF NOT EXISTS idx_odds_win_race_timestamp ON odds_win_history(race_id, announcement_timestamp DESC);
-CREATE INDEX IF NOT EXISTS idx_odds_win_race_horse_timestamp ON odds_win_history(race_id, horse_numbers, announcement_timestamp DESC);
-CREATE INDEX IF NOT EXISTS idx_odds_win_horse_numbers ON odds_win_history USING GIN (horse_numbers);
+CREATE INDEX IF NOT EXISTS idx_odds_win_race_horse_timestamp ON odds_win_history(race_id, horse_number, announcement_timestamp DESC);
 
 -- 3.4 payouts
 CREATE INDEX IF NOT EXISTS idx_payouts_race_id ON payouts(race_id);
@@ -85,11 +93,7 @@ CREATE INDEX IF NOT EXISTS idx_payouts_type ON payouts(payout_type);
 CREATE INDEX IF NOT EXISTS idx_payouts_race_type ON payouts(race_id, payout_type);
 CREATE INDEX IF NOT EXISTS idx_payouts_horse_numbers ON payouts USING GIN (horse_numbers);
 
--- 3.5 ticket_counts
-CREATE INDEX IF NOT EXISTS idx_ticket_counts_race_type ON ticket_counts(race_id, ticket_type);
-CREATE INDEX IF NOT EXISTS idx_ticket_counts_horse_numbers ON ticket_counts USING GIN (horse_numbers);
-
--- 3.6 training_records
+-- 3.5 training_records
 CREATE INDEX IF NOT EXISTS idx_training_records_horse_cd ON training_records(horse_cd);
 CREATE INDEX IF NOT EXISTS idx_training_records_race_id ON training_records(race_id);
 CREATE INDEX IF NOT EXISTS idx_training_records_horse_date ON training_records(horse_cd, training_date DESC);
@@ -105,11 +109,6 @@ CREATE INDEX IF NOT EXISTS idx_breeding_horses_dam_reg ON breeding_horses(dam_br
 -- pedigree_closure 4・5代拡張時の JOIN 用（正規化 horse_cd で検索）
 CREATE INDEX IF NOT EXISTS idx_breeding_horses_horse_cd_norm ON breeding_horses ((LPAD(TRIM(LEADING '0' FROM COALESCE(horse_cd, '')), 10, '0')));
 
-CREATE INDEX IF NOT EXISTS idx_jockey_transfers_jockey_cd ON jockey_transfers(jockey_cd, start_date);
-CREATE INDEX IF NOT EXISTS idx_jockey_transfers_trainer_cd ON jockey_transfers(trainer_cd);
-CREATE INDEX IF NOT EXISTS idx_jockey_transfers_belonging_cd ON jockey_transfers(belonging_cd);
-CREATE INDEX IF NOT EXISTS idx_jockey_transfers_is_free ON jockey_transfers(is_free) WHERE is_free = TRUE;
-
 CREATE INDEX IF NOT EXISTS idx_code_masters_type ON code_masters(code_type);
 CREATE INDEX IF NOT EXISTS idx_code_masters_order ON code_masters(code_type, display_order);
 
@@ -121,8 +120,6 @@ CREATE INDEX IF NOT EXISTS idx_race_entries_extra_race_id ON race_entries_extra(
 CREATE INDEX IF NOT EXISTS idx_race_events_search ON race_events(race_id, event_type, happened_at);
 
 CREATE INDEX IF NOT EXISTS idx_race_entry_snapshots_key ON race_entry_snapshots(race_id, horse_number, snapshot_timing);
-
-CREATE INDEX IF NOT EXISTS idx_ticket_sales_history_search ON ticket_sales_history(race_id, announcement_time);
 
 CREATE INDEX IF NOT EXISTS idx_error_logs_occurred_at ON error_logs(occurred_at DESC);
 CREATE INDEX IF NOT EXISTS idx_error_logs_unresolved ON error_logs(occurred_at) WHERE resolved_at IS NULL;

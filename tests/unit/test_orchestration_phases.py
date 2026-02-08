@@ -512,6 +512,7 @@ def test_handle_odds_record_o1_append_only(ctx_odds) -> None:
     """O1 で OddsBuffer.add_odds / add_timeseries が呼び出される."""
     mock_buf = MagicMock()
     parsed = {
+        "data_kbn": "1",
         "rows": [
             {
                 "odds_type": "win",
@@ -530,6 +531,9 @@ def test_handle_odds_record_o1_append_only(ctx_odds) -> None:
     assert mock_buf.add_timeseries.call_count == 1
     assert ctx_odds.odds_rows_in_file == 2
     assert ctx_odds.odds_win_history_rows_in_file == 1
+    # data_kbn がレコードレベルから行に伝搬されている
+    ts_row = mock_buf.add_timeseries.call_args[0][0]
+    assert ts_row["data_kbn"] == "1"
 
 
 def test_handle_odds_record_o2_o3_o4(ctx_odds) -> None:
@@ -555,11 +559,18 @@ def test_handle_odds_record_hr(ctx_odds) -> None:
 
 
 def test_handle_odds_record_h1(ctx_odds) -> None:
-    """H1 で OddsBuffer.add_ticket_count が呼び出される."""
+    """H1 で OddsBuffer.update_ticket_pools が呼び出される."""
     mock_buf = MagicMock()
-    parsed = {"rows": [{"race_id": "1"}, {"race_id": "2"}]}
+    parsed = {
+        "race_id": "202501010101",
+        "totals": {"win": 100, "place": 200},
+        "refunds": {"win": 0, "place": 0},
+    }
     with patch.object(ctx_odds, "ensure_odds_buffer", return_value=mock_buf):
         result = handle_odds_record(ctx_odds, "H1", parsed)
     assert result is True
-    assert mock_buf.add_ticket_count.call_count == 2
-    assert ctx_odds.ticket_count_rows_in_file == 2
+    mock_buf.update_ticket_pools.assert_called_once_with(
+        "202501010101",
+        {"win": 100, "place": 200},
+        {"win": 0, "place": 0},
+    )

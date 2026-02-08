@@ -430,16 +430,12 @@ def run_read_loop(
                     ctx.odds_rows_in_file > 0
                     or ctx.odds_win_history_rows_in_file > 0
                     or ctx.payout_rows_in_file > 0
-                    or ctx.ticket_count_rows_in_file > 0
-                    or ctx.ticket_sales_history_rows_in_file > 0
                 ):
                     logger.debug(
-                        "  1ファイル内 投入行数: odds=%s, odds_win_history=%s, payouts=%s, ticket_counts=%s, ticket_sales_history=%s",
+                        "  1ファイル内 投入行数: odds=%s, odds_win_history=%s, payouts=%s",
                         ctx.odds_rows_in_file,
                         ctx.odds_win_history_rows_in_file,
                         ctx.payout_rows_in_file,
-                        ctx.ticket_count_rows_in_file,
-                        ctx.ticket_sales_history_rows_in_file,
                     )
                 ctx.reset_file_counters()
                 reading_count += 1
@@ -607,6 +603,11 @@ def run_read_loop(
                 raise RuntimeError(f"JVGetsエラー: {return_code}")
 
         except Exception as e:
-            ctx.close_all_streams()
-            logger.error(f"データ読み込みエラー: {e}")
+            try:
+                ctx.close_all_streams()
+            except Exception:
+                logger.exception(
+                    "ストリームクローズ中に追加エラーが発生（元エラー: %s）", e
+                )
+            logger.error("データ読み込みエラー: %s", e)
             raise

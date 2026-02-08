@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from typing import Any, Dict, Optional
 
 from jvstable.loaders import _common as loaders_common
@@ -18,8 +18,6 @@ from jvstable.loaders.courses import upsert_course
 from jvstable.orchestration.phases._context import PhaseContext
 
 logger = logging.getLogger(__name__)
-
-JST = timezone(timedelta(hours=9), "JST")
 
 
 def _race_in_date_range(
@@ -460,12 +458,15 @@ def handle_odds_record(
     if record_spec == "O1":
         # O1: 単勝・複勝・枠連の確定値は odds に、単勝の履歴は odds_win_history に投入
         o1_rows = parsed.get("rows") or []
+        data_kbn = parsed.get("data_kbn")
         for row in o1_rows:
             if (
                 row.get("odds_type") == "win"
                 and row.get("race_date")
                 and row.get("announcement_time")
             ):
+                # data_kbn をレコードレベルから行に伝搬
+                row["data_kbn"] = data_kbn
                 odds_buf.add_timeseries(row)
                 ctx.odds_win_history_rows_in_file += 1
             odds_buf.add_odds(row)
@@ -494,54 +495,15 @@ def handle_odds_record(
         ctx.increment_record_count("HR")
         return True
 
-    elif record_spec == "H1":
-        # H1: 票数 → ticket_counts。option=2 のときは ticket_sales_history にも取得時刻で積み上げ
-        h1_rows = parsed.get("rows") or []
-        ctx.ticket_count_rows_in_file += len(h1_rows)
-        for row in h1_rows:
-            odds_buf.add_ticket_count(row)
-        if ctx.option == 2 and parsed.get("race_id"):
-            win_total = sum(
-                r.get("ticket_count") or 0
-                for r in h1_rows
-                if r.get("ticket_type") == "win"
-            )
-            place_total = sum(
-                r.get("ticket_count") or 0
-                for r in h1_rows
-                if r.get("ticket_type") == "place"
-            )
-            with ctx.engine.begin() as conn:
-                loaders_speed_report.insert_ticket_sales_history(
-                    conn,
-                    race_id=parsed["race_id"],
-                    announcement_time=datetime.now(JST),
-                    win_total=win_total,
-                    place_total=place_total,
-                )
-            ctx.ticket_sales_history_rows_in_file += 1
+    elif record_spec in ("H1", "H6"):
+        # H1/H6: 券種別プール合計 → races.post_ticket_pools
+        race_id = parsed.get("race_id")
+        totals = parsed.get("totals") or {}
+        refunds = parsed.get("refunds") or {}
+        if race_id and totals:
+            odds_buf.update_ticket_pools(race_id, totals, refunds)
 
-        ctx.increment_record_count("H1")
-        return True
-
-    elif record_spec == "H6":
-        # H6: 3連単票数 → ticket_counts。option=2 のときは ticket_sales_history にも取得時刻で積み上げ
-        h6_rows = parsed.get("rows") or []
-        ctx.ticket_count_rows_in_file += len(h6_rows)
-        for row in h6_rows:
-            odds_buf.add_ticket_count(row)
-        if ctx.option == 2 and parsed.get("race_id"):
-            trifecta_total = sum(r.get("ticket_count") or 0 for r in h6_rows)
-            with ctx.engine.begin() as conn:
-                loaders_speed_report.insert_ticket_sales_history(
-                    conn,
-                    race_id=parsed["race_id"],
-                    announcement_time=datetime.now(JST),
-                    trifecta_total=trifecta_total,
-                )
-            ctx.ticket_sales_history_rows_in_file += 1
-
-        ctx.increment_record_count("H6")
+        ctx.increment_record_count(record_spec)
         return True
 
     return False

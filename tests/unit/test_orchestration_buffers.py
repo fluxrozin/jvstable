@@ -289,7 +289,6 @@ class TestOddsBuffer:
         assert buf.odds_count == 0
         assert buf.timeseries_count == 0
         assert buf.payout_count == 0
-        assert buf.ticket_count_count == 0
 
     @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch")
     def test_add_odds_triggers_flush(self, mock_upsert: MagicMock) -> None:
@@ -341,31 +340,13 @@ class TestOddsBuffer:
         buf.add_payout({"payout_type": "place"})
         assert mock_upsert.call_count == 1
 
-    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_ticket_count_batch")
-    def test_add_ticket_count_triggers_flush(self, mock_upsert: MagicMock) -> None:
-        """票数の閾値に達すると flush される."""
-        engine = MagicMock()
-        mock_conn = MagicMock()
-        mock_trans = MagicMock()
-        mock_conn.begin.return_value = mock_trans
-        engine.connect.return_value = mock_conn
-        race_exists_fn = MagicMock(return_value=True)
-
-        buf = OddsBuffer(engine, race_exists_fn, batch_size=2)
-        buf.add_ticket_count({"race_id": "123"})
-        assert mock_upsert.call_count == 0
-        buf.add_ticket_count({"race_id": "456"})
-        assert mock_upsert.call_count == 1
-
     @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch")
     @patch(
         "jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_win_history_batch"
     )
     @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_payout_batch")
-    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_ticket_count_batch")
     def test_flush_all_flushes_all_buffers(
         self,
-        mock_ticket: MagicMock,
         mock_payout: MagicMock,
         mock_timeseries: MagicMock,
         mock_odds: MagicMock,
@@ -382,14 +363,12 @@ class TestOddsBuffer:
         buf.add_odds({"odds_type": "win"})
         buf.add_timeseries({"race_id": "123"})
         buf.add_payout({"payout_type": "win"})
-        buf.add_ticket_count({"race_id": "123"})
 
         buf.flush_all()
 
         assert mock_odds.call_count == 1
         assert mock_timeseries.call_count == 1
         assert mock_payout.call_count == 1
-        assert mock_ticket.call_count == 1
 
     @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch")
     def test_close_commits_and_closes_connections(self, mock_upsert: MagicMock) -> None:

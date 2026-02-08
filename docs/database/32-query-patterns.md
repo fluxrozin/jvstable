@@ -1,6 +1,8 @@
 # 頻出クエリパターン
 
-レース予測・分析において頻繁に使用されるクエリパターンを定義する。出馬表取得、前走データ取得、血統データ取得、オッズ・調教記録の取得パターンを網羅する。
+レース予測・分析において頻繁に使用される参照クエリパターンを定義する。出馬表取得、前走データ取得、血統データ取得、オッズ・調教記録の取得パターンを網羅する。
+
+ETL（UPSERT/UPDATE）パターンは [40-etl-overview.md](40-etl-overview.md) §7、リアルタイム速報の実装 SQL は [10-realtime-command.md](../app/spec/10-realtime-command.md) §8.5、データ品質モニタリングは [08-data-quality-audit.md](../app/operations/08-data-quality-audit.md)、管理 UI 用クエリは [admin-ui.md](../app/extension/admin-ui.md) §12 を参照すること。
 
 ---
 
@@ -9,8 +11,8 @@
 1. [出馬表の取得](#1-出馬表の取得)
 2. [前走データ取得](#2-前走データ取得)
 3. [血統データの取得](#3-血統データの取得)
-4. [オッズ・払戻・調教記録の取得](#4-オッズ払戻調教記録の取得)
-5. [データ品質モニタリング](#5-データ品質モニタリング)
+4. [オッズ・調教記録の取得](#4-オッズ調教記録の取得)
+5. [VIEW・マテリアライズドビュー・ストアドプロシージャ](#5-viewマテリアライズドビューストアドプロシージャ)
 
 ---
 
@@ -55,7 +57,7 @@ SELECT
     -- オッズ・人気
     re.odds,
     re.popularity,
-    -- マイニング情報（tm_score は tm_mining_predictions を JOIN して取得）
+    -- マイニング情報
     re.dm_type,
     re.dm_time,
     re.dm_rank,
@@ -87,15 +89,12 @@ ORDER BY re.horse_number;
 **パフォーマンス特性**:
 
 - **JOIN回数**: 1回のみ（`race_entries` → `races`）
-- **インデックス使用状況**:
-  - `idx_race_entries_race_id`: `race_entries`テーブルの取得に使用
-  - `races(race_id) PRIMARY KEY`: レース情報の取得に使用
-- **冗長化の効果**: `jockey_name`, `trainer_name`, `owner_name`等が冗長化されているため、マスタテーブルとのJOINは不要
-- **実行時間**: 通常、100ms以内で完了（出走頭数18頭の場合）
+- **インデックス使用**: `race_entries(race_id)` PK/ユニーク制約、`races(race_id)` PK
+- **冗長化の効果**: `jockey_name`, `trainer_name`, `owner_name` 等が `race_entries` に冗長化されているため、マスタテーブルとの JOIN は不要
 
 ### 1.2 出馬表と血統データの結合
 
-出馬表取得時に各馬の血統情報も同時に取得するクエリパターンである。血統データは`horses`テーブルに非正規化されているため、1回のJOINで完結する。
+出馬表取得時に各馬の血統情報も同時に取得するクエリパターンである。血統データは `horses` テーブルに非正規化されているため、1回の JOIN で完結する。`v_race_entries_with_pedigree` VIEW としても定義済みである。
 
 ```sql
 -- 出馬表と各馬の3代血統情報を同時に取得
@@ -137,19 +136,18 @@ SELECT
 FROM race_entries re
 JOIN races r ON re.race_id = r.race_id
 JOIN horses h ON re.horse_cd = h.horse_cd
-WHERE r.race_id = '202606010812'
+WHERE r.race_id = :race_id
 ORDER BY re.horse_number;
 ```
 
 **パフォーマンス特性**:
 
 - **JOIN回数**: 2回のみ（`race_entries` → `races`, `race_entries` → `horses`）
-- **非正規化の効果**: 血統データは3代まで非正規化されているため、追加のJOINは不要
-- **実行時間**: 通常、1秒以内で完了（出走頭数18頭の場合）
+- **非正規化の効果**: 血統データは3代まで `horses` テーブルに非正規化されているため、追加の JOIN は不要
 
 ### 1.3 出馬表と全頭の過去5走を一括取得（N+1問題対策）
 
-`LATERAL JOIN`を使用して1クエリで全頭の前走データを取得する。JSONB配列として集約することで、アプリケーション側での扱いも容易になる。
+`LATERAL JOIN` を使用して1クエリで全頭の前走データを取得する。JSONB 配列として集約することで、アプリケーション側での扱いも容易になる。
 
 ```sql
 -- 出馬表と全頭の過去5走（JSON形式）を1クエリで取得
@@ -187,14 +185,14 @@ CROSS JOIN LATERAL (
     ORDER BY hist.race_date DESC
     LIMIT 5
 ) h_history
-WHERE r.race_id = '202606010812'
+WHERE r.race_id = :race_id
 ORDER BY re.horse_number;
 ```
 
 **パフォーマンス特性**:
 
-- **LATERAL JOINの効果**: 各馬の前走データを1回のクエリで取得し、N+1問題を回避
-- **実行時間**: 通常、2-5秒で完了（出走頭数18頭、各馬5走分の場合）
+- **LATERAL JOIN の効果**: 各馬の前走データを1回のクエリで取得し、N+1問題を回避
+- **インデックス使用**: `idx_race_entries_horse_date` (`horse_cd, race_date DESC`)
 
 ---
 
@@ -248,9 +246,9 @@ LIMIT 5;
 WHERE re.post_final_position IS NOT NULL
   AND re.exception_cd = '0'
 
--- パターン2: 競走中止・失格も含める
+-- パターン2: 競走中止・失格も含める（v_horse_previous_races VIEW と同等）
 WHERE re.post_final_position IS NOT NULL
-  AND re.exception_cd IN ('0', '4', '5', '6')
+  AND (re.exception_cd IS NULL OR re.exception_cd IN ('0', '4', '5', '6'))
 
 -- パターン3: 出走取消・除外を除外（最も厳格）
 WHERE re.post_final_position IS NOT NULL
@@ -261,7 +259,6 @@ WHERE re.post_final_position IS NOT NULL
 **パフォーマンス特性**:
 
 - **インデックス使用**: `idx_race_entries_horse_date` (`horse_cd, race_date DESC`)
-- **実行時間**: 通常、100-500msで完了
 
 ### 2.2 騎手の前走データ取得
 
@@ -379,7 +376,7 @@ LIMIT 5;
 
 ```sql
 -- 全出走馬の騎手変更状況を一括取得
-SELECT 
+SELECT
     re.race_id,
     re.horse_number,
     re.horse_name,
@@ -387,7 +384,7 @@ SELECT
     re.jockey_name AS current_jockey_name,
     prev_re.jockey_cd AS prev_jockey_cd,
     prev_re.jockey_name AS prev_jockey_name,
-    CASE 
+    CASE
         WHEN prev_re.jockey_cd IS NULL THEN 'デビュー戦'
         WHEN prev_re.jockey_cd != re.jockey_cd THEN '乗り替わり'
         ELSE '継続騎乗'
@@ -434,18 +431,18 @@ SELECT
     dam_sire_sire_name, dam_sire_dam_name,
     dam_dam_sire_name, dam_dam_dam_name
 FROM horses
-WHERE horse_cd = '1234567890';
+WHERE horse_cd = :horse_cd;
 ```
 
 **パフォーマンス特性**:
 
 - **JOIN回数**: 0回（JOIN不要）
-- **実行時間**: 通常、10ms以内で完了
+- **実行時間**: 通常、10ms 以内で完了
 
 ### 3.2 特定種牡馬の産駒検索
 
 ```sql
--- ディープインパクト産駒の一覧（sire_cdで直接検索）
+-- 指定種牡馬の産駒一覧（sire_cdで直接検索）
 SELECT
     horse_cd,
     horse_name,
@@ -454,9 +451,11 @@ SELECT
     dam_name,
     dam_sire_name
 FROM horses
-WHERE sire_cd = '2002100816'
+WHERE sire_cd = :sire_cd
 ORDER BY birth_date DESC;
 ```
+
+**インデックス使用**: `idx_horses_sire_cd`
 
 ### 3.3 血統閉包テーブルを使用したクロス判定
 
@@ -467,12 +466,12 @@ SELECT
     pc.generation,
     (1.0 / power(2, pc.generation)) * 100 AS blood_percentage
 FROM pedigree_closure pc
-WHERE pc.descendant_cd = '1234567890'
+WHERE pc.descendant_cd = :horse_cd
   AND pc.generation <= 5
   AND pc.ancestor_cd IN (
       SELECT ancestor_cd
       FROM pedigree_closure
-      WHERE descendant_cd = '1234567890'
+      WHERE descendant_cd = :horse_cd
         AND generation <= 5
       GROUP BY ancestor_cd
       HAVING COUNT(*) >= 2
@@ -480,33 +479,35 @@ WHERE pc.descendant_cd = '1234567890'
 ORDER BY pc.ancestor_name, pc.generation;
 ```
 
+`pedigree_closure` テーブルは `CALL refresh_pedigree_closure(4)` で再構築する。世代別 INSERT で実装されている。
+
 ---
 
-## 4. オッズ・払戻・調教記録の取得
+## 4. オッズ・調教記録の取得
 
 ### 4.1 単勝オッズの時系列データ取得
 
 ```sql
 -- 指定レースの最新単勝オッズ（DISTINCT ONを使用）
-SELECT DISTINCT ON (horse_numbers)
+SELECT DISTINCT ON (horse_number)
     race_id,
-    horse_numbers,
+    horse_number,
     odds_value,
     popularity,
+    data_kbn,
     announcement_timestamp
 FROM odds_win_history
-WHERE race_id = '202606010812'
-ORDER BY horse_numbers, announcement_timestamp DESC;
+WHERE race_id = :race_id
+ORDER BY horse_number, announcement_timestamp DESC;
 
 -- 指定馬番の単勝オッズ推移
 SELECT
-    announcement_timestamp,
+    horse_number,
     odds_value,
-    popularity
+    announcement_timestamp
 FROM odds_win_history
-WHERE race_id = '202606010812'
-  AND horse_numbers @> '[1]'::jsonb
-ORDER BY announcement_timestamp ASC;
+WHERE race_id = :race_id
+ORDER BY horse_number, announcement_timestamp;
 ```
 
 ### 4.2 調教記録の取得
@@ -556,7 +557,7 @@ SELECT
 FROM race_entries re
 JOIN races r ON re.race_id = r.race_id
 JOIN horses h ON re.horse_cd = h.horse_cd
-WHERE r.race_id = '202606010812'
+WHERE r.race_id = :race_id
   AND re.post_final_position IS NOT NULL
 ORDER BY re.post_final_position;
 ```
@@ -576,65 +577,59 @@ SELECT
 FROM race_entries re
 JOIN horses h ON re.horse_cd = h.horse_cd
 CROSS JOIN LATERAL jsonb_array_elements(re.post_winner_info) AS winner_info
-WHERE re.race_id = '202606010812'
+WHERE re.race_id = :race_id
   AND re.post_winner_info IS NOT NULL
 ORDER BY re.post_final_position, winner_info->>'horse_cd';
 ```
 
 ---
 
-## 5. データ品質モニタリング
+## 5. VIEW・マテリアライズドビュー・ストアドプロシージャ
 
-### 5.1 残留ゴースト検知
+`schemas/views.sql` で定義している。
 
-```sql
--- 残留ゴースト検知クエリ
-WITH stale_stubs AS (
-    SELECT 'jockeys' AS table_name, jockey_cd AS code, created_at
-    FROM jockeys WHERE is_stub = TRUE AND created_at < NOW() - INTERVAL '3 days'
-    UNION ALL
-    SELECT 'trainers', trainer_cd, created_at
-    FROM trainers WHERE is_stub = TRUE AND created_at < NOW() - INTERVAL '3 days'
-    UNION ALL
-    SELECT 'owners', owner_cd, created_at
-    FROM owners WHERE is_stub = TRUE AND created_at < NOW() - INTERVAL '3 days'
-    UNION ALL
-    SELECT 'breeders', breeder_cd, created_at
-    FROM breeders WHERE is_stub = TRUE AND created_at < NOW() - INTERVAL '3 days'
-    UNION ALL
-    SELECT 'horses', horse_cd, created_at
-    FROM horses WHERE is_stub = TRUE AND created_at < NOW() - INTERVAL '3 days'
-)
-SELECT
-    table_name,
-    code AS record_cd,
-    created_at,
-    NOW() - created_at AS duration
-FROM stale_stubs
-ORDER BY created_at ASC;
-```
+### 5.1 VIEW
 
-### 5.2 race_entries.race_dateとraces.dateの整合性チェック
+| VIEW 名 | 用途 |
+| --- | --- |
+| `v_race_entries_valid` | `exception_cd = '0'` の正常出走のみ |
+| `v_horse_previous_races` | 前走として扱うべきレースのフィルタ（取消・除外を除き、中止・失格・落馬再騎乗は含む） |
+| `v_race_entries_with_pedigree` | 出馬表 + 3代血統（`horses` JOIN 1回） |
+| `v_horse_race_sequence` | Transformer/RNN 学習用の JSONB 時系列配列 |
+| `v_graph_pedigree_edges` | 血統グラフエッジ（親子関係） |
+| `v_graph_human_edges` | 人脈グラフエッジ（騎手-調教師の所属・共演関係） |
+| `v_graph_hetero_edges` | 異質グラフエッジ（馬-騎手-調教師-コース） |
+| `v_graph_competition_edges` | 対戦グラフエッジ（勝敗関係） |
 
-パーティションプルーニングの効率化のため、`race_entries`テーブルには`races`テーブルの`date`フィールドを冗長化して保持している（`race_date`）。このフィールドはパーティションキーとして使用されるため、`races.date`と完全に一致している必要がある。
+### 5.2 マテリアライズドビュー
 
-```sql
--- 不整合レコードの検出
-SELECT
-    re.race_id,
-    re.race_date AS entries_date,
-    r.date AS races_date,
-    COUNT(*) AS mismatch_count
-FROM race_entries re
-JOIN races r ON re.race_id = r.race_id
-WHERE re.race_date != r.date
-GROUP BY re.race_id, re.race_date, r.date;
-```
+| MV 名 | 用途 |
+| --- | --- |
+| `mv_ml_features` | 機械学習用フラットビュー（JSONB/配列を数値カラムに展開） |
+| `mv_horse_statistics` | 馬の勝率・連対率・複勝率 |
+| `mv_jockey_statistics` | 騎手の勝率・連対率・複勝率 |
+| `mv_trainer_statistics` | 調教師の勝率・複勝率 |
+| `mv_jockey_trainer_statistics` | 騎手×調教師コンビの勝率 |
+| `mv_jockey_course_statistics` | 騎手別コース成績 |
+| `mv_jockey_statistics_period` | 騎手の直近30/90/365日統計 |
+| `mv_broodmare_sire_statistics` | 母父（BMS）成績統計 |
+
+### 5.3 ストアドプロシージャ
+
+| プロシージャ | 用途 |
+| --- | --- |
+| `refresh_all_statistics()` | 全マテリアライズドビューの `REFRESH MATERIALIZED VIEW CONCURRENTLY` |
+| `refresh_pedigree_closure(p_max_generation)` | 血統閉包テーブルの再構築（世代別 INSERT） |
+| `refresh_training_record_race_ids()` | 調教記録に `race_id` を紐付け（バッチ DISTINCT ON + UPDATE） |
 
 ---
 
 ## 関連ドキュメント
 
-- [30-views-analysis.md](30-views-analysis.md): 分析用VIEW（前走データ・統計）
-- [31-views-graph.md](31-views-graph.md): グラフ構造用VIEW
+- [30-views-analysis.md](30-views-analysis.md): 分析用 VIEW（前走データ・統計）
+- [31-views-graph.md](31-views-graph.md): グラフ構造用 VIEW
 - [21-indexes.md](21-indexes.md): インデックス戦略
+- [40-etl-overview.md](40-etl-overview.md): ETL データルール・SQL パターン（§7）
+- [../app/operations/08-data-quality-audit.md](../app/operations/08-data-quality-audit.md): データ品質モニタリング SQL
+- [../app/spec/10-realtime-command.md](../app/spec/10-realtime-command.md): リアルタイム速報 SQL（§8.5）
+- [../app/extension/admin-ui.md](../app/extension/admin-ui.md): 管理 UI クエリ（§12）

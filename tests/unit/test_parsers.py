@@ -317,6 +317,8 @@ def test_parse_hn_full_fields() -> None:
     base[196:200] = b"2020"  # 生年 (197/4 → 0-based 196)
     base[200:201] = b"1"  # 性別コード (201/1 → 0-based 200)
     base[202:204] = b"01"  # 毛色コード (203/2 → 0-based 202)
+    base[204:205] = b"1"  # 繁殖馬持込区分 (205/1 → 0-based 204)
+    base[205:209] = b"2018"  # 輸入年 (206/4 → 0-based 205)
     base[209:229] = _sjis("北海道").ljust(20)  # 産地名 (210/20 → 0-based 209)
     base[229:239] = b"1111111111"  # 父馬繁殖登録番号 (230/10 → 0-based 229)
     base[239:249] = b"2222222222"  # 母馬繁殖登録番号 (240/10 → 0-based 239)
@@ -332,6 +334,8 @@ def test_parse_hn_full_fields() -> None:
     assert result.get("birth_year") == "2020"
     assert result.get("sex_cd") == "1"
     assert result.get("coat_color_cd") == "01"
+    assert result.get("broodmare_type") == "1"
+    assert result.get("import_year") == "2018"
     assert "北海道" in (result.get("birthplace_name") or "")
     assert result.get("sire_breeding_reg_no") == "1111111111"
     assert result.get("dam_breeding_reg_no") == "2222222222"
@@ -896,6 +900,7 @@ def test_parse_o1_minimal() -> None:
     assert result.get("record_spec") == "O1"
     assert result.get("race_id") == "202505010211"
     assert result.get("race_date") == "2025-01-29"
+    assert result.get("data_kbn") == "1"
     assert result.get("announcement_time") == "01291530"
     rows = result.get("rows") or []
     assert len(rows) >= 1
@@ -997,16 +1002,12 @@ def test_parse_h1_minimal() -> None:
     assert result is not None
     assert result.get("record_spec") == "H1"
     assert result.get("race_id") == "202505010208"
-    rows = result.get("rows") or []
-    assert len(rows) >= 1
-    row = rows[0]
-    assert row.get("ticket_type") == "win"
-    assert row.get("horse_numbers") == [1]
-    assert row.get("ticket_count") == 1234567
+    assert isinstance(result.get("totals"), dict)
+    assert isinstance(result.get("refunds"), dict)
 
 
 def test_parse_h6_minimal() -> None:
-    """parse_h6: 最小限の H6 で race_id / rows（3連単票数）が取れる."""
+    """parse_h6: 最小限の H6 で race_id / totals が取れる."""
     # H6: HyoSanrentan[4896] at 0-based 50+21*i. HYO_INFO4: Kumi 6, Hyo 11, Ninki 4
     base = bytearray(102850)
     base[0:2] = b"H6"
@@ -1018,20 +1019,13 @@ def test_parse_h6_minimal() -> None:
     base[21:23] = b"01"
     base[23:25] = b"02"
     base[25:27] = b"08"
-    base[50:56] = b"010203"  # 1着2着3着の組み
-    base[56:67] = b"00001234567"  # Hyo 11バイト → 1234567票
-    base[67:71] = b"0001"  # Ninki 4
     data = bytes(base)
     result = parse_h6(data)
     assert result is not None
     assert result.get("record_spec") == "H6"
     assert result.get("race_id") == "202505010208"
-    rows = result.get("rows") or []
-    assert len(rows) >= 1
-    row = rows[0]
-    assert row.get("ticket_type") == "trifecta"
-    assert row.get("horse_numbers") == [1, 2, 3]
-    assert row.get("ticket_count") == 1234567
+    assert isinstance(result.get("totals"), dict)
+    assert isinstance(result.get("refunds"), dict)
 
 
 def test_parse_record_routes_o1_hr_h1() -> None:

@@ -14,6 +14,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from jvstable.exceptions import DatabaseConnectionError
+from jvstable.infra.error_logging import log_etl_error
 from jvstable.loaders import odds as loaders_odds
 from jvstable.orchestration.constants import (
     ODDS_BATCH_SIZE,
@@ -61,7 +62,6 @@ class OddsBuffer:
         self._odds_buffer: list[dict[str, Any]] = []
         self._timeseries_buffer: list[dict[str, Any]] = []
         self._payout_buffer: list[dict[str, Any]] = []
-        self._ticket_count_buffer: list[dict[str, Any]] = []
         self._connections: list[tuple[Any, Any]] = []
         self._batches_since_commit = 0
         self._conn_failed = False
@@ -103,6 +103,27 @@ class OddsBuffer:
                 self._connections[idx] = (c, c.begin())
             self._batches_since_commit = 0
 
+    def _rollback_and_rebegin(self) -> None:
+        """全接続のトランザクションをロールバックし、新しいトランザクションを開始する。
+
+        フラッシュ中の SQL エラーでトランザクションが中断状態（25P02）になった場合、
+        接続を復旧して後続の操作を可能にする。
+        ロールバックにより、前回コミット以降の未コミットデータは失われる。
+        """
+        for idx in range(len(self._connections)):
+            c, t = self._connections[idx]
+            try:
+                t.rollback()
+            except Exception:
+                logger.debug("接続 %d のロールバックに失敗", idx, exc_info=True)
+            try:
+                self._connections[idx] = (c, c.begin())
+            except Exception:
+                logger.warning("接続 %d の再開に失敗。接続を失敗済みとしてマーク", idx)
+                self._conn_failed = True
+                return
+        self._batches_since_commit = 0
+
     def _flush_parallel(
         self,
         buf: list[dict[str, Any]],
@@ -117,32 +138,45 @@ class OddsBuffer:
                 max(2, n // self.parallel_threshold),
                 self.parallel_max_workers,
             )
-        if n_workers == 1:
-            upsert_fn(
-                self.engine,
-                buf,
-                self.race_exists_fn,
-                conn=self._get_conn(0),
-            )
-        else:
-            chunk_size = n // n_workers
-            chunks = [
-                buf[i * chunk_size : (i + 1) * chunk_size] for i in range(n_workers - 1)
-            ]
-            chunks.append(buf[(n_workers - 1) * chunk_size :])
-            with ThreadPoolExecutor(max_workers=n_workers) as executor:
-                futures = [
-                    executor.submit(
-                        upsert_fn,
-                        self.engine,
-                        ch,
-                        self.race_exists_fn,
-                        self._get_conn(i),
-                    )
-                    for i, ch in enumerate(chunks)
+        try:
+            if n_workers == 1:
+                upsert_fn(
+                    self.engine,
+                    buf,
+                    self.race_exists_fn,
+                    conn=self._get_conn(0),
+                )
+            else:
+                chunk_size = n // n_workers
+                chunks = [
+                    buf[i * chunk_size : (i + 1) * chunk_size]
+                    for i in range(n_workers - 1)
                 ]
-                for f in futures:
-                    f.result()
+                chunks.append(buf[(n_workers - 1) * chunk_size :])
+                with ThreadPoolExecutor(max_workers=n_workers) as executor:
+                    futures = [
+                        executor.submit(
+                            upsert_fn,
+                            self.engine,
+                            ch,
+                            self.race_exists_fn,
+                            self._get_conn(i),
+                        )
+                        for i, ch in enumerate(chunks)
+                    ]
+                    for f in futures:
+                        f.result()
+        except DatabaseConnectionError:
+            raise
+        except Exception:
+            logger.exception(
+                "フラッシュ中にエラーが発生（%d 行を破棄）。"
+                "トランザクションをロールバックして復旧する",
+                n,
+            )
+            self._rollback_and_rebegin()
+            buf.clear()
+            raise
         buf.clear()
         self._after_batch()
 
@@ -166,13 +200,25 @@ class OddsBuffer:
         if len(self._payout_buffer) >= self.batch_size:
             self._flush_parallel(self._payout_buffer, loaders_odds.upsert_payout_batch)
 
-    def add_ticket_count(self, row: dict[str, Any]) -> None:
-        """票数レコードをバッファに追加する。"""
-        self._ticket_count_buffer.append(row)
-        if len(self._ticket_count_buffer) >= self.batch_size:
-            self._flush_parallel(
-                self._ticket_count_buffer, loaders_odds.upsert_ticket_count_batch
-            )
+    def update_ticket_pools(
+        self,
+        race_id: str,
+        totals: dict[str, int],
+        refunds: dict[str, int],
+    ) -> None:
+        """races.post_ticket_pools を JSONB マージで更新する。
+
+        H1/H6 1レコードごとに即座に UPDATE する（バッチ化不要）。
+        """
+        if not totals:
+            return
+        try:
+            conn = self._get_conn(0)
+            loaders_odds.update_race_ticket_pools(conn, race_id, totals, refunds)
+        except DatabaseConnectionError:
+            raise
+        except Exception:
+            logger.exception("post_ticket_pools の更新に失敗（race_id=%s）", race_id)
 
     def flush_all(self) -> None:
         """全バッファを flush する。"""
@@ -184,15 +230,19 @@ class OddsBuffer:
             )
         if self._payout_buffer:
             self._flush_parallel(self._payout_buffer, loaders_odds.upsert_payout_batch)
-        if self._ticket_count_buffer:
-            self._flush_parallel(
-                self._ticket_count_buffer, loaders_odds.upsert_ticket_count_batch
-            )
 
     def close(self) -> None:
         """残りのバッファを flush し、接続をクローズする。"""
         if self._conn_failed:
             logger.warning("DB 接続が失敗済みのため、未保存のオッズレコードを破棄する")
+            log_etl_error(
+                None,
+                process_name="OddsBuffer.close",
+                error_type="DatabaseConnectionFailure",
+                error_message="DB 接続が失敗済みのため、未保存のオッズレコードを破棄",
+                severity_level="ERROR",
+                source_table="odds",
+            )
             for c, _t in self._connections:
                 try:
                     c.close()
@@ -201,20 +251,20 @@ class OddsBuffer:
             self._connections.clear()
             return
         first_error: Exception | None = None
-        self.flush_all()
+        try:
+            self.flush_all()
+        except Exception as e:
+            first_error = e
         for c, t in self._connections:
             try:
-                t.commit()
+                if first_error is None:
+                    t.commit()
+                else:
+                    t.rollback()
             except Exception as e:
                 if first_error is None:
                     first_error = e
-                logger.exception("オッズ接続のコミットに失敗しました")
-                try:
-                    t.rollback()
-                except Exception as rollback_err:
-                    logger.exception(
-                        "オッズ接続のロールバックに失敗しました: %s", rollback_err
-                    )
+                logger.exception("オッズ接続のコミット/ロールバックに失敗しました")
             finally:
                 try:
                     c.close()
@@ -240,8 +290,3 @@ class OddsBuffer:
     def payout_count(self) -> int:
         """払戻バッファの現在の件数。"""
         return len(self._payout_buffer)
-
-    @property
-    def ticket_count_count(self) -> int:
-        """票数バッファの現在の件数。"""
-        return len(self._ticket_count_buffer)

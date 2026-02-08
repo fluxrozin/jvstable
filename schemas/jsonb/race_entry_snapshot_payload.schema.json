@@ -1,0 +1,29 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Race Entry Snapshot Payload",
+  "description": "race_entry_snapshots テーブルの payload カラムの JSON Schema。PostgreSQL の row_to_json(race_entries.*) で生成される race_entries 行のスナップショットである。カラム構造は race_entries テーブル定義（schemas/init.sql）に準拠する。",
+  "type": "object",
+  "properties": {
+    "id": { "type": "integer", "description": "race_entries の主キー" },
+    "race_id": { "type": "string", "description": "レース識別子（12文字）" },
+    "race_date": { "type": "string", "description": "レース日付（YYYY-MM-DD）" },
+    "horse_number": { "type": ["integer", "null"], "description": "馬番" },
+    "bracket_number": { "type": ["integer", "null"], "description": "枠番" },
+    "horse_cd": { "type": ["string", "null"], "description": "血統登録番号" },
+    "horse_name": { "type": ["string", "null"], "description": "馬名" },
+    "jockey_cd": { "type": ["string", "null"], "description": "騎手コード" },
+    "jockey_name": { "type": ["string", "null"], "description": "騎手名" },
+    "trainer_cd": { "type": ["string", "null"], "description": "調教師コード" },
+    "trainer_name": { "type": ["string", "null"], "description": "調教師名" },
+    "owner_cd": { "type": ["string", "null"], "description": "馬主コード" },
+    "impost_weight": { "type": ["number", "null"], "description": "斤量" },
+    "body_weight": { "type": ["integer", "null"], "description": "馬体重" },
+    "weight_diff": { "type": ["integer", "null"], "description": "体重増減" },
+    "odds": { "type": ["number", "null"], "description": "単勝オッズ" },
+    "popularity": { "type": ["integer", "null"], "description": "単勝人気順" },
+    "exception_cd": { "type": ["string", "null"], "description": "異常区分コード" },
+    "post_final_position": { "type": ["integer", "null"], "description": "確定着順" },
+    "post_time_sec": { "type": ["number", "null"], "description": "走破タイム（秒）" }
+  },
+  "additionalProperties": true
+}

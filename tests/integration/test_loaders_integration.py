@@ -108,12 +108,14 @@ def test_upsert_odds_batch_requires_existing_race(db_engine) -> None:
         rows = [
             {
                 "race_id": "202505010101",  # 存在する
+                "race_date": "2025-01-01",
                 "odds_type": "win",
                 "horse_numbers": [1],
                 "odds_value": 2.5,
             },
             {
                 "race_id": "999999999999",  # 存在しない
+                "race_date": "2099-01-01",
                 "odds_type": "win",
                 "horse_numbers": [2],
                 "odds_value": 3.0,

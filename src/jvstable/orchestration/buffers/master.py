@@ -13,6 +13,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from jvstable.exceptions import DatabaseConnectionError
+from jvstable.infra.error_logging import log_etl_error
 from jvstable.loaders import courses as loaders_courses
 from jvstable.loaders import masters as loaders_masters
 from jvstable.orchestration.constants import (
@@ -122,6 +123,13 @@ class MasterBuffer:
         if self._conn_failed:
             # 接続失敗済みなら flush を試みずクリーンアップのみ
             logger.warning("DB 接続が失敗済みのため、未保存のマスタレコードを破棄する")
+            log_etl_error(
+                None,
+                process_name="MasterBuffer.close",
+                error_type="DatabaseConnectionFailure",
+                error_message="DB 接続が失敗済みのため、未保存のマスタレコードを破棄",
+                severity_level="ERROR",
+            )
             self._conn = None
             self._trans = None
             return

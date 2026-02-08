@@ -45,6 +45,7 @@ _odds_table = Table(
     _metadata,
     Column("id", Integer, primary_key=True),
     Column("race_id", String(12), nullable=False),
+    Column("race_date", Date, nullable=False),
     Column("odds_type", String(20), nullable=False),
     Column("horse_number_1", Integer),
     Column("horse_number_2", Integer),
@@ -63,10 +64,10 @@ _odds_win_history_table = Table(
     _metadata,
     Column("id", Integer, primary_key=True),
     Column("race_id", String(12), nullable=False),
-    Column("horse_numbers", JSONB, nullable=False),
+    Column("horse_number", Integer, nullable=False),
     Column("odds_value", Numeric(12, 2), nullable=False),
     Column("popularity", Integer),
-    Column("announcement_time", String(8)),
+    Column("data_kbn", String(1)),
     Column("announcement_timestamp", DateTime(timezone=True)),
     Column("race_date", Date),
     Column("jv_created_date", Date),
@@ -81,17 +82,6 @@ _payouts_table = Table(
     Column("horse_numbers", JSONB, nullable=False),
     Column("payout_amount", Integer),  # BIGINT
     Column("popularity", Integer),
-    Column("jv_created_date", Date),
-)
-
-_ticket_counts_table = Table(
-    "ticket_counts",
-    _metadata,
-    Column("id", Integer, primary_key=True),
-    Column("race_id", String(12), nullable=False),
-    Column("ticket_type", String(20), nullable=False),
-    Column("horse_numbers", JSONB, nullable=False),
-    Column("ticket_count", Integer),
     Column("jv_created_date", Date),
 )
 
@@ -141,38 +131,55 @@ def _prepare_odds_rows(
     rows: List[Dict[str, Any]],
     existing: Set[str],
 ) -> List[Dict[str, Any]]:
-    """odds 用の有効な行を準備する（フィルタ＋変換）。"""
-    valid_rows: List[Dict[str, Any]] = []
+    """odds 用の有効な行を準備する（フィルタ＋変換）。
+
+    同一バッチ内の重複キーは最後の値で上書きする（ON CONFLICT エラー回避）。
+    """
+    # 重複排除用: (race_id, odds_type, horse_numbers_tuple) → row
+    dedup: Dict[tuple, Dict[str, Any]] = {}
     for row in rows:
         race_id = row.get("race_id")
         odds_type = row.get("odds_type")
         horse_numbers = row.get("horse_numbers")
+        race_date = row.get("race_date")
         if not race_id or not odds_type or not isinstance(horse_numbers, list):
             continue
+        if not race_date:
+            continue
         if race_id not in existing:
+            continue
+        # race_date を date 型に変換（文字列の場合）
+        if isinstance(race_date, str):
+            try:
+                race_date_val = datetime.strptime(race_date, "%Y-%m-%d").date()
+            except ValueError:
+                continue
+        elif isinstance(race_date, date_type):
+            race_date_val = race_date
+        else:
             continue
         # exacta は順序を保持、それ以外はソート
         if odds_type == "exacta":
             hn_sorted = horse_numbers
         else:
             hn_sorted = sorted(horse_numbers)
-        valid_rows.append(
-            {
-                "race_id": race_id,
-                "odds_type": odds_type,
-                "horse_number_1": hn_sorted[0] if len(hn_sorted) > 0 else None,
-                "horse_number_2": hn_sorted[1] if len(hn_sorted) > 1 else None,
-                "horse_number_3": hn_sorted[2] if len(hn_sorted) > 2 else None,
-                "horse_numbers": hn_sorted,  # JSONB として自動変換
-                "odds_value": row.get("odds_value"),
-                "odds_low": row.get("odds_low"),
-                "odds_high": row.get("odds_high"),
-                "popularity": row.get("popularity"),
-                "announcement_time": row.get("announcement_time"),
-                "jv_created_date": row.get("jv_created_date"),
-            }
-        )
-    return valid_rows
+        key = (race_id, odds_type, tuple(hn_sorted))
+        dedup[key] = {
+            "race_id": race_id,
+            "race_date": race_date_val,
+            "odds_type": odds_type,
+            "horse_number_1": hn_sorted[0] if len(hn_sorted) > 0 else None,
+            "horse_number_2": hn_sorted[1] if len(hn_sorted) > 1 else None,
+            "horse_number_3": hn_sorted[2] if len(hn_sorted) > 2 else None,
+            "horse_numbers": hn_sorted,  # JSONB として自動変換
+            "odds_value": row.get("odds_value"),
+            "odds_low": row.get("odds_low"),
+            "odds_high": row.get("odds_high"),
+            "popularity": row.get("popularity"),
+            "announcement_time": row.get("announcement_time"),
+            "jv_created_date": row.get("jv_created_date"),
+        }
+    return list(dedup.values())
 
 
 def _upsert_odds_insertmanyvalues(
@@ -184,7 +191,7 @@ def _upsert_odds_insertmanyvalues(
         return
     stmt = pg_insert(_odds_table).values(valid_rows)
     stmt = stmt.on_conflict_do_update(
-        index_elements=["race_id", "odds_type", "horse_numbers"],
+        index_elements=["race_id", "odds_type", "horse_numbers", "race_date"],
         set_={
             "horse_number_1": stmt.excluded.horse_number_1,
             "horse_number_2": stmt.excluded.horse_number_2,
@@ -212,6 +219,7 @@ def _upsert_odds_copy(
         text("""
         CREATE TEMP TABLE IF NOT EXISTS _odds_staging (
             race_id VARCHAR(12),
+            race_date DATE,
             odds_type VARCHAR(20),
             horse_number_1 INTEGER,
             horse_number_2 INTEGER,
@@ -233,9 +241,12 @@ def _upsert_odds_copy(
     for r in valid_rows:
         # CSV 形式でエスケープ
         hn_json = json.dumps(r["horse_numbers"])
+        rd = r["race_date"]
+        race_date_str = rd.isoformat() if isinstance(rd, date_type) else str(rd)
         line = "\t".join(
             [
                 r["race_id"],
+                race_date_str,
                 r["odds_type"],
                 str(r["horse_number_1"]) if r["horse_number_1"] is not None else "\\N",
                 str(r["horse_number_2"]) if r["horse_number_2"] is not None else "\\N",
@@ -274,15 +285,15 @@ def _upsert_odds_copy(
     conn.execute(
         text("""
         INSERT INTO odds (
-            race_id, odds_type, horse_number_1, horse_number_2, horse_number_3,
+            race_id, race_date, odds_type, horse_number_1, horse_number_2, horse_number_3,
             horse_numbers, odds_value, odds_low, odds_high, popularity, announcement_time,
             jv_created_date
         )
-        SELECT race_id, odds_type, horse_number_1, horse_number_2, horse_number_3,
+        SELECT race_id, race_date, odds_type, horse_number_1, horse_number_2, horse_number_3,
                horse_numbers, odds_value, odds_low, odds_high, popularity, announcement_time,
                jv_created_date
         FROM _odds_staging
-        ON CONFLICT (race_id, odds_type, horse_numbers) DO UPDATE SET
+        ON CONFLICT (race_id, odds_type, horse_numbers, race_date) DO UPDATE SET
             horse_number_1 = EXCLUDED.horse_number_1,
             horse_number_2 = EXCLUDED.horse_number_2,
             horse_number_3 = EXCLUDED.horse_number_3,
@@ -340,19 +351,28 @@ def _prepare_odds_win_history_rows(
     rows: List[Dict[str, Any]],
     existing: Set[str],
 ) -> List[Dict[str, Any]]:
-    """odds_win_history 用の有効な行を準備する。"""
-    valid_rows: List[Dict[str, Any]] = []
+    """odds_win_history 用の有効な行を準備する。
+
+    同一バッチ内の重複キーは最後の値で上書きする（ON CONFLICT エラー回避）。
+    """
+    # 重複排除用: (race_id, horse_number, announcement_timestamp, race_date) → row
+    dedup: Dict[tuple, Dict[str, Any]] = {}
     for row in rows:
         race_id = row.get("race_id")
         race_date = row.get("race_date")
         announcement_time = row.get("announcement_time")
-        horse_numbers = row.get("horse_numbers")
         odds_value = row.get("odds_value")
+        # horse_number を取得（horse_numbers=[n] から抽出 or 直接指定）
+        horse_number = row.get("horse_number")
+        if horse_number is None:
+            horse_numbers = row.get("horse_numbers")
+            if isinstance(horse_numbers, list) and len(horse_numbers) == 1:
+                horse_number = horse_numbers[0]
         if (
             not race_id
             or not race_date
             or not announcement_time
-            or not isinstance(horse_numbers, list)
+            or horse_number is None
             or odds_value is None
         ):
             continue
@@ -373,19 +393,18 @@ def _prepare_odds_win_history_rows(
             race_date_val = race_date
         else:
             continue
-        valid_rows.append(
-            {
-                "race_id": race_id,
-                "horse_numbers": sorted(horse_numbers),
-                "odds_value": float(odds_value),
-                "popularity": row.get("popularity"),
-                "announcement_time": announcement_time,
-                "announcement_timestamp": announcement_ts,
-                "race_date": race_date_val,
-                "jv_created_date": row.get("jv_created_date"),
-            }
-        )
-    return valid_rows
+        key = (race_id, horse_number, announcement_ts, race_date_val)
+        dedup[key] = {
+            "race_id": race_id,
+            "horse_number": int(horse_number),
+            "odds_value": float(odds_value),
+            "popularity": row.get("popularity"),
+            "data_kbn": row.get("data_kbn"),
+            "announcement_timestamp": announcement_ts,
+            "race_date": race_date_val,
+            "jv_created_date": row.get("jv_created_date"),
+        }
+    return list(dedup.values())
 
 
 def _upsert_odds_win_history_impl(
@@ -404,13 +423,14 @@ def _upsert_odds_win_history_impl(
     stmt = stmt.on_conflict_do_update(
         index_elements=[
             "race_id",
-            "horse_numbers",
+            "horse_number",
             "announcement_timestamp",
             "race_date",
         ],
         set_={
             "odds_value": stmt.excluded.odds_value,
             "popularity": stmt.excluded.popularity,
+            "data_kbn": stmt.excluded.data_kbn,
             "jv_created_date": stmt.excluded.jv_created_date,
         },
     )
@@ -440,8 +460,12 @@ def _prepare_payout_rows(
     rows: List[Dict[str, Any]],
     existing: Set[str],
 ) -> List[Dict[str, Any]]:
-    """payouts 用の有効な行を準備する。"""
-    valid_rows: List[Dict[str, Any]] = []
+    """payouts 用の有効な行を準備する。
+
+    同一バッチ内の重複キーは最後の値で上書きする（ON CONFLICT エラー回避）。
+    """
+    # 重複排除用: (race_id, payout_type, horse_numbers_tuple) → row
+    dedup: Dict[tuple, Dict[str, Any]] = {}
     for row in rows:
         race_id = row.get("race_id")
         payout_type = row.get("payout_type")
@@ -455,17 +479,16 @@ def _prepare_payout_rows(
             hn_sorted = horse_numbers
         else:
             hn_sorted = sorted(horse_numbers)
-        valid_rows.append(
-            {
-                "race_id": race_id,
-                "payout_type": payout_type,
-                "horse_numbers": hn_sorted,
-                "payout_amount": row.get("payout_amount"),
-                "popularity": row.get("popularity"),
-                "jv_created_date": row.get("jv_created_date"),
-            }
-        )
-    return valid_rows
+        key = (race_id, payout_type, tuple(hn_sorted))
+        dedup[key] = {
+            "race_id": race_id,
+            "payout_type": payout_type,
+            "horse_numbers": hn_sorted,
+            "payout_amount": row.get("payout_amount"),
+            "popularity": row.get("popularity"),
+            "jv_created_date": row.get("jv_created_date"),
+        }
+    return list(dedup.values())
 
 
 def _upsert_payout_impl(
@@ -508,81 +531,50 @@ def upsert_payout_batch(
         _upsert_payout_impl(c, rows, race_exists_cb=race_exists_cb)
 
 
-# ------------------------------------------------------------------
-# ticket_counts テーブル
-# ------------------------------------------------------------------
-def _prepare_ticket_count_rows(
-    rows: List[Dict[str, Any]],
-    existing: Set[str],
-) -> List[Dict[str, Any]]:
-    """ticket_counts 用の有効な行を準備する。
+# ---------------------------------------------------------------------------
+# races.post_ticket_pools への投入
+# ---------------------------------------------------------------------------
 
-    exacta/trifecta は順序を保持し、それ以外はソートする。
-    同一バッチ内の重複キーは最後の値で上書きする（ON CONFLICT エラー回避）。
+_HYO_UNIT = 100  # JV-Data 票数の単位: 百円 → 円
+
+
+def _build_ticket_pools_jsonb(
+    totals: Dict[str, int],
+    refunds: Dict[str, int],
+) -> Dict[str, Any]:
+    """totals / refunds を races.post_ticket_pools 用 JSONB に変換する.
+
+    JV-Data の単位（百円）を円に変換して格納する。
     """
-    # 重複排除用: (race_id, ticket_type, horse_numbers_tuple) → row
-    dedup: Dict[tuple, Dict[str, Any]] = {}
-    for row in rows:
-        race_id = row.get("race_id")
-        ticket_type = row.get("ticket_type")
-        horse_numbers = row.get("horse_numbers")
-        ticket_count = row.get("ticket_count")
-        if not race_id or not ticket_type or not isinstance(horse_numbers, list):
-            continue
-        if ticket_count is None:
-            continue
-        if race_id not in existing:
-            continue
-        # exacta/trifecta は順序を保持、それ以外はソート
-        if ticket_type in ("exacta", "trifecta"):
-            hn = horse_numbers
-        else:
-            hn = sorted(horse_numbers)
-        key = (race_id, ticket_type, tuple(hn))
-        dedup[key] = {
-            "race_id": race_id,
-            "ticket_type": ticket_type,
-            "horse_numbers": hn,
-            "ticket_count": int(ticket_count),
-            "jv_created_date": row.get("jv_created_date"),
+    pools: Dict[str, Any] = {}
+    for ticket_type in totals:
+        pools[ticket_type] = {
+            "total": totals[ticket_type] * _HYO_UNIT,
+            "refund": refunds.get(ticket_type, 0) * _HYO_UNIT,
         }
-    return list(dedup.values())
+    return pools
 
 
-def _upsert_ticket_count_impl(
+def update_race_ticket_pools(
     conn: Any,
-    rows: List[Dict[str, Any]],
-    race_exists_cb: Optional[RaceExistsCb] = None,
+    race_id: str,
+    totals: Dict[str, int],
+    refunds: Dict[str, int],
 ) -> None:
-    """ticket_counts への投入実装。"""
-    if not rows:
+    """races.post_ticket_pools を JSONB マージで更新する.
+
+    H1（7券種）と H6（trifecta）が別レコードで届くため、
+    既存値に || でマージする。
+    """
+    if not totals:
         return
-    existing = _get_existing_race_ids(conn, rows, race_exists_cb)
-    valid_rows = _prepare_ticket_count_rows(rows, existing)
-    if not valid_rows:
-        return
-    stmt = pg_insert(_ticket_counts_table).values(valid_rows)
-    stmt = stmt.on_conflict_do_update(
-        index_elements=["race_id", "ticket_type", "horse_numbers"],
-        set_={
-            "ticket_count": stmt.excluded.ticket_count,
-            "jv_created_date": stmt.excluded.jv_created_date,
-        },
+    pools = _build_ticket_pools_jsonb(totals, refunds)
+    conn.execute(
+        text("""
+            UPDATE races
+            SET post_ticket_pools = COALESCE(post_ticket_pools, '{}'::jsonb) || :pools,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE race_id = :race_id
+        """),
+        {"race_id": race_id, "pools": json.dumps(pools)},
     )
-    conn.execute(stmt)
-
-
-def upsert_ticket_count_batch(
-    engine: Engine,
-    rows: List[Dict[str, Any]],
-    race_exists_cb: RaceExistsCb,
-    conn: Optional[Any] = None,
-) -> None:
-    """ticket_counts にバッチ UPSERT。"""
-    if not rows:
-        return
-    if conn is not None:
-        _upsert_ticket_count_impl(conn, rows, race_exists_cb=race_exists_cb)
-        return
-    with engine.begin() as c:
-        _upsert_ticket_count_impl(c, rows, race_exists_cb=race_exists_cb)

@@ -10,6 +10,7 @@
   - [目次](#目次)
   - [1. races（レース情報）](#1-racesレース情報)
   - [2. race\_entries（出走馬情報）](#2-race_entries出走馬情報)
+    - [post\_ticket\_pools（券種別プール情報）のデータ構造](#post_ticket_pools券種別プール情報のデータ構造)
     - [賞金の単位（post\_prize\_money 等）](#賞金の単位post_prize_money-等)
     - [race\_dateの同期メカニズム](#race_dateの同期メカニズム)
     - [post\_winner\_info（1着馬(相手馬)情報）のデータ構造](#post_winner_info1着馬相手馬情報のデータ構造)
@@ -37,8 +38,8 @@ CREATE TABLE races (
     -- 識別・開催情報（RACE_ID / レコードヘッダー）
     -- ============================================
     date DATE NOT NULL,                -- レース開催日（KaisaiNengappi）
-    year VARCHAR(4) GENERATED ALWAYS AS (TO_CHAR(date, 'YYYY')) STORED,
-    month_day VARCHAR(4) GENERATED ALWAYS AS (TO_CHAR(date, 'MMDD')) STORED,
+    year VARCHAR(4) GENERATED ALWAYS AS (LPAD((EXTRACT(YEAR FROM date)::INTEGER)::TEXT, 4, '0')) STORED,
+    month_day VARCHAR(4) GENERATED ALWAYS AS (LPAD((EXTRACT(MONTH FROM date)::INTEGER)::TEXT, 2, '0') || LPAD((EXTRACT(DAY FROM date)::INTEGER)::TEXT, 2, '0')) STORED,
     course_cd VARCHAR(2) NOT NULL,     -- 競馬場コード
     round_number VARCHAR(2) NOT NULL,  -- 回次
     day_number VARCHAR(2) NOT NULL,    -- 日次
@@ -106,6 +107,7 @@ CREATE TABLE races (
     post_record_update_type VARCHAR(1), -- レコード更新区分（0:初期値 1:基準タイム 2:コースレコード）
     post_record_type VARCHAR(1),      -- そのコースの現在のコースレコード区分（参照用）。course_records から投入
     post_record_time VARCHAR(4),      -- そのコースの現在のコースレコードタイム（参照用）。course_records から投入
+    post_ticket_pools JSONB,          -- 券種別プール・返還票数（H1/H6 の HyoTotal、単位: 円）
     
     -- メタデータ
     jv_created_date DATE,                -- JV-Dataデータ作成年月日（yyyymmdd形式）
@@ -151,7 +153,7 @@ CREATE TABLE race_entries (
     -- 事前情報
     -- ============================================
     bracket_number INTEGER,             -- 枠番（1～8）
-    horse_number INTEGER NOT NULL,      -- 馬番
+    horse_number INTEGER,               -- 馬番（NULL=枠番・馬番未定の仮登録。確定後に上書き）
     horse_name VARCHAR(36),              -- 馬名（レース時点のスナップショット、全角18文字）
     horse_sex_cd VARCHAR(1),            -- 性別コード（コード表2202）
     horse_age INTEGER,                   -- 馬齢（出走当時の満年齢。2001年以降は満年齢表記）
@@ -226,7 +228,9 @@ CREATE TABLE race_entries (
     post_winner_info JSONB,              -- 1着馬(相手馬)情報（繰返し3回、同着を考慮。血統登録番号・馬名等）
     post_time_diff_sec DECIMAL(4, 1),    -- 1着馬とのタイム差（秒。符号付き。自身1着時は2着馬との差）
     post_record_update_type VARCHAR(1),  -- レコード更新区分（0:初期値、1:基準タイム、2:コースレコード）
-    post_speed_figure DECIMAL(5, 1),     -- スピード指数（派生・データロード時に Python で一括計算、50-ml-features）
+    post_speed_figure DECIMAL(5, 1),     -- 簡易スピード指数（派生・データロード時に Python で一括計算、50-ml-features）
+    post_speed_figure_nishida DECIMAL(5, 1), -- 西田式スピード指数（外部取得・https://jiro8.sakura.ne.jp/ からスクレイピング）
+    post_rating_keiba_book DECIMAL(4, 1), -- 競馬ブックレイティング（外部取得・スクレイピング、0.0～100.0）
     post_pace_position_4c_ratio DECIMAL(4, 3), -- 4コーナー順位の相対位置比（派生・データロード時に Python で一括計算、ML用）
     
     -- メタデータ
@@ -246,7 +250,7 @@ CREATE TABLE race_entries (
     
     -- チェック制約
     CONSTRAINT chk_post_final_position CHECK (post_final_position IS NULL OR (post_final_position >= 1 AND post_final_position <= 18)),
-    CONSTRAINT chk_horse_number CHECK (horse_number >= 1 AND horse_number <= 18),
+    CONSTRAINT chk_horse_number CHECK (horse_number IS NULL OR (horse_number >= 1 AND horse_number <= 18)),
     CONSTRAINT chk_bracket_number CHECK (bracket_number IS NULL OR (bracket_number >= 1 AND bracket_number <= 8)),
     CONSTRAINT chk_impost_weight CHECK (impost_weight IS NULL OR (impost_weight >= 40.0 AND impost_weight <= 80.0)),
     CONSTRAINT chk_body_weight CHECK (body_weight IS NULL OR (body_weight >= 300 AND body_weight <= 700)),
@@ -256,10 +260,44 @@ CREATE TABLE race_entries (
     CONSTRAINT chk_distance CHECK (distance IS NULL OR (distance >= 400 AND distance <= 6000))  -- 芝〜障害（例: 中山障害4250m）を許容
 ) PARTITION BY RANGE (race_date);
 
--- パーティション定義（年単位）は [15-partitions.md](15-partitions.md) を参照。DDL は schemas/init.sql を正本とする。
+-- パーティション定義（年単位）は [14-partitions.md](14-partitions.md) を参照。DDL は schemas/init.sql を正本とする。
 ```
 
 **インデックス定義**: `schemas/indexes.sql` を参照。特に前走データ取得用インデックス（`idx_race_entries_horse_date`、`idx_race_entries_jockey_date`、`idx_race_entries_trainer_date`、`idx_race_entries_owner_date`）は最重要。
+
+### post_ticket_pools（券種別プール情報）のデータ構造
+
+H1（全賭式票数）と H6（3連単票数）の HyoTotal をマージし、1レースあたり8券種の合計売上・返還票数を JSONB で格納する。JV-Data の単位（百円）を **円** に変換して保存する。
+
+```json
+{
+  "win":              { "total": 12345600, "refund": 0 },
+  "place":            { "total": 23456700, "refund": 0 },
+  "quinella_bracket": { "total": 34567800, "refund": 0 },
+  "quinella":         { "total": 45678900, "refund": 0 },
+  "wide":             { "total": 56789000, "refund": 100000 },
+  "exacta":           { "total": 67890100, "refund": 0 },
+  "trio":             { "total": 78901200, "refund": 0 },
+  "trifecta":         { "total": 89012300, "refund": 0 }
+}
+```
+
+| キー | 券種 | ソース |
+|------|------|--------|
+| `win` | 単勝 | H1 |
+| `place` | 複勝 | H1 |
+| `quinella_bracket` | 枠連 | H1 |
+| `quinella` | 馬連 | H1 |
+| `wide` | ワイド | H1 |
+| `exacta` | 馬単 | H1 |
+| `trio` | 3連複 | H1 |
+| `trifecta` | 3連単 | H6 |
+
+- **total**: 合計売上金額（円）
+- **refund**: 返還金額（円）。出走取消等がない場合は 0
+- H1 と H6 は別レコードで届くため、JSONB `||` 演算子でマージする
+
+---
 
 ### 賞金の単位（post_prize_money 等）
 
@@ -289,7 +327,7 @@ JV-Data の賞金は **百円単位**（本賞金・付加賞金・獲得賞金�
 CREATE OR REPLACE FUNCTION sync_race_date()
 RETURNS TRIGGER AS $$
 BEGIN
-    IF TG_OP = 'UPDATE' AND OLD.date <> NEW.date THEN
+    IF TG_OP = 'UPDATE' AND OLD.date IS DISTINCT FROM NEW.date THEN
         UPDATE race_entries SET race_date = NEW.date
         WHERE race_id = NEW.race_id;
     END IF;
@@ -358,32 +396,21 @@ FOR EACH ROW EXECUTE FUNCTION sync_race_date();
 
 `race_entries`テーブルは年単位でパーティショニングされており、`pg_partman`拡張を使用して自動管理される。
 
-**手動パーティション作成**（初期構築時）:
-
-上記のSQL例では、2023-2026年のパーティションを手動で作成しているが、運用時は`pg_partman`による自動管理を推奨する。
-
-**pg_partman設定**:
-
-→ 参照: [60-capacity-operations.md#パーティショニング戦略](60-capacity-operations.md#パーティショニング戦略)
-
-パーティションの自動作成・削除、メンテナンス手順については、`60-capacity-operations.md`を参照すること。
-
-**pg_partman設定例**:
+**pg_partman 設定例**:
 
 ```sql
--- race_entriesテーブルのpg_partman設定
 SELECT partman.create_parent(
     p_parent_table => 'public.race_entries',
     p_control => 'race_date',
-    p_type => 'range',
     p_interval => '1 year',
     p_premake => 2,
-    p_start_partition => '2020-01-01'::date,
+    p_start_partition => '2020-01-01',
+    p_default_table => true,
     p_jobmon => true
 );
 ```
 
-詳細な設定方法とメンテナンス手順については、[60-capacity-operations.md#各テーブルの設定例](60-capacity-operations.md#各テーブルの設定例)を参照すること。
+詳細な設定方法とメンテナンス手順については、[60-capacity-operations.md#パーティショニング戦略](60-capacity-operations.md#パーティショニング戦略)を参照すること。
 
 ### 入線順位と確定着順の仕様
 
@@ -416,6 +443,10 @@ CREATE TABLE race_entries_extra (
     stable_comment_date DATE,            -- 厩舎コメントの日付（取得日または発表日）
     discourse_evaluation VARCHAR(20),    -- 談話評価（関係者談話に基づく評価。スクレイピングで取得）
     
+    -- 調教情報（スクレイピングで取得）
+    training_brief TEXT,                 -- 調教短評（調教内容の短い評価テキスト）
+    training_analysis TEXT,              -- 調教解説（調教内容の詳細な解説テキスト）
+    
     -- メタデータ
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,  -- レコード作成日時
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,  -- レコード更新日時
@@ -436,7 +467,9 @@ SELECT
     rex.stable_comment,
     rex.stable_comment_source,
     rex.stable_comment_date,
-    rex.discourse_evaluation
+    rex.discourse_evaluation,
+    rex.training_brief,
+    rex.training_analysis
 FROM race_entries re
 LEFT JOIN race_entries_extra rex 
     ON re.race_id = rex.race_id AND re.horse_number = rex.horse_number;
@@ -461,7 +494,7 @@ CREATE TABLE race_events (
     PRIMARY KEY (id, happened_at)
 ) PARTITION BY RANGE (happened_at);
 
--- パーティション定義は [15-partitions.md](15-partitions.md) を参照。DDL は schemas/init.sql を正本とする。
+-- パーティション定義は [14-partitions.md](14-partitions.md) を参照。DDL は schemas/init.sql を正本とする。
 ```
 
 **インデックス定義**: `schemas/indexes.sql` を参照。
@@ -493,11 +526,11 @@ CREATE TABLE race_entry_snapshots (
     
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     
-    CONSTRAINT uk_race_entry_snapshots UNIQUE (race_id, horse_number, snapshot_timing),
+    CONSTRAINT uk_race_entry_snapshots UNIQUE (race_id, horse_number, snapshot_timing, snapshot_time),
     PRIMARY KEY (id, snapshot_time)
 ) PARTITION BY RANGE (snapshot_time);
 
--- パーティション定義は [15-partitions.md](15-partitions.md) を参照。DDL は schemas/init.sql を正本とする。
+-- パーティション定義は [14-partitions.md](14-partitions.md) を参照。DDL は schemas/init.sql を正本とする。
 ```
 
 **インデックス定義**: `schemas/indexes.sql` を参照。

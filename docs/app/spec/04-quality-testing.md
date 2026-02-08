@@ -128,4 +128,4 @@
 - プロダクト仕様: [01-product.md](01-product.md)
 - アーキテクチャ: [02-architecture.md](02-architecture.md)
 - 受け入れチェックリスト: [../acceptance-checklist.md](../acceptance-checklist.md)
-- データ品質監査: [../../database/14-data-quality-monitoring.md](../../database/14-data-quality-monitoring.md)
+- データ品質監査: [../operations/08-data-quality-audit.md](../operations/08-data-quality-audit.md)

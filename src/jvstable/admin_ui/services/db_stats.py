@@ -501,3 +501,147 @@ def get_latest_run() -> dict[str, Any] | None:
     if latest_key:
         return {"key": latest_key, **runs[latest_key]}
     return None
+
+
+def get_error_logs(
+    engine: Engine | None = None,
+    *,
+    resolved: bool | None = False,
+    severity: str | None = None,
+    limit: int = 100,
+) -> list[dict[str, Any]]:
+    """error_logs テーブルからレコードを取得する.
+
+    Args:
+        engine: SQLAlchemy エンジン（省略時はシングルトン）
+        resolved: None=すべて, False=未解決のみ, True=解決済みのみ
+        severity: 重要度でフィルタ（"ERROR", "WARNING", "INFO" 等）
+        limit: 取得件数上限
+
+    Returns:
+        エラーログのリスト（新しい順）
+    """
+    if engine is None:
+        engine = get_engine()
+
+    conditions: list[str] = []
+    params: dict[str, Any] = {"limit": limit}
+
+    if resolved is False:
+        conditions.append("resolved_at IS NULL")
+    elif resolved is True:
+        conditions.append("resolved_at IS NOT NULL")
+
+    if severity:
+        conditions.append("severity_level = :severity")
+        params["severity"] = severity
+
+    where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+
+    results: list[dict[str, Any]] = []
+    try:
+        with engine.connect() as conn:
+            rows = conn.execute(
+                text(f"""
+                    SELECT id, process_name, error_type, severity_level,
+                           error_message, source_table, source_record_id,
+                           error_data, occurred_at, resolved_at
+                    FROM error_logs
+                    {where}
+                    ORDER BY occurred_at DESC
+                    LIMIT :limit
+                """),  # noqa: S608
+                params,
+            ).fetchall()
+
+            for row in rows:
+                error_data = row[7]
+                if isinstance(error_data, str):
+                    try:
+                        error_data = json.loads(error_data)
+                    except (json.JSONDecodeError, TypeError):
+                        pass
+
+                results.append(
+                    {
+                        "id": row[0],
+                        "process_name": row[1],
+                        "error_type": row[2],
+                        "severity_level": row[3],
+                        "error_message": row[4],
+                        "source_table": row[5],
+                        "source_record_id": row[6],
+                        "error_data": error_data,
+                        "occurred_at": row[8].isoformat() if row[8] else None,
+                        "resolved_at": row[9].isoformat() if row[9] else None,
+                    }
+                )
+    except Exception as e:
+        logger.exception("error_logs 取得エラー: %s", e)
+
+    return results
+
+
+def get_error_logs_summary(engine: Engine | None = None) -> dict[str, int]:
+    """error_logs の未解決件数サマリを取得する.
+
+    Returns:
+        {"total": N, "error": N, "warning": N}
+    """
+    if engine is None:
+        engine = get_engine()
+
+    summary: dict[str, int] = {"total": 0, "error": 0, "warning": 0}
+    try:
+        with engine.connect() as conn:
+            rows = conn.execute(
+                text("""
+                    SELECT severity_level, COUNT(*)
+                    FROM error_logs
+                    WHERE resolved_at IS NULL
+                    GROUP BY severity_level
+                """)
+            ).fetchall()
+
+            for row in rows:
+                level = (row[0] or "").upper()
+                count = row[1]
+                summary["total"] += count
+                if level == "ERROR":
+                    summary["error"] = count
+                elif level == "WARNING":
+                    summary["warning"] = count
+
+    except Exception as e:
+        logger.exception("error_logs サマリ取得エラー: %s", e)
+
+    return summary
+
+
+def resolve_error_log(error_id: int, engine: Engine | None = None) -> bool:
+    """error_logs の指定レコードを解決済みにする.
+
+    Args:
+        error_id: エラーログID
+        engine: SQLAlchemy エンジン
+
+    Returns:
+        更新成功なら True
+    """
+    if engine is None:
+        engine = get_engine()
+
+    try:
+        with engine.begin() as conn:
+            result = conn.execute(
+                text("""
+                    UPDATE error_logs
+                    SET resolved_at = NOW()
+                    WHERE id = :id AND resolved_at IS NULL
+                """),
+                {"id": error_id},
+            )
+            return result.rowcount > 0
+    except Exception as e:
+        logger.exception("error_logs 解決済み更新エラー: %s", e)
+        return False

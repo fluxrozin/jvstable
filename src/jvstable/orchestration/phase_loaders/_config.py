@@ -43,6 +43,7 @@ class LoadConfig:
 
     # 計算済みの値（_prepare_load_config で設定）
     fromtime: str = ""
+    fromtime_masters: str = ""  # masters フェーズ用（watermark 差分取得）
     fromtime_pedigree: str = ""  # pedigree フェーズ用
     race_fromtime: str = ""
     option: int = 1

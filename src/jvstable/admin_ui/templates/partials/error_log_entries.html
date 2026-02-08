@@ -1,0 +1,72 @@
+{% if entries %}
+<div class="overflow-x-auto">
+    <table class="table table-sm">
+        <thead>
+            <tr>
+                <th class="w-40">発生日時</th>
+                <th class="w-20">重要度</th>
+                <th class="w-32">種別</th>
+                <th>メッセージ</th>
+                <th class="w-28">プロセス</th>
+                <th class="w-24">テーブル</th>
+                <th class="w-20"></th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for entry in entries %}
+            <tr class="hover" x-data="{ expanded: false }">
+                <td class="text-xs whitespace-nowrap">
+                    {{ entry.occurred_at[:19] if entry.occurred_at else '-' }}
+                </td>
+                <td>
+                    {% if entry.severity_level == 'ERROR' %}
+                    <span class="badge badge-error badge-sm">ERROR</span>
+                    {% elif entry.severity_level == 'WARNING' %}
+                    <span class="badge badge-warning badge-sm">WARNING</span>
+                    {% else %}
+                    <span class="badge badge-info badge-sm">{{ entry.severity_level }}</span>
+                    {% endif %}
+                </td>
+                <td class="text-xs font-mono">{{ entry.error_type }}</td>
+                <td>
+                    <div class="text-sm">{{ entry.error_message }}</div>
+                    {% if entry.error_data %}
+                    <button class="btn btn-ghost btn-xs mt-1" @click="expanded = !expanded">
+                        <span x-text="expanded ? '詳細を閉じる' : '詳細を表示'"></span>
+                    </button>
+                    <div x-show="expanded" x-cloak class="mt-2 p-2 bg-base-200 rounded text-xs font-mono whitespace-pre-wrap max-h-48 overflow-y-auto">{{ entry.error_data }}</div>
+                    {% endif %}
+                </td>
+                <td class="text-xs">{{ entry.process_name }}</td>
+                <td class="text-xs font-mono">{{ entry.source_table or '-' }}</td>
+                <td>
+                    {% if not entry.resolved_at %}
+                    <button class="btn btn-ghost btn-xs text-success"
+                            hx-post="/api/error-logs/{{ entry.id }}/resolve"
+                            hx-target="#error-log-entries"
+                            hx-confirm="このエラーを解決済みにしますか？"
+                            hx-include="#error-log-filters">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
+                        </svg>
+                    </button>
+                    {% else %}
+                    <span class="text-xs text-success">解決済</span>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+<div class="text-xs text-gray-400 p-3">
+    {{ entries | length }} 件表示（上限 100 件）
+</div>
+{% else %}
+<div class="flex flex-col items-center justify-center p-12 text-gray-400">
+    <svg class="w-12 h-12 mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+    </svg>
+    <p class="text-sm">該当するエラーログはありません</p>
+</div>
+{% endif %}

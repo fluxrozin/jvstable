@@ -1,0 +1,42 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "License History",
+  "description": "騎手の初騎乗情報配列（最大2件）のJSON Schema。JVData_Struct.cs の HATU_KI_JYO（67バイト×2）に準拠する。",
+  "type": "array",
+  "maxItems": 2,
+  "items": {
+    "type": "object",
+    "properties": {
+      "race_id": {
+        "type": ["string", "null"],
+        "description": "レース識別子（12文字、YYYYKKJJRRNN形式）",
+        "maxLength": 12
+      },
+      "starter_count": {
+        "type": ["string", "null"],
+        "description": "出走頭数（2バイト文字列）",
+        "maxLength": 2
+      },
+      "horse_cd": {
+        "type": ["string", "null"],
+        "description": "血統登録番号（10文字）",
+        "maxLength": 10
+      },
+      "horse_name": {
+        "type": ["string", "null"],
+        "description": "馬名（全角18文字）",
+        "maxLength": 36
+      },
+      "final_position": {
+        "type": ["string", "null"],
+        "description": "確定着順（2バイト文字列）",
+        "maxLength": 2
+      },
+      "abnormal_cd": {
+        "type": ["string", "null"],
+        "description": "異常区分コード（1バイト）",
+        "maxLength": 1
+      }
+    }
+  }
+}

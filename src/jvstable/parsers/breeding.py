@@ -47,7 +47,9 @@ def parse_hn(data: bytes) -> Optional[Dict[str, Any]]:
     # JV_HN_HANSYOKU 構造体（1-based → 0-based）:
     # HansyokuNum 12/10 → 11, KettoNum 30/10 → 29, Bamei 41/36 → 40,
     # BameiKana 77/40 → 76, BameiEng 117/80 → 116, BirthYear 197/4 → 196,
-    # SexCD 201/1 → 200, KeiroCD 203/2 → 202, SanchiName 210/20 → 209,
+    # SexCD 201/1 → 200, HinsyuCD 202/1 → 201, KeiroCD 203/2 → 202,
+    # HansyokuMochiKubun 205/1 → 204, ImportYear 206/4 → 205,
+    # SanchiName 210/20 → 209,
     # HansyokuFNum 230/10 → 229, HansyokuMNum 240/10 → 239
     breeding_reg_no = (extract_string(data, 11, 10) or "").strip() or None
     ketto_num = (extract_string(data, 29, 10) or "").strip() or None
@@ -57,6 +59,8 @@ def parse_hn(data: bytes) -> Optional[Dict[str, Any]]:
     birth_year = (extract_string(data, 196, 4) or "").strip() or None
     sex_cd = (extract_string(data, 200, 1) or "").strip() or None
     keiro_cd = (extract_string(data, 202, 2) or "").strip() or None
+    broodmare_type = (extract_string(data, 204, 1) or "").strip() or None
+    import_year = (extract_string(data, 205, 4) or "").strip() or None
     sanchi_name = (extract_string(data, 209, 20) or "").strip() or None
     sire_breeding_reg_no = (extract_string(data, 229, 10) or "").strip() or None
     dam_breeding_reg_no = (extract_string(data, 239, 10) or "").strip() or None
@@ -72,6 +76,8 @@ def parse_hn(data: bytes) -> Optional[Dict[str, Any]]:
         "birth_year": birth_year,
         "sex_cd": sex_cd,
         "coat_color_cd": keiro_cd,
+        "broodmare_type": broodmare_type,
+        "import_year": import_year,
         "birthplace_name": sanchi_name,
         "sire_breeding_reg_no": sire_breeding_reg_no,
         "dam_breeding_reg_no": dam_breeding_reg_no,

@@ -1,0 +1,70 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Season Record Detail",
+  "description": "騎手・調教師の本年/前年/累計成績（HON_ZEN_RUIKEI）のJSON Schema。JVData_Struct.cs の HON_ZEN_RUIKEI 構造体（1052バイト）に準拠する。",
+  "type": "object",
+  "properties": {
+    "set_year": {
+      "type": ["string", "null"],
+      "description": "集計年（4文字、例: '2024'）",
+      "maxLength": 4,
+      "pattern": "^[0-9]{4}$"
+    },
+    "total_flat_prize": {
+      "type": ["integer", "null"],
+      "description": "平地競走の本賞金合計（円）",
+      "minimum": 0
+    },
+    "total_steeple_prize": {
+      "type": ["integer", "null"],
+      "description": "障害競走の本賞金合計（円）",
+      "minimum": 0
+    },
+    "total_flat_added_prize": {
+      "type": ["integer", "null"],
+      "description": "平地競走の付加賞金合計（円）",
+      "minimum": 0
+    },
+    "total_steeple_added_prize": {
+      "type": ["integer", "null"],
+      "description": "障害競走の付加賞金合計（円）",
+      "minimum": 0
+    },
+    "chaku_kaisu_heichi": {
+      "type": "array",
+      "description": "平地競走の着回数 [1着, 2着, 3着, 4着, 5着, 着外]（CHAKUKAISU6_INFO: 6要素×6バイト）",
+      "items": { "type": "integer", "minimum": 0 },
+      "minItems": 6,
+      "maxItems": 6
+    },
+    "chaku_kaisu_syogai": {
+      "type": "array",
+      "description": "障害競走の着回数 [1着, 2着, 3着, 4着, 5着, 着外]（CHAKUKAISU6_INFO: 6要素×6バイト）",
+      "items": { "type": "integer", "minimum": 0 },
+      "minItems": 6,
+      "maxItems": 6
+    },
+    "chaku_kaisu_jyo": {
+      "type": "array",
+      "description": "競馬場別の着回数（20競馬場分）。各要素は [1着, 2着, 3着, 4着, 5着, 着外] の配列",
+      "items": {
+        "type": "array",
+        "items": { "type": "integer", "minimum": 0 },
+        "minItems": 6,
+        "maxItems": 6
+      },
+      "maxItems": 20
+    },
+    "chaku_kaisu_kyori": {
+      "type": "array",
+      "description": "距離別の着回数（6区間分）。各要素は [1着, 2着, 3着, 4着, 5着, 着外] の配列",
+      "items": {
+        "type": "array",
+        "items": { "type": "integer", "minimum": 0 },
+        "minItems": 6,
+        "maxItems": 6
+      },
+      "maxItems": 6
+    }
+  }
+}

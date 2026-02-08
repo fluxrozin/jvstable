@@ -89,6 +89,26 @@ class DataLoader:
                 "PostgreSQL が起動しているか、接続設定を確認してください。"
             ) from e
 
+    def _compute_fromtime_watermark(self, phase: str) -> str:
+        """指定フェーズの watermark から fromtime を計算する.
+
+        watermark が存在すれば差分取得用の fromtime を返し、
+        存在しなければ空文字を返す。
+
+        Args:
+            phase: フェーズ名（"masters", "pedigree" 等）
+
+        Returns:
+            fromtime 文字列（YYYYMMDDhhmmss 形式）、または空文字（初回時）
+        """
+        with self.engine.connect() as conn:
+            last_fetched = get_etl_watermark(conn, phase)
+        if last_fetched is None:
+            return ""
+        # JV-Link の fromtime は YYYYMMDDhhmmss。JST で渡す。
+        jst = timezone(timedelta(hours=9))
+        return last_fetched.astimezone(jst).strftime("%Y%m%d%H%M%S")
+
     def _compute_fromtime_pedigree(self) -> str:
         """pedigree フェーズ用の fromtime を計算する.
 
@@ -98,13 +118,7 @@ class DataLoader:
         Returns:
             fromtime 文字列（YYYYMMDDhhmmss 形式）、または空文字（初回時）
         """
-        with self.engine.connect() as conn:
-            last_fetched = get_etl_watermark(conn, "pedigree")
-        if last_fetched is None:
-            return ""  # 初回は空文字を返し、PEDIGREE_FROMTIME（1986年）を使用
-        # JV-Link の fromtime は YYYYMMDDhhmmss。JST で渡す。
-        jst = timezone(timedelta(hours=9))
-        return last_fetched.astimezone(jst).strftime("%Y%m%d%H%M%S")
+        return self._compute_fromtime_watermark("pedigree")
 
     def _prepare_load_config(
         self,
@@ -126,10 +140,13 @@ class DataLoader:
         Returns:
             LoadConfig: ロード設定
         """
+        fromtime_masters = ""
         fromtime_pedigree = ""
 
-        # pedigree は常に差分取得を試みる（watermark があれば使用、なければ全件）
-        if phase == "pedigree":
+        # masters / pedigree は常に差分取得を試みる（watermark があれば使用、なければ日付ベース）
+        if phase == "masters":
+            fromtime_masters = self._compute_fromtime_watermark("masters")
+        elif phase == "pedigree":
             fromtime_pedigree = self._compute_fromtime_pedigree()
 
         # JV-Link の fromtime は「指定時刻より後」のデータのみ返す（指定日を含まない）解釈のため、
@@ -162,6 +179,7 @@ class DataLoader:
             courses=courses,
             use_setup=use_setup_for_race,
             fromtime=fromtime,
+            fromtime_masters=fromtime_masters,
             fromtime_pedigree=fromtime_pedigree,
             race_fromtime=race_fromtime,
             option=option,
@@ -220,7 +238,9 @@ class DataLoader:
         elif phase == "pedigree":
             target_desc = "データ種別 BLDN, レコード種別 HN → breeding_horses"
         else:
-            target_desc = "データ種別 RACE, レコード種別 O1～O4/HR/H1 等 → odds/payouts/ticket_counts"
+            target_desc = (
+                "データ種別 RACE, レコード種別 O1～O4/HR/H1/H6 等 → odds/payouts"
+            )
         option_label = {
             4: "4(セットアップ)",
             2: "2(速報)",

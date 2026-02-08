@@ -6,7 +6,7 @@
     loaders/ → core
 """
 
-from jvstable.orchestration.audit import audit_load
+from jvstable.orchestration.audit import check_integrity, format_integrity_output
 from jvstable.orchestration.buffers import (
     CoursesBuffer,
     MasterBuffer,
@@ -88,7 +88,8 @@ __all__ = [
     "load_progress",
     "save_progress_run",
     "clear_progress_run",
-    "audit_load",
+    "check_integrity",
+    "format_integrity_output",
     # check_stubs
     "run_check_stubs",
     "format_check_stubs_output",

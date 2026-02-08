@@ -1,0 +1,114 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Race Event Payload",
+  "description": "race_events テーブルの payload カラムの JSON Schema。event_type に応じて構造が異なる。リアルタイムコマンドによる天候・騎手変更・出走取消・コース変更のイベント記録に使用する。",
+  "oneOf": [
+    {
+      "title": "WEATHER",
+      "description": "天候・馬場状態の変更イベント",
+      "type": "object",
+      "properties": {
+        "weather_cd": {
+          "type": ["string", "null"],
+          "description": "天候コード（1文字）"
+        },
+        "track_condition_cd": {
+          "type": ["string", "null"],
+          "description": "芝馬場状態コード（1文字）"
+        },
+        "track_moisture": {
+          "type": ["string", "null"],
+          "description": "ダート馬場状態コード（1文字）"
+        }
+      }
+    },
+    {
+      "title": "JOCKEY_CHANGE",
+      "description": "騎手変更イベント",
+      "type": "object",
+      "required": ["horse_no"],
+      "properties": {
+        "horse_no": {
+          "type": "integer",
+          "description": "馬番",
+          "minimum": 1,
+          "maximum": 18
+        },
+        "old": {
+          "type": ["string", "null"],
+          "description": "変更前の騎手コード（5文字）"
+        },
+        "new": {
+          "type": ["string", "null"],
+          "description": "変更後の騎手コード（5文字）"
+        }
+      }
+    },
+    {
+      "title": "CANCEL",
+      "description": "出走取消・競走除外イベント",
+      "type": "object",
+      "required": ["horse_no"],
+      "properties": {
+        "horse_no": {
+          "type": "integer",
+          "description": "馬番",
+          "minimum": 1,
+          "maximum": 18
+        },
+        "exception_cd": {
+          "type": ["string", "null"],
+          "description": "異常区分コード（1文字、1:出走取消, 2:発走除外, 3:競走除外）"
+        }
+      }
+    },
+    {
+      "title": "COURSE_CHANGE (TIME)",
+      "description": "発走時刻変更イベント",
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "TIME"
+        },
+        "old": {
+          "type": ["string", "null"],
+          "description": "変更前の発走時刻（HHMM形式）"
+        },
+        "new": {
+          "type": ["string", "null"],
+          "description": "変更後の発走時刻（HHMM形式）"
+        }
+      }
+    },
+    {
+      "title": "COURSE_CHANGE (COURSE)",
+      "description": "コース変更イベント（距離・トラック変更）",
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "COURSE"
+        },
+        "distance_before": {
+          "type": ["integer", "null"],
+          "description": "変更前の距離（メートル）"
+        },
+        "distance": {
+          "type": ["integer", "null"],
+          "description": "変更後の距離（メートル）"
+        },
+        "track_cd_before": {
+          "type": ["string", "null"],
+          "description": "変更前のトラックコード（2文字）"
+        },
+        "track_cd": {
+          "type": ["string", "null"],
+          "description": "変更後のトラックコード（2文字）"
+        }
+      }
+    }
+  ]
+}

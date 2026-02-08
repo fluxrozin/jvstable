@@ -206,6 +206,7 @@ def _get_public_relations_by_kind(conn: Connection, relkind: str) -> list[str]:
 
     relkind: 'r'=通常テーブル, 'v'=ビュー, 'm'=マテリアライズドビュー
     通常テーブルの場合はパーティション子を除く（親のみ）。
+    拡張に属するオブジェクト（例: pg_stat_statements ビュー）は除外する。
     """
     kind_filter = (
         "AND NOT EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = c.oid)"
@@ -220,6 +221,10 @@ def _get_public_relations_by_kind(conn: Connection, relkind: str) -> list[str]:
         JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = 'public' AND c.relkind = :relkind
         {kind_filter}
+        AND NOT EXISTS (
+            SELECT 1 FROM pg_depend d
+            WHERE d.objid = c.oid AND d.deptype = 'e'
+        )
         ORDER BY c.relname
         """
         ),
@@ -243,6 +248,32 @@ def _get_public_views(conn: Connection) -> list[str]:
     return _get_public_relations_by_kind(conn, "v")
 
 
+def _cleanup_partman_config(conn: Connection) -> None:
+    """pg_partman の part_config から public スキーマのエントリを削除する。
+
+    テーブルを DROP しても partman.part_config は残るため、init.sql で
+    create_parent() を再実行すると重複キーエラーになる。
+    partman スキーマが存在しない場合は何もしない。
+    """
+    has_partman = conn.execute(
+        text("SELECT 1 FROM pg_namespace WHERE nspname = 'partman'")
+    ).fetchone()
+    if not has_partman:
+        return
+    has_part_config = conn.execute(
+        text(
+            "SELECT 1 FROM information_schema.tables "
+            "WHERE table_schema = 'partman' AND table_name = 'part_config'"
+        )
+    ).fetchone()
+    if not has_part_config:
+        return
+    conn.execute(
+        text("DELETE FROM partman.part_config WHERE parent_table LIKE 'public.%'")
+    )
+    logger.info("partman.part_config の public エントリをクリーンアップしました")
+
+
 # 行数が数百万〜千万になり得るテーブル。DROP 前に TRUNCATE して空にすると DROP が短時間で終わる。
 _LARGE_TABLES_TRUNCATE_BEFORE_DROP = frozenset({"pedigree_closure"})
 
@@ -257,7 +288,13 @@ def _drop_public_schema_objects(conn: Connection) -> None:
     pedigree_closure が遅い理由: 血統閉包は馬数 N に対して祖先-子孫-世代の組が数百万〜千万行になり、
     DROP TABLE はヒープ・インデックス・WAL の処理で行数に応じて時間がかかる。そのため、
     行数が多くなり得るテーブルは先に TRUNCATE してから DROP し、所要時間を短縮する。
+
+    pg_partman の part_config もクリーンアップする（テーブルを DROP しても part_config は
+    残るため、再度 create_parent() を呼ぶと重複キーエラーになる）。
     """
+    # pg_partman の part_config をクリーンアップ（public スキーマのエントリのみ削除）
+    _cleanup_partman_config(conn)
+
     mvs = _get_public_materialized_views(conn)
     views = _get_public_views(conn)
     tables = _get_public_base_tables(conn)
@@ -542,9 +579,6 @@ def run_indexes_with_progress(
 _PEDIGREE_PROC_START = "CREATE OR REPLACE PROCEDURE refresh_pedigree_closure(p_max_generation INTEGER DEFAULT 4)"
 _PEDIGREE_PROC_END = "$$;"
 
-# refresh_jockey_transfers プロシージャを init.sql から抽出するためのマーカー
-_JOCKEY_TRANSFERS_PROC_START = "CREATE OR REPLACE PROCEDURE refresh_jockey_transfers()"
-
 # refresh_training_record_race_ids プロシージャを init.sql から抽出するためのマーカー
 _TRAINING_RACE_IDS_PROC_START = (
     "CREATE OR REPLACE PROCEDURE refresh_training_record_race_ids()"
@@ -568,31 +602,6 @@ def _apply_training_record_race_ids_procedure(conn: Connection) -> None:
     if end == -1:
         raise ValueError(
             "init.sql の refresh_training_record_race_ids プロシージャの終端 $$; が見つかりません"
-        )
-    procedure_sql = init_sql[start : end + len(_PEDIGREE_PROC_END)]
-    conn.execute(text(procedure_sql))
-
-
-def _apply_jockey_transfers_procedure(conn: Connection) -> None:
-    """init.sql に定義された refresh_jockey_transfers プロシージャを DB に適用する。
-
-    既存 DB でプロシージャが古い場合に、CALL の前に最新定義で上書きする。
-    """
-    init_sql = _DEFAULT_SCHEMA_PATH.read_text(encoding="utf-8")
-    start = init_sql.find(_JOCKEY_TRANSFERS_PROC_START)
-    if start == -1:
-        raise ValueError(
-            "init.sql に refresh_jockey_transfers プロシージャが見つかりません"
-        )
-    as_dollar = init_sql.find("AS $$", start)
-    if as_dollar == -1:
-        raise ValueError(
-            "init.sql の refresh_jockey_transfers プロシージャ内に AS $$ が見つかりません"
-        )
-    end = init_sql.find(_PEDIGREE_PROC_END, as_dollar)
-    if end == -1:
-        raise ValueError(
-            "init.sql の refresh_jockey_transfers プロシージャの終端 $$; が見つかりません"
         )
     procedure_sql = init_sql[start : end + len(_PEDIGREE_PROC_END)]
     conn.execute(text(procedure_sql))
@@ -698,30 +707,6 @@ def refresh_pedigree_closure(engine: Engine, generations: int = 4) -> None:
 
     logger.info(
         "pedigree_closure の再構築が完了しました（所要時間: %s）",
-        format_elapsed(elapsed),
-    )
-
-
-def refresh_jockey_transfers(engine: Engine) -> None:
-    """jockey_transfers テーブルを再構築する。
-
-    race_entries から騎手×日付ごとの主な trainer_cd を集計し、所属期間の
-    切れ目を検出して jockey_transfers を TRUNCATE → INSERT で一括投入する。
-    init.sql に定義された refresh_jockey_transfers() プロシージャを適用してから CALL する。
-
-    Args:
-        engine: SQLAlchemy エンジン
-    """
-    from jvstable.orchestration.metrics import format_elapsed
-
-    logger.info("jockey_transfers を再構築しています...")
-    started = time.monotonic()
-    with engine.begin() as conn:
-        _apply_jockey_transfers_procedure(conn)
-        conn.execute(text("CALL refresh_jockey_transfers()"))
-    elapsed = time.monotonic() - started
-    logger.info(
-        "jockey_transfers の再構築が完了しました（所要時間: %s）",
         format_elapsed(elapsed),
     )
 

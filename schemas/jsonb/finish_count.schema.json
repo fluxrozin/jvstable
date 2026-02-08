@@ -1,0 +1,13 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Finish Count",
+  "description": "着回数配列（総合・中央）のJSON Schema。CHAKUKAISU3_INFO（18バイト: 6要素×3バイト）に準拠する。[1着, 2着, 3着, 4着, 5着, 着外] の固定長配列。",
+  "type": "array",
+  "items": {
+    "type": "integer",
+    "description": "着順別の回数",
+    "minimum": 0
+  },
+  "minItems": 6,
+  "maxItems": 6
+}

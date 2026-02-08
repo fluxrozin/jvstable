@@ -1,13 +1,11 @@
 """速報系データの反映（0B11/0B14/0B20）.
 
-WH→race_entries.body_weight, WE/TC/CC→races, AV/JC→race_entries,
-0B20 H1/H6→ticket_sales_history.
+WH→race_entries.body_weight, WE/TC/CC→races, AV/JC→race_entries.
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import datetime
 from typing import Any, Dict, List
 
 from sqlalchemy import text
@@ -66,15 +64,19 @@ def apply_we_weather(
         return 0
     weather_cd = record.get("weather_cd")
     track_condition_cd = record.get("track_condition_cd")
+    track_moisture = record.get("track_moisture")
     weather_cd_before = record.get("weather_cd_before")
     track_condition_cd_before = record.get("track_condition_cd_before")
+    track_moisture_before = record.get("track_moisture_before")
     r = conn.execute(
         text("""
             UPDATE races SET
                 weather_cd = COALESCE(:weather_cd, weather_cd),
                 track_condition_cd = COALESCE(:track_condition_cd, track_condition_cd),
+                track_moisture = COALESCE(:track_moisture, track_moisture),
                 weather_cd_before = COALESCE(:weather_cd_before, weather_cd_before),
                 track_condition_cd_before = COALESCE(:track_condition_cd_before, track_condition_cd_before),
+                track_moisture_before = COALESCE(:track_moisture_before, track_moisture_before),
                 updated_at = CURRENT_TIMESTAMP
             WHERE race_id LIKE :prefix_pattern
         """),
@@ -82,8 +84,10 @@ def apply_we_weather(
             "prefix_pattern": prefix + "%",
             "weather_cd": weather_cd,
             "track_condition_cd": track_condition_cd,
+            "track_moisture": track_moisture,
             "weather_cd_before": weather_cd_before,
             "track_condition_cd_before": track_condition_cd_before,
+            "track_moisture_before": track_moisture_before,
         },
     )
     return r.rowcount
@@ -213,55 +217,3 @@ def apply_cc_course_change(
         },
     )
     return r.rowcount
-
-
-def insert_ticket_sales_history(
-    conn: Any,
-    race_id: str,
-    announcement_time: datetime,
-    win_total: int = 0,
-    place_total: int = 0,
-    quinella_bracket_total: int = 0,
-    quinella_total: int = 0,
-    wide_total: int = 0,
-    exacta_total: int = 0,
-    trio_total: int = 0,
-    trifecta_total: int = 0,
-) -> None:
-    """ticket_sales_history に1件 INSERT. announcement_time は取得時刻（JST）で渡す。時系列で積み上げるため UPSERT は行わない."""
-    total_turnover = (
-        win_total
-        + place_total
-        + quinella_bracket_total
-        + quinella_total
-        + wide_total
-        + exacta_total
-        + trio_total
-        + trifecta_total
-    )
-    conn.execute(
-        text("""
-            INSERT INTO ticket_sales_history (
-                race_id, announcement_time,
-                win_total, place_total, quinella_bracket_total, quinella_total,
-                wide_total, exacta_total, trio_total, trifecta_total, total_turnover
-            ) VALUES (
-                :race_id, :announcement_time,
-                :win_total, :place_total, :quinella_bracket_total, :quinella_total,
-                :wide_total, :exacta_total, :trio_total, :trifecta_total, :total_turnover
-            )
-        """),
-        {
-            "race_id": race_id,
-            "announcement_time": announcement_time,
-            "win_total": win_total,
-            "place_total": place_total,
-            "quinella_bracket_total": quinella_bracket_total,
-            "quinella_total": quinella_total,
-            "wide_total": wide_total,
-            "exacta_total": exacta_total,
-            "trio_total": trio_total,
-            "trifecta_total": trifecta_total,
-            "total_turnover": total_turnover,
-        },
-    )

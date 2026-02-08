@@ -48,6 +48,8 @@ def test_parse_wh_minimal() -> None:
 
 def test_parse_we_minimal() -> None:
     """parse_we: 最小限の WE で race_id_prefix と天候馬場が取れる."""
+    # TenkoBaba: TenkoCD(1)='3', SibaBabaCD(1)='2', DirtBabaCD(1)='1'
+    # TenkoBabaBefore: TenkoCD(1)='1', SibaBabaCD(1)='1', DirtBabaCD(1)='1'
     base = bytearray(45)
     base[0:2] = b"WE"
     base[11:15] = b"2026"
@@ -55,12 +57,14 @@ def test_parse_we_minimal() -> None:
     base[19:21] = b"05"
     base[21:23] = b"01"
     base[23:25] = b"01"
-    base[34:35] = b"3"
-    base[35:36] = b"2"
-    base[36:37] = b"1"
-    base[37:38] = b"1"
-    base[38:39] = b"1"
-    base[39:40] = b"1"
+    base[34:35] = b"3"  # TenkoCD (weather)
+    base[35:36] = b"2"  # SibaBabaCD (turf condition)
+    base[36:37] = b"1"  # DirtBabaCD (dirt condition = track_moisture)
+    base[37:38] = b"1"  # TenkoCDBefore (weather_before)
+    base[38:39] = b"1"  # SibaBabaCDBefore (turf condition_before)
+    base[39:40] = (
+        b"3"  # DirtBabaCDBefore (dirt condition_before = track_moisture_before)
+    )
     data = bytes(base)
     result = parse_we(data)
     assert result is not None
@@ -68,6 +72,10 @@ def test_parse_we_minimal() -> None:
     assert result.get("race_id_prefix") == "2026050101"
     assert result.get("weather_cd") == "3"
     assert result.get("track_condition_cd") in ("2", "1")
+    assert result.get("track_moisture") == "1"
+    assert result.get("weather_cd_before") == "1"
+    assert result.get("track_condition_cd_before") in ("1", "3")
+    assert result.get("track_moisture_before") == "3"
 
 
 def test_parse_av_minimal() -> None:

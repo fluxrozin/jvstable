@@ -60,7 +60,7 @@
 | # | 実施内容 | 期待結果 | 確認 |
 |---|----------|----------|------|
 | 1 | JVOpen が一時エラー（return_code != 0）を返す | 1s / 2s / 4s 待機後に再試行されること | ☐ |
-| 2 | 期間が 5 年を超える指定で実行する | 警告ログまたはメッセージが表示されること | ☐ |
+| 2 | 期間が 10 年を超える指定で実行する | 警告ログまたはメッセージが表示されること | ☐ |
 | 3 | `--log-file` でパスを指定して実行する | 指定ファイルにログが出力されること | ☐ |
 | 4 | 実行ログ・エラーログが残る | 障害調査に利用できること | ☐ |
 
@@ -119,7 +119,7 @@
 | **3. 出走馬** | race_date 同期・jockey_name/trainer_name | `sync_race_entries_redundant` で races から同期。`_build_race_entry_params` で jockey_name/trainer_name をマスタから設定。 |
 | **4. マスタ** | UM/KS/CH/BN/BR の UPSERT・ゴースト | `loaders/masters.py` で各マスタの ON CONFLICT DO UPDATE。参照先不在時は is_stub=TRUE で挿入（ensure_stub_*）。 |
 | **5. 期間・競馬場** | --start-date / --end-date / --courses | `cli.py` に `--start-date`, `--end-date`, `--courses` が定義され、data_loader に渡されている。 |
-| **6. 非機能・CLI** | リトライ 1s/2s/4s、5 年超警告、--log-file、ログ | `retry.with_retry` で delays=(1,2,4)。cli で 5 年超で警告ログ。`_DEFAULT_LOG_FILE = logs/jvstable.log`、--log-file オプションあり。LOG_LEVEL でコンソールレベル切替。 |
+| **6. 非機能・CLI** | リトライ 1s/2s/4s、10 年超警告、--log-file、ログ | `retry.with_retry` で delays=(1,2,4)。cli で 10 年超で警告ログ。`_DEFAULT_LOG_FILE = logs/jvstable.log`、--log-file オプションあり。LOG_LEVEL でコンソールレベル切替。 |
 | **7. 非機能** | chunk 単位コミット、スタブ上書き | data_loader で 1 レース単位・バッチ単位で commit。masters の ON CONFLICT で is_stub=EXCLUDED.is_stub により後から正式データで上書き可能。 |
 | **8. 結合テスト** | テスト用 DB・integration マーカー | conftest で create_test_database / drop_test_database、DB_NAME に_test を付与。pytest -m integration で実行可能。 |
 | **9. Phase 2** | courses、check-stubs 7 日、既定ログ、LOG_LEVEL | init.sql に courses。check_stubs.py で_STUB_DAYS_THRESHOLD=7、テーブル別・件数表示。cli で既定 logs/jvstable.log、LOG_LEVEL で DEBUG 等。 |

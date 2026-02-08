@@ -1,7 +1,12 @@
 """共通ヘルパ（race_id 文字列化、オッズ値変換、日時変換、grade_cd 正規化など）."""
 
+import logging
 from datetime import datetime
 from typing import Any, Dict, Optional
+
+from jvstable.infra.error_logging import log_etl_error
+
+logger = logging.getLogger(__name__)
 
 # races.chk_grade_cd で許可されている値（JV-Data コード表 2003.グレードコード: A〜L, スペース）
 _ALLOWED_GRADE_CD = frozenset(("A", "B", "C", "D", "E", "F", "G", "H", "L", " "))
@@ -12,6 +17,16 @@ def normalize_grade_cd(grade_cd: Optional[str]) -> Optional[str]:
     if grade_cd is None:
         return None
     v = grade_cd.strip()
+    if v and v not in _ALLOWED_GRADE_CD:
+        log_etl_error(
+            None,
+            process_name="normalize_grade_cd",
+            error_type="UnknownCode",
+            error_message=f"未知の grade_cd を NULL に正規化: {v!r}",
+            source_table="races",
+            error_data={"grade_cd": v},
+        )
+        return None
     return v if v in _ALLOWED_GRADE_CD else None
 
 

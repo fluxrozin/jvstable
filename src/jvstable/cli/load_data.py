@@ -6,7 +6,7 @@ import time
 from datetime import date, datetime, timedelta
 from typing import Literal
 
-from jvstable.cli._common import DAYS_5_YEARS, add_log_file_handler
+from jvstable.cli._common import DAYS_10_YEARS, add_log_file_handler
 from jvstable.data_loader import DataLoader
 from jvstable.exceptions import DatabaseConnectionError
 from jvstable.orchestration.metrics import METRICS_PREFIX
@@ -66,10 +66,10 @@ def load_data(
     if courses:
         course_list = [c.strip() for c in courses.split(",")]
 
-    if (end - start).days > DAYS_5_YEARS:
+    if (end - start).days > DAYS_10_YEARS:
         logger.warning(
-            "指定期間が5年を超えています（%s ～ %s）。"
-            "初回フルロードは5年ずつ分割実行することを推奨します。",
+            "指定期間が10年を超えています（%s ～ %s）。"
+            "初回フルロードは10年ずつ分割実行することを推奨します。",
             start_date,
             end_date,
         )

@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 
-from jvstable.admin_ui.routes import dashboard, logs, operations
+from jvstable.admin_ui.routes import dashboard, error_logs, logs, operations
 from jvstable.admin_ui.services.command_runner import get_running_count_fast
 
 # Windows環境での標準出力・標準エラーのエンコーディングをUTF-8に設定
@@ -51,6 +51,7 @@ app = FastAPI(
 
 # ルーター登録
 app.include_router(dashboard.router)
+app.include_router(error_logs.router)
 app.include_router(logs.router)
 app.include_router(operations.router)
 

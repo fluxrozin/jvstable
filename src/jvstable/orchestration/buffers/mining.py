@@ -13,6 +13,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from jvstable.exceptions import DatabaseConnectionError
+from jvstable.infra.error_logging import log_etl_error
 from jvstable.loaders import mining as loaders_mining
 from jvstable.orchestration.constants import (
     MASTER_BATCH_COMMIT_SIZE,
@@ -129,6 +130,14 @@ class MiningBuffer:
         if self._conn_failed:
             logger.warning(
                 "DB 接続が失敗済みのため、未保存のマイニングレコードを破棄する"
+            )
+            log_etl_error(
+                None,
+                process_name="MiningBuffer.close",
+                error_type="DatabaseConnectionFailure",
+                error_message="DB 接続が失敗済みのため、未保存のマイニングレコードを破棄",
+                severity_level="ERROR",
+                source_table="dm_mining_predictions",
             )
             self._conn = None
             self._trans = None

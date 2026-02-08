@@ -276,7 +276,7 @@ def parse_race_record(data: bytes) -> Optional[dict[str, Any]]:
 def parse_se(data: bytes) -> Optional[dict[str, Any]]:
     """馬毎レース情報（SE / JV_SE_RACE_UMA）をパースし、race_entries 用辞書を返す.
 
-    jv_data_mapping.csv に準拠。JV_Data_Byte_Position は 1 始まりのため 0-based に変換。
+    JVData_Struct.cs に準拠。JV_Data_Byte_Position は 1 始まりのため 0-based に変換。
 
     Args:
         data: バイト配列（Shift-JIS）

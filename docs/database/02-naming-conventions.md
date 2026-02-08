@@ -1,46 +1,172 @@
 # 命名規則
 
-本ドキュメントでは、データベースの命名規則を定義する。フィールド名、テーブル名、レースID形式、およびJV-Dataとのマッピングルールを規定する。
+本ドキュメントでは、データベースの命名規則を定義する。フィールド名、テーブル名、オブジェクト名、レースID形式、JV-Dataとのマッピングルール、データ型対応を規定する。
+
+正本は `schemas/init.sql`（テーブル定義）および各ローダー実装（`src/jvstable/loaders/`）である。本ドキュメントは規則と代表例を示すものであり、全カラムの網羅的リストは `init.sql` を参照すること。
 
 ---
 
 ## 目次
 
 1. [フィールド名の統一ルール](#フィールド名の統一ルール)
-2. [テーブル名プレフィックスの使用方針](#テーブル名プレフィックスの使用方針)
+2. [テーブル名・オブジェクト名の命名規則](#テーブル名オブジェクト名の命名規則)
 3. [レースID形式](#レースid形式)
 4. [JV-Data → データベース フィールドマッピング](#jv-data--データベース-フィールドマッピング)
-5. [JV-Data仕様書とのデータ型対応](#jv-data仕様書とのデータ型対応)（[PostgreSQL 日時型の書き方](#postgresql-日時型timestamp-with-time-zoneの書き方)を含む）
+5. [JV-Data仕様書とのデータ型対応](#jv-data仕様書とのデータ型対応)
 
 ---
 
 ## フィールド名の統一ルール
 
+### 基本規則
+
 | 規則 | 例 | 説明 |
-|-----|-----|------|
+|------|------|------|
 | スネークケース | `horse_name`, `race_date` | 全フィールドで統一する |
-| 事後情報プレフィックス | `post_time`, `post_final_position` | レース後確定情報に**必ず**`post_`を付与する |
-| 変更前サフィックス | `jockey_cd_before`, `track_cd_before` | 変更前の値を保持するフィールドに付与する |
 | 英語名 | `jockey_cd`, `trainer_cd` | 国際的に理解しやすい名称を採用する |
-| コード系フィールド | `jockey_cd`, `trainer_cd`, `course_cd` | コード値は**必ず**`_cd`サフィックスを使用する（`_code`は使用しない） |
+| コード系フィールド | `jockey_cd`, `course_cd` | コード値は**必ず**`_cd`サフィックスを使用する（`_code`は使用しない） |
+
+### 識別子のサフィックス（`_id` / `_cd` / `_no`）
+
+| サフィックス | 用途 | 型 | 例 |
+|-------------|------|------|------|
+| `_id` | 複合要素を結合して生成された識別子 | VARCHAR または INTEGER | `race_id` (VARCHAR(12), YYYYKKJJRRNN形式) |
+| `_cd` | JV-Dataで定義されたコード体系に基づく識別子 | VARCHAR | `horse_cd`, `jockey_cd`, `course_cd`, `track_cd` |
+| `_no` | 登録番号系の識別子 | VARCHAR | `breeding_reg_no`（繁殖登録番号） |
+
+### 時系列・状態に関するプレフィックス／サフィックス
+
+| パターン | 例 | 説明 |
+|----------|------|------|
+| `post_` プレフィックス | `post_final_position`, `post_time`, `post_prize_money` | レース後確定情報（事後情報）に**必ず**付与する |
+| `_before` サフィックス | `jockey_cd_before`, `track_cd_before`, `grade_cd_before` | 変更前の値を保持するフィールドに付与する |
+
+### 派生値・変換値のサフィックス
+
+| パターン | 例 | 説明 |
+|----------|------|------|
+| `_sec` サフィックス | `post_time_sec`, `record_time_sec` | 文字列タイムから変換した秒数（DECIMAL型） |
+| `_value` サフィックス | `start_time_value` | 文字列から変換した型付き値（TIME型など） |
+| `_length` サフィックス | `post_margin_length` | コード値から換算した数値（着差の馬身数など） |
+
+### 名称フィールドのバリエーション
+
+| パターン | 例 | 説明 |
+|----------|------|------|
+| `_name` | `horse_name`, `jockey_name` | 標準名称 |
+| `_short_name` | `jockey_short_name`, `trainer_short_name` | 略称 |
+| `_name_phonetic` | `horse_name_phonetic`, `jockey_name_phonetic` | フリガナ |
+| `_name_eng` | `horse_name_eng`, `jockey_name_eng` | 英語名 |
+| `_name_co` | `breeder_name_co`, `owner_name_co` | 法人名（Corporate） |
+| `_name_kana` | `horse_name_kana`（`breeding_horses`） | 半角カナ名 |
+
+### BOOLEAN フィールド
+
+| パターン | 例 | 説明 |
+|----------|------|------|
+| `is_` プレフィックス | `is_stub`, `is_cancelled`, `is_free` | 状態を表す真偽値 |
+| `post_is_` プレフィックス | `post_is_dead_heat` | 事後情報の真偽値 |
+
+### 集計・統計フィールド
+
+| パターン | 例 | 説明 |
+|----------|------|------|
+| `total_` プレフィックス | `total_flat_prize`, `total_starts`, `total_wins` | 累計値 |
+| `_count` サフィックス | `race_count`, `running_style_front_count`, `post_dead_heat_count` | 個数・回数 |
+| `_total` サフィックス | `total_flat_prize`, `total_steeple_prize` | 合計値 |
+| `_rate` サフィックス | `win_rate`, `place_rate`, `show_rate` | 比率（マテリアライズドビュー） |
+
+### 共通カラム
+
+全テーブルに共通するカラムパターン:
+
+| カラム | 型 | 説明 |
+|--------|------|------|
+| `created_at` | TIMESTAMP WITH TIME ZONE | レコード作成日時 |
+| `updated_at` | TIMESTAMP WITH TIME ZONE | レコード更新日時（トリガーで自動更新） |
+| `jv_created_date` | DATE | JV-Dataデータ作成年月日（yyyymmdd形式から変換） |
+| `is_stub` | BOOLEAN | ゴーストレコードフラグ（マスタテーブルのみ） |
 
 ---
 
-## テーブル名プレフィックスの使用方針
+## テーブル名・オブジェクト名の命名規則
 
-テーブル内のコンテキストが明確な場合は、テーブル名プレフィックスを省略する。
+### テーブル名
 
-### 現状の命名規則
+- **スネークケース・複数形**: すべてのテーブルは複数形で統一する
 
-**コンテキストが明確な場合**: テーブル名プレフィックスを省略する。
+| 分類 | テーブル名 | 説明 |
+|------|-----------|------|
+| マスタ | `horses`, `jockeys`, `trainers`, `breeders`, `owners` | 主要マスタ |
+| マスタ | `courses`, `course_records`, `code_masters` | コース・コードマスタ |
+| マスタ | `breeding_horses` | 繁殖馬マスタ |
+| レース | `races` | レース情報 |
+| レース | `race_entries` | 出走馬情報（パーティション） |
+| レース | `race_entries_extra` | 出走馬追加情報（厩舎コメント等） |
+| オッズ | `odds` | オッズ確定値 |
+| オッズ | `odds_win_history` | 単勝オッズ履歴（パーティション） |
+| 払戻 | `payouts` | 払戻金情報 |
+| 調教 | `training_records` | 調教記録 |
+| 予想 | `dm_mining_predictions` | タイム型データマイニング予想 |
+| 予想 | `tm_mining_predictions` | 対戦型データマイニング予想 |
+| 血統 | `pedigree_closure` | 血統閉包テーブル |
+| イベント | `race_events` | レース変更イベントログ（パーティション） |
+| スナップショット | `race_entry_snapshots` | 出走馬スナップショット履歴（パーティション） |
+| 監査 | `error_logs`, `audit_logs` | エラー・監査ログ |
+| ETL | `etl_watermarks` | 増分取得用水準 |
+
+### テーブル名プレフィックスの使用方針
+
+テーブル内のコンテキストが明確な場合は、カラム名にテーブル名プレフィックスを省略する。
+
+**コンテキストが明確な場合（省略）**:
 
 - `races.year`, `races.month_day`: `races`テーブル内で`date`から自動生成されるため、コンテキストが明確である
 - `race_entries.interval_days`: `race_entries`テーブル内で前走からの日数を表すため、コンテキストが明確である
 
-**コンテキストが不明確な場合**: テーブル名プレフィックスを付与する。
+**コンテキストが不明確な場合（プレフィックス付与）**:
 
 - `race_entries.race_date`: `races.date`から冗長化されたフィールドのため、`race_`プレフィックスを付与する
 - `race_entries.race_id`: `races.race_id`を参照するため、`race_`プレフィックスを付与する
+
+### ビュー・マテリアライズドビュー
+
+| プレフィックス | 例 | 説明 |
+|---------------|------|------|
+| `v_` | `v_race_entries_valid`, `v_horse_previous_races`, `v_race_entries_with_pedigree` | 通常のビュー |
+| `v_graph_` | `v_graph_pedigree_edges`, `v_graph_hetero_edges` | グラフ分析用ビュー |
+| `mv_` | `mv_horse_statistics`, `mv_jockey_statistics`, `mv_ml_features` | マテリアライズドビュー |
+
+### インデックス
+
+| プレフィックス | 命名規則 | 例 |
+|---------------|---------|------|
+| `idx_` | `idx_{テーブル名}_{カラム名}` | `idx_race_entries_horse_date`, `idx_horses_sire_cd` |
+| `idx_mv_` | `idx_mv_{MV名}_{カラム名}` | `idx_mv_horse_statistics_pk`, `idx_mv_ml_features_date` |
+| `uk_` | `uk_{テーブル名}_{用途}` | `uk_race_entries_unique`, `uk_races_unique` |
+
+### 制約
+
+| プレフィックス | 命名規則 | 例 |
+|---------------|---------|------|
+| `fk_` | `fk_{テーブル名}_{カラム名}` | `fk_race_entries_race_id`, `fk_race_entries_horse_cd` |
+| `chk_` | `chk_{検証内容}` | `chk_race_number`, `chk_horse_number`, `chk_body_weight` |
+
+### トリガー
+
+| プレフィックス | 命名規則 | 例 |
+|---------------|---------|------|
+| `trg_` | `trg_{動作}_{対象}` | `trg_sync_race_date`, `trg_ensure_jockey_exists_before_insert` |
+
+### プロシージャ・関数
+
+| パターン | 例 | 説明 |
+|----------|------|------|
+| `refresh_` | `refresh_pedigree_closure()`, `refresh_all_statistics()` | データ再構築 |
+| `ensure_` | `ensure_jockey_exists()`, `ensure_horse_exists()` | ゴーストレコード作成 |
+| `update_` | `update_updated_at_column()`, `update_descendant_pedigree()` | 更新処理 |
+| `sync_` | `sync_race_date()` | データ同期 |
+| `generate_` | `generate_race_id()` | 識別子生成 |
 
 ---
 
@@ -51,7 +177,7 @@
 **形式**: `YYYYKKJJRRNN` (VARCHAR(12))
 
 | 位置 | 桁数 | 内容 | JV-Data対応 | 例 |
-|-----|-----|------|------------|-----|
+|------|------|------|------------|------|
 | 1-4 | 4 | 年 | `Year` | `2026` |
 | 5-6 | 2 | 競馬場コード | `JyoCd` | `06`（中山） |
 | 7-8 | 2 | 回次 | `Kaiji` | `01` |
@@ -62,7 +188,7 @@
 
 ### JV-Data → race_id 変換ロジック
 
-JV-Dataの`JV_RA_RACE`構造体から`race_id`を生成する詳細ロジック:
+JV-Dataの`JV_RA_RACE`構造体から`race_id`を生成する:
 
 ```sql
 -- 変換ロジック（ETL処理時）
@@ -82,16 +208,12 @@ BEGIN
            LPAD(p_race_number::VARCHAR, 2, '0');
 END;
 $$ LANGUAGE plpgsql IMMUTABLE;
-
--- 使用例
-SELECT generate_race_id('2026', '0601', '06', '01', '08', 1);
--- 結果: '202606010801'
 ```
 
 **JV-Dataフィールドとの対応**:
 
 | JV-Dataフィールド | データ型 | 変換方法 | 例 |
-|-----------------|---------|---------|-----|
+|-----------------|---------|---------|------|
 | `Year` | VARCHAR(4) | そのまま使用 | `'2026'` |
 | `MonthDay` | VARCHAR(4) | 使用しない（`Year`から`date`を生成） | `'0601'` |
 | `JyoCd` | VARCHAR(2) | そのまま使用（2桁ゼロ埋め） | `'06'` |
@@ -101,8 +223,7 @@ SELECT generate_race_id('2026', '0601', '06', '01', '08', 1);
 
 **注意事項**:
 
-- JV-Dataの`Year`フィールドは4桁文字列（例: `'2026'`）
-- `RaceNum`は1-14の整数値であるため、2桁ゼロ埋めが必要
+- `RaceNum`は1-14の整数値であるため、2桁ゼロ埋めが必要である
 - 変換後の`race_id`は常に12桁の文字列となる
 
 ### 採用理由
@@ -110,13 +231,14 @@ SELECT generate_race_id('2026', '0601', '06', '01', '08', 1);
 - netkeibaとの互換性により、外部データソースとの連携が容易である
 - JV-Dataの識別子と完全対応しており、変換が容易である
 - 視認性が高く、デバッグやログ確認が容易である
-- 競馬ファンにとって馴染みのある形式である
 
 ---
 
 ## JV-Data → データベース フィールドマッピング
 
-すべてのフィールド名を国際的に理解しやすい英語名に統一する。データ取り込み時にマッピング処理を行う。
+すべてのフィールド名を国際的に理解しやすい英語名に統一する。データ取り込み時にローダー（`src/jvstable/loaders/`）でマッピング処理を行う。
+
+以下は代表的なフィールドを示す。全カラムの定義は `schemas/init.sql` を参照すること。
 
 ### レース情報（races）
 
@@ -129,51 +251,103 @@ SELECT generate_race_id('2026', '0601', '06', '01', '08', 1);
 | `YoubiCd` | `weekday_cd` | 曜日コード |
 | `KigoCd` | `qualification_cd` | 競走記号コード |
 | `JyuryoCd` | `weight_class_cd` | 重量種別コード |
-| `JyusyoInfo` | `graded_race_info` | 重賞情報 |
+| `JyusyoInfo` | `graded_race_info` | 重賞情報（JSONB） |
+| `Hondai` | `race_name` | レース名本題 |
+| `Fukudai` | `race_name_sub` | レース名副題 |
+| `Kakko` | `race_name_bracket` | レース名カッコ内 |
+| `HondaiEng` | `race_name_eng` | レース名英語 |
+| `Ryakusyo10` | `race_name_short_10` | 略称10文字 |
+| `Ryakusyo6` | `race_name_short_6` | 略称6文字 |
+| `Ryakusyo3` | `race_name_short_3` | 略称3文字 |
+| `Kubun` | `race_type` | 競走種別区分 |
+| `GradeCd` | `grade_cd` | グレードコード |
+| `GradeCd` | `grade_cd_before` | グレードコード（変更前） |
+| `SyubetuCd` | `race_type_cd` | 競走種別コード |
 | `Kyori` | `distance` | 距離 |
 | `TrackCd` | `track_cd` | トラックコード |
 | `CourseKubunCd` | `course_type_cd` | コース区分コード |
 | `TenkoCd` | `weather_cd` | 天候コード |
 | `BabaCd` | `track_condition_cd` | 馬場コード |
-| `BabaSyuku` | `track_moisture` | 馬場状態 |
-| `HassoTime` | `start_time` | 発走時刻 |
+| `BabaSyuku` | `track_moisture` | 馬場含水率 |
+| `HassoTime` | `start_time` | 発走時刻（VARCHAR(4), HHMM） |
+| （派生） | `start_time_value` | 発走時刻（TIME型、`start_time`から変換） |
 | `TorokuTosu` | `entry_count` | 登録頭数 |
 | `SyussoTosu` | `starter_count` | 出走頭数 |
 | `NyusenTosu` | `post_finisher_count` | 入線頭数（事後情報） |
-| `LapTime` | `post_lap_time` | ラップタイム（事後情報） |
+| `LapTime` | `post_lap_time` | ラップタイム（NUMERIC[]、事後情報） |
 | `HaronTimeS3` | `post_first_3f_time` | 前3ハロンタイム（事後情報） |
 | `HaronTimeL3` | `post_last_3f_time` | 後3ハロンタイム（事後情報） |
-| `CornerInfo` | `post_corner_info` | コーナー通過順位（事後情報） |
-| `RecKubun` | `post_record_type` | レコード区分（事後情報） |
-| `RecTime` | `post_record_time` | レコードタイム（事後情報） |
+| `CornerInfo` | `post_corner_info` | コーナー通過順位（JSONB、事後情報） |
+| `RecKubun` | `post_record_update_type` | レコード更新区分（事後情報） |
+| `Honsyokin` | `post_prize_money` | 本賞金（JSONB、事後情報） |
+| `Fukasyokin` | `post_prize_money_additional` | 付加賞金（JSONB、事後情報） |
+
+**派生カラム（GENERATED）**:
+
+| カラム | 生成元 | 説明 |
+|--------|--------|------|
+| `year` | `EXTRACT(YEAR FROM date)` | 年（VARCHAR(4)、パーティション・ユニーク制約用） |
+| `month_day` | `EXTRACT(MONTH, DAY FROM date)` | 月日（VARCHAR(4)、ユニーク制約用） |
 
 ### 出走馬情報（race_entries）
 
 | JV-Data（ローマ字） | データベース（英語） | 説明 |
 |-------------------|-------------------|------|
+| `KettoNum` | `horse_cd` | 血統登録番号 |
 | `Wakuban` | `bracket_number` | 枠番 |
-| `Umaban` | `horse_number` | 馬番 |
+| `Umaban` | `horse_number` | 馬番（NULL=仮登録） |
+| `Bamei` | `horse_name` | 馬名（スナップショット） |
+| `SexCd` | `horse_sex_cd` | 性別コード |
+| `Barei` | `horse_age` | 馬齢 |
 | `UmaKigoCd` | `horse_symbol_cd` | 馬記号コード |
 | `KisyuCode` | `jockey_cd` | 騎手コード |
-| `KisyuName` | `jockey_name` | 騎手名 |
+| `KisyuName` | `jockey_name` | 騎手名（マスタ参照） |
+| （騎手マスタ） | `jockey_short_name` | 騎手略称 |
 | `MinaraiCd` | `apprentice_cd` | 見習コード |
+| `KisyuCodeBefore` | `jockey_cd_before` | 騎手コード（変更前） |
+| `KisyuNameBefore` | `jockey_name_before` | 騎手名（変更前） |
+| `MinaraiCdBefore` | `apprentice_cd_before` | 見習コード（変更前） |
 | `ChokyosiCode` | `trainer_cd` | 調教師コード |
-| `ChokyosiName` | `trainer_name` | 調教師名 |
+| `ChokyosiName` | `trainer_name` | 調教師名（マスタ参照） |
+| （調教師マスタ） | `trainer_short_name` | 調教師略称 |
 | `BanusiCode` | `owner_cd` | 馬主コード |
+| `BanusiName` | `owner_name` | 馬主名 |
+| `Fuku` | `clothing_info` | 服色情報 |
 | `Blinker` | `blinker` | ブリンカー使用区分 |
-| `Futan` | `impost_weight` | 負担重量 |
+| `Futan` | `impost_weight` | 負担重量（DECIMAL(4,1), ETLで÷10） |
+| `FutanBefore` | `impost_weight_before` | 負担重量（変更前） |
 | `Bataijyu` | `body_weight` | 馬体重 |
 | `ZogenFugo` | `weight_diff_sign` | 馬体重増減符号 |
 | `ZogenSa` | `weight_diff` | 馬体重増減差 |
 | `IjyoCd` | `exception_cd` | 異常区分コード |
-| `Odds` | `odds` | 単勝オッズ |
+| （派生） | `is_cancelled` | 出走取消フラグ（exception_cdから導出） |
+| `Odds` | `odds` | 単勝オッズ（DECIMAL(10,2), ETLで÷10） |
 | `Ninki` | `popularity` | 人気順 |
+| （計算値） | `odds_anomaly` | オッズ異常検知結果 |
 | `NyusenJyuni` | `post_finish_order` | 入線順位（事後情報） |
 | `KakuteiJyuni` | `post_final_position` | 確定着順（事後情報） |
-| `Time` | `post_time` | 走破タイム（事後情報） |
+| `Time` | `post_time` | 走破タイム（VARCHAR(4)、事後情報） |
+| （派生） | `post_time_sec` | 走破タイム秒（DECIMAL(5,1)、`post_time`から変換） |
 | `ChakusaCd` | `post_margin_cd` | 着差コード（事後情報） |
-| `Jyuni4c` | `post_position_4c` | 4コーナー順位（事後情報） |
-| `HaronTimeL3` | `post_last_3f_time` | 後3ハロンタイム（事後情報） |
+| （派生） | `post_margin_length` | 着差馬身数（DECIMAL(4,2)、`post_margin_cd`から換算） |
+| `Jyuni1c`～`Jyuni4c` | `post_position_1c`～`post_position_4c` | コーナー順位（事後情報） |
+| `HaronTimeL3` | `post_last_3f_time` | 後3ハロンタイム（DECIMAL(4,1)、事後情報） |
+| `Honsyokin` | `post_prize_money` | 獲得本賞金（DECIMAL(12,0)、ETLで×100） |
+| `Fukasyokin` | `post_prize_money_additional` | 獲得付加賞金（DECIMAL(12,0)、ETLで×100） |
+| （派生） | `post_time_diff_sec` | 勝ち馬とのタイム差（DECIMAL(4,1)） |
+| （派生） | `post_speed_figure` | 簡易スピード指数（DECIMAL(5,1)） |
+| （外部） | `post_speed_figure_nishida` | 西田式スピード指数（DECIMAL(5,1)、https://jiro8.sakura.ne.jp/ からスクレイピング） |
+| （外部） | `post_rating_keiba_book` | 競馬ブックレイティング（DECIMAL(4,1)、0.0～100.0） |
+
+**冗長化カラム（`races`テーブルから同期）**:
+
+| カラム | 同期元 | 説明 |
+|--------|--------|------|
+| `race_date` | `races.date` | レース日付（パーティションキー） |
+| `course_cd` | `races.course_cd` | 競馬場コード |
+| `track_cd` | `races.track_cd` | トラックコード |
+| `distance` | `races.distance` | 距離 |
+| `track_condition_cd` | `races.track_condition_cd` | 馬場状態コード |
 
 ### 馬情報（horses）
 
@@ -181,11 +355,52 @@ SELECT generate_race_id('2026', '0601', '06', '01', '08', 1);
 |-------------------|-------------------|------|
 | `KettoNum` | `horse_cd` | 血統登録番号 |
 | `Bamei` | `horse_name` | 馬名 |
+| `BameiKana` | `horse_name_phonetic` | 馬名フリガナ |
+| `BameiEng` | `horse_name_eng` | 馬名英語 |
 | `BirthDate` | `birth_date` | 生年月日 |
-| `SexCd` | `horse_sex_cd` | 性別コード（馬の性別、race_entries.horse_sex_cdと統一） |
+| `SexCd` | `horse_sex_cd` | 性別コード |
 | `HinsyuCd` | `breed_cd` | 品種コード |
 | `KeiroCd` | `coat_color_cd` | 毛色コード |
+| `UmaKigoCd` | `horse_symbol_cd` | 馬記号コード |
+| `SyozokuCd` | `belonging_cd` | 所属コード |
+| `DelKubun` | `status` | 状態（active/retired/deceased/deleted, 導出） |
+| `TourokDate` | `registration_date` | 登録日 |
+| `DelDate` | `deletion_date` | 抹消日 |
+| `ChokyosiCode` | `trainer_cd` | 調教師コード |
+| `BreederCode` | `breeder_cd` | 生産者コード |
+| `BreederName` | `breeder_name` | 生産者名（非正規化） |
+| `SanchiName` | `birthplace_name` | 産地名 |
+| `BanusiCode` | `owner_cd` | 馬主コード |
+| `BanusiName` | `owner_name` | 馬主名（非正規化） |
 | `HansyokuNum` | `breeding_num` | 繁殖登録番号 |
+
+**血統データ（3代血統の非正規化）**:
+
+| 世代 | JV-Data | データベース（_cd / _name） |
+|------|---------|---------------------------|
+| 1代目（父） | `Ketto3Info[0].HansyokuNum/Bamei` | `sire_cd` / `sire_name` |
+| 1代目（母） | `Ketto3Info[1].HansyokuNum/Bamei` | `dam_cd` / `dam_name` |
+| 2代目（父父） | `Ketto3Info[2]` | `sire_sire_cd` / `sire_sire_name` |
+| 2代目（父母） | `Ketto3Info[3]` | `sire_dam_cd` / `sire_dam_name` |
+| 2代目（母父=BMS） | `Ketto3Info[4]` | `dam_sire_cd` / `dam_sire_name` |
+| 2代目（母母） | `Ketto3Info[5]` | `dam_dam_cd` / `dam_dam_name` |
+| 3代目 | `Ketto3Info[6]`～`[13]` | `sire_sire_sire_cd` ～ `dam_dam_dam_name`（8組） |
+
+**統計データ（JSONB / INTEGER）**:
+
+| カラム | 型 | 説明 |
+|--------|------|------|
+| `finish_total` | JSONB | 通算着回数（全成績） |
+| `finish_jra` | JSONB | JRA着回数 |
+| `finish_count_by_track` | JSONB | トラック別着回数 |
+| `finish_count_by_condition` | JSONB | 馬場状態別着回数 |
+| `finish_count_by_distance` | JSONB | 距離別着回数 |
+| `running_style_front_count` | INTEGER | 逃げ回数 |
+| `running_style_stalker_count` | INTEGER | 先行回数 |
+| `running_style_closer_count` | INTEGER | 差し回数 |
+| `running_style_finisher_count` | INTEGER | 追込回数 |
+| `total_flat_prize` | BIGINT | 平地通算賞金 |
+| `total_steeple_prize` | BIGINT | 障害通算賞金 |
 
 ### 騎手情報（jockeys）
 
@@ -193,9 +408,21 @@ SELECT generate_race_id('2026', '0601', '06', '01', '08', 1);
 |-------------------|-------------------|------|
 | `KisyuCode` | `jockey_cd` | 騎手コード |
 | `KisyuName` | `jockey_name` | 騎手名 |
+| `KisyuNameKana` | `jockey_name_phonetic` | 騎手名フリガナ |
+| `KisyuNameEng` | `jockey_name_eng` | 騎手名英語 |
+| `KisyuRyakusyo` | `jockey_short_name` | 騎手略称 |
+| `BirthDate` | `birth_date` | 生年月日 |
+| `SexCd` | `gender_cd` | 性別コード |
 | `SikakuCd` | `license_cd` | 騎乗資格コード |
 | `MinaraiCd` | `apprentice_cd` | 見習コード |
 | `TozaiCd` | `region_cd` | 東西所属コード |
+| `SyozokuCd` | `belonging_cd` | 所属コード |
+| `MenkyoJouhou` | `license_history` | 免許情報履歴（JSONB） |
+| `HatsuKijou` | `race_debut_history` | 初騎乗情報（JSONB） |
+| `SaikinJisseki` | `recent_results` | 最近成績（JSONB） |
+| `HonnenSeiSeki` | `current_season_record` | 本年成績（JSONB） |
+| `ZennenSeiSeki` | `prior_season_record` | 前年成績（JSONB） |
+| `RuikeiSeiSeki` | `career_record` | 累計成績（JSONB） |
 
 ### 調教師情報（trainers）
 
@@ -203,44 +430,195 @@ SELECT generate_race_id('2026', '0601', '06', '01', '08', 1);
 |-------------------|-------------------|------|
 | `ChokyosiCode` | `trainer_cd` | 調教師コード |
 | `ChokyosiName` | `trainer_name` | 調教師名 |
+| `ChokyosiNameKana` | `trainer_name_phonetic` | 調教師名フリガナ |
+| `ChokyosiNameEng` | `trainer_name_eng` | 調教師名英語 |
+| `ChokyosiRyakusyo` | `trainer_short_name` | 調教師略称 |
 | `TozaiCd` | `region_cd` | 東西所属コード |
+| `SyozokuCd` | `belonging_cd` | 所属コード |
+
+### 生産者情報（breeders）
+
+| JV-Data（ローマ字） | データベース（英語） | 説明 |
+|-------------------|-------------------|------|
+| `BreederCode` | `breeder_cd` | 生産者コード |
+| `BreederName` | `breeder_name` | 生産者名 |
+| `BreederNameCo` | `breeder_name_co` | 生産者名（法人） |
+| `BreederNameKana` | `breeder_name_phonetic` | 生産者名フリガナ |
+| `BreederNameEng` | `breeder_name_eng` | 生産者名英語 |
+| `Address` | `address` | 所在地 |
+
+### 馬主情報（owners）
+
+| JV-Data（ローマ字） | データベース（英語） | 説明 |
+|-------------------|-------------------|------|
+| `BanusiCode` | `owner_cd` | 馬主コード |
+| `BanusiName` | `owner_name` | 馬主名 |
+| `BanusiNameCo` | `owner_name_co` | 馬主名（法人） |
+| `BanusiNameKana` | `owner_name_phonetic` | 馬主名フリガナ |
+| `BanusiNameEng` | `owner_name_eng` | 馬主名英語 |
+| `Fukusyoku` | `racing_colors` | 勝負服情報 |
+
+### オッズ情報（odds）
+
+| JV-Data | データベース | 説明 |
+|---------|------------|------|
+| `race_id` | `race_id` | レースID |
+| （導出） | `odds_type` | オッズ種別（win/place/quinella等） |
+| （導出） | `horse_numbers` | 馬番組合せ（JSONB、ソート済み） |
+| （導出） | `horse_number_1`, `_2`, `_3` | 馬番（INTEGER、検索用） |
+| `OddsData` | `odds_value` | オッズ値 |
+| `OddsLow` | `odds_low` | オッズ下限（複勝・ワイド） |
+| `OddsHigh` | `odds_high` | オッズ上限（複勝・ワイド） |
+| `Ninki` | `popularity` | 人気順 |
+| `TorokuTime` | `announcement_time` | 発表月日時分（MMDDHHMM） |
+
+### 単勝オッズ履歴（odds_win_history）
+
+| カラム | 型 | 説明 |
+|--------|------|------|
+| `race_id` | VARCHAR(12) | レースID |
+| `horse_number` | INTEGER | 馬番 |
+| `odds_value` | DECIMAL(12,2) | オッズ値 |
+| `popularity` | INTEGER | 人気順 |
+| `data_kbn` | VARCHAR(1) | データ区分（1:中間 2:前日売最終 3:最終 4:確定 5:確定(月曜) 9:中止 0:削除） |
+| `announcement_timestamp` | TIMESTAMP WITH TIME ZONE | 発表日時（`race_date` + `announcement_time`から導出） |
+| `race_date` | DATE | レース日付（パーティションキー） |
+
+### 払戻金情報（payouts）
+
+| JV-Data | データベース | 説明 |
+|---------|------------|------|
+| `race_id` | `race_id` | レースID |
+| （導出） | `payout_type` | 払戻種別 |
+| （導出） | `horse_numbers` | 馬番組合せ（JSONB） |
+| `Pay` | `payout_amount` | 払戻金額（BIGINT） |
+| `Ninki` | `popularity` | 人気順 |
+
+### 調教記録（training_records）
+
+| JV-Data | データベース | 説明 |
+|---------|------------|------|
+| `KettoNum` | `horse_cd` | 血統登録番号 |
+| `ChokyoDate` | `training_date` | 調教日 |
+| `ChokyoTime` | `training_time` | 調教時刻（HHMM） |
+| （派生） | `training_timestamp` | 調教日時（TIMESTAMP、導出） |
+| `ChokyoCenterType` | `training_center_type` | 調教センター種別 |
+| `Course` | `training_course_cd` | 調教コースコード |
+| `CourseType` | `course_type` | コース種別（hanro/wood等） |
+| `TrackDirection` | `track_direction` | 走路方向 |
+| `TrackCondition` | `track_condition` | 馬場状態 |
+| `LapTime` | `lap_times` | ラップタイム（JSONB） |
+| `F4Time` | `furlong_4_time` | 4ハロンタイム |
+| `Lap1Time` | `lap_1_time` | ラップ1タイム |
+| `HyoukaRank` | `evaluation_rank` | 評価ランク |
+| `ChokyoComment` | `training_comment` | 調教コメント |
+| （後方結合） | `race_id` | 対応レースID（推定、プロシージャで更新） |
+| （導出） | `source_type` | データソース種別 |
+
+### 繁殖馬マスタ（breeding_horses）
+
+| JV-Data | データベース | 説明 |
+|---------|------------|------|
+| `HansyokuNum` | `breeding_reg_no` | 繁殖登録番号（PK） |
+| `KettoNum` | `horse_cd` | 血統登録番号 |
+| `Bamei` | `horse_name` | 馬名 |
+| `BameiKana` | `horse_name_kana` | 馬名半角カナ |
+| `BameiEng` | `horse_name_eng` | 馬名欧字 |
+| `BirthYear` | `birth_year` | 生年 |
+| `SexCD` | `sex_cd` | 性別コード |
+| `KeiroCD` | `coat_color_cd` | 毛色コード |
+| `SanchiName` | `birthplace_name` | 産地名 |
+| `FHansyokuNum` | `sire_breeding_reg_no` | 父繁殖登録番号 |
+| `MHansyokuNum` | `dam_breeding_reg_no` | 母繁殖登録番号 |
+
+### コース情報（courses / course_records）
+
+| JV-Data | データベース | 説明 |
+|---------|------------|------|
+| `JyoCd` | `course_cd` | 競馬場コード |
+| `TrackCd` | `track_cd` | トラックコード |
+| `Kyori` | `distance` | 距離 |
+| `KaisyuDate` | `modification_date` | 改修日 |
+| `CourseDescription` | `course_description` | コース説明 |
+| `RecTime` | `record_time` | レコードタイム（VARCHAR(4)） |
+| （派生） | `record_time_sec` | レコードタイム秒（NUMERIC(5,2)、変換値） |
+| `RecRaceId` | `set_race_id` | レコード樹立レースID |
+| `RecDate` | `set_date` | レコード樹立日 |
+
+### データマイニング予想（dm_mining_predictions / tm_mining_predictions）
+
+| JV-Data | データベース | 説明 |
+|---------|------------|------|
+| `RaceId` | `race_id` | レースID |
+| `Umaban` | `horse_number` | 馬番（SMALLINT） |
+| `DataKubun` | `record_type` | データ区分 |
+| `DMTime` | `dm_time` | 予想タイム（DM） |
+| `DMErrorPlus` | `dm_error_plus` | 誤差プラス（DM） |
+| `DMErrorMinus` | `dm_error_minus` | 誤差マイナス（DM） |
+| `TMScore` | `tm_score` | 予想スコア（TM） |
+| `MadeDate` | `made_date` | 作成日 |
+| `MadeHM` | `made_hm` | 作成時分 |
+
+### 速報更新（speed_report）による更新
+
+速報データ（WH/WE/AV/JC/TC/CC）は既存テーブルのカラムを更新する:
+
+| 速報種別 | 対象テーブル | 更新カラム |
+|---------|------------|----------|
+| WH（馬体重） | `race_entries` | `body_weight`, `weight_diff_sign`, `weight_diff` |
+| WE（天候・馬場） | `races` | `weather_cd`, `track_condition_cd`, `weather_cd_before`, `track_condition_cd_before` |
+| AV（出走取消） | `race_entries` | `exception_cd`, `is_cancelled` |
+| JC（騎手変更） | `race_entries` | `jockey_cd`, `jockey_name`, `apprentice_cd`, `jockey_cd_before`, `jockey_name_before`, `apprentice_cd_before` |
+| TC（発走時刻変更） | `races` | `start_time`, `start_time_before` |
+| CC（コース変更） | `races` | `distance`, `track_cd`, `distance_before`, `track_cd_before` |
 
 ---
 
 ## JV-Data仕様書とのデータ型対応
 
-JV-Dataは**Shift_JIS（全角2バイト、半角1バイト）**で提供されるが、データベースは**UTF-8**で運用する。文字コード変換時の文字列長の扱いを以下に定義する。
+JV-Dataは**Shift_JIS（全角2バイト、半角1バイト）**で提供されるが、データベースは**UTF-8**で運用する。
 
-### 文字列長の変換ルール
+### 文字列型の変換
+
+| JV-Data仕様 | データベース型 | 変換ルール |
+|------------|--------------|----------|
+| String(36) Shift_JIS | VARCHAR(36) | JV-Dataのバイト長をそのまま文字数として使用する |
+| String(200) Shift_JIS | VARCHAR(200) | 同上（余裕を持たせたサイズも可） |
+
+**原則**: JV-Dataのバイト長をそのままVARCHARの文字数として使用する。PostgreSQLのVARCHAR型は文字数基準であり、実用上十分である。超過時はグラフェム境界で安全に切り詰め、`error_logs`に記録する。
+
+### 数値型の変換
+
+| JV-Data型 | データベース型 | 変換ルール | 例 |
+|----------|--------------|----------|------|
+| Integer (2バイト) | INTEGER / SMALLINT | そのまま | `race_number INTEGER`, `horse_number SMALLINT` |
+| Integer (4バイト) | INTEGER | そのまま | `distance INTEGER` |
+| Integer (8バイト) | BIGINT | そのまま | `payout_amount BIGINT` |
+| Decimal (精度, スケール) | DECIMAL(精度, スケール) | そのまま | `odds DECIMAL(10, 2)`, `impost_weight DECIMAL(4, 1)` |
+
+### 日付・時刻型の変換
+
+| JV-Data型 | データベース型 | 変換ルール | 例 |
+|----------|--------------|----------|------|
+| Date (8バイト, yyyymmdd) | DATE | 文字列からDATE型に変換。初期値`0`はNULL | `birth_date DATE` |
+| Time (4バイト, HHMM) | VARCHAR(4) | 元データ保持用 | `start_time VARCHAR(4)` |
+| Time (4バイト, HHMM) | TIME | 分析用にTIME型に変換 | `start_time_value TIME` |
+| Date + Time | TIMESTAMP WITH TIME ZONE | 日付と時刻を結合して導出 | `announcement_timestamp`, `training_timestamp` |
+
+### 配列・JSON型の変換
+
+| JV-Data型 | データベース型 | 変換ルール | 例 |
+|----------|--------------|----------|------|
+| 数値配列 | NUMERIC[] | 数値配列はNUMERIC[]型 | `post_lap_time NUMERIC[]` |
+| 可変長配列 | JSONB | 配列データ、可変長データ、疎なデータ | `graded_race_info JSONB`, `horse_numbers JSONB` |
+| ネスト構造 | JSONB | 複合構造体はJSONBで保持 | `post_corner_info JSONB`, `career_record JSONB` |
+
+### その他のデータ型
 
 | JV-Data仕様 | データベース型 | 変換ルール | 例 |
-|------------|--------------|----------|-----|
-| 36バイト（Shift_JIS） | VARCHAR(36) | UTF-8の文字数で制約。Shift_JISの36バイトは、UTF-8では最大144バイト（36文字×4バイト）になる可能性があるが、実際の日本語文字列は通常1文字3バイト程度のため、36文字で十分 | `horse_name VARCHAR(36)` |
-| 60バイト（Shift_JIS） | VARCHAR(60) | 同上 | `race_name VARCHAR(200)`（余裕を持たせたサイズ） |
-| 200バイト（Shift_JIS） | VARCHAR(200) | 同上 | `race_name VARCHAR(200)` |
-
-**注意事項**:
-
-- JV-Dataの「36バイト」等の制約はShift_JIS基準であるため、保存時はUTF-8の文字数で制約を適用する
-- 超過時はグラフェム境界で安全に切り詰め、`error_logs`に記録する
-- 実際のデータを確認し、必要に応じてサイズを調整する
-
-### 数値型の対応
-
-| JV-Data型 | データベース型 | 変換ルール | 例 |
-|----------|--------------|----------|-----|
-| Integer (2バイト) | INTEGER | そのまま | `race_number INTEGER` |
-| Integer (4バイト) | INTEGER | そのまま | `distance INTEGER` |
-| Integer (8バイト) | BIGINT | そのまま | `ticket_count BIGINT` |
-| Decimal (精度, スケール) | DECIMAL(精度, スケール) | そのまま | `odds DECIMAL(10, 2)` |
-
-### 日付・時刻型の対応
-
-| JV-Data型 | データベース型 | 変換ルール | 例 |
-|----------|--------------|----------|-----|
-| Date (8バイト, yyyymmdd) | DATE | 文字列からDATE型に変換 | `'20260128'` → `DATE '2026-01-28'` |
-| Time (4バイト, HHMM) | VARCHAR(4) | 元データ保持用はVARCHAR | `start_time VARCHAR(4)` |
-| Time (4バイト, HHMM) | TIME | 分析用はTIME型に変換 | `start_time_value TIME` |
+|------------|--------------|----------|------|
+| Boolean | BOOLEAN | `0` → FALSE, `1` → TRUE | `is_stub BOOLEAN` |
+| Code(1-3) | VARCHAR(1-3) | コード値をそのまま保持 | `weather_cd VARCHAR(1)`, `track_cd VARCHAR(2)` |
 
 ### PostgreSQL 日時型（TIMESTAMP WITH TIME ZONE）の書き方
 
@@ -253,249 +631,44 @@ JV-Dataは**Shift_JIS（全角2バイト、半角1バイト）**で提供され�
 | 現在時刻の式（トリガー・UPDATE 等） | `CURRENT_TIMESTAMP` | `CURRENT_TIMESTAMP WITH TIME ZONE`（WITH が CTE 開始と解釈され syntax error） |
 
 - **型名**: `TIMESTAMP WITH TIME ZONE` は SQL 標準の正式な型名。PostgreSQL の省略形 `timestamptz` も同義。
-- **現在時刻**: 関数 `CURRENT_TIMESTAMP` の戻り値はすでに `timestamp with time zone` であるため、式として「WITH TIME ZONE」を付けてはならない。付けるとパーサーが `WITH` を CTE（Common Table Expression）の開始と解釈し、**syntax error at or near "WITH"** になる。
-- **JST の適用**: アプリケーションは接続時に `SET timezone = 'Asia/Tokyo'` を実行する（02-architecture、schemas/init.sql のコメントを参照）。
+- **現在時刻**: 関数 `CURRENT_TIMESTAMP` の戻り値はすでに `timestamp with time zone` であるため、式として「WITH TIME ZONE」を付けてはならない。
+- **JST の適用**: アプリケーションは接続時に `SET timezone = 'Asia/Tokyo'` を実行する。
 
-### 配列・JSON型の対応
+### ETL時の主要な値変換ルール
 
-| JV-Data型 | データベース型 | 変換ルール | 例 |
-|----------|--------------|----------|-----|
-| 数値配列 | NUMERIC[] | 数値配列はNUMERIC[]型 | `post_lap_time NUMERIC[]` |
-| 可変長配列 | JSONB | 配列データ、可変長データ、疎なデータはJSONB | `graded_race_info JSONB` |
+ローダーが実行する代表的な値変換:
 
-### JV-Data仕様書の詳細仕様との対応
+| 変換対象 | 変換ルール | 例 |
+|---------|----------|------|
+| 単勝オッズ | JV-Data値を÷10 | `3521` → `352.1` |
+| 負担重量 | JV-Data値を÷10（場合により÷100） | `550` → `55.0` |
+| 獲得賞金 | JV-Data百円単位を×100で円換算 | `12345` → `1234500` |
+| 走破タイム | 4桁文字列を秒数に変換 | `"0136"` → `96.0`秒 |
+| 着差コード | 3桁コードを馬身数に換算 | `"200"` → `1.0`馬身 |
+| グレードコード | 正規化（許可値: A/B/C/D/E/F/G/H/L/空白） | 不正値はNULL |
+| 馬体重 | 300-700の範囲外はNULL | `0`, `999` → NULL |
+| 馬番 | 1-18の範囲外はNULL | `0` → NULL（仮登録） |
 
-JV-Data仕様書（`JVData_Specifications_format.csv`）には、各フィールドの詳細仕様が定義されている。データベース設計との対応を以下に示す。
+---
 
-#### バイト位置・バイト長・初期値の対応
+## 参照ドキュメント
 
-JV-Data仕様書の詳細仕様（バイト位置、バイト長、初期値、繰返し回数）は、`jv_data_mapping.csv`に以下の列として記録する：
+### 仕様書
 
-- **`JV_Data_Byte_Position`**: JV-Data仕様書の位置（バイト位置）
-  - JV-Data仕様書（`JVData_Specifications_format.csv`）の「位置」列に対応
-  - 固定長フィールドの場合は具体的なバイト位置（例: `4`, `20`, `31`）
-  - 可変長フィールドの場合は「変動」と記載
-- **`JV_Data_Byte_Length`**: JV-Data仕様書のバイト長（既存の`JV-Data Byte Length`列に対応）
-  - JV-Data仕様書（`JVData_Specifications_format.csv`）の「バイト」列に対応
-  - フィールドのバイト長を記録（例: `2`, `4`, `36`, `64`）
-- **`JV_Data_Initial_Value`**: JV-Data仕様書の初期値
-  - JV-Data仕様書（`JVData_Specifications_format.csv`）の「初期値」列に対応
-  - 初期値が設定されている場合はその値を記録（例: `0`, ` `, `Ｓ sp`）
-  - 初期値がない場合は空欄または`NULL`と記載
-- **`JV_Data_Repeat_Count`**: 繰返し回数（配列・繰返しフィールドの場合）
-  - JV-Data仕様書（`JVData_Specifications_format.csv`）の「繰返」列に対応
-  - 繰返しフィールドの場合は繰返し回数を記録（例: `3`）
-  - 繰返しフィールドでない場合は空欄または`1`と記載
-- **`Mapping_Status`**: マッピング状態（'Mapped', 'Not Mapped', 'Redundant', 'Derived'）
+| 種別 | パス |
+|------|------|
+| JV-Data IF仕様書 | `docs/references/JVData_IF_Specifications.pdf` |
+| JV-Data仕様（CSV） | `docs/references/JVData_Specifications_*.csv`（class / code / format） |
+| JV-Data構造体（C#） | `docs/references/JVData_Struct.cs` |
+### データベース設計
 
-**マッピング状態の定義**:
-
-| 状態 | 説明 | 例 |
-|------|------|-----|
-| `Mapped` | JV-Dataフィールドがデータベースフィールドに直接マッピングされている | `KettoNum` → `horse_cd` |
-| `Not Mapped` | JV-Dataフィールドがデータベースにマッピングされていない（不要・未使用） | 予備フィールド |
-| `Redundant` | JV-Dataフィールドが冗長化フィールドとしてデータベースに保持されている | `KisyuName` → `jockey_name`（スナップショット） |
-| `Derived` | JV-Dataフィールドから計算・導出されたデータベースフィールド | `race_id`（複合フィールドから生成） |
-
-#### 主要構造体のフィールド数
-
-JV-Data仕様書に定義されている主要構造体のフィールド数は以下の通り：
-
-| 構造体 | JV-Data構造体名 | フィールド数 | 対応テーブル | 状態 |
-|--------|----------------|------------|------------|------|
-| 馬毎レース情報 | `JV_SE_RACE_UMA` | 69 | `race_entries` | 要確認 |
-| レース詳細 | `JV_RA_RACE` | 60 | `races` | 要確認 |
-| 競走馬マスタ | `JV_UM_UMA` | 63 | `horses` | 要確認 |
-
-**注意**: 上記の構造体について、JV-Data仕様書（`JVData_Specifications_format.csv`）の全フィールドと`jv_data_mapping.csv`の対応を確認し、不足しているフィールドを追加する必要がある。
-
-#### JV-Data構造体との完全対応確認手順
-
-**目的**: JV-Data構造体の全フィールドがデータベースに適切にマッピングされているかを確認し、マッピング漏れや設計意図を明確化する。
-
-**確認手順**:
-
-1. **JV-Data仕様書の確認**:
-   - `materials/JVData_Specifications_format.csv`を開き、各構造体の全フィールドを確認
-   - 特に、以下の項目を確認：
-     - フィールド名（項番、名称）
-     - バイト位置（位置）
-     - バイト長（バイト）
-     - 初期値（初期値）
-     - 繰返し回数（繰返）
-
-2. **マッピングファイルとの比較**:
-   - `jv_data_mapping.csv`の各行と、JV-Data仕様書の各フィールドを比較
-   - 不足しているフィールドを特定
-   - マッピング状態（`Mapping_Status`）を確認
-
-3. **不足フィールドの分類と対応**:
-   - **Mapped**: データベースフィールドに直接マッピングされている → 問題なし
-   - **Not Mapped**: データベースにマッピングされていない → 設計意図を確認
-     - 不要・未使用: `Description/Notes`列に「不要フィールド」と明記
-     - 将来対応: `Description/Notes`列に「将来対応予定」と明記
-   - **Redundant**: 冗長化フィールドとして保持 → 問題なし
-   - **Derived**: 計算・導出されたフィールド → 問題なし
-
-4. **マッピングファイルの更新**:
-   - 不足しているフィールドを`jv_data_mapping.csv`に追加
-   - 各列（`JV_Data_Byte_Position`, `JV_Data_Byte_Length`, `JV_Data_Initial_Value`, `JV_Data_Repeat_Count`, `Mapping_Status`）を適切に記入
-   - `JV_Data_Struct_Field`列に、`JVData_Struct.cs`の実際のフィールド名を記録
-
-5. **検証**:
-   - 全フィールドの対応確認を実施
-   - マッピング漏れがないことを確認
-   - データ型の整合性を確認
-
-**確認対象構造体の優先順位**:
-
-1. **最優先**: `JV_SE_RACE_UMA`（馬毎レース情報、69フィールド）
-   - `race_entries`テーブルの中核となる構造体
-   - 出馬表取得に直接影響
-
-2. **高優先度**: `JV_RA_RACE`（レース詳細、60フィールド）
-   - `races`テーブルの中核となる構造体
-   - レース情報取得に直接影響
-
-3. **高優先度**: `JV_UM_UMA`（競走馬マスタ、63フィールド）
-   - `horses`テーブルの中核となる構造体
-   - 血統データ取得に直接影響
-
-**実装時の注意事項**:
-
-- JV-Data仕様書（`JVData_Specifications_format.csv`）の全フィールドを確認し、マッピング漏れがないことを保証する
-- 未マッピングフィールドがある場合は、必ず設計意図（不要・未使用・将来対応）を`Description/Notes`列に明記する
-- `jv_data_mapping.csv`の更新は、JV-Data仕様書の変更に合わせて定期的に実施する
-
-### データ型変換ルールの詳細化
-
-JV-Data仕様書の詳細仕様に基づくデータ型変換ルール：
-
-**文字列型の変換**:
-
-| JV-Data仕様 | バイト位置 | バイト長 | 初期値 | データベース型 | 変換ルール |
-|------------|-----------|---------|--------|--------------|----------|
-| String(36) | 41 | 36 | `Ｓ sp` | VARCHAR(36) | Shift_JIS 36バイト → UTF-8 36文字 |
-| String(200) | 変動 | 200 | ` ` | VARCHAR(200) | Shift_JIS 200バイト → UTF-8 200文字 |
-| String(64) | 105 | 64 | ` ` | VARCHAR(64) | Shift_JIS 64バイト → UTF-8 64文字 |
-
-**Shift_JISからUTF-8への変換時の文字列長の扱い**:
-
-- **原則**: JV-Data仕様書のバイト長をそのままVARCHARの文字数として使用する
-- **理由**:
-  - JV-Dataは固定長バイト形式で、Shift_JISエンコーディングを使用
-  - データベースはUTF-8エンコーディングを使用
-  - 日本語文字（全角文字）はShift_JISで2バイト、UTF-8で3バイトとなるが、JV-Dataの固定長バイト形式を維持するため、VARCHARの文字数はJV-Dataのバイト長と同じにする
-- **注意事項**:
-  - 実際のデータ変換時は、Shift_JISからUTF-8への変換により、バイト数が増加する可能性がある
-  - ただし、データベースのVARCHAR型は文字数を基準とするため、JV-Dataのバイト長をそのまま文字数として使用する
-  - 例: JV-Dataの36バイト（Shift_JIS）→ VARCHAR(36)（UTF-8、最大36文字）
-
-**数値型の変換**:
-
-| JV-Data仕様 | バイト位置 | バイト長 | 初期値 | データベース型 | 変換ルール |
-|------------|-----------|---------|--------|--------------|----------|
-| Integer(2) | 26 | 2 | `0` | INTEGER | そのまま |
-| Integer(4) | 16 | 4 | `0` | INTEGER | そのまま |
-| Decimal(3,1) | 289 | 3 | `0` | DECIMAL(3,1) | 単位0.1kg |
-
-**数値型の変換ルールの詳細**:
-
-- **Integer型**: JV-Dataのバイト長に応じて、適切なINTEGER型を使用
-  - Integer(2): 2バイト符号付き整数（-32,768 ～ 32,767）
-  - Integer(4): 4バイト符号付き整数（-2,147,483,648 ～ 2,147,483,647）
-- **Decimal型**: JV-Dataのバイト長と小数点位置に応じて、適切なDECIMAL型を使用
-  - Decimal(3,1): 3バイト、小数点以下1桁（例: 負担重量、単位0.1kg）
-  - Decimal(4,1): 4バイト、小数点以下1桁（例: タイム、単位0.1秒）
-  - Decimal(5,1): 5バイト、小数点以下1桁（例: タイム、単位0.1秒）
-
-**日付・時刻型の変換**:
-
-| JV-Data仕様 | バイト位置 | バイト長 | 初期値 | データベース型 | 変換ルール |
-|------------|-----------|---------|--------|--------------|----------|
-| Date(8) | 4 | 8 | `0` | DATE | `yyyymmdd` → `DATE` |
-| Time(4) | 変動 | 4 | `0` | VARCHAR(4) | `HHMM`形式を保持 |
-
-**日付・時刻型の変換ルールの詳細**:
-
-- **Date型**: JV-Dataの8バイト形式（`yyyymmdd`）をPostgreSQLのDATE型に変換
-  - 例: `20260601` → `2026-06-01`
-  - 初期値`0`の場合はNULLとして扱う
-- **Time型**: JV-Dataの4バイト形式（`HHMM`）をVARCHAR(4)として保持
-  - 例: `1430` → `1430`（14時30分）
-  - 秒単位のタイムは別途`post_time_sec`（DECIMAL型）として保持
-  - 初期値`0`の場合はNULLとして扱う
-
-**その他のデータ型の変換**:
-
-| JV-Data仕様 | バイト位置 | バイト長 | 初期値 | データベース型 | 変換ルール |
-|------------|-----------|---------|--------|--------------|----------|
-| Boolean | 変動 | 1 | `0` | BOOLEAN | `0` → FALSE, `1` → TRUE |
-| Code(1) | 変動 | 1 | `0` | VARCHAR(1) | コード値をそのまま保持 |
-| Code(2) | 変動 | 2 | `00` | VARCHAR(2) | コード値をそのまま保持 |
-| Code(3) | 変動 | 3 | `000` | VARCHAR(3) | コード値をそのまま保持 |
-
-### JV-Data構造体のフィールド名との対応確認
-
-JV-Data構造体（`JVData_Struct.cs`）の実際のフィールド名と、`jv_data_mapping.csv`の`JV-Data Member`列の対応を確認する必要がある。
-
-**確認が必要な構造体**:
-
-| 構造体 | C#構造体名 | フィールド数 | 対応テーブル | 状態 |
-|--------|-----------|------------|------------|------|
-| 馬毎レース情報 | `JV_SE_RACE_UMA` | 69 | `race_entries` | 要確認 |
-| レース詳細 | `JV_RA_RACE` | 60 | `races` | 要確認 |
-| 競走馬マスタ | `JV_UM_UMA` | 63 | `horses` | 要確認 |
-
-**対応確認の手順**:
-
-1. **JV-Data構造体のフィールド名の確認**:
-   - `JVData_Struct.cs`の各構造体のフィールド名を確認
-   - 特に、以下の構造体の確認が必要：
-     - `JV_SE_RACE_UMA`（馬毎レース情報）: C#構造体のフィールド名（例: `KettoNum`, `Bamei`, `KisyuCode`等）
-     - `JV_RA_RACE`（レース詳細）: C#構造体のフィールド名（例: `JyoCD`, `Kaiji`, `RaceNum`等）
-     - `JV_UM_UMA`（競走馬マスタ）: C#構造体のフィールド名（例: `KettoNum`, `Bamei`, `SexCD`等）
-
-2. **マッピングファイルとの比較**:
-   - `jv_data_mapping.csv`の`JV-Data Member`列と比較
-   - `JV_Data_Struct_Field`列（推奨追加列）に、`JVData_Struct.cs`の実際のフィールド名を記録
-
-3. **不一致の検出と対応**:
-   - 不一致がある場合は、以下を確認：
-     - フィールド名の表記揺れ（例: `KettoNum` vs `KettoNUM`）
-     - フィールド名の変更（例: 旧名から新名への変更）
-     - マッピング漏れ（`jv_data_mapping.csv`に未登録のフィールド）
-   - 不一致がある場合は、`Description/Notes`列に理由を明記する
-
-**推奨対応**:
-
-- `jv_data_mapping.csv`に`JV_Data_Struct_Field`列を追加し、`JVData_Struct.cs`の実際のフィールド名を記録する
-- フィールド名の不一致がある場合は、`Description/Notes`列に理由を明記する
-- 定期的に`JVData_Struct.cs`と`jv_data_mapping.csv`の対応を確認し、更新する
-
-**例**:
-
-| JV-Data Member | JV_Data_Struct_Field | 状態 | 備考 |
-|---------------|---------------------|------|------|
-| `KettoNum` | `KettoNum` | 一致 | - |
-| `JyoCD` | `JyoCD` | 一致 | - |
-| `KisyuCode` | `KisyuCode` | 一致 | - |
-| `Bamei` | `Bamei` | 一致 | - |
-| `SexCD` | `SexCD` | 一致 | - |
-
-**実装時の注意事項**:
-
-- `JVData_Struct.cs`のフィールド名は、C#の命名規則に従っている（PascalCase）
-- `jv_data_mapping.csv`の`JV-Data Member`列は、JV-Data仕様書のフィールド名を表記している場合がある
-- 両者の対応を確認し、不一致がある場合は適切に修正または理由を明記する
-
-### materialsディレクトリの参照
-
-JV-Data仕様書の詳細情報は、以下のmaterialsディレクトリのファイルを参照すること：
-
-- **`JVData_Specifications_format.csv`**: 各フィールドのデータ型、文字列長、数値範囲、バイト位置、バイト長、初期値、繰返し回数の詳細仕様
-- **`JVData_Specifications_class.csv`**: 各フィールドのクラス分類（必須項目・任意項目の識別）
-- **`JVData_Specifications_code.csv`**: コード値の詳細定義（`code_masters`テーブルの初期データ作成に使用）
-- **`JVData_Struct.cs`**: JV-Data構造体のC#定義（構造体のフィールドとデータベースフィールドの対応確認に使用）
-
-→ 参照: [40-etl-overview.md](40-etl-overview.md)
+| ドキュメント | 内容 |
+|------------|------|
+| `schemas/init.sql` | テーブル定義の正本（全カラム） |
+| `schemas/indexes.sql` | インデックス定義 |
+| `schemas/views.sql` | ビュー・マテリアライズドビュー定義 |
+| `docs/database/10-tables-master.md` | マスタテーブル設計 |
+| `docs/database/11-tables-races.md` | レース系テーブル設計 |
+| `docs/database/12-tables-odds.md` | オッズ・払戻テーブル設計 |
+| `docs/database/13-tables-auxiliary.md` | 補助テーブル・MV設計 |
+| `docs/database/40-etl-overview.md` | ETL概要 |

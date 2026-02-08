@@ -12,6 +12,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from jvstable.exceptions import DatabaseConnectionError
+from jvstable.infra.error_logging import log_etl_error
 from jvstable.loaders import courses as loaders_courses
 from jvstable.orchestration.constants import (
     MASTER_BATCH_COMMIT_SIZE,
@@ -93,6 +94,14 @@ class CoursesBuffer:
         """残りのバッファを flush し、接続をクローズする."""
         if self._conn_failed:
             logger.warning("DB 接続が失敗済みのため、未保存のコースレコードを破棄する")
+            log_etl_error(
+                None,
+                process_name="CoursesBuffer.close",
+                error_type="DatabaseConnectionFailure",
+                error_message="DB 接続が失敗済みのため、未保存のコースレコードを破棄",
+                severity_level="ERROR",
+                source_table="courses",
+            )
             self._conn = None
             self._trans = None
             return

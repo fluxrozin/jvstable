@@ -163,21 +163,7 @@ uv run python -m jvstable.cli refresh-pedigree [GENERATIONS] [オプション]
 
 ---
 
-### 6.1 refresh-jockey-transfers
-
-`jockey_transfers` テーブルを再構築する。`race_entries` から騎手×日付ごとの主な調教師を集計し、所属期間の切れ目を検出して TRUNCATE → INSERT する。手動または日次バッチで実行する。
-
-```bash
-uv run python -m jvstable.cli refresh-jockey-transfers [オプション]
-```
-
-| オプション | 説明 |
-|------------|------|
-| `--log-file PATH` | ログ出力先ファイル |
-
----
-
-### 6.2 refresh-training-race-ids
+### 6.1 refresh-training-race-ids
 
 `training_records.race_id` を推定で更新する。`race_id` が NULL の行について、調教日以降のその馬の最初の出走（race_entries）を対応付けして SET する。load-data の後に手動または日次バッチで実行する。
 
@@ -225,7 +211,8 @@ uv run python -m jvstable.cli refresh-derived [オプション]
 |--------|------|
 | `interval_days` | 前走からの日数（同一馬の直近有効出走との差） |
 | `post_pace_position_4c_ratio` | 4コーナー順位率（0〜1 の比率） |
-| `post_speed_figure` | スピード指数（距離・馬場補正済みのパフォーマンス値） |
+| `post_speed_figure` | 簡易スピード指数（距離・馬場補正済みのパフォーマンス値） |
+| `post_speed_figure_nishida` | 西田式スピード指数（外部スクレイピングで取得、派生カラムではない） |
 
 **用途**:
 
@@ -273,19 +260,41 @@ breeders: 0 件
 
 ---
 
-## 10. audit-load
+## 10. check-integrity
 
-直近（または指定キー）の指定 phase ロードの処理件数と DB 件数を照合する。進捗ファイル（logs/load_progress.json）に記録された件数と DB の実件数を比較し、phase=races で不一致の場合は終了コード 1 を返す。
+DB 内部の整合性チェックを実行する。race_entries.race_date と races.date の不一致、および race_entries の重複（同一 race_id, horse_number, race_date が複数行）を検知する。不整合がある場合は終了コード 1 を返す。`--start-date` / `--end-date` を指定すると、期間別件数サマリ（日付ごとのレース数・出走馬数）も出力する。
 
 ```bash
-uv run python -m jvstable.cli audit-load [オプション]
+uv run python -m jvstable.cli check-integrity [オプション]
 ```
 
 | オプション | 説明 |
 |------------|------|
-| `--phase PHASE` | 照合対象（races / odds / masters / mining / pedigree）。既定: races |
-| `--progress-key KEY` | 進捗キーを指定。未指定時は直近の指定 phase 完了 run を照合 |
 | `--log-file PATH` | ログ出力先ファイル |
+| `--start-date DATE` | 期間別件数サマリの開始日（YYYY-MM-DD）。`--end-date` と併用 |
+| `--end-date DATE` | 期間別件数サマリの終了日（YYYY-MM-DD）。`--start-date` と併用 |
+
+**出力例**（期間指定あり）:
+
+```
+=== 整合性チェック結果 ===
+
+1. race_entries.race_date と races.date の不一致: 0 件
+
+2. race_entries の重複: 0 件
+
+結果: OK（不整合なし）
+
+=== 期間別件数サマリ（2025-01-05 ～ 2025-01-26）===
+  2025-01-05  races=12  entries=168
+  2025-01-06  races=12  entries=162
+  2025-01-11  races=12  entries=180
+  2025-01-12  races=12  entries=174
+  2025-01-18  races=12  entries=172
+  2025-01-19  races=12  entries=166
+  2025-01-25  races=12  entries=170
+  2025-01-26  races=12  entries=176
+```
 
 ---
 
@@ -315,11 +324,11 @@ uv run python -m jvstable.cli realtime [オプション]
 |----------|------|--------|
 | 0B15 | レース情報・出走馬・払戻 | races, race_entries, payouts |
 | 0B31〜0B34 | オッズ（単複枠・馬連・ワイド・馬単） | odds |
-| 0B20 | 票数 | ticket_counts |
+| 0B20 | 票数 | races.post_ticket_pools |
 | 0B11 | 馬体重 | race_entries.body_weight |
 | 0B14 | 天候・取消・騎手変更・発走時刻変更・コース変更 | races, race_entries |
 | 0B13, 0B17 | マイニング予想 | dm_mining_predictions, tm_mining_predictions |
-| 0B41 | 時系列オッズ（単複枠） | odds_win_history |
+
 
 詳細な設計は [../spec/10-realtime-command.md](../spec/10-realtime-command.md) を参照する。
 

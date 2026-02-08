@@ -1,0 +1,13 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Lap Times",
+  "description": "調教記録のラップタイム配列のJSON Schema。HC（坂路調教: 最大4要素）または WC（ウッドチップ調教: 最大10要素）のラップタイムを保持する。各要素は 3 バイト文字列で、10 倍秒（例: '123' = 12.3秒）を表す。",
+  "type": "array",
+  "items": {
+    "type": "string",
+    "description": "ラップタイム（3文字、10倍秒。例: '123' = 12.3秒）",
+    "maxLength": 3,
+    "pattern": "^[0-9]{1,3}$"
+  },
+  "maxItems": 10
+}

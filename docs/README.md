@@ -60,7 +60,7 @@ PostgreSQL スキーマ・ETL・容量計画の正本。
 
 ### ETL 実装時
 
-1. [database/40-etl-overview.md](database/40-etl-overview.md) — 概要・2パス処理
+1. [database/40-etl-overview.md](database/40-etl-overview.md) — ETL データルール・SQL パターン
 2. [database/41-etl-records.md](database/41-etl-records.md) — レコード別処理
 3. [app/spec/03-data-sources.md](app/spec/03-data-sources.md) — JV-Link の option/phase
 
@@ -91,7 +91,7 @@ PostgreSQL スキーマ・ETL・容量計画の正本。
 ### テーブル構成
 
 - **コア**: races, horses, jockeys, trainers, race_entries
-- **オッズ**: odds, odds_win_history, payouts, ticket_counts
+- **オッズ**: odds, odds_win_history, payouts
 - **マスタ**: breeders, owners, courses, code_masters
 - **補助**: training_records, error_logs, audit_logs
 

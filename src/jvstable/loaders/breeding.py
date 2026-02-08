@@ -25,6 +25,8 @@ def _normalize_row(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "birth_year": (data.get("birth_year") or "").strip() or None,
         "sex_cd": (data.get("sex_cd") or "").strip() or None,
         "coat_color_cd": (data.get("coat_color_cd") or "").strip() or None,
+        "broodmare_type": (data.get("broodmare_type") or "").strip() or None,
+        "import_year": (data.get("import_year") or "").strip() or None,
         "birthplace_name": (data.get("birthplace_name") or "").strip() or None,
         "sire_breeding_reg_no": (data.get("sire_breeding_reg_no") or "").strip()
         or None,
@@ -47,13 +49,15 @@ def upsert_breeding_horse(
         INSERT INTO breeding_horses (
             breeding_reg_no, horse_cd, horse_name,
             horse_name_kana, horse_name_eng, birth_year,
-            sex_cd, coat_color_cd, birthplace_name,
+            sex_cd, coat_color_cd, broodmare_type, import_year,
+            birthplace_name,
             sire_breeding_reg_no, dam_breeding_reg_no, jv_created_date
         )
         VALUES (
             :breeding_reg_no, :horse_cd, :horse_name,
             :horse_name_kana, :horse_name_eng, :birth_year,
-            :sex_cd, :coat_color_cd, :birthplace_name,
+            :sex_cd, :coat_color_cd, :broodmare_type, :import_year,
+            :birthplace_name,
             :sire_breeding_reg_no, :dam_breeding_reg_no, :jv_created_date
         )
         ON CONFLICT (breeding_reg_no) DO UPDATE SET
@@ -64,6 +68,8 @@ def upsert_breeding_horse(
             birth_year = EXCLUDED.birth_year,
             sex_cd = EXCLUDED.sex_cd,
             coat_color_cd = EXCLUDED.coat_color_cd,
+            broodmare_type = EXCLUDED.broodmare_type,
+            import_year = EXCLUDED.import_year,
             birthplace_name = EXCLUDED.birthplace_name,
             sire_breeding_reg_no = EXCLUDED.sire_breeding_reg_no,
             dam_breeding_reg_no = EXCLUDED.dam_breeding_reg_no,
@@ -107,6 +113,8 @@ def upsert_breeding_horses_batch(conn: Conn, rows: List[Dict[str, Any]]) -> None
         flat[f"birth_year_{i}"] = row["birth_year"]
         flat[f"sex_cd_{i}"] = row["sex_cd"]
         flat[f"coat_color_cd_{i}"] = row["coat_color_cd"]
+        flat[f"broodmare_type_{i}"] = row["broodmare_type"]
+        flat[f"import_year_{i}"] = row["import_year"]
         flat[f"birthplace_name_{i}"] = row["birthplace_name"]
         flat[f"sire_breeding_reg_no_{i}"] = row["sire_breeding_reg_no"]
         flat[f"dam_breeding_reg_no_{i}"] = row["dam_breeding_reg_no"]
@@ -114,14 +122,15 @@ def upsert_breeding_horses_batch(conn: Conn, rows: List[Dict[str, Any]]) -> None
     placeholders = [
         f"(:breeding_reg_no_{i}, :horse_cd_{i}, :horse_name_{i},"
         f" :horse_name_kana_{i}, :horse_name_eng_{i}, :birth_year_{i},"
-        f" :sex_cd_{i}, :coat_color_cd_{i}, :birthplace_name_{i},"
+        f" :sex_cd_{i}, :coat_color_cd_{i}, :broodmare_type_{i}, :import_year_{i},"
+        f" :birthplace_name_{i},"
         f" :sire_breeding_reg_no_{i}, :dam_breeding_reg_no_{i}, :jv_created_date_{i})"
         for i in range(n)
     ]
     stmt = text(
         "INSERT INTO breeding_horses (breeding_reg_no, horse_cd, horse_name,"
         " horse_name_kana, horse_name_eng, birth_year,"
-        " sex_cd, coat_color_cd, birthplace_name,"
+        " sex_cd, coat_color_cd, broodmare_type, import_year, birthplace_name,"
         " sire_breeding_reg_no, dam_breeding_reg_no, jv_created_date) VALUES "
         + ", ".join(placeholders)
         + """
@@ -133,6 +142,8 @@ def upsert_breeding_horses_batch(conn: Conn, rows: List[Dict[str, Any]]) -> None
             birth_year = EXCLUDED.birth_year,
             sex_cd = EXCLUDED.sex_cd,
             coat_color_cd = EXCLUDED.coat_color_cd,
+            broodmare_type = EXCLUDED.broodmare_type,
+            import_year = EXCLUDED.import_year,
             birthplace_name = EXCLUDED.birthplace_name,
             sire_breeding_reg_no = EXCLUDED.sire_breeding_reg_no,
             dam_breeding_reg_no = EXCLUDED.dam_breeding_reg_no,

@@ -141,18 +141,6 @@ def test_main_refresh_pedigree_cmd_with_3_generations() -> None:
     mock_refresh.assert_called_once_with(mock_engine.return_value, generations=3)
 
 
-def test_main_refresh_jockey_transfers_cmd() -> None:
-    """main refresh-jockey-transfers: refresh_jockey_transfers を呼ぶ."""
-    with (
-        patch.object(sys, "argv", ["jvstable", "refresh-jockey-transfers"]),
-        patch("jvstable.cli.seed.create_engine_from_env") as mock_engine,
-        patch("jvstable.cli.seed.refresh_jockey_transfers") as mock_refresh,
-    ):
-        mock_engine.return_value = MagicMock()
-        cli.main()
-    mock_refresh.assert_called_once()
-
-
 def test_main_refresh_training_race_ids_cmd() -> None:
     """main refresh-training-race-ids: refresh_training_record_race_ids を呼ぶ."""
     with (
@@ -486,114 +474,84 @@ def test_cli_main_module_invokes_main() -> None:
     mock_main.assert_called_once()
 
 
-def test_audit_load_cmd_error_exits(capsys: pytest.CaptureFixture[str]) -> None:
-    """audit-load: audit_load が error を返すとメッセージを表示して SystemExit(1)."""
+def test_check_integrity_cmd_ok(capsys: pytest.CaptureFixture[str]) -> None:
+    """check-integrity: 不整合なしの場合は正常終了."""
     with (
         patch("jvstable.cli.audit.create_engine_from_env") as mock_engine,
-        patch("jvstable.cli.audit.audit_load") as mock_audit,
+        patch("jvstable.cli.audit.check_integrity") as mock_check,
     ):
         mock_engine.return_value = MagicMock()
-        mock_audit.return_value = {"error": "照合対象の run がありません"}
+        mock_check.return_value = {
+            "all_ok": True,
+            "race_date_mismatches": [],
+            "duplicate_entries": [],
+        }
+        cli.check_integrity_cmd()
+    out, _ = capsys.readouterr()
+    assert "整合性チェック結果" in out
+    assert "OK（不整合なし）" in out
+
+
+def test_check_integrity_cmd_failures_exits(capsys: pytest.CaptureFixture[str]) -> None:
+    """check-integrity: 不整合があると SystemExit(1)."""
+    with (
+        patch("jvstable.cli.audit.create_engine_from_env") as mock_engine,
+        patch("jvstable.cli.audit.check_integrity") as mock_check,
+    ):
+        mock_engine.return_value = MagicMock()
+        mock_check.return_value = {
+            "all_ok": False,
+            "race_date_mismatches": [
+                {
+                    "race_id": "R1",
+                    "entries_date": "2022-01-01",
+                    "races_date": "2022-01-02",
+                    "count": 1,
+                },
+            ],
+            "duplicate_entries": [],
+        }
         with pytest.raises(SystemExit, match="1"):
-            cli.audit_load_cmd(phase="races")
+            cli.check_integrity_cmd()
     out, _ = capsys.readouterr()
-    assert "照合対象の run がありません" in out
+    assert "不整合あり" in out
 
 
-def test_audit_load_cmd_success_races(capsys: pytest.CaptureFixture[str]) -> None:
-    """audit-load: phase=races で成功時は RA/SE を表示."""
+def test_check_integrity_cmd_with_dates(capsys: pytest.CaptureFixture[str]) -> None:
+    """check-integrity: --start-date / --end-date 指定時に件数サマリを出力."""
     with (
         patch("jvstable.cli.audit.create_engine_from_env") as mock_engine,
-        patch("jvstable.cli.audit.audit_load") as mock_audit,
+        patch("jvstable.cli.audit.check_integrity") as mock_check,
     ):
         mock_engine.return_value = MagicMock()
-        mock_audit.return_value = {
-            "phase": "races",
-            "key": "k1",
-            "start_date": "2022-01-01",
-            "end_date": "2022-01-31",
+        mock_check.return_value = {
             "all_ok": True,
-            "RA": {"expected": 10, "actual": 10, "ok": True},
-            "SE": {"expected": 120, "actual": 120, "ok": True},
+            "race_date_mismatches": [],
+            "duplicate_entries": [],
+            "count_summary": [
+                {"date": "2022-01-05", "races_count": 12, "entries_count": 168},
+            ],
         }
-        cli.audit_load_cmd(phase="races")
+        cli.check_integrity_cmd(start_date="2022-01-01", end_date="2022-01-31")
     out, _ = capsys.readouterr()
-    assert "phase=races" in out
-    assert "RA(races)" in out
-    assert "SE(race_entries)" in out
+    assert "期間別件数サマリ" in out
+    assert "2022-01-05" in out
+    # check_integrity に date オブジェクトが渡されたことを確認
+    from datetime import date
+
+    call_args = mock_check.call_args
+    assert call_args.kwargs["start_date"] == date(2022, 1, 1)
+    assert call_args.kwargs["end_date"] == date(2022, 1, 31)
 
 
-def test_audit_load_cmd_success_masters(capsys: pytest.CaptureFixture[str]) -> None:
-    """audit-load: phase=masters で成功時は UM/KS/CH/BN/BR を表示."""
-    with (
-        patch("jvstable.cli.audit.create_engine_from_env") as mock_engine,
-        patch("jvstable.cli.audit.audit_load") as mock_audit,
-    ):
-        mock_engine.return_value = MagicMock()
-        mock_audit.return_value = {
-            "phase": "masters",
-            "key": "k1",
-            "all_ok": True,
-            "UM": {"expected": 90, "actual": 100},
-            "KS": {"expected": 40, "actual": 50},
-            "CH": {"expected": 25, "actual": 30},
-            "BN": {"expected": 35, "actual": 40},
-            "BR": {"expected": 15, "actual": 20},
-        }
-        cli.audit_load_cmd(phase="masters")
+def test_check_integrity_cmd_invalid_date_exits(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """check-integrity: 不正な日付形式で SystemExit(1)."""
+    with pytest.raises(SystemExit, match="1"):
+        cli.check_integrity_cmd(start_date="invalid", end_date="2022-01-31")
     out, _ = capsys.readouterr()
-    assert "phase=masters" in out
-    assert "UM(horses)" in out
-    assert "BR(breeders)" in out
-
-
-def test_audit_load_cmd_success_odds(capsys: pytest.CaptureFixture[str]) -> None:
-    """audit-load: phase=odds で成功時は actual を表示."""
-    with (
-        patch("jvstable.cli.audit.create_engine_from_env") as mock_engine,
-        patch("jvstable.cli.audit.audit_load") as mock_audit,
-    ):
-        mock_engine.return_value = MagicMock()
-        mock_audit.return_value = {
-            "phase": "odds",
-            "key": "k1",
-            "start_date": "2022-01-01",
-            "end_date": "2022-01-31",
-            "all_ok": True,
-            "actual": {
-                "odds": 100,
-                "odds_win_history": 200,
-                "payouts": 50,
-                "ticket_counts": 80,
-            },
-        }
-        cli.audit_load_cmd(phase="odds")
-    out, _ = capsys.readouterr()
-    assert "phase=odds" in out
-    assert "odds" in out
-
-
-def test_audit_load_cmd_success_mining(capsys: pytest.CaptureFixture[str]) -> None:
-    """audit-load: phase=mining で成功時は DM/TM を表示."""
-    with (
-        patch("jvstable.cli.audit.create_engine_from_env") as mock_engine,
-        patch("jvstable.cli.audit.audit_load") as mock_audit,
-    ):
-        mock_engine.return_value = MagicMock()
-        mock_audit.return_value = {
-            "phase": "mining",
-            "key": "k1",
-            "start_date": "2022-01-01",
-            "end_date": "2022-01-31",
-            "all_ok": True,
-            "DM": {"expected": 5, "actual": 5, "ok": True},
-            "TM": {"expected": 5, "actual": 5, "ok": True},
-        }
-        cli.audit_load_cmd(phase="mining")
-    out, _ = capsys.readouterr()
-    assert "phase=mining" in out
-    assert "DM" in out
-    assert "TM" in out
+    assert "日付の形式が不正" in out
 
 
 # --- refresh-derived コマンドのテスト ---

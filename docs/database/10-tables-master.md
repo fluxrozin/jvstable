@@ -17,12 +17,10 @@
     - [血統データ更新トリガー](#血統データ更新トリガー)
     - [血統データ整合性チェック・修正プロシージャ](#血統データ整合性チェック修正プロシージャ)
   - [4. jockeys（騎手情報）](#4-jockeys騎手情報)
-  - [5. jockey\_transfers（騎手所属履歴）](#5-jockey_transfers騎手所属履歴)
-    - [手持ちデータからの派生構築（スクレイピングなし）](#手持ちデータからの派生構築スクレイピングなし)
-  - [6. trainers（調教師情報）](#6-trainers調教師情報)
-  - [7. breeders（生産者情報）](#7-breeders生産者情報)
-  - [8. owners（馬主情報）](#8-owners馬主情報)
-  - [9. code\_masters（コードマスター）](#9-code_mastersコードマスター)
+  - [5. trainers（調教師情報）](#5-trainers調教師情報)
+  - [6. breeders（生産者情報）](#6-breeders生産者情報)
+  - [7. owners（馬主情報）](#7-owners馬主情報)
+  - [8. code\_masters（コードマスター）](#8-code_mastersコードマスター)
     - [外部キー制約の方針](#外部キー制約の方針)
     - [初期データ投入手順](#初期データ投入手順)
     - [code\_type・使用箇所・JVコード表との対応](#code_type使用箇所jvコード表との対応)
@@ -48,8 +46,8 @@ CREATE TABLE courses (
     
     -- コース物理特性（外部データ/スクレイピングで補完）
     course_name VARCHAR(50),             -- コース名（例: 東京 芝 2400m）
-    straight_distance INTEGER,           -- 直線距離（m）
-    slope_max DECIMAL(3, 1),             -- 最大高低差（m）
+    straight_distance DECIMAL(5, 1),     -- 直線距離（m）
+    elevation_diff DECIMAL(3, 1),        -- 高低差（m）
     rotation_direction VARCHAR(10),      -- 回り（'Right', 'Left', 'Straight'）
     full_gate INTEGER,                   -- フルゲート頭数
     
@@ -181,8 +179,6 @@ CREATE TABLE horses (
     
     -- JV-Data元データ保持用
     breeding_num VARCHAR(10),           -- 繁殖登録番号（Ketto3Info[0].HansyokuNum）
-    broodmare_type VARCHAR(1),          -- 繁殖牝馬区分
-    import_year VARCHAR(4),             -- 輸入年
     
     -- ============================================
     -- 血統情報（非正規化、高速取得用）
@@ -391,62 +387,7 @@ CREATE TABLE jockeys (
 
 ---
 
-## 5. jockey_transfers（騎手所属履歴）
-
-騎手の所属変更（フリー転向、所属厩舎変更）の履歴を管理する。
-
-```sql
-CREATE TABLE jockey_transfers (
-    id SERIAL PRIMARY KEY,
-    jockey_cd VARCHAR(5) NOT NULL,       -- 騎手コード
-    
-    -- 所属区分・フリー（コード表2301 東西所属コード）
-    belonging_cd VARCHAR(1),              -- 所属区分（0:下記以外 1:美浦 2:栗東 3:地方招待 4:外国招待）
-    is_free BOOLEAN DEFAULT FALSE,        -- フリーフラグ（所属厩舎なし＝フリー騎手の期間）
-    
-    -- 所属厩舎情報（is_free=TRUE のとき trainer_cd は NULL または '00000'）
-    trainer_cd VARCHAR(5),               -- 所属調教師コード
-    trainer_name VARCHAR(34),            -- 所属調教師名（スナップショット）
-    
-    -- 期間
-    start_date DATE NOT NULL,            -- 所属開始日
-    end_date DATE,                       -- 所属終了日（NULLは現在も所属）
-    
-    -- メタデータ
-    reason VARCHAR(100),                 -- 変更理由
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    
-    FOREIGN KEY (jockey_cd) REFERENCES jockeys(jockey_cd)
-);
-```
-
-**インデックス定義**: `schemas/indexes.sql` を参照。
-
-### 手持ちデータからの派生構築（スクレイピングなし）
-
-JV-Data には騎手所属履歴のレコード種別がないため、**現行 ETL では投入しない**。一方で、手持ちの **race_entries** と **jockeys** から「騎手×期間ごとの所属」を推定し、`jockey_transfers` を派生構築する方法がある。
-
-**前提**: `race_entries` には出走ごとに `jockey_cd`, `trainer_cd`, `belonging_cd`, `race_date` が入っている。ここでの `trainer_cd` は**馬の調教師**であるが、中央競馬では騎手が所属厩舎の馬に乗ることが多いため、**騎手がその日どの調教師の馬に多く騎乗したか**を集計すると、その時点の騎手の所属厩舎の近似になる。
-
-**手順の例**:
-
-1. **騎手×日付で「主な trainer_cd」を決める**  
-   騎手ごとに `race_date` でソートし、日付ごとにその騎手が騎乗したレースの `trainer_cd` の最頻値（または騎乗数で加重）を求める。ノイズを減らすため、**連続 N 日以上同じ trainer_cd が続いた区間**を 1 つの所属期間とみなす方法が扱いやすい。
-2. **所属期間の切れ目を転属とする**  
-   上記で得た「騎手 × 連続期間」の `(trainer_cd, start_date, end_date)` を、`jockey_transfers` の 1 行に対応させる。`trainer_name` は `trainers` から、`belonging_cd` は `trainers.belonging_cd` を参照して埋める。
-3. **フリー転向の近似**  
-   ある期間に同一騎手の騎乗が多数の異なる `trainer_cd` に分散している場合は、`is_free = TRUE` とみなすヒューリスティックが考えられる（閾値は要検討）。未実装の場合は `is_free` は FALSE のままでもよい。
-
-**注意**:
-
-- あくまで**馬の調教師**ベースの推定である。他厩舎への騎乗が多い期間は誤検出やノイズが入る。
-- 公式の「所属変更発表日」とは一致しない場合がある。分析用の近似として扱うこと。
-- 実装する場合は、日次または週次のバッチで `race_entries` を再集計し、`jockey_transfers` を TRUNCATE のうえ再投入する形が運用しやすい。プロシージャ化する場合は `refresh_pedigree_closure` と同様に `schemas/init.sql` または `schemas/views.sql` に定義し、CLI から呼び出す構成を推奨する。
-
----
-
-## 6. trainers（調教師情報）
+## 5. trainers（調教師情報）
 
 JV_CH_CHOKYOSI（調教師マスタ）構造体に対応する。調教師の基本情報・免許情報・最近重賞勝利・本年・前年・累計成績を管理する。構造体のフィールド・オフセット・長さは `JVData_Struct.cs`（3862バイト）に準拠する。
 
@@ -497,7 +438,7 @@ CREATE TABLE trainers (
 
 ---
 
-## 7. breeders（生産者情報）
+## 6. breeders（生産者情報）
 
 JV_BR_BREEDER構造体に対応する。生産者の基本情報および本年・累計成績情報を管理する。構造体のフィールド・オフセット・長さは `JVData_Struct.cs`（BreederCode 12/8、BreederName_Co 20/72、BreederName 92/72、BreederNameKana 164/72、BreederNameEng 236/168、Address 404/20、HonRuikei 424+60×i/60）に準拠する。
 
@@ -532,7 +473,7 @@ CREATE TABLE breeders (
 
 ---
 
-## 8. owners（馬主情報）
+## 7. owners（馬主情報）
 
 JV_BN_BANUSI（馬主マスタ）構造体に対応する。馬主の基本情報および本年・累計成績を管理する。構造体のフィールド・オフセット・長さは `JVData_Struct.cs` SetDataB（477バイト）に準拠する。
 
@@ -545,7 +486,7 @@ CREATE TABLE owners (
     owner_cd VARCHAR(6) PRIMARY KEY,     -- 馬主コード（JV: 12, 6）
     owner_name VARCHAR(64) NOT NULL,     -- 馬主名(法人格無)（JV: 82, 64）
     owner_name_co VARCHAR(64),           -- 馬主名(法人格有)（JV: 18, 64）
-    owner_name_kana VARCHAR(50),         -- 馬主名半角カナ（JV: 146, 50）
+    owner_name_phonetic VARCHAR(50),     -- 馬主名半角カナ（JV: 146, 50）
     owner_name_eng VARCHAR(100),         -- 馬主名欧字（JV: 196, 100）
     racing_colors VARCHAR(60),           -- 服色標示（JV: 296, 60）
     current_season_record JSONB,                     -- 本年成績 SEI_RUIKEI_INFO 1件目（JV: 356, 60B）
@@ -563,7 +504,7 @@ CREATE TABLE owners (
 
 ---
 
-## 9. code_masters（コードマスター）
+## 8. code_masters（コードマスター）
 
 JV-Dataで使用される各種コード値の意味を管理するマスターテーブルである。
 

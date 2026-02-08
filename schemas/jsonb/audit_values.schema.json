@@ -1,0 +1,7 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Audit Values",
+  "description": "audit_log テーブルの old_values / new_values カラムの JSON Schema。変更前後のカラム値を {カラム名: 値} の形式で格納する。将来の監査証跡機能用であり、現時点では未実装である。",
+  "type": "object",
+  "additionalProperties": true
+}

@@ -1,0 +1,14 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Finish Count by Track",
+  "description": "馬場別着回数配列のJSON Schema。7馬場分の着回数を CHAKUKAISU3_INFO（18バイト×7）で保持する。各要素は [1着, 2着, 3着, 4着, 5着, 着外] の配列。馬場順は JV-Data の CHAKUKAISU_BA_INFO に準拠（芝, ダート, 障害, …）。",
+  "type": "array",
+  "items": {
+    "type": "array",
+    "description": "馬場ごとの着回数 [1着, 2着, 3着, 4着, 5着, 着外]",
+    "items": { "type": "integer", "minimum": 0 },
+    "minItems": 6,
+    "maxItems": 6
+  },
+  "maxItems": 7
+}

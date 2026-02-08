@@ -1,222 +1,279 @@
 # インデックス戦略
 
-本ドキュメントでは、各テーブルのインデックス戦略とパフォーマンス最適化について定義する。
+本ドキュメントでは、各テーブルのインデックス設計について定義する。
+実装の正本は `schemas/indexes.sql` である。
 
 ---
 
 ## 目次
 
-1. [必須インデックス](#1-必須インデックス)
-2. [推奨インデックス](#2-推奨インデックス)
-3. [パーティションテーブルのインデックス戦略](#3-パーティションテーブルのインデックス戦略)
-4. [パフォーマンス最適化](#4-パフォーマンス最適化)
-5. [JSONB型の活用](#5-jsonb型の活用)
-6. [JSONBフィールドの使用一覧](#6-jsonbフィールドの使用一覧)
+1. [設計原則](#1-設計原則)
+2. [マスタテーブル](#2-マスタテーブル)
+3. [races](#3-races)
+4. [race_entries](#4-race_entries)
+5. [odds・odds_win_history](#5-oddsodds_win_history)
+6. [payouts](#6-payouts)
+7. [training_records](#7-training_records)
+8. [補助テーブル](#8-補助テーブル)
+9. [GINインデックス（JSONB）](#9-ginインデックスjsonb)
+10. [パフォーマンス最適化](#10-パフォーマンス最適化)
 
 ---
 
-## 1. 必須インデックス
+## 1. 設計原則
 
-### 前走データ取得用（最重要）
-
-```sql
--- 馬の前走データ取得（基本）
-CREATE INDEX idx_race_entries_horse_date 
-ON race_entries(horse_cd, race_date DESC);
-
--- 馬の条件付き前走データ取得
-CREATE INDEX idx_race_entries_history_course 
-ON race_entries(horse_cd, course_cd, distance, race_date DESC);
-
-CREATE INDEX idx_race_entries_history_condition 
-ON race_entries(horse_cd, track_condition_cd, race_date DESC);
-
--- 騎手の前走データ取得
-CREATE INDEX idx_race_entries_jockey_date 
-ON race_entries(jockey_cd, race_date DESC);
-
--- 調教師の前走データ取得
-CREATE INDEX idx_race_entries_trainer_date 
-ON race_entries(trainer_cd, race_date DESC);
-```
-
-### 時系列データ取得用
-
-```sql
--- 単勝オッズの最新値取得
-CREATE INDEX idx_odds_win_race_timestamp 
-ON odds_win_history(race_id, announcement_timestamp DESC);
-
--- 特定馬番の時系列推移
-CREATE INDEX idx_odds_win_race_horse_timestamp 
-ON odds_win_history(race_id, horse_numbers, announcement_timestamp DESC);
-
--- 調教記録の最新値取得
-CREATE INDEX idx_training_records_horse_timestamp 
-ON training_records(horse_cd, training_timestamp DESC);
-```
-
-### 血統データ取得用
-
-```sql
--- 父馬（種牡馬）産駒検索
-CREATE INDEX idx_horses_sire_cd ON horses(sire_cd);
-
--- 母馬産駒検索
-CREATE INDEX idx_horses_dam_cd ON horses(dam_cd);
-
--- 母父（BMS）産駒検索
-CREATE INDEX idx_horses_dam_sire_cd ON horses(dam_sire_cd);
-
--- JV-Data取り込み用
-CREATE INDEX idx_horses_breeding_num ON horses(breeding_num);
-```
+- **前走データ取得を最優先**: `race_entries` の `(horse_cd, race_date DESC)` 系インデックスが最重要
+- **降順インデックス**: 最新データを高速取得するため、時系列カラムに `DESC` を指定する
+- **パーティションキーを末尾に配置**: パーティションプルーニングを有効にするため、`race_date` 等のパーティションキーをインデックス末尾に置く
+- **FK参照先にインデックス**: 外部キーの参照先カラムには必ずインデックスを作成する
+- **ゴースト検知用**: 全マスタテーブルに `WHERE is_stub = TRUE` の部分インデックスを作成する
 
 ---
 
-## 2. 推奨インデックス
+## 2. マスタテーブル
 
-```sql
--- レース検索用
-CREATE INDEX idx_races_date_course ON races(date, course_cd);
-CREATE INDEX idx_races_grade_date ON races(grade_cd, date DESC);
-CREATE INDEX idx_races_grade_course_date ON races(grade_cd, course_cd, date DESC);
+### breeders
 
--- 出馬表取得用
-CREATE INDEX idx_race_entries_race_horse_number ON race_entries(race_id, horse_number);
+| インデックス名 | カラム | 用途 |
+|---|---|---|
+| `idx_breeders_name` | `breeder_name` | 名前検索 |
+| `idx_breeders_name_phonetic` | `breeder_name_phonetic` | フリガナ検索 |
+| `idx_breeders_stub` | `is_stub` WHERE TRUE | ゴースト検知 |
 
--- 馬主分析用
-CREATE INDEX idx_race_entries_owner_date ON race_entries(owner_cd, race_date DESC);
+### owners
 
--- 人気順での検索用
-CREATE INDEX idx_race_entries_race_popularity ON race_entries(race_id, popularity);
+| インデックス名 | カラム | 用途 |
+|---|---|---|
+| `idx_owners_name` | `owner_name` | 名前検索 |
+| `idx_owners_stub` | `is_stub` WHERE TRUE | ゴースト検知 |
 
--- 着順での検索用
-CREATE INDEX idx_race_entries_race_position ON race_entries(race_id, post_final_position);
+### jockeys
 
--- 日付範囲での統計クエリ用
-CREATE INDEX idx_race_entries_date_horse ON race_entries(race_date, horse_cd);
-```
+| インデックス名 | カラム | 用途 |
+|---|---|---|
+| `idx_jockeys_name` | `jockey_name` | 名前検索 |
+| `idx_jockeys_trainer_cd` | `trainer_cd` | FK参照・所属調教師検索 |
+| `idx_jockeys_birth_date` | `birth_date` | 年齢検索 |
+| `idx_jockeys_stub` | `is_stub` WHERE TRUE | ゴースト検知 |
 
----
+### trainers
 
-## 3. パーティションテーブルのインデックス戦略
+| インデックス名 | カラム | 用途 |
+|---|---|---|
+| `idx_trainers_name` | `trainer_name` | 名前検索 |
+| `idx_trainers_region_cd` | `region_cd` | 所属地域検索 |
+| `idx_trainers_stub` | `is_stub` WHERE TRUE | ゴースト検知 |
 
-### PostgreSQL 18のパーティションインデックス動作
+### horses
 
-- 親テーブルにインデックスを作成すると、すべての子パーティションに自動的に作成される
-- 各パーティションは独立したインデックスを持つ
-- クエリ実行時、PostgreSQLは適切なパーティションを選択し（パーティションプルーニング）、該当パーティションのインデックスを使用する
+| インデックス名 | カラム | 用途 |
+|---|---|---|
+| `idx_horses_name` | `horse_name` | 馬名検索 |
+| `idx_horses_birth_date` | `birth_date` | 年齢検索 |
+| `idx_horses_sire_cd` | `sire_cd` | 父馬（種牡馬）産駒検索 |
+| `idx_horses_dam_cd` | `dam_cd` | 母馬産駒検索 |
+| `idx_horses_dam_sire_cd` | `dam_sire_cd` | 母父（BMS）産駒検索 |
+| `idx_horses_sire_sire_cd` | `sire_sire_cd` | 父父検索・トリガー高速化 |
+| `idx_horses_sire_dam_cd` | `sire_dam_cd` | 父母検索・トリガー高速化 |
+| `idx_horses_dam_dam_cd` | `dam_dam_cd` | 母母検索・トリガー高速化 |
+| `idx_horses_breeder_cd` | `breeder_cd` | FK参照・生産者検索 |
+| `idx_horses_trainer_cd` | `trainer_cd` | FK参照・管理馬検索 |
+| `idx_horses_owner_cd` | `owner_cd` | FK参照・所有馬検索 |
+| `idx_horses_breeding_num` | `breeding_num` | JV-Data取り込み用 |
+| `idx_horses_stub` | `is_stub` WHERE TRUE | ゴースト検知 |
+| `idx_horses_horse_cd_norm` | 正規化 `horse_cd` | pedigree_closure 再構築用 |
 
-### パーティションキーを含むインデックスの重要性
-
-パーティションテーブルに対するクエリでは、パーティションキー（`race_date`等）を含むインデックスを使用する。
-
-**推奨パターン**:
-
-```sql
--- パーティションキー（race_date）を含むインデックス
-CREATE INDEX idx_race_entries_horse_date 
-ON race_entries(horse_cd, race_date DESC);
-
--- クエリ例
-SELECT * FROM race_entries
-WHERE horse_cd = '1234567890'
-  AND race_date < '2026-01-25'
-ORDER BY race_date DESC
-LIMIT 5;
-```
-
-**非推奨パターン**:
-
-```sql
--- パーティションキーを含まないインデックス
-CREATE INDEX idx_race_entries_horse_cd_only ON race_entries(horse_cd);
--- → すべてのパーティションをスキャンする可能性がある
-```
-
-### パーティションキーの順序
-
-パーティションキーは、インデックスの最後のカラムとして配置することを推奨する。
-
-```sql
--- 推奨: パーティションキー（race_date）を最後に配置
-CREATE INDEX idx_race_entries_history_course 
-ON race_entries(horse_cd, course_cd, track_cd, distance, race_date DESC);
-```
+血統インデックスは1代目（`sire_cd`, `dam_cd`）と2代目（`dam_sire_cd`, `sire_sire_cd`, `sire_dam_cd`, `dam_dam_cd`）を網羅する。3代目は検索頻度が低いためインデックスなし。2代目は `update_descendant_pedigree` トリガーの高速化にも寄与する。
 
 ---
 
-## 4. パフォーマンス検証計画
+## 3. races
 
-主要クエリパターンのパフォーマンス検証を実施し、インデックスの効果を確認する。
+| インデックス名 | カラム | 用途 |
+|---|---|---|
+| `idx_races_date` | `date` | 日付検索 |
+| `idx_races_date_course` | `date, course_cd` | 日付+競馬場検索 |
+| `idx_races_grade` | `grade_cd` | グレード検索 |
+| `idx_races_grade_date` | `grade_cd, date DESC` | グレード別の最新レース検索 |
+| `idx_races_grade_course_date` | `grade_cd, course_cd, date DESC` | グレード+競馬場の最新レース検索 |
+| `idx_races_graded_race_info` | `graded_race_info` GIN | 重賞情報のJSONB検索 |
 
-### 4.1 検証対象クエリ
+---
 
-1. **出馬表取得**: `race_entries`から指定レースの出走馬を取得
-2. **前走5走取得**: 指定馬の過去5走を取得
-3. **血統検索**: 指定馬の3代血統を取得
+## 4. race_entries
 
-### 4.2 検証手順
+出馬表中心設計の要となるテーブルであり、最もインデックスが多い。
 
-```sql
--- 1. 出馬表取得の検証
-EXPLAIN (ANALYZE, BUFFERS, VERBOSE)
-SELECT *
-FROM race_entries
-WHERE race_id = '202606010801'
-ORDER BY horse_number;
+### 前走データ取得用
 
--- 期待される結果:
--- - Index Scan または Index Only Scan が使用される
--- - 実行時間: 100ms以内
+| インデックス名 | カラム | 用途 |
+|---|---|---|
+| `idx_race_entries_horse_date` | `horse_cd, race_date DESC` | 馬の前走取得（最重要） |
+| `idx_race_entries_horse_date_asc` | `horse_cd, race_date ASC` | 調教日以降の最初の出走検索 |
+| `idx_race_entries_jockey_date` | `jockey_cd, race_date DESC` | 騎手の前走取得 |
+| `idx_race_entries_trainer_date` | `trainer_cd, race_date DESC` | 調教師の前走取得 |
+| `idx_race_entries_owner_date` | `owner_cd, race_date DESC` | 馬主の前走取得 |
+| `idx_race_entries_history_course` | `horse_cd, course_cd, track_cd, distance, race_date DESC` | 条件付き前走（同コース・同距離） |
+| `idx_race_entries_history_condition` | `horse_cd, track_condition_cd, race_date DESC` | 条件付き前走（同馬場状態） |
 
--- 2. 前走5走取得の検証
-EXPLAIN (ANALYZE, BUFFERS, VERBOSE)
-SELECT *
-FROM race_entries
-WHERE horse_cd = '1234567890'
-  AND race_date < '2026-01-25'
-ORDER BY race_date DESC
-LIMIT 5;
+### 単一カラム検索用
 
--- 期待される結果:
--- - Index Scan (idx_race_entries_horse_date) が使用される
--- - パーティションプルーニングが効いている
--- - 実行時間: 500ms以内
+| インデックス名 | カラム | 用途 |
+|---|---|---|
+| `idx_race_entries_race_id` | `race_id` | レース指定検索 |
+| `idx_race_entries_horse_cd` | `horse_cd` | 馬指定検索 |
+| `idx_race_entries_jockey_cd` | `jockey_cd` | 騎手指定検索 |
+| `idx_race_entries_trainer_cd` | `trainer_cd` | 調教師指定検索 |
 
--- 3. 血統検索の検証
-EXPLAIN (ANALYZE, BUFFERS, VERBOSE)
-SELECT *
-FROM horses
-WHERE horse_cd = '1234567890';
+### レース内検索用
 
--- 期待される結果:
--- - Index Scan (horses_pkey) が使用される
--- - 実行時間: 10ms以内
-```
+| インデックス名 | カラム | 用途 |
+|---|---|---|
+| `idx_race_entries_race_horse_number` | `race_id, horse_number` | 出馬表取得・race_entries_extra との JOIN |
+| `idx_race_entries_race_popularity` | `race_id, popularity` | 人気順検索 |
+| `idx_race_entries_race_position` | `race_id, post_final_position` | 着順検索 |
+| `idx_race_entries_date_horse` | `race_date, horse_cd` | 日付範囲での統計クエリ |
 
-### 4.3 検証タイミング
+### 特殊インデックス
 
-- **初期構築時**: インデックス作成後、全クエリパターンを検証
-- **データ投入後**: 実データ投入後、再度検証
-- **定期的**: 四半期ごとに主要クエリのパフォーマンスを確認
+| インデックス名 | カラム | 用途 |
+|---|---|---|
+| `idx_race_entries_winner_info` | `post_winner_info` GIN | 1着馬情報のJSONB検索 |
+| `idx_race_entries_tentative` | `race_id, horse_cd, race_date` UNIQUE WHERE | 暫定登録の一意制約 |
 
-## 5. パフォーマンス最適化
+---
 
-### 冗長化の活用
+## 5. odds・odds_win_history
 
-**race_dateの冗長化**:
+### odds
 
-- `race_entries`テーブルに`race_date`を追加し、前走データ取得時のJOINを回避する
+| インデックス名 | カラム | 用途 |
+|---|---|---|
+| `idx_odds_race_id` | `race_id` | レース指定検索 |
+| `idx_odds_race_date` | `race_date` | 日付検索 |
+| `idx_odds_type` | `odds_type` | 券種検索 |
+| `idx_odds_race_type` | `race_id, odds_type` | レース+券種検索 |
+| `idx_odds_horse_number_1` | `horse_number_1` | 1頭目の馬番検索 |
+| `idx_odds_horse_number_2` | `horse_number_2` | 2頭目の馬番検索 |
+| `idx_odds_horse_number_3` | `horse_number_3` | 3頭目の馬番検索 |
+| `idx_odds_horse_numbers` | `horse_numbers` GIN | 馬番配列のJSONB検索 |
 
-**同期トリガー**:
+### odds_win_history
+
+| インデックス名 | カラム | 用途 |
+|---|---|---|
+| `idx_odds_win_race_id` | `race_id` | レース指定検索 |
+| `idx_odds_win_race_date` | `race_date` | 日付検索 |
+| `idx_odds_win_race_timestamp` | `race_id, announcement_timestamp DESC` | 最新オッズ取得 |
+| `idx_odds_win_race_horse_timestamp` | `race_id, horse_number, announcement_timestamp DESC` | 特定馬番の時系列推移 |
+
+---
+
+## 6. payouts
+
+| インデックス名 | カラム | 用途 |
+|---|---|---|
+| `idx_payouts_race_id` | `race_id` | レース指定検索 |
+| `idx_payouts_type` | `payout_type` | 券種検索 |
+| `idx_payouts_race_type` | `race_id, payout_type` | レース+券種検索 |
+| `idx_payouts_horse_numbers` | `horse_numbers` GIN | 馬番配列のJSONB検索 |
+
+---
+
+## 7. training_records
+
+| インデックス名 | カラム | 用途 |
+|---|---|---|
+| `idx_training_records_horse_cd` | `horse_cd` | 馬指定検索 |
+| `idx_training_records_race_id` | `race_id` | レース指定検索 |
+| `idx_training_records_horse_date` | `horse_cd, training_date DESC` | 馬の調教履歴取得 |
+| `idx_training_records_horse_timestamp` | `horse_cd, training_timestamp DESC` | 馬の最新調教取得 |
+| `idx_training_records_lap_times` | `lap_times` GIN | ラップタイムのJSONB検索 |
+| `idx_training_records_race_id_null` | `horse_cd, training_date` WHERE `race_id IS NULL` | race_id 未設定行の高速特定 |
+
+---
+
+## 8. 補助テーブル
+
+### courses・course_records
+
+| インデックス名 | テーブル | カラム | 用途 |
+|---|---|---|---|
+| `idx_courses_attributes` | `courses` | `straight_distance` | コース属性検索 |
+| `idx_course_records_set_race_id` | `course_records` | `set_race_id` WHERE NOT NULL | トレーサビリティ |
+
+### breeding_horses
+
+| インデックス名 | カラム | 用途 |
+|---|---|---|
+| `idx_breeding_horses_horse_cd` | `horse_cd` WHERE NOT NULL | 血統登録番号検索 |
+| `idx_breeding_horses_sire_reg` | `sire_breeding_reg_no` WHERE NOT NULL | 父馬の繁殖登録番号検索 |
+| `idx_breeding_horses_dam_reg` | `dam_breeding_reg_no` WHERE NOT NULL | 母馬の繁殖登録番号検索 |
+| `idx_breeding_horses_horse_cd_norm` | 正規化 `horse_cd` | pedigree_closure 4・5代拡張用 |
+
+### code_masters・pedigree_closure
+
+| インデックス名 | テーブル | カラム | 用途 |
+|---|---|---|---|
+| `idx_code_masters_type` | `code_masters` | `code_type` | コード種別検索 |
+| `idx_code_masters_order` | `code_masters` | `code_type, display_order` | 表示順検索 |
+| `idx_pedigree_closure_ancestor` | `pedigree_closure` | `ancestor_cd, generation` | 祖先検索 |
+| `idx_pedigree_closure_descendant` | `pedigree_closure` | `descendant_cd, generation` | 子孫検索 |
+
+### イベント・スナップショット
+
+| インデックス名 | テーブル | カラム | 用途 |
+|---|---|---|---|
+| `idx_race_entries_extra_race_id` | `race_entries_extra` | `race_id` | レース指定検索 |
+| `idx_race_events_search` | `race_events` | `race_id, event_type, happened_at` | イベント検索 |
+| `idx_race_entry_snapshots_key` | `race_entry_snapshots` | `race_id, horse_number, snapshot_timing` | スナップショット検索 |
+
+### 運用・監査
+
+| インデックス名 | テーブル | カラム | 用途 |
+|---|---|---|---|
+| `idx_error_logs_occurred_at` | `error_logs` | `occurred_at DESC` | エラー時系列検索 |
+| `idx_error_logs_unresolved` | `error_logs` | `occurred_at` WHERE `resolved_at IS NULL` | 未解決エラー検索 |
+| `idx_error_logs_process` | `error_logs` | `process_name` | プロセス別検索 |
+| `idx_audit_logs_table_record` | `audit_logs` | `table_name, record_id` | テーブル+レコード検索 |
+| `idx_audit_logs_changed_at` | `audit_logs` | `changed_at DESC` | 変更時系列検索 |
+
+### データマイニング予想
+
+| インデックス名 | テーブル | カラム | 用途 |
+|---|---|---|---|
+| `idx_dm_mining_predictions_race` | `dm_mining_predictions` | `race_id` | レース指定検索 |
+| `idx_dm_mining_predictions_made` | `dm_mining_predictions` | `made_date DESC, made_hm` | 予想日時検索 |
+| `idx_tm_mining_predictions_race` | `tm_mining_predictions` | `race_id` | レース指定検索 |
+| `idx_tm_mining_predictions_made` | `tm_mining_predictions` | `made_date DESC, made_hm` | 予想日時検索 |
+
+---
+
+## 9. GINインデックス（JSONB）
+
+全JSONBフィールドのGINインデックスを実装済みである。
+
+| インデックス名 | テーブル | フィールド | 用途 |
+|---|---|---|---|
+| `idx_races_graded_race_info` | `races` | `graded_race_info` | 重賞情報検索 |
+| `idx_race_entries_winner_info` | `race_entries` | `post_winner_info` | 1着馬情報検索 |
+| `idx_odds_horse_numbers` | `odds` | `horse_numbers` | 馬番配列検索 |
+| `idx_payouts_horse_numbers` | `payouts` | `horse_numbers` | 馬番配列検索 |
+| `idx_training_records_lap_times` | `training_records` | `lap_times` | ラップタイム検索 |
+
+---
+
+## 10. パフォーマンス最適化
+
+### race_date の冗長化と同期
+
+`race_entries` テーブルに `race_date` を冗長化し、前走データ取得時の `races` テーブルとのJOINを回避する。`races.date` が更新された場合、トリガーで自動同期する。
 
 ```sql
 CREATE OR REPLACE FUNCTION sync_race_date()
 RETURNS TRIGGER AS $$
 BEGIN
-    IF TG_OP = 'UPDATE' AND OLD.date <> NEW.date THEN
+    IF TG_OP = 'UPDATE' AND OLD.date IS DISTINCT FROM NEW.date THEN
         UPDATE race_entries SET race_date = NEW.date
         WHERE race_id = NEW.race_id;
     END IF;
@@ -231,103 +288,13 @@ FOR EACH ROW EXECUTE FUNCTION sync_race_date();
 
 ### 降順インデックス
 
-最新の前走データを高速取得するため、`DESC`を指定する。
+最新の前走データを高速取得するため、時系列カラムに `DESC` を指定する。`ORDER BY ... DESC LIMIT N` クエリで逆方向スキャンを回避できる。
 
 ```sql
-CREATE INDEX idx_race_entries_horse_date ON race_entries(horse_cd, race_date DESC);
-CREATE INDEX idx_odds_win_race_timestamp ON odds_win_history(race_id, announcement_timestamp DESC);
-```
-
----
-
-## 6. JSONB型の活用
-
-PostgreSQLの`JSONB`型を採用する。
-
-### メリット
-
-- **GINインデックス対応**: 配列要素の検索が高速
-- **演算子サポート**: `@>`, `<@`, `?`, `?|`, `?&`などの演算子が使用可能
-- **パフォーマンス**: バイナリ形式で保存され、パース不要
-
-### 使用例
-
-```sql
--- G1レースの検索（JSONBの包含演算子を使用）
-SELECT race_id, race_name, graded_race_info
-FROM races 
-WHERE graded_race_info @> '[{"grade_cd": "A"}]';  -- G1（コード表2003）
-
--- 馬番を含むオッズの検索
-SELECT race_id, odds_type, odds_value
-FROM odds
-WHERE horse_numbers @> '[1]';
-
--- 馬連で1-2番の組み合わせを検索
-SELECT race_id, odds_value
-FROM odds
-WHERE odds_type = 'quinella'
-  AND horse_numbers @> '[1, 2]';
-```
-
----
-
-## 7. JSONBフィールドの使用一覧
-
-| テーブル | フィールド | 用途 | 情報区分 |
-|---------|-----------|------|---------|
-| `races` | `graded_race_info` | 重賞情報配列（最大3件） | 事前情報 |
-| `races` | `post_prize_money` | 本賞金配列 | 事後情報 |
-| `races` | `post_corner_info` | コーナー通過順位 | 事後情報 |
-| `race_entries` | `post_winner_info` | 1着馬情報 | 事後情報 |
-| `odds` | `horse_numbers` | 馬番配列 | 事前情報 |
-| `odds_win_history` | `horse_numbers` | 馬番 | 事前情報 |
-| `payouts` | `horse_numbers` | 馬番配列 | 事後情報 |
-| `ticket_counts` | `horse_numbers` | 馬番配列 | 事前情報 |
-
-### 推奨GINインデックス
-
-**JSONBインデックスの最適化方針**:
-
-- **更新頻度の高いテーブル**: JSONBインデックスは必要最小限とする
-- **頻繁な検索パターンのみ**: 実際に検索条件として使用されるJSONBフィールドのみにGINインデックスを適用
-- **書き込みオーバーヘッド**: GINインデックスは更新時にオーバーヘッドが発生するため、`odds`テーブル等の更新頻度が高いテーブルでは慎重に検討する
-
-```sql
--- 推奨GINインデックス（検索頻度が高いもののみ）
-CREATE INDEX idx_races_graded_race_info ON races USING GIN (graded_race_info);
-CREATE INDEX idx_race_entries_winner_info ON race_entries USING GIN (post_winner_info);
--- oddsテーブルは更新頻度が高いため、GINインデックスは最小限
--- CREATE INDEX idx_odds_horse_numbers ON odds USING GIN (horse_numbers);  -- 必要に応じて追加
-CREATE INDEX idx_odds_win_horse_numbers ON odds_win_history USING GIN (horse_numbers);
-CREATE INDEX idx_payouts_horse_numbers ON payouts USING GIN (horse_numbers);
-CREATE INDEX idx_ticket_counts_horse_numbers ON ticket_counts USING GIN (horse_numbers);
-CREATE INDEX idx_training_records_lap_times ON training_records USING GIN (lap_times);
-```
-
-**JSONBインデックスの使用判断基準**:
-
-| テーブル | JSONBフィールド | 検索頻度 | 更新頻度 | インデックス推奨 |
-|---------|----------------|---------|---------|----------------|
-| `races` | `graded_race_info` | 高 | 低 | ✅ 推奨 |
-| `race_entries` | `post_winner_info` | 中 | 低 | ✅ 推奨 |
-| `odds` | `horse_numbers` | 中 | **高** | ⚠️ 慎重に検討（更新オーバーヘッド） |
-| `odds_win_history` | `horse_numbers` | 高 | 中 | ✅ 推奨 |
-| `payouts` | `horse_numbers` | 中 | 低 | ✅ 推奨 |
-| `ticket_counts` | `horse_numbers` | 中 | 中 | ✅ 推奨 |
-| `training_records` | `lap_times` | 低 | 低 | ⚠️ 必要に応じて追加 |
-
-### 重賞情報（graded_race_info）の構造
-
-```json
-[
-  {
-    "toku_num": "0001",
-    "hondai": "レース名本題",
-    "grade_cd": "A",
-    "race_type_cd": "01",
-    "distance": "1800",
-    "track_cd": "01"
-  }
-]
+-- 前走5走取得: Index Scan → LIMIT 5 で即座に返る
+SELECT * FROM race_entries
+WHERE horse_cd = '1234567890'
+  AND race_date < '2026-02-08'
+ORDER BY race_date DESC
+LIMIT 5;
 ```

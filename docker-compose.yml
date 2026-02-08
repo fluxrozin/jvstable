@@ -1,6 +1,9 @@
 services:
   db:
-    image: postgres:18.1
+    build:
+      context: .
+      dockerfile: Dockerfile.postgres
+    image: jvstable-postgres:18.1
     container_name: jvstable-postgres
     restart: always
     ports:
@@ -17,6 +20,8 @@ services:
       postgres
       -c client_encoding=UTF8
       -c work_mem=32MB
+      -c shared_preload_libraries=pg_stat_statements,pg_cron
+      -c cron.database_name=${DB_NAME:-jvstable_db}
       -c logging_collector=on
       -c log_directory=/var/log/postgresql
       -c log_filename=postgresql-%Y-%m-%d.log
@@ -53,7 +58,9 @@ services:
       - db
 
   scraper:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile.scraper
     container_name: jvstable-scraper
     hostname: jvstable-scraper
     restart: "no"

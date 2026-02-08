@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}エラーログ - JVStable Admin{% endblock %}
+{% block content %}
+<div class="flex items-center justify-between mb-6">
+    <h1 class="text-2xl font-bold text-base-content">エラーログ</h1>
+    <div id="error-logs-summary"
+         hx-get="/api/error-logs-summary"
+         hx-trigger="load, every 30s">
+    </div>
+</div>
+
+<!-- フィルタ -->
+<div id="error-log-filters" class="card bg-base-100 shadow-sm mb-4">
+    <div class="card-body p-4">
+        <div class="flex flex-wrap gap-4 items-center">
+            <div class="form-control">
+                <label class="label py-0">
+                    <span class="label-text text-xs">ステータス</span>
+                </label>
+                <select name="resolved" class="select select-bordered select-sm"
+                        hx-get="/api/error-logs"
+                        hx-target="#error-log-entries"
+                        hx-include="#error-log-filters"
+                        hx-trigger="change">
+                    <option value="unresolved" selected>未解決のみ</option>
+                    <option value="resolved">解決済みのみ</option>
+                    <option value="all">すべて</option>
+                </select>
+            </div>
+            <div class="form-control">
+                <label class="label py-0">
+                    <span class="label-text text-xs">重要度</span>
+                </label>
+                <select name="severity" class="select select-bordered select-sm"
+                        hx-get="/api/error-logs"
+                        hx-target="#error-log-entries"
+                        hx-include="#error-log-filters"
+                        hx-trigger="change">
+                    <option value="" selected>すべて</option>
+                    <option value="ERROR">ERROR</option>
+                    <option value="WARNING">WARNING</option>
+                    <option value="INFO">INFO</option>
+                </select>
+            </div>
+            <div class="form-control justify-end">
+                <button class="btn btn-ghost btn-sm"
+                        hx-get="/api/error-logs"
+                        hx-target="#error-log-entries"
+                        hx-include="#error-log-filters">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
+                    </svg>
+                    更新
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- エラーログ一覧 -->
+<div class="card bg-base-100 shadow-sm">
+    <div class="card-body p-0">
+        <div id="error-log-entries"
+             hx-get="/api/error-logs"
+             hx-trigger="load"
+             hx-include="#error-log-filters">
+            <div class="flex justify-center p-8">
+                <span class="loading loading-spinner loading-md"></span>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

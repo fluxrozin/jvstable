@@ -61,7 +61,6 @@ CLI は `uv run jvstable <command>` で実行する（`uv run python -m jvstable
 | `apply-views` | 分析用ビュー・マテリアライズドビューを作成・更新 |
 | `apply-indexes` | 検索用インデックスを作成 |
 | `refresh-pedigree [N]` | pedigree_closure を再構築（N=3〜5 世代、既定 4） |
-| `refresh-jockey-transfers` | 騎手所属期間テーブルを再構築 |
 | `refresh-training-race-ids` | 調教レコードのレース ID を推定更新 |
 | `refresh-statistics` | 統計マテリアライズドビューを一括更新 |
 | `refresh-derived` | 派生カラム（interval_days, post_speed_figure 等）を更新。`--force` で全件再計算 |
@@ -71,7 +70,7 @@ CLI は `uv run jvstable <command>` で実行する（`uv run python -m jvstable
 | コマンド | 説明 |
 |----------|------|
 | `check-stubs` | 残留ゴースト（7 日以上 is_stub=TRUE）を検知 |
-| `audit-load` | ロード処理件数と DB 件数を照合 |
+| `check-integrity` | DB 整合性チェック（race_date 不一致・重複検知） |
 
 すべてのコマンドで `--log-file` オプションが使用可能である。ログは既定で `logs/jvstable.log` に出力される。`LOG_LEVEL` 環境変数でログレベルを変更できる。
 
@@ -131,7 +130,8 @@ jvstable/
 ├── docs/              # 設計・運用ドキュメント
 ├── tests/             # ユニットテスト・結合テスト
 ├── docker/            # Docker 関連（entrypoint.sh）
-├── Dockerfile         # スクレイピング用イメージ
+├── Dockerfile.scraper # スクレイピング用イメージ
+├── Dockerfile.postgres # PostgreSQL 拡張追加イメージ
 └── docker-compose.yml # サービス定義
 ```
 

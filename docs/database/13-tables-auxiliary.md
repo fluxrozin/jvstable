@@ -1,6 +1,6 @@
 # 補助テーブル定義
 
-本ドキュメントでは、血統閉包、調教記録、統計マテリアライズドビューなどの補助テーブルの詳細な設計を定義する。馬の詳細（賞金・着回数・適性等）は `horses` テーブルに含まれるため、`horses_detail` は廃止している。
+本ドキュメントでは、血統閉包、調教記録、マイニング予想、ETL 水準管理などの補助テーブルおよび統計マテリアライズドビューの詳細な設計を定義する。馬の詳細（賞金・着回数・適性等）は `horses` テーブルに含まれるため、`horses_detail` は廃止している。
 
 ---
 
@@ -9,12 +9,12 @@
 1. [pedigree_closure（血統閉包テーブル）](#1-pedigree_closure血統閉包テーブル)
 2. [breeding_horses（繁殖馬マスタ）](#2-breeding_horses繁殖馬マスタ)
 3. [training_records（調教記録）](#3-training_records調教記録)
-4. [統計マテリアライズドビュー](#4-統計マテリアライズドビュー)
-5. [error_logs（エラーログ）](#5-error_logsエラーログ)
-6. [audit_logs（データ監査ログ）](#6-audit_logsデータ監査ログ)
-7. [dm_mining_predictions（タイム型データマイニング予想）](#7-dm_mining_predictionsタイム型データマイニング予想)
-8. [tm_mining_predictions（対戦型データマイニング予想）](#8-tm_mining_predictions対戦型データマイニング予想)
-9. [etl_watermarks（増分取得用水準）](#9-etl_watermarks増分取得用水準)
+4. [error_logs（エラーログ）](#4-error_logsエラーログ)
+5. [audit_logs（データ監査ログ）](#5-audit_logsデータ監査ログ)
+6. [dm_mining_predictions（タイム型データマイニング予想）](#6-dm_mining_predictionsタイム型データマイニング予想)
+7. [tm_mining_predictions（対戦型データマイニング予想）](#7-tm_mining_predictions対戦型データマイニング予想)
+8. [etl_watermarks（増分取得用水準）](#8-etl_watermarks増分取得用水準)
+9. [統計マテリアライズドビュー](#9-統計マテリアライズドビュー)
 
 ---
 
@@ -134,7 +134,7 @@ ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING;
 - **1〜3代**: `horses`（UM 由来）の非正規化カラムから直接投入する。各 `horses` 行に 3 代血統が含まれるため generation 1〜3 は必ず埋まる
 - **4・5代**: `breeding_horses`（HN 由来）から拡張する。gen-3 の祖先のうち `breeding_horses` に存在するものだけが拡張対象
 - **期待される比率**: gen-1 → gen-2 → gen-3 はそれぞれ約 2 倍。gen-4 は gen-3 の約 2 倍（`breeding_horses` のカバー率による）
-- **`load-data --phase masters`** で BLDN ストリームを含めて繁殖馬マスタを取得すると、gen-4 のカバー率が向上する
+- **`load-data --phase pedigree`** で BLDN ストリームから繁殖馬マスタを取得すると、gen-4 のカバー率が向上する
 
 ---
 
@@ -220,7 +220,7 @@ JV-Data の **SLOP**（坂路調教情報、レコード種別 HC / JV_HC_HANRO�
 
 ```sql
 CREATE TABLE training_records (
-    id SERIAL PRIMARY KEY,
+    id SERIAL,
     horse_cd VARCHAR(10) NOT NULL REFERENCES horses(horse_cd),
     training_date DATE NOT NULL,
     training_time VARCHAR(4),
@@ -229,7 +229,7 @@ CREATE TABLE training_records (
     
     -- コース情報
     training_course_cd VARCHAR(1),      -- 調教コース（0～4、JV-Data Course）
-    course_type VARCHAR(1) NOT NULL,    -- 坂路, ウッド, ダート等
+    course_type VARCHAR(10) NOT NULL,   -- 坂路, ウッド, ダート等
     track_direction VARCHAR(1),
     track_condition VARCHAR(1),  -- 調教馬場状態（JV ChokyoBaba）
     
@@ -251,13 +251,16 @@ CREATE TABLE training_records (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     
+    PRIMARY KEY (id, training_date),
     UNIQUE(horse_cd, training_date, training_time, course_type, training_course_cd)
-);
+) PARTITION BY RANGE (training_date);
 ```
+
+**パーティション**: `training_date` を年単位でレンジパーティション。pg_partman で自動管理（`p_start_partition => '2020-01-01'`、`p_premake => 2`）。詳細は [14-partitions.md](14-partitions.md) を参照。
 
 **インデックス定義**: `schemas/indexes.sql` を参照。
 
-**race_id の投入**: JV-Data の HC/WC には出走レース ID がない。load-data の後に `refresh-training-race-ids` を実行すると、`race_id` が NULL の行について、調教日以降のその馬の最初の出走（race_entries）の race_id で更新される。詳細は [46-columns-requiring-scraping.md §12 training_records](46-columns-requiring-scraping.md#12-training_records調教記録) を参照。
+**race_id の投入**: JV-Data の HC/WC には出走レース ID がない。load-data の後に `refresh-training-race-ids` を実行すると、`race_id` が NULL の行について、調教日以降のその馬の最初の出走（race_entries）の race_id で更新される。詳細は [43-etl-column-gap.md §13 training_records](43-etl-column-gap.md#13-training_records) を参照。
 
 ### ラップタイム（`lap_times` JSONB）の内容
 
@@ -287,226 +290,7 @@ CREATE TABLE training_records (
 
 ---
 
-## 4. 統計マテリアライズドビュー
-
-統計データはrace_entriesテーブルから集計可能なため、マテリアライズドビューとして実装する。
-
-### 4-1. mv_horse_statistics（馬統計情報）
-
-```sql
-CREATE MATERIALIZED VIEW mv_horse_statistics AS
-SELECT 
-    horse_cd,
-    COUNT(*) AS total_starts,
-    COUNT(*) FILTER (WHERE post_final_position = 1) AS total_wins,
-    COUNT(*) FILTER (WHERE post_final_position = 2) AS total_seconds,
-    COUNT(*) FILTER (WHERE post_final_position = 3) AS total_thirds,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position <= 2)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS place_rate,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position <= 3)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS show_rate,
-    MAX(race_date) AS last_race_date
-FROM race_entries
-WHERE post_final_position IS NOT NULL
-GROUP BY horse_cd;
-
-CREATE UNIQUE INDEX idx_mv_horse_statistics_pk ON mv_horse_statistics(horse_cd);
-CREATE INDEX idx_mv_horse_statistics_wins ON mv_horse_statistics(total_wins DESC);
-```
-
-### 4-2. mv_jockey_statistics（騎手統計情報）
-
-```sql
-CREATE MATERIALIZED VIEW mv_jockey_statistics AS
-SELECT 
-    jockey_cd,
-    COUNT(*) AS total_starts,
-    COUNT(*) FILTER (WHERE post_final_position = 1) AS total_wins,
-    COUNT(*) FILTER (WHERE post_final_position = 2) AS total_seconds,
-    COUNT(*) FILTER (WHERE post_final_position = 3) AS total_thirds,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position <= 2)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS place_rate,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position <= 3)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS show_rate,
-    MAX(race_date) AS last_race_date
-FROM race_entries re
-JOIN races r ON re.race_id = r.race_id
-WHERE post_final_position IS NOT NULL
-GROUP BY jockey_cd;
-
-CREATE UNIQUE INDEX idx_mv_jockey_statistics_pk ON mv_jockey_statistics(jockey_cd);
-CREATE INDEX idx_mv_jockey_statistics_wins ON mv_jockey_statistics(total_wins DESC);
-```
-
-### 4-3. mv_trainer_statistics（調教師統計情報）
-
-```sql
-CREATE MATERIALIZED VIEW mv_trainer_statistics AS
-SELECT 
-    trainer_cd,
-    COUNT(*) AS total_starts,
-    COUNT(*) FILTER (WHERE post_final_position = 1) AS total_wins,
-    COUNT(*) FILTER (WHERE post_final_position <= 3) AS total_top3,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position <= 3)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS show_rate,
-    MAX(race_date) AS last_race_date
-FROM race_entries re
-JOIN races r ON re.race_id = r.race_id
-WHERE post_final_position IS NOT NULL
-GROUP BY trainer_cd;
-
-CREATE UNIQUE INDEX idx_mv_trainer_statistics_pk ON mv_trainer_statistics(trainer_cd);
-```
-
-### 4-4. mv_jockey_trainer_statistics（騎手×調教師コンビ統計）
-
-```sql
-CREATE MATERIALIZED VIEW mv_jockey_trainer_statistics AS
-SELECT 
-    jockey_cd,
-    trainer_cd,
-    COUNT(*) AS total_starts,
-    COUNT(*) FILTER (WHERE post_final_position = 1) AS total_wins,
-    COUNT(*) FILTER (WHERE post_final_position <= 3) AS total_top3,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
-    MAX(race_date) AS last_race_date
-FROM race_entries re
-JOIN races r ON re.race_id = r.race_id
-WHERE post_final_position IS NOT NULL
-GROUP BY jockey_cd, trainer_cd;
-
-CREATE UNIQUE INDEX idx_mv_jockey_trainer_statistics_pk ON mv_jockey_trainer_statistics(jockey_cd, trainer_cd);
-```
-
-### 4-5. mv_jockey_course_statistics（騎手別コース成績統計）
-
-```sql
-CREATE MATERIALIZED VIEW mv_jockey_course_statistics AS
-SELECT 
-    jockey_cd,
-    course_cd,
-    track_cd,
-    COUNT(*) AS total_starts,
-    COUNT(*) FILTER (WHERE post_final_position = 1) AS total_wins,
-    COUNT(*) FILTER (WHERE post_final_position <= 3) AS total_top3,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
-    MAX(race_date) AS last_race_date
-FROM race_entries re
-JOIN races r ON re.race_id = r.race_id
-WHERE post_final_position IS NOT NULL
-GROUP BY jockey_cd, course_cd, track_cd;
-
-CREATE UNIQUE INDEX idx_mv_jockey_course_statistics_pk ON mv_jockey_course_statistics(jockey_cd, course_cd, track_cd);
-```
-
-### 4-6. mv_jockey_statistics_period（騎手期間別統計）
-
-騎手の直近30日/90日/365日の期間別統計を提供する。
-
-```sql
-CREATE MATERIALIZED VIEW mv_jockey_statistics_period AS
-SELECT 
-    jockey_cd,
-    '30days' AS period_type,
-    COUNT(*) AS total_starts,
-    COUNT(*) FILTER (WHERE post_final_position = 1) AS total_wins,
-    COUNT(*) FILTER (WHERE post_final_position <= 3) AS total_top3,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position <= 3)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS show_rate,
-    MAX(race_date) AS last_race_date
-FROM race_entries re
-JOIN races r ON re.race_id = r.race_id
-WHERE post_final_position IS NOT NULL
-  AND re.race_date >= CURRENT_DATE - INTERVAL '30 days'
-GROUP BY jockey_cd
-
-UNION ALL
-
-SELECT 
-    jockey_cd,
-    '90days' AS period_type,
-    COUNT(*) AS total_starts,
-    COUNT(*) FILTER (WHERE post_final_position = 1) AS total_wins,
-    COUNT(*) FILTER (WHERE post_final_position <= 3) AS total_top3,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position <= 3)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS show_rate,
-    MAX(race_date) AS last_race_date
-FROM race_entries re
-JOIN races r ON re.race_id = r.race_id
-WHERE post_final_position IS NOT NULL
-  AND re.race_date >= CURRENT_DATE - INTERVAL '90 days'
-GROUP BY jockey_cd
-
-UNION ALL
-
-SELECT 
-    jockey_cd,
-    '365days' AS period_type,
-    COUNT(*) AS total_starts,
-    COUNT(*) FILTER (WHERE post_final_position = 1) AS total_wins,
-    COUNT(*) FILTER (WHERE post_final_position <= 3) AS total_top3,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position <= 3)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS show_rate,
-    MAX(race_date) AS last_race_date
-FROM race_entries re
-JOIN races r ON re.race_id = r.race_id
-WHERE post_final_position IS NOT NULL
-  AND re.race_date >= CURRENT_DATE - INTERVAL '365 days'
-GROUP BY jockey_cd;
-
-CREATE UNIQUE INDEX idx_mv_jockey_statistics_period_pk ON mv_jockey_statistics_period(jockey_cd, period_type);
-CREATE INDEX idx_mv_jockey_statistics_period_wins ON mv_jockey_statistics_period(period_type, total_wins DESC);
-```
-
-### 4-7. mv_broodmare_sire_statistics（母父（BMS）成績統計）
-
-母父（Broodmare Sire、BMS）の成績統計を提供する。
-
-```sql
-CREATE MATERIALIZED VIEW mv_broodmare_sire_statistics AS
-SELECT 
-    h.dam_sire_cd AS broodmare_sire_cd,
-    h.dam_sire_name AS broodmare_sire_name,
-    COUNT(*) AS total_starts,
-    COUNT(*) FILTER (WHERE re.post_final_position = 1) AS total_wins,
-    COUNT(*) FILTER (WHERE re.post_final_position <= 3) AS total_top3,
-    ROUND(COUNT(*) FILTER (WHERE re.post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
-    ROUND(COUNT(*) FILTER (WHERE re.post_final_position <= 3)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS show_rate,
-    AVG(re.post_final_position) AS avg_position,
-    MAX(re.race_date) AS last_race_date
-FROM race_entries re
-JOIN horses h ON re.horse_cd = h.horse_cd
-WHERE re.post_final_position IS NOT NULL
-  AND h.dam_sire_cd IS NOT NULL
-GROUP BY h.dam_sire_cd, h.dam_sire_name;
-
-CREATE UNIQUE INDEX idx_mv_broodmare_sire_statistics_pk ON mv_broodmare_sire_statistics(broodmare_sire_cd);
-CREATE INDEX idx_mv_broodmare_sire_statistics_wins ON mv_broodmare_sire_statistics(total_wins DESC);
-```
-
-### 一括更新プロシージャ
-
-```sql
-CREATE OR REPLACE PROCEDURE refresh_all_statistics()
-LANGUAGE plpgsql AS $$
-BEGIN
-    REFRESH MATERIALIZED VIEW CONCURRENTLY mv_horse_statistics;
-    REFRESH MATERIALIZED VIEW CONCURRENTLY mv_jockey_statistics;
-    REFRESH MATERIALIZED VIEW CONCURRENTLY mv_trainer_statistics;
-    REFRESH MATERIALIZED VIEW CONCURRENTLY mv_jockey_trainer_statistics;
-    REFRESH MATERIALIZED VIEW CONCURRENTLY mv_jockey_course_statistics;
-    REFRESH MATERIALIZED VIEW CONCURRENTLY mv_jockey_statistics_period;
-    REFRESH MATERIALIZED VIEW CONCURRENTLY mv_broodmare_sire_statistics;
-END;
-$$;
-```
-
-**実行方法**:
-
-- **CLI（推奨・psql が使えない環境向け）**: `uv run python -m jvstable.cli refresh-statistics`
-- **psql**: `psql -c "CALL refresh_all_statistics();"`
-
----
-
-## 5. error_logs（エラーログ）
+## 4. error_logs（エラーログ）
 
 ETL処理中のエラーやデータ品質問題を記録する。Fail-Soft設計の中核となる。
 
@@ -539,7 +323,7 @@ CREATE TABLE error_logs (
 
 ---
 
-## 6. audit_logs（データ監査ログ）
+## 5. audit_logs（データ監査ログ）
 
 マスタデータの変更履歴を保持する。
 
@@ -563,7 +347,7 @@ CREATE TABLE audit_logs (
 
 ---
 
-## 7. dm_mining_predictions（タイム型データマイニング予想）
+## 6. dm_mining_predictions（タイム型データマイニング予想）
 
 JV-Data の **DM**（タイム型データマイニング予想、レコード種別 DM / JV_DM_INFO）に対応する。予想走破タイムと誤差（信頼度）を出走馬単位で保持する。
 
@@ -606,12 +390,12 @@ CREATE TABLE dm_mining_predictions (
 ### データ更新方針
 
 - **ETL**: DM レコード受信時に `(race_id, horse_number, record_type)` で UPSERT（INSERT ON CONFLICT UPDATE）。更新時は `updated_at` を自動更新する。
-- **速報マイニング（0B13）の扱い**: 速報系データ種別 0B13（速報タイム型データマイニング予想）で取得する場合も、本テーブルに速報値を逐次 UPSERT で上書きする。最終的に確定値で上書きされた結果が残る（オッズと同様の運用。詳細は [12-tables-odds.md](12-tables-odds.md) の「速報オッズの扱い」を参照）。**確定値を速報値で上書きしてはならない**。上書きルールは [01-design-principles.md](01-design-principles.md) の「確定値と速報値の上書きルール」を参照する。
+- **速報マイニング（0B13）の扱い**: 速報系データ種別 0B13（速報タイム型データマイニング予想）で取得する場合も、本テーブルに速報値を逐次 UPSERT で上書きする。最終的に確定値で上書きされた結果が残る（オッズと同様の運用。詳細は [12-tables-odds.md](12-tables-odds.md) の「速報オッズの扱い」を参照）。**確定値を速報値で上書きしてはならない**。上書きルールは [40-etl-overview.md](40-etl-overview.md) セクション 3「データ更新ルール」を参照する。
 - **race_entries との同期**: 必要に応じて `race_entries.dm_time` / `dm_error_plus` / `dm_error_minus` を本テーブルから冗長コピーする（同一レース・馬番・データ区分の最新を参照）
 
 ---
 
-## 8. tm_mining_predictions（対戦型データマイニング予想）
+## 7. tm_mining_predictions（対戦型データマイニング予想）
 
 JV-Data の **TM**（対戦型データマイニング予想、レコード種別 TM / JV_TM_INFO）に対応する。予測スコアを出走馬単位で保持する。
 
@@ -652,42 +436,290 @@ CREATE TABLE tm_mining_predictions (
 ### データ更新方針
 
 - **ETL**: TM レコード受信時に `(race_id, horse_number, record_type)` で UPSERT（INSERT ON CONFLICT UPDATE）。更新時は `updated_at` を自動更新する。
-- **速報マイニング（0B17）の扱い**: 速報系データ種別 0B17（速報対戦型データマイニング予想）で取得する場合も、本テーブルに速報値を逐次 UPSERT で上書きする。最終的に確定値で上書きされた結果が残る（オッズ・dm_mining_predictions と同様の運用）。**確定値を速報値で上書きしてはならない**。上書きルールは [01-design-principles.md](01-design-principles.md) の「確定値と速報値の上書きルール」を参照する。
+- **速報マイニング（0B17）の扱い**: 速報系データ種別 0B17（速報対戦型データマイニング予想）で取得する場合も、本テーブルに速報値を逐次 UPSERT で上書きする。最終的に確定値で上書きされた結果が残る（オッズ・dm_mining_predictions と同様の運用）。**確定値を速報値で上書きしてはならない**。上書きルールは [40-etl-overview.md](40-etl-overview.md) セクション 3「データ更新ルール」を参照する。
 - **出馬表での利用**: TMスコアが必要な場合は本テーブルを `race_id`, `horse_number` で JOIN して取得する（同一レース・馬番・データ区分の最新を参照）
 
 ---
 
-## 9. etl_watermarks（水準管理用）
+## 8. etl_watermarks（増分取得用水準）
 
-pedigree フェーズなどで、次回差分取得の起点とする「最終取得日時」を保持するためのメタデータテーブルである。
+masters / pedigree フェーズで、次回差分取得の起点とする「最終取得日時」を保持するためのメタデータテーブルである。
 
 ### 用途
 
+- **phase=masters**: DIFF/DIFN の差分取得の起点。JV-Link の fromtime に渡す「マスタデータ最終取得日時」を格納する。マスタデータはレース日付に依存しないため、CLI の `--start-date` は使用せず、常に watermark または 1986 年固定値を fromtime とする。
 - **phase=pedigree**: BLDN/HN の差分取得の起点。JV-Link の fromtime に渡す「繁殖馬マスタ最終取得日時」を格納する。
 
 ### 設計方針
 
 - 水準の保存先: DB の新規テーブル `etl_watermarks` に保持する（進捗 JSON には持たない）。
+- masters 用: `phase = 'masters'` の行の `last_fetched_at` を、`load-data --phase masters` の正常終了時に更新する。
 - pedigree 用: `phase = 'pedigree'` の行の `last_fetched_at` を、`load-data --phase pedigree` の正常終了時に更新する。
 
 ### テーブル定義
 
 ```sql
 CREATE TABLE etl_watermarks (
-    phase VARCHAR(20) NOT NULL PRIMARY KEY,   -- 'masters' 等。load-data の --phase と対応
+    phase VARCHAR(20) NOT NULL PRIMARY KEY,   -- 'masters', 'pedigree' 等。load-data の --phase と対応
     last_fetched_at TIMESTAMP WITH TIME ZONE NOT NULL,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 ```
 
-- **phase**: `load-data --phase` の値と一致させる。現状は `masters` のみを格納する想定。
-- **last_fetched_at**: 当該 phase で JV-Link からデータを取得した際の「取得終了時点」または JVOpen に渡した fromtime の終端。JV-Link の fromtime は YYYYMMDDhhmmss 形式のため、保存時は TIMESTAMP WITH TIME ZONE に変換して格納する。
+- **phase**: `load-data --phase` の値と一致させる。現状は `masters` および `pedigree` を格納する。
+- **last_fetched_at**: 当該 phase で JV-Link からデータを取得した際の「取得終了時点」。JV-Link の fromtime は YYYYMMDDhhmmss 形式のため、保存時は TIMESTAMP WITH TIME ZONE に変換して格納する。
 - **updated_at**: 行を更新した時刻。
 
 ### 更新タイミング
 
-- **masters**: `load-data --phase masters` を **正常終了**したときに、その実行の終了時刻（または JVOpen に渡した fromtime の終端）で `last_fetched_at` を UPSERT する。初回は行が存在しないため INSERT、2 回目以降は UPDATE とする。
+- **masters**: `load-data --phase masters`（DIFF/DIFN 両ストリーム処理後）を **正常終了**したときに、その実行の終了時刻で `last_fetched_at` を UPSERT する。初回は行が存在しないため INSERT、2 回目以降は UPDATE とする。次回実行時に watermark が存在すれば差分取得の fromtime として使用し、存在しなければ 1986 年からの全件取得となる。
+- **pedigree**: `load-data --phase pedigree`（BLDN ストリーム処理後）を **正常終了**したときに、その実行の終了時刻で `last_fetched_at` を UPSERT する。次回実行時に watermark が存在すれば差分取得の fromtime として使用し、存在しなければ 1986 年からの全件取得となる。
 
 ### 参照
 
 - 増分取得の全体設計・CLI 仕様: [06-roadmap.md](../app/06-roadmap.md) §7.2.2、[05-considerations.md](../app/05-considerations.md) C10。
+
+---
+
+## 9. 統計マテリアライズドビュー
+
+統計データは `race_entries` テーブルから集計可能なため、マテリアライズドビューとして実装する。定義は `schemas/views.sql` を参照。
+
+### 9-0. mv_ml_features（機械学習用フラットビュー）
+
+JSONB・配列を数値カラムに展開し、Pandas / LightGBM 等で直接読み込み可能にする。詳細な設計は [50-ml-features.md](50-ml-features.md) を参照。
+
+```sql
+CREATE MATERIALIZED VIEW mv_ml_features AS
+SELECT
+    r.race_id,
+    r.date,
+    r.course_cd,
+    r.distance,
+    r.track_cd,
+    r.weather_cd,
+    r.track_condition_cd,
+
+    -- ラップタイムの展開（NUMERIC[]配列から個別カラムへ）
+    r.post_lap_time[1] AS lap_time_01,
+    r.post_lap_time[2] AS lap_time_02,
+    -- ... lap_time_03 ～ lap_time_10 ...
+
+    -- コーナー通過順位の展開（JSONB から個別カラムへ）
+    -- corner_1_pos ～ corner_4_pos ...
+
+    -- 払い戻し情報の展開（JSONB 配列から個別カラムへ）
+    -- prize_money_1st ～ prize_money_5th ...
+
+FROM races r
+WHERE r.post_lap_time IS NOT NULL;
+
+CREATE UNIQUE INDEX idx_mv_ml_features_race_id ON mv_ml_features(race_id);
+CREATE INDEX idx_mv_ml_features_date ON mv_ml_features(date);
+CREATE INDEX idx_mv_ml_features_course_date ON mv_ml_features(course_cd, date DESC);
+```
+
+### 9-1. mv_horse_statistics（馬統計情報）
+
+```sql
+CREATE MATERIALIZED VIEW mv_horse_statistics AS
+SELECT 
+    horse_cd,
+    COUNT(*) AS total_starts,
+    COUNT(*) FILTER (WHERE post_final_position = 1) AS total_wins,
+    COUNT(*) FILTER (WHERE post_final_position = 2) AS total_seconds,
+    COUNT(*) FILTER (WHERE post_final_position = 3) AS total_thirds,
+    ROUND(COUNT(*) FILTER (WHERE post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
+    ROUND(COUNT(*) FILTER (WHERE post_final_position <= 2)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS place_rate,
+    ROUND(COUNT(*) FILTER (WHERE post_final_position <= 3)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS show_rate,
+    MAX(race_date) AS last_race_date
+FROM race_entries
+WHERE post_final_position IS NOT NULL
+GROUP BY horse_cd;
+
+CREATE UNIQUE INDEX idx_mv_horse_statistics_pk ON mv_horse_statistics(horse_cd);
+CREATE INDEX idx_mv_horse_statistics_wins ON mv_horse_statistics(total_wins DESC);
+```
+
+### 9-2. mv_jockey_statistics（騎手統計情報）
+
+```sql
+CREATE MATERIALIZED VIEW mv_jockey_statistics AS
+SELECT 
+    jockey_cd,
+    COUNT(*) AS total_starts,
+    COUNT(*) FILTER (WHERE post_final_position = 1) AS total_wins,
+    COUNT(*) FILTER (WHERE post_final_position = 2) AS total_seconds,
+    COUNT(*) FILTER (WHERE post_final_position = 3) AS total_thirds,
+    ROUND(COUNT(*) FILTER (WHERE post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
+    ROUND(COUNT(*) FILTER (WHERE post_final_position <= 2)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS place_rate,
+    ROUND(COUNT(*) FILTER (WHERE post_final_position <= 3)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS show_rate,
+    MAX(race_date) AS last_race_date
+FROM race_entries re
+JOIN races r ON re.race_id = r.race_id
+WHERE post_final_position IS NOT NULL
+GROUP BY jockey_cd;
+
+CREATE UNIQUE INDEX idx_mv_jockey_statistics_pk ON mv_jockey_statistics(jockey_cd);
+CREATE INDEX idx_mv_jockey_statistics_wins ON mv_jockey_statistics(total_wins DESC);
+```
+
+### 9-3. mv_trainer_statistics（調教師統計情報）
+
+```sql
+CREATE MATERIALIZED VIEW mv_trainer_statistics AS
+SELECT 
+    trainer_cd,
+    COUNT(*) AS total_starts,
+    COUNT(*) FILTER (WHERE post_final_position = 1) AS total_wins,
+    COUNT(*) FILTER (WHERE post_final_position <= 3) AS total_top3,
+    ROUND(COUNT(*) FILTER (WHERE post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
+    ROUND(COUNT(*) FILTER (WHERE post_final_position <= 3)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS show_rate,
+    MAX(race_date) AS last_race_date
+FROM race_entries re
+JOIN races r ON re.race_id = r.race_id
+WHERE post_final_position IS NOT NULL
+GROUP BY trainer_cd;
+
+CREATE UNIQUE INDEX idx_mv_trainer_statistics_pk ON mv_trainer_statistics(trainer_cd);
+```
+
+### 9-4. mv_jockey_trainer_statistics（騎手×調教師コンビ統計）
+
+```sql
+CREATE MATERIALIZED VIEW mv_jockey_trainer_statistics AS
+SELECT 
+    jockey_cd,
+    trainer_cd,
+    COUNT(*) AS total_starts,
+    COUNT(*) FILTER (WHERE post_final_position = 1) AS total_wins,
+    COUNT(*) FILTER (WHERE post_final_position <= 3) AS total_top3,
+    ROUND(COUNT(*) FILTER (WHERE post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
+    MAX(race_date) AS last_race_date
+FROM race_entries re
+JOIN races r ON re.race_id = r.race_id
+WHERE post_final_position IS NOT NULL
+GROUP BY jockey_cd, trainer_cd;
+
+CREATE UNIQUE INDEX idx_mv_jockey_trainer_statistics_pk ON mv_jockey_trainer_statistics(jockey_cd, trainer_cd);
+```
+
+### 9-5. mv_jockey_course_statistics（騎手別コース成績統計）
+
+```sql
+CREATE MATERIALIZED VIEW mv_jockey_course_statistics AS
+SELECT 
+    jockey_cd,
+    course_cd,
+    track_cd,
+    COUNT(*) AS total_starts,
+    COUNT(*) FILTER (WHERE post_final_position = 1) AS total_wins,
+    COUNT(*) FILTER (WHERE post_final_position <= 3) AS total_top3,
+    ROUND(COUNT(*) FILTER (WHERE post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
+    MAX(race_date) AS last_race_date
+FROM race_entries re
+JOIN races r ON re.race_id = r.race_id
+WHERE post_final_position IS NOT NULL
+GROUP BY jockey_cd, course_cd, track_cd;
+
+CREATE UNIQUE INDEX idx_mv_jockey_course_statistics_pk ON mv_jockey_course_statistics(jockey_cd, course_cd, track_cd);
+```
+
+### 9-6. mv_jockey_statistics_period（騎手期間別統計）
+
+騎手の直近30日/90日/365日の期間別統計を提供する。
+
+```sql
+CREATE MATERIALIZED VIEW mv_jockey_statistics_period AS
+SELECT 
+    jockey_cd,
+    '30days' AS period_type,
+    COUNT(*) AS total_starts,
+    COUNT(*) FILTER (WHERE post_final_position = 1) AS total_wins,
+    COUNT(*) FILTER (WHERE post_final_position <= 3) AS total_top3,
+    ROUND(COUNT(*) FILTER (WHERE post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
+    ROUND(COUNT(*) FILTER (WHERE post_final_position <= 3)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS show_rate,
+    MAX(race_date) AS last_race_date
+FROM race_entries re
+JOIN races r ON re.race_id = r.race_id
+WHERE post_final_position IS NOT NULL
+  AND re.race_date >= CURRENT_DATE - INTERVAL '30 days'
+GROUP BY jockey_cd
+
+UNION ALL
+
+SELECT 
+    jockey_cd,
+    '90days' AS period_type,
+    -- ... 同構造 ...
+FROM race_entries re
+JOIN races r ON re.race_id = r.race_id
+WHERE post_final_position IS NOT NULL
+  AND re.race_date >= CURRENT_DATE - INTERVAL '90 days'
+GROUP BY jockey_cd
+
+UNION ALL
+
+SELECT 
+    jockey_cd,
+    '365days' AS period_type,
+    -- ... 同構造 ...
+FROM race_entries re
+JOIN races r ON re.race_id = r.race_id
+WHERE post_final_position IS NOT NULL
+  AND re.race_date >= CURRENT_DATE - INTERVAL '365 days'
+GROUP BY jockey_cd;
+
+CREATE UNIQUE INDEX idx_mv_jockey_statistics_period_pk ON mv_jockey_statistics_period(jockey_cd, period_type);
+CREATE INDEX idx_mv_jockey_statistics_period_wins ON mv_jockey_statistics_period(period_type, total_wins DESC);
+```
+
+### 9-7. mv_broodmare_sire_statistics（母父（BMS）成績統計）
+
+母父（Broodmare Sire、BMS）の成績統計を提供する。
+
+```sql
+CREATE MATERIALIZED VIEW mv_broodmare_sire_statistics AS
+SELECT 
+    h.dam_sire_cd AS broodmare_sire_cd,
+    h.dam_sire_name AS broodmare_sire_name,
+    COUNT(*) AS total_starts,
+    COUNT(*) FILTER (WHERE re.post_final_position = 1) AS total_wins,
+    COUNT(*) FILTER (WHERE re.post_final_position <= 3) AS total_top3,
+    ROUND(COUNT(*) FILTER (WHERE re.post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
+    ROUND(COUNT(*) FILTER (WHERE re.post_final_position <= 3)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS show_rate,
+    AVG(re.post_final_position) AS avg_position,
+    MAX(re.race_date) AS last_race_date
+FROM race_entries re
+JOIN horses h ON re.horse_cd = h.horse_cd
+WHERE re.post_final_position IS NOT NULL
+  AND h.dam_sire_cd IS NOT NULL
+  AND h.dam_sire_cd <> '0000000000'
+GROUP BY h.dam_sire_cd, h.dam_sire_name;
+
+CREATE UNIQUE INDEX idx_mv_broodmare_sire_statistics_pk ON mv_broodmare_sire_statistics(broodmare_sire_cd);
+CREATE INDEX idx_mv_broodmare_sire_statistics_wins ON mv_broodmare_sire_statistics(total_wins DESC);
+```
+
+### 一括更新プロシージャ
+
+```sql
+CREATE OR REPLACE PROCEDURE refresh_all_statistics()
+LANGUAGE plpgsql AS $$
+BEGIN
+    REFRESH MATERIALIZED VIEW CONCURRENTLY mv_ml_features;
+    REFRESH MATERIALIZED VIEW CONCURRENTLY mv_horse_statistics;
+    REFRESH MATERIALIZED VIEW CONCURRENTLY mv_jockey_statistics;
+    REFRESH MATERIALIZED VIEW CONCURRENTLY mv_trainer_statistics;
+    REFRESH MATERIALIZED VIEW CONCURRENTLY mv_jockey_trainer_statistics;
+    REFRESH MATERIALIZED VIEW CONCURRENTLY mv_jockey_course_statistics;
+    REFRESH MATERIALIZED VIEW CONCURRENTLY mv_jockey_statistics_period;
+    REFRESH MATERIALIZED VIEW CONCURRENTLY mv_broodmare_sire_statistics;
+END;
+$$;
+```
+
+**実行方法**:
+
+- **CLI（推奨・psql が使えない環境向け）**: `uv run python -m jvstable.cli refresh-statistics`
+- **psql**: `psql -c "CALL refresh_all_statistics();"`

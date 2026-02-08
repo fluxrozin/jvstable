@@ -78,13 +78,13 @@ ON CONFLICT (code_type, code_value) DO UPDATE SET
     display_order = EXCLUDED.display_order,
     updated_at = CURRENT_TIMESTAMP;
 
--- 脚質コード（running_style_type）
+-- 脚質コード（running_style_type）（4.28）
 INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
+('running_style_type', '0', '初期値（未判定）', 'Not Set', 99),
 ('running_style_type', '1', '逃げ', 'Front Runner', 1),
 ('running_style_type', '2', '先行', 'Stalker', 2),
 ('running_style_type', '3', '差し', 'Closer', 3),
-('running_style_type', '4', '追込', 'Deep Closer', 4),
-('running_style_type', '5', '自在', 'Versatile', 5)
+('running_style_type', '4', '追込', 'Finisher', 4)
 ON CONFLICT (code_type, code_value) DO UPDATE SET
     code_name = EXCLUDED.code_name,
     code_name_eng = EXCLUDED.code_name_eng,
@@ -438,11 +438,11 @@ INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, displ
 ('breed_cd', '1', 'サラブレッド', 'Thoroughbred', 1),
 ('breed_cd', '2', 'サラブレッド系種', 'Thoroughbred Type', 2),
 ('breed_cd', '3', '準サラブレッド（廃止）', '', 3),
-('breed_cd', '4', '軽半血種', '', 4),
+('breed_cd', '4', '軽半血種', 'Light Half-Blood', 4),
 ('breed_cd', '5', 'アングロアラブ', 'Anglo-Arabian', 5),
 ('breed_cd', '6', 'アラブ系種', 'Arabian Type', 6),
 ('breed_cd', '7', 'アラブ', 'Arabian', 7),
-('breed_cd', '8', '中半血種', '', 8)
+('breed_cd', '8', '中半血種', 'Middle Half-Blood', 8)
 ON CONFLICT (code_type, code_value) DO UPDATE SET
     code_name = EXCLUDED.code_name,
     code_name_eng = EXCLUDED.code_name_eng,
@@ -464,17 +464,17 @@ ON CONFLICT (code_type, code_value) DO UPDATE SET
 -- 毛色コード（JV 2203）
 INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
 ('coat_color_cd', '00', '未設定', 'Not Set', 99),
-('coat_color_cd', '01', '栗毛', 'chestnut', 1),
-('coat_color_cd', '02', '栃栗毛', 'dark chestnut', 2),
-('coat_color_cd', '03', '鹿毛', 'bay', 3),
-('coat_color_cd', '04', '黒鹿毛', 'dark bay', 4),
-('coat_color_cd', '05', '青鹿毛', 'brown', 5),
-('coat_color_cd', '06', '青毛', 'black', 6),
-('coat_color_cd', '07', '芦毛', 'grey', 7),
+('coat_color_cd', '01', '栗毛', 'Chestnut', 1),
+('coat_color_cd', '02', '栃栗毛', 'Dark Chestnut', 2),
+('coat_color_cd', '03', '鹿毛', 'Bay', 3),
+('coat_color_cd', '04', '黒鹿毛', 'Dark Bay', 4),
+('coat_color_cd', '05', '青鹿毛', 'Brown', 5),
+('coat_color_cd', '06', '青毛', 'Black', 6),
+('coat_color_cd', '07', '芦毛', 'Grey', 7),
 ('coat_color_cd', '08', '栗粕毛', '', 8),
 ('coat_color_cd', '09', '鹿粕毛', '', 9),
 ('coat_color_cd', '10', '青粕毛', '', 10),
-('coat_color_cd', '11', '白毛', 'white', 11)
+('coat_color_cd', '11', '白毛', 'White', 11)
 ON CONFLICT (code_type, code_value) DO UPDATE SET
     code_name = EXCLUDED.code_name,
     code_name_eng = EXCLUDED.code_name_eng,
@@ -501,7 +501,7 @@ INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, displ
 ('horse_symbol_cd', '17', '(招)(父)', '(I)(D)', 17),
 ('horse_symbol_cd', '18', '(招)(市)', '(I)(A)', 18),
 ('horse_symbol_cd', '19', '(招)(父)(市)', '(I)(D)(A)', 19),
-('horse_symbol_cd', '20', '(父)(外)', '', 20),
+('horse_symbol_cd', '20', '(父)(外)', '(D)(F)', 20),
 ('horse_symbol_cd', '21', '[地]', '[R]', 21),
 ('horse_symbol_cd', '22', '[外](地)', '[F](R)', 22),
 ('horse_symbol_cd', '23', '[父](地)', '[D](R)', 23),
@@ -640,6 +640,16 @@ ON CONFLICT (code_type, code_value) DO UPDATE SET
 INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
 ('training_center_type', '0', '美浦', 'Miho', 1),
 ('training_center_type', '1', '栗東', 'Ritto', 2)
+ON CONFLICT (code_type, code_value) DO UPDATE SET
+    code_name = EXCLUDED.code_name,
+    code_name_eng = EXCLUDED.code_name_eng,
+    display_order = EXCLUDED.display_order,
+    updated_at = CURRENT_TIMESTAMP;
+
+-- ブリンカー使用区分（4.29）
+INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
+('blinker', '0', '未使用', 'Not Used', 1),
+('blinker', '1', '使用', 'Used', 2)
 ON CONFLICT (code_type, code_value) DO UPDATE SET
     code_name = EXCLUDED.code_name,
     code_name_eng = EXCLUDED.code_name_eng,

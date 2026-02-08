@@ -11,6 +11,57 @@
 --   「CURRENT_TIMESTAMP WITH TIME ZONE」と書くと WITH が CTE 開始と解釈され syntax error になる。
 
 -- =============================================================================
+-- 0. 拡張（Extensions）
+-- =============================================================================
+-- dblink + pg_jobmon: pg_partman のジョブ監視・ログ（Dockerfile.postgres で別途インストール済み）
+-- pg_jobmon は dblink で自律トランザクションを使用するが、接続時にデフォルトロール
+-- （postgres）を使用する。POSTGRES_USER が postgres 以外の場合や、テスト用 DB では
+-- pg_jobmon を省略しても pg_partman は正常に動作する。
+-- cron.database_name と一致するメイン DB でのみインストールする。
+DO $$
+BEGIN
+    IF current_database() = current_setting('cron.database_name', TRUE) THEN
+        CREATE EXTENSION IF NOT EXISTS dblink;
+        CREATE SCHEMA IF NOT EXISTS jobmon;
+        CREATE EXTENSION IF NOT EXISTS pg_jobmon SCHEMA jobmon;
+    ELSE
+        RAISE NOTICE 'dblink + pg_jobmon: skipped (not cron.database_name)';
+    END IF;
+END $$;
+
+-- pg_partman: パーティション自動管理（Dockerfile.postgres で別途インストール済み）
+CREATE SCHEMA IF NOT EXISTS partman;
+CREATE EXTENSION IF NOT EXISTS pg_partman SCHEMA partman;
+
+-- pg_stat_statements: クエリ実行統計（shared_preload_libraries で読み込み済み）
+CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+
+-- pg_trgm: トライグラム類似度検索（馬名・騎手名の部分一致・あいまい検索用）
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
+-- btree_gin: 標準型（integer, date 等）への GIN インデックス対応
+CREATE EXTENSION IF NOT EXISTS btree_gin;
+
+-- pgstattuple: テーブル・インデックスの膨張率確認（メンテナンス用）
+CREATE EXTENSION IF NOT EXISTS pgstattuple;
+
+-- pg_cron: DB 内ジョブスケジューラ（shared_preload_libraries で読み込み済み）
+-- pg_cron は cron.database_name で設定された DB でのみ CREATE 可能。
+-- テスト用 DB など別 DB で実行する場合はスキップする。
+DO $$
+BEGIN
+    IF current_database() = current_setting('cron.database_name', TRUE) THEN
+        CREATE EXTENSION IF NOT EXISTS pg_cron;
+    ELSE
+        RAISE NOTICE 'pg_cron: skipped (current_database=% != cron.database_name=%)',
+            current_database(), current_setting('cron.database_name', TRUE);
+    END IF;
+END $$;
+
+-- pgvector: ベクトル類似度検索（ML 埋め込みの格納・検索用）
+CREATE EXTENSION IF NOT EXISTS vector;
+
+-- =============================================================================
 -- 1. マスタテーブル（FK 依存順: breeders, owners, jockeys, trainers, horses）
 -- =============================================================================
 
@@ -146,8 +197,6 @@ CREATE TABLE IF NOT EXISTS horses (
     running_style_finisher_count INTEGER,
     race_count INTEGER,
     breeding_num VARCHAR(10),
-    broodmare_type VARCHAR(1),
-    import_year VARCHAR(4),
     sire_cd VARCHAR(10),
     sire_name VARCHAR(100),
     dam_cd VARCHAR(10),
@@ -248,6 +297,7 @@ CREATE TABLE IF NOT EXISTS races (
     post_record_update_type VARCHAR(1),
     post_record_type VARCHAR(1),
     post_record_time VARCHAR(4),
+    post_ticket_pools JSONB,       -- 券種別プール・返還票数（H1/H6 の HyoTotal、単位: 円）
     jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
@@ -334,6 +384,8 @@ CREATE TABLE IF NOT EXISTS race_entries (
     post_time_diff_sec DECIMAL(4, 1),
     post_record_update_type VARCHAR(1),
     post_speed_figure DECIMAL(5, 1),
+    post_speed_figure_nishida DECIMAL(5, 1), -- 西田式スピード指数（外部スクレイピング）
+    post_rating_keiba_book DECIMAL(4, 1),
     post_pace_position_4c_ratio DECIMAL(4, 3),
     jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
@@ -356,33 +408,19 @@ CREATE TABLE IF NOT EXISTS race_entries (
     CONSTRAINT chk_distance CHECK (distance IS NULL OR (distance >= 400 AND distance <= 6000))  -- 芝〜障害（例: 中山障害4250m）を許容
 ) PARTITION BY RANGE (race_date);
 
--- パーティション（年単位、2022～2027、idempotent）
--- 既存の DEFAULT パーティションに年範囲の行があると年パーティション追加で制約違反になるため、先に DEFAULT を DROP してから年パーティションを作成し、最後に DEFAULT を再作成する。
-DO $$
-BEGIN
-    DROP TABLE IF EXISTS race_entries_default;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entries_2022') THEN
-        CREATE TABLE race_entries_2022 PARTITION OF race_entries FOR VALUES FROM ('2022-01-01') TO ('2023-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entries_2023') THEN
-        CREATE TABLE race_entries_2023 PARTITION OF race_entries FOR VALUES FROM ('2023-01-01') TO ('2024-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entries_2024') THEN
-        CREATE TABLE race_entries_2024 PARTITION OF race_entries FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entries_2025') THEN
-        CREATE TABLE race_entries_2025 PARTITION OF race_entries FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entries_2026') THEN
-        CREATE TABLE race_entries_2026 PARTITION OF race_entries FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entries_2027') THEN
-        CREATE TABLE race_entries_2027 PARTITION OF race_entries FOR VALUES FROM ('2027-01-01') TO ('2028-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entries_default') THEN
-        CREATE TABLE race_entries_default PARTITION OF race_entries DEFAULT;
-    END IF;
-END $$;
+-- パーティション（pg_partman による自動管理）
+-- 2022年から現在年+2年先まで年単位パーティションを自動作成する。
+-- 以降は pg_cron（毎月1日 02:00）で run_maintenance_proc() を実行し、
+-- 新年度パーティションが自動追加される。
+SELECT partman.create_parent(
+    p_parent_table => 'public.race_entries',
+    p_control => 'race_date',
+    p_interval => '1 year',
+    p_premake => 2,
+    p_start_partition => '2020-01-01',
+    p_default_table => true,
+    p_jobmon => true
+);
 
 -- 検索用インデックスは schemas/indexes.sql をロード完了後に実行（大量ロード高速化）
 -- 既存DB: horse_number を NULL 許容にし chk_horse_number を緩和（仮登録対応）
@@ -413,7 +451,7 @@ BEGIN
 END $$;
 
 -- =============================================================================
--- Phase 2: courses, odds, payouts, ticket_counts, training_records
+-- Phase 2: courses, odds, payouts, training_records
 -- 設計書: tables-master.md (courses), tables-odds.md, tables-auxiliary.md
 -- =============================================================================
 
@@ -425,8 +463,8 @@ CREATE TABLE IF NOT EXISTS courses (
     modification_date DATE,
     course_description TEXT,
     course_name VARCHAR(50),
-    straight_distance INTEGER,
-    slope_max DECIMAL(3, 1),
+    straight_distance DECIMAL(5, 1),
+    elevation_diff DECIMAL(3, 1),
     rotation_direction VARCHAR(10),
     full_gate INTEGER,
     jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
@@ -451,10 +489,11 @@ CREATE TABLE IF NOT EXISTS course_records (
     CONSTRAINT chk_course_records_record_type CHECK (record_type IN ('1', '2'))
 );
 
--- 3.3 odds（オッズ情報）単勝・複勝・枠連・馬連・ワイド・馬単の確定値（事後情報）を格納。JV_OD_ODDS / O1〜O4 のみ投入（O5/O6 はローダーで投入しない）
+-- 3.3 odds（オッズ情報）単勝・複勝・枠連・馬連・ワイド・馬単の確定値（事後情報）を格納。JV_OD_ODDS / O1〜O4 のみ投入（O5/O6 はローダーで投入しない）（年単位パーティション）
 CREATE TABLE IF NOT EXISTS odds (
-    id SERIAL PRIMARY KEY,
+    id SERIAL,
     race_id VARCHAR(12) NOT NULL REFERENCES races(race_id),
+    race_date DATE NOT NULL,       -- パーティションキー（races.date から冗長化）
     odds_type VARCHAR(20) NOT NULL,
     horse_number_1 INTEGER,
     horse_number_2 INTEGER,
@@ -468,50 +507,46 @@ CREATE TABLE IF NOT EXISTS odds (
     jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE(race_id, odds_type, horse_numbers)
+    PRIMARY KEY (id, race_date),
+    UNIQUE(race_id, odds_type, horse_numbers, race_date)
+) PARTITION BY RANGE (race_date);
+-- パーティション（pg_partman による自動管理）
+SELECT partman.create_parent(
+    p_parent_table => 'public.odds',
+    p_control => 'race_date',
+    p_interval => '1 year',
+    p_premake => 2,
+    p_start_partition => '2020-01-01',
+    p_default_table => true,
+    p_jobmon => true
 );
 
 -- 3.3 odds_win_history（単勝オッズ履歴）
 CREATE TABLE IF NOT EXISTS odds_win_history (
     id SERIAL,
     race_id VARCHAR(12) NOT NULL,
-    horse_numbers JSONB NOT NULL,
+    horse_number INTEGER NOT NULL,           -- 馬番（単勝のみなので常に1要素）
     odds_value DECIMAL(12, 2) NOT NULL,
     popularity INTEGER,
-    announcement_time VARCHAR(8),
+    data_kbn VARCHAR(1),                     -- データ区分（1:中間 2:前日売最終 3:最終 4:確定 5:確定(月曜) 9:中止 0:削除）
     announcement_timestamp TIMESTAMP WITH TIME ZONE NOT NULL,
     race_date DATE NOT NULL,
-    jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
+    jv_created_date DATE,                    -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id, race_date),
-    UNIQUE(race_id, horse_numbers, announcement_timestamp, race_date)
+    UNIQUE(race_id, horse_number, announcement_timestamp, race_date)
 ) PARTITION BY RANGE (race_date);
-DO $$
-BEGIN
-    DROP TABLE IF EXISTS odds_win_history_default;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_win_history_2022') THEN
-        CREATE TABLE odds_win_history_2022 PARTITION OF odds_win_history FOR VALUES FROM ('2022-01-01') TO ('2023-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_win_history_2023') THEN
-        CREATE TABLE odds_win_history_2023 PARTITION OF odds_win_history FOR VALUES FROM ('2023-01-01') TO ('2024-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_win_history_2024') THEN
-        CREATE TABLE odds_win_history_2024 PARTITION OF odds_win_history FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_win_history_2025') THEN
-        CREATE TABLE odds_win_history_2025 PARTITION OF odds_win_history FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_win_history_2026') THEN
-        CREATE TABLE odds_win_history_2026 PARTITION OF odds_win_history FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_win_history_2027') THEN
-        CREATE TABLE odds_win_history_2027 PARTITION OF odds_win_history FOR VALUES FROM ('2027-01-01') TO ('2028-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'odds_win_history_default') THEN
-        CREATE TABLE odds_win_history_default PARTITION OF odds_win_history DEFAULT;
-    END IF;
-END $$;
+-- パーティション（pg_partman による自動管理）
+SELECT partman.create_parent(
+    p_parent_table => 'public.odds_win_history',
+    p_control => 'race_date',
+    p_interval => '1 year',
+    p_premake => 2,
+    p_start_partition => '2020-01-01',
+    p_default_table => true,
+    p_jobmon => true
+);
 
 -- 3.4 payouts（払戻金情報）JV_HR_PAY（払戻金は億円級になるため BIGINT）
 CREATE TABLE IF NOT EXISTS payouts (
@@ -536,22 +571,9 @@ BEGIN
     END IF;
 END $$;
 
--- 3.5 ticket_counts（票数情報）JV_H1_HYOSU
-CREATE TABLE IF NOT EXISTS ticket_counts (
-    id SERIAL PRIMARY KEY,
-    race_id VARCHAR(12) NOT NULL REFERENCES races(race_id),
-    ticket_type VARCHAR(10) NOT NULL,
-    horse_numbers JSONB NOT NULL,
-    ticket_count BIGINT NOT NULL,
-    jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE(race_id, ticket_type, horse_numbers)
-);
-
--- 3.6 training_records（調教記録）JV_HC_HANRO / JV_WC_WOOD
+-- 3.5 training_records（調教記録）JV_HC_HANRO / JV_WC_WOOD（年単位パーティション）
 CREATE TABLE IF NOT EXISTS training_records (
-    id SERIAL PRIMARY KEY,
+    id SERIAL,
     horse_cd VARCHAR(10) NOT NULL REFERENCES horses(horse_cd),
     training_date DATE NOT NULL,
     training_time VARCHAR(4),
@@ -571,30 +593,25 @@ CREATE TABLE IF NOT EXISTS training_records (
     jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id, training_date),
     UNIQUE(horse_cd, training_date, training_time, course_type, training_course_cd)
+) PARTITION BY RANGE (training_date);
+-- パーティション（pg_partman による自動管理）
+SELECT partman.create_parent(
+    p_parent_table => 'public.training_records',
+    p_control => 'training_date',
+    p_interval => '1 year',
+    p_premake => 2,
+    p_start_partition => '2020-01-01',
+    p_default_table => true,
+    p_jobmon => true
 );
 
 -- =============================================================================
 -- 4. 追加マスタ・補助・監査テーブル
--- 設計書: tables-master.md (jockey_transfers, code_masters), tables-auxiliary.md,
+-- 設計書: tables-master.md (code_masters), tables-auxiliary.md,
 --        tables-races.md, tables-odds.md
 -- =============================================================================
-
--- 4.1 jockey_transfers（騎手所属履歴）
-CREATE TABLE IF NOT EXISTS jockey_transfers (
-    id SERIAL PRIMARY KEY,
-    jockey_cd VARCHAR(5) NOT NULL,
-    belonging_cd VARCHAR(1),
-    is_free BOOLEAN DEFAULT FALSE,
-    trainer_cd VARCHAR(5),
-    trainer_name VARCHAR(34),
-    start_date DATE NOT NULL,
-    end_date DATE,
-    reason VARCHAR(100),
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT fk_jockey_transfers_jockey_cd FOREIGN KEY (jockey_cd) REFERENCES jockeys(jockey_cd)
-);
 
 -- 4.2 code_masters（コードマスター）
 CREATE TABLE IF NOT EXISTS code_masters (
@@ -630,6 +647,8 @@ CREATE TABLE IF NOT EXISTS breeding_horses (
     birth_year VARCHAR(4),         -- 生年（HN BirthYear）
     sex_cd VARCHAR(1),             -- 性別コード（HN SexCD）
     coat_color_cd VARCHAR(2),      -- 毛色コード（HN KeiroCD）
+    broodmare_type VARCHAR(1),     -- 繁殖馬持込区分（HN HansyokuMochiKubun）
+    import_year VARCHAR(4),        -- 輸入年（HN ImportYear）
     birthplace_name VARCHAR(20),   -- 産地名（HN SanchiName）
     sire_breeding_reg_no VARCHAR(10),
     dam_breeding_reg_no VARCHAR(10),
@@ -638,9 +657,7 @@ CREATE TABLE IF NOT EXISTS breeding_horses (
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (breeding_reg_no)
 );
-CREATE INDEX IF NOT EXISTS idx_breeding_horses_horse_cd ON breeding_horses(horse_cd) WHERE horse_cd IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_breeding_horses_sire_reg ON breeding_horses(sire_breeding_reg_no) WHERE sire_breeding_reg_no IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_breeding_horses_dam_reg ON breeding_horses(dam_breeding_reg_no) WHERE dam_breeding_reg_no IS NOT NULL;
+-- 検索用インデックスは schemas/indexes.sql を参照（README: init.sql にはインデックス定義を含めない）
 
 -- 4.5 race_entries_extra（出走馬追加情報）
 CREATE TABLE IF NOT EXISTS race_entries_extra (
@@ -651,6 +668,8 @@ CREATE TABLE IF NOT EXISTS race_entries_extra (
     stable_comment_source VARCHAR(20),
     stable_comment_date DATE,
     discourse_evaluation VARCHAR(20),
+    training_brief TEXT,
+    training_analysis TEXT,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT uk_race_entries_extra_unique UNIQUE (race_id, horse_number),
@@ -667,31 +686,16 @@ CREATE TABLE IF NOT EXISTS race_events (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id, happened_at)
 ) PARTITION BY RANGE (happened_at);
-DO $$
-BEGIN
-    DROP TABLE IF EXISTS race_events_default;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_events_2022') THEN
-        CREATE TABLE race_events_2022 PARTITION OF race_events FOR VALUES FROM ('2022-01-01') TO ('2023-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_events_2023') THEN
-        CREATE TABLE race_events_2023 PARTITION OF race_events FOR VALUES FROM ('2023-01-01') TO ('2024-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_events_2024') THEN
-        CREATE TABLE race_events_2024 PARTITION OF race_events FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_events_2025') THEN
-        CREATE TABLE race_events_2025 PARTITION OF race_events FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_events_2026') THEN
-        CREATE TABLE race_events_2026 PARTITION OF race_events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_events_2027') THEN
-        CREATE TABLE race_events_2027 PARTITION OF race_events FOR VALUES FROM ('2027-01-01') TO ('2028-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_events_default') THEN
-        CREATE TABLE race_events_default PARTITION OF race_events DEFAULT;
-    END IF;
-END $$;
+-- パーティション（pg_partman による自動管理）
+SELECT partman.create_parent(
+    p_parent_table => 'public.race_events',
+    p_control => 'happened_at',
+    p_interval => '1 year',
+    p_premake => 2,
+    p_start_partition => '2020-01-01',
+    p_default_table => true,
+    p_jobmon => true
+);
 
 -- 4.8 race_entry_snapshots（出走馬スナップショット履歴）
 CREATE TABLE IF NOT EXISTS race_entry_snapshots (
@@ -705,74 +709,16 @@ CREATE TABLE IF NOT EXISTS race_entry_snapshots (
     CONSTRAINT uk_race_entry_snapshots UNIQUE (race_id, horse_number, snapshot_timing, snapshot_time),
     PRIMARY KEY (id, snapshot_time)
 ) PARTITION BY RANGE (snapshot_time);
-DO $$
-BEGIN
-    DROP TABLE IF EXISTS race_entry_snapshots_default;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entry_snapshots_2022') THEN
-        CREATE TABLE race_entry_snapshots_2022 PARTITION OF race_entry_snapshots FOR VALUES FROM ('2022-01-01') TO ('2023-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entry_snapshots_2023') THEN
-        CREATE TABLE race_entry_snapshots_2023 PARTITION OF race_entry_snapshots FOR VALUES FROM ('2023-01-01') TO ('2024-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entry_snapshots_2024') THEN
-        CREATE TABLE race_entry_snapshots_2024 PARTITION OF race_entry_snapshots FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entry_snapshots_2025') THEN
-        CREATE TABLE race_entry_snapshots_2025 PARTITION OF race_entry_snapshots FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entry_snapshots_2026') THEN
-        CREATE TABLE race_entry_snapshots_2026 PARTITION OF race_entry_snapshots FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entry_snapshots_2027') THEN
-        CREATE TABLE race_entry_snapshots_2027 PARTITION OF race_entry_snapshots FOR VALUES FROM ('2027-01-01') TO ('2028-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'race_entry_snapshots_default') THEN
-        CREATE TABLE race_entry_snapshots_default PARTITION OF race_entry_snapshots DEFAULT;
-    END IF;
-END $$;
-
--- 4.9 ticket_sales_history（券種別売上履歴）
-CREATE TABLE IF NOT EXISTS ticket_sales_history (
-    id SERIAL,
-    race_id VARCHAR(12) NOT NULL,
-    announcement_time TIMESTAMP WITH TIME ZONE NOT NULL,
-    win_total BIGINT DEFAULT 0,
-    place_total BIGINT DEFAULT 0,
-    quinella_bracket_total BIGINT DEFAULT 0,
-    quinella_total BIGINT DEFAULT 0,
-    wide_total BIGINT DEFAULT 0,
-    exacta_total BIGINT DEFAULT 0,
-    trio_total BIGINT DEFAULT 0,
-    trifecta_total BIGINT DEFAULT 0,
-    total_turnover BIGINT DEFAULT 0,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (id, announcement_time)
-) PARTITION BY RANGE (announcement_time);
-DO $$
-BEGIN
-    DROP TABLE IF EXISTS ticket_sales_history_default;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_sales_history_2022') THEN
-        CREATE TABLE ticket_sales_history_2022 PARTITION OF ticket_sales_history FOR VALUES FROM ('2022-01-01') TO ('2023-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_sales_history_2023') THEN
-        CREATE TABLE ticket_sales_history_2023 PARTITION OF ticket_sales_history FOR VALUES FROM ('2023-01-01') TO ('2024-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_sales_history_2024') THEN
-        CREATE TABLE ticket_sales_history_2024 PARTITION OF ticket_sales_history FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_sales_history_2025') THEN
-        CREATE TABLE ticket_sales_history_2025 PARTITION OF ticket_sales_history FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_sales_history_2026') THEN
-        CREATE TABLE ticket_sales_history_2026 PARTITION OF ticket_sales_history FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_sales_history_2027') THEN
-        CREATE TABLE ticket_sales_history_2027 PARTITION OF ticket_sales_history FOR VALUES FROM ('2027-01-01') TO ('2028-01-01');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ticket_sales_history_default') THEN
-        CREATE TABLE ticket_sales_history_default PARTITION OF ticket_sales_history DEFAULT;
-    END IF;
-END $$;
+-- パーティション（pg_partman による自動管理）
+SELECT partman.create_parent(
+    p_parent_table => 'public.race_entry_snapshots',
+    p_control => 'snapshot_time',
+    p_interval => '1 year',
+    p_premake => 2,
+    p_start_partition => '2020-01-01',
+    p_default_table => true,
+    p_jobmon => true
+);
 
 -- 4.11 error_logs（エラーログ）
 CREATE TABLE IF NOT EXISTS error_logs (
@@ -816,8 +762,7 @@ CREATE TABLE IF NOT EXISTS dm_mining_predictions (
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (race_id, horse_number, record_type)
 );
-CREATE INDEX IF NOT EXISTS idx_dm_mining_predictions_race ON dm_mining_predictions(race_id);
-CREATE INDEX IF NOT EXISTS idx_dm_mining_predictions_made ON dm_mining_predictions(made_date DESC, made_hm);
+-- 検索用インデックスは schemas/indexes.sql を参照
 
 -- 4.14 tm_mining_predictions（対戦型データマイニング予想）JV_TM_INFO
 CREATE TABLE IF NOT EXISTS tm_mining_predictions (
@@ -831,8 +776,7 @@ CREATE TABLE IF NOT EXISTS tm_mining_predictions (
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (race_id, horse_number, record_type)
 );
-CREATE INDEX IF NOT EXISTS idx_tm_mining_predictions_race ON tm_mining_predictions(race_id);
-CREATE INDEX IF NOT EXISTS idx_tm_mining_predictions_made ON tm_mining_predictions(made_date DESC, made_hm);
+-- 検索用インデックスは schemas/indexes.sql を参照
 
 -- 4.15 etl_watermarks（増分取得用水準）Phase 3 M3-2 用。設計書: 13-tables-auxiliary.md §8
 CREATE TABLE IF NOT EXISTS etl_watermarks (
@@ -841,47 +785,10 @@ CREATE TABLE IF NOT EXISTS etl_watermarks (
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- 4.15a jockey_transfers 再構築プロシージャ（race_entries から騎手×所属期間を推定）
-CREATE OR REPLACE PROCEDURE refresh_jockey_transfers()
-LANGUAGE sql AS $$
-  TRUNCATE TABLE jockey_transfers;
-
-  INSERT INTO jockey_transfers (jockey_cd, belonging_cd, is_free, trainer_cd, trainer_name, start_date, end_date)
-  WITH daily AS (
-    SELECT jockey_cd, race_date,
-           mode() WITHIN GROUP (ORDER BY trainer_cd) AS trainer_cd
-    FROM race_entries
-    WHERE jockey_cd IS NOT NULL AND trainer_cd IS NOT NULL AND TRIM(trainer_cd) <> ''
-    GROUP BY jockey_cd, race_date
-  ),
-  with_prev AS (
-    SELECT jockey_cd, trainer_cd, race_date,
-           LAG(trainer_cd) OVER (PARTITION BY jockey_cd ORDER BY race_date) AS prev_trainer
-    FROM daily
-  ),
-  period_starts AS (
-    SELECT jockey_cd, trainer_cd, race_date AS start_date,
-           LEAD(race_date) OVER (PARTITION BY jockey_cd ORDER BY race_date) AS next_start
-    FROM with_prev
-    WHERE prev_trainer IS NULL OR prev_trainer <> trainer_cd
-  ),
-  periods AS (
-    SELECT jockey_cd, trainer_cd, start_date, (next_start - 1)::DATE AS end_date
-    FROM period_starts
-    WHERE next_start IS NOT NULL
-    UNION ALL
-    SELECT jockey_cd, trainer_cd, start_date, NULL::DATE
-    FROM period_starts
-    WHERE next_start IS NULL
-  )
-  SELECT p.jockey_cd, t.belonging_cd, FALSE, p.trainer_cd, t.trainer_name, p.start_date, p.end_date
-  FROM periods p
-  INNER JOIN jockeys j ON j.jockey_cd = p.jockey_cd
-  LEFT JOIN trainers t ON t.trainer_cd = p.trainer_cd;
-$$;
-
 -- 4.15b training_records.race_id 推定更新（調教日以降のその馬の最初の出走を対応付け）
 -- バッチ処理 + DISTINCT ON で大量データでも高速・低負荷に更新
+-- training_date をサブクエリから返し、UPDATE の WHERE 条件に含めることで
+-- パーティションプルーニングを有効にしている。
 CREATE OR REPLACE PROCEDURE refresh_training_record_race_ids()
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -898,15 +805,16 @@ BEGIN
             race_id = match.race_id,
             updated_at = CURRENT_TIMESTAMP
         FROM (
-            SELECT DISTINCT ON (t.id) t.id AS tr_id, re.race_id
+            SELECT DISTINCT ON (t.id, t.training_date)
+                   t.id AS tr_id, t.training_date AS tr_date, re.race_id
             FROM training_records t
             JOIN race_entries re ON re.horse_cd = t.horse_cd
                                 AND re.race_date > t.training_date
             WHERE t.race_id IS NULL
-            ORDER BY t.id, re.race_date
+            ORDER BY t.id, t.training_date, re.race_date
             LIMIT batch_size
         ) match
-        WHERE tr.id = match.tr_id;
+        WHERE tr.id = match.tr_id AND tr.training_date = match.tr_date;
 
         GET DIAGNOSTICS updated_count = ROW_COUNT;
         total_count := total_count + updated_count;
@@ -1206,7 +1114,33 @@ CREATE TRIGGER trg_ensure_horse_exists_before_insert
     FOR EACH ROW EXECUTE FUNCTION ensure_horse_exists();
 
 -- =============================================================================
--- 6. code_masters 初期データ
+-- 6. pg_cron: パーティション自動メンテナンスのスケジュール
+-- pg_cron のみでメンテナンスを実行する（pg_partman_bgw は使用しない）。
+-- 毎月1日 02:00 に run_maintenance_proc() を実行し、新年度パーティションを自動追加する。
+-- pg_cron は cron.database_name の DB でのみ利用可能。テスト用 DB ではスキップする。
+-- =============================================================================
+DO $$
+BEGIN
+    IF current_database() = current_setting('cron.database_name', TRUE)
+       AND EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_cron') THEN
+        -- 既存ジョブがあれば削除（冪等性）
+        BEGIN
+            PERFORM cron.unschedule('partman-maintenance');
+        EXCEPTION WHEN OTHERS THEN
+            NULL;
+        END;
+        PERFORM cron.schedule(
+            'partman-maintenance',
+            '0 2 1 * *',
+            'CALL partman.run_maintenance_proc()'
+        );
+    ELSE
+        RAISE NOTICE 'pg_cron schedule: skipped (not cron.database_name or pg_cron not installed)';
+    END IF;
+END $$;
+
+-- =============================================================================
+-- 7. code_masters 初期データ
 -- 正本: docs/database/code-reference.md, docs/references/JVData_Specifications_code.csv
 -- 投入する場合: psql -f schemas/seeds/code_masters.sql または README の手順を参照
 -- （\ir は psql 専用のため、init-db では実行しない）

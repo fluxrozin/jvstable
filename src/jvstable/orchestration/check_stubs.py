@@ -8,6 +8,8 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
+from jvstable.infra.error_logging import log_etl_error
+
 # 7 日以上経過しても is_stub=TRUE のままのレコードを「残留ゴースト」とする
 _STUB_DAYS_THRESHOLD = 7
 
@@ -98,6 +100,24 @@ def run_check_stubs(engine: Engine) -> dict[str, list[dict[str, Any]]]:
         result["breeders"] = [
             {"breeder_cd": r[0], "created_at": str(r[1]) if r[1] else None} for r in row
         ]
+
+        # 残留ゴーストが検出された場合 error_logs に記録する
+        for table_name, records in result.items():
+            if records:
+                key_col = next((k for k in records[0] if k != "created_at"), "unknown")
+                record_ids = [str(r.get(key_col, "")) for r in records]
+                log_etl_error(
+                    conn,
+                    process_name="run_check_stubs",
+                    error_type="StaleStubRecord",
+                    error_message=(
+                        f"{table_name}: {len(records)} 件の残留ゴースト"
+                        f"（{_STUB_DAYS_THRESHOLD} 日以上 is_stub=TRUE）"
+                    ),
+                    severity_level="WARNING",
+                    source_table=table_name,
+                    error_data={"record_ids": record_ids[:50]},
+                )
 
     return result
 

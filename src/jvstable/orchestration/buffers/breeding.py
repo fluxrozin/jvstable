@@ -12,6 +12,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from jvstable.exceptions import DatabaseConnectionError
+from jvstable.infra.error_logging import log_etl_error
 from jvstable.loaders.breeding import upsert_breeding_horses_batch
 from jvstable.orchestration.constants import (
     BREEDING_BATCH_COMMIT_SIZE,
@@ -93,6 +94,14 @@ class BreedingBuffer:
         """残りのバッファを flush し、接続をクローズする."""
         if self._conn_failed:
             logger.warning("DB 接続が失敗済みのため、未保存の繁殖馬レコードを破棄する")
+            log_etl_error(
+                None,
+                process_name="BreedingBuffer.close",
+                error_type="DatabaseConnectionFailure",
+                error_message="DB 接続が失敗済みのため、未保存の繁殖馬レコードを破棄",
+                severity_level="ERROR",
+                source_table="breeding_horses",
+            )
             self._conn = None
             self._trans = None
             return

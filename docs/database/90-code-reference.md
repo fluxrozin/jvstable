@@ -58,7 +58,7 @@
 - [4.10 belonging_cd](#410-belonging_cd東西所属コード) | [4.11 apprentice_cd](#411-apprentice_cd騎手見習コード) | [4.12 weight_class_cd](#412-weight_class_cd重量種別コード)
 - [4.13 coat_color_cd](#413-coat_color_cd毛色コード) | [4.14 horse_symbol_cd](#414-horse_symbol_cd馬記号コード) | [4.15 race_type_cd](#415-race_type_cd競走種別コード)
 - [4.16 qualification_cd](#416-qualification_cd競走記号コード) | [4.17 eligibility_cd](#417-eligibility_cd競走条件コード) | [4.18 course_type_cd](#418-course_type_cdコース区分コード) | [4.19 post_margin_cd](#419-post_margin_cd着差コード)
-- [4.20 license_cd](#420-license_cd騎乗資格コード) | [4.21 gender_cd](#421-gender_cd性別区分コード) | [4.22 region_cd](#422-region_cd東西所属コード騎手調教師) | [4.23 deletion_type](#423-deletion_type抹消区分コード) | [4.24 post_dead_heat_type](#424-post_dead_heat_type同着区分) | [4.25 post_record_update_type](#425-post_record_update_typeレコード更新区分) | [4.26 post_record_type](#426-post_record_typeレコード区分) | [4.27 training_center_type](#427-training_center_typeトレセン区分)
+- [4.20 license_cd](#420-license_cd騎乗資格コード) | [4.21 gender_cd](#421-gender_cd性別区分コード) | [4.22 region_cd](#422-region_cd東西所属コード騎手調教師) | [4.23 deletion_type](#423-deletion_type抹消区分コード) | [4.24 post_dead_heat_type](#424-post_dead_heat_type同着区分) | [4.25 post_record_update_type](#425-post_record_update_typeレコード更新区分) | [4.26 post_record_type](#426-post_record_typeレコード区分) | [4.27 training_center_type](#427-training_center_typeトレセン区分) | [4.28 running_style_type](#428-running_style_type脚質判定コード) | [4.29 blinker](#429-blinkerブリンカー使用区分)
 
 ---
 
@@ -66,7 +66,7 @@
 
 レースが行われる競馬場を識別するコード。中央競馬は 01–10、地方競馬は 30 番台以降、海外は A0 番台以降で定義される。
 
-**使用箇所**: `races.course_cd`, `race_entries.course_cd`, `courses.course_cd`
+**使用箇所**: `races.course_cd`, `race_entries.course_cd`, `courses.course_cd`, `course_records.course_cd`
 
 **中央競馬（01–10）**
 
@@ -239,7 +239,7 @@
 
 コースの種類・向き・周回を表すコード。
 
-**使用箇所**: `races.track_cd`, `races.track_cd_before`, `race_entries.track_cd`, `courses.track_cd`
+**使用箇所**: `races.track_cd`, `races.track_cd_before`, `race_entries.track_cd`, `courses.track_cd`, `course_records.track_cd`
 
 | 値 | 内容（日本語） | 内容（英語） |
 |----|----------------|--------------|
@@ -369,7 +369,7 @@
 
 馬の性別を表すコード。
 
-**使用箇所**: `horses.horse_sex_cd`, `race_entries.horse_sex_cd`
+**使用箇所**: `horses.horse_sex_cd`, `race_entries.horse_sex_cd`, `breeding_horses.sex_cd`
 
 | 値 | 内容（日本語） | 内容（英語） |
 |----|----------------|--------------|
@@ -384,7 +384,7 @@
 
 馬・騎手・調教師の所属を表すコード。
 
-**使用箇所**: `horses.belonging_cd`, `jockeys.belonging_cd`, `trainers.belonging_cd`, `race_entries.belonging_cd`, `jockey_transfers.belonging_cd`
+**使用箇所**: `horses.belonging_cd`, `jockeys.belonging_cd`, `trainers.belonging_cd`, `race_entries.belonging_cd`
 
 | 値 | 内容（日本語） | 内容（英語） |
 |----|----------------|--------------|
@@ -432,7 +432,7 @@
 
 馬の毛色を表すコード。JV-Data コード表 2203。
 
-**使用箇所**: `horses.coat_color_cd`, `race_entries.coat_color_cd`
+**使用箇所**: `horses.coat_color_cd`, `race_entries.coat_color_cd`, `breeding_horses.coat_color_cd`
 
 | 値 | 内容（日本語） | 内容（英語） |
 |----|----------------|--------------|
@@ -768,7 +768,7 @@
 
 レース結果のレコード種別を表すコード。JV-Data の JV_RC_RECORD 等の構造体で定義される。事後情報のため `post_` プレフィックス付き。
 
-**使用箇所**: `races.post_record_type`
+**使用箇所**: `races.post_record_type`, `course_records.record_type`
 
 | 値 | 内容（日本語） | 内容（英語） |
 |----|----------------|--------------|
@@ -793,11 +793,42 @@
 
 ---
 
+### 4.28 running_style_type（脚質判定コード）
+
+今回レースの脚質判定を表すコード。JV-Data の JV_SE_RACE_UMA 構造体の `KyakusituKubun` に対応する。事後情報として確定後に設定される。
+
+**使用箇所**: `race_entries.running_style_type`
+
+| 値 | 内容（日本語） | 内容（英語） |
+|----|----------------|--------------|
+| 0 | 初期値（未判定） | Not Set |
+| 1 | 逃げ | Front Runner |
+| 2 | 先行 | Stalker |
+| 3 | 差し | Closer |
+| 4 | 追込 | Finisher |
+
+**備考**: `horses` テーブルには脚質傾向の集計値（`running_style_front_count`, `running_style_stalker_count`, `running_style_closer_count`, `running_style_finisher_count`）が保持されている。これらは `running_style_type` の各値ごとの出走回数を示す。
+
+---
+
+### 4.29 blinker（ブリンカー使用区分）
+
+出走馬のブリンカー（遮眼革）使用を表すコード。JV-Data の JV_SE_RACE_UMA 構造体の `Blinker` に対応する。
+
+**使用箇所**: `race_entries.blinker`
+
+| 値 | 内容（日本語） | 内容（英語） |
+|----|----------------|--------------|
+| 0 | 未使用 | Not Used |
+| 1 | 使用 | Used |
+
+---
+
 ## 5. code_masters との対応
 
 - **コード値の正本**: 本ドキュメント §4 がコード値と意味の正本である。
 - **code_masters の投入**: §4 の一覧を元に INSERT 文を生成する。
-- **JV コード表番号**: 2001（競馬場）, 2002（曜日）, 2003（グレード）, 2005（競走種別）, 2006（競走記号）, 2007（競走条件）, 2008（重量種別）, 2009（トラック）, 2010（馬場状態）, 2011（天候）, 2101（異常区分）, 2102（着差）, 2201（品種）, 2202（性別）, 2203（毛色）, 2204（馬記号）, 2301（東西所属）, 2302（騎乗資格）, 2303（騎手見習）。course_type_cd および training_center_type は独立した JV コード表がなく、構造体（HC/WC）で定義される。
+- **JV コード表番号**: 2001（競馬場）, 2002（曜日）, 2003（グレード）, 2005（競走種別）, 2006（競走記号）, 2007（競走条件）, 2008（重量種別）, 2009（トラック）, 2010（馬場状態）, 2011（天候）, 2101（異常区分）, 2102（着差）, 2201（品種）, 2202（性別）, 2203（毛色）, 2204（馬記号）, 2301（東西所属）, 2302（騎乗資格）, 2303（騎手見習）。course_type_cd、training_center_type、running_style_type、blinker は独立した JV コード表がなく、構造体（SE/HC/WC 等）で定義される。
 
 ---
 
@@ -821,4 +852,4 @@
 ## 関連ドキュメント
 
 - [10-tables-master.md](10-tables-master.md): マスタテーブル定義（code_mastersテーブル）
-- `materials/JVData_Specifications_code.csv`: JV-Dataコード表（一次情報）
+- `docs/references/JVData_Specifications_code.csv`: JV-Dataコード表（一次情報）

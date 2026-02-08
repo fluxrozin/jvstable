@@ -21,7 +21,7 @@
 | [11-tables-races.md](11-tables-races.md) | レース系テーブル（レース・出馬表・確定情報） |
 | [12-tables-odds.md](12-tables-odds.md) | オッズ・払戻・票数テーブル |
 | [13-tables-auxiliary.md](13-tables-auxiliary.md) | 補助テーブル（血統閉包・調教・エラーログ・監査ログ） |
-| [15-partitions.md](15-partitions.md) | パーティション定義一覧（DDL は schemas/init.sql を正本とする） |
+| [14-partitions.md](14-partitions.md) | パーティション定義一覧（DDL は schemas/init.sql を正本とする） |
 
 ### リレーション・インデックス
 
@@ -36,30 +36,21 @@
 |---------|------|
 | [30-views-analysis.md](30-views-analysis.md) | 分析用ビュー（前走データ・統計） |
 | [31-views-graph.md](31-views-graph.md) | グラフ構造用ビュー（血統・人間関係・競争グラフ） |
-| [32-query-patterns.md](32-query-patterns.md) | 頻出クエリパターン |
+| [32-query-patterns.md](32-query-patterns.md) | 参照クエリパターン（出馬表・前走・血統・オッズ） |
 
 ### ETL・データ変換
 
 | ファイル | 内容 |
 |---------|------|
-| [40-etl-overview.md](40-etl-overview.md) | ETL概要・設計原則・トランザクション管理 |
+| [40-etl-overview.md](40-etl-overview.md) | ETL データルール・冗長フィールド同期・SQL パターン（アプリ側設計は [02-architecture.md](../app/spec/02-architecture.md)） |
 | [41-etl-records.md](41-etl-records.md) | JV-Dataレコード種別と処理方法 |
 | [42-etl-encoding.md](42-etl-encoding.md) | 文字コード変換・正規化 |
 | [43-etl-column-gap.md](43-etl-column-gap.md) | スキーマカラムギャップ分析 |
-| [44-odds-phase.md](44-odds-phase.md) | オッズフェーズ処理詳細 |
-| [45-jv-data-mapping-guide.md](45-jv-data-mapping-guide.md) | JV-Dataマッピング更新ガイド |
-
 ### ML機能
 
 | ファイル | 内容 |
 |---------|------|
 | [50-ml-features.md](50-ml-features.md) | 機械学習向け特徴量・マテリアライズドビュー |
-
-### データ品質・監査
-
-| ファイル | 内容 |
-|---------|------|
-| [14-data-quality-monitoring.md](14-data-quality-monitoring.md) | データロード監査（全件登録の確認・整合性チェック） |
 
 ### 運用・キャパシティ
 

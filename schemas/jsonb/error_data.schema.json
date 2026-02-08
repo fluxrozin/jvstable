@@ -1,0 +1,30 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Error Data",
+  "description": "error_logs テーブルの error_data カラムの JSON Schema。ETL 処理中の Fail-Soft エラーに関する追加コンテキストを格納する。構造はエラー種別により異なるため、additionalProperties を許可する。",
+  "type": "object",
+  "properties": {
+    "record_ids": {
+      "type": "array",
+      "description": "関連レコード ID のリスト（バッチエラー時に複数件をまとめて記録）",
+      "items": { "type": "string" }
+    },
+    "race_ids": {
+      "type": "array",
+      "description": "関連レース ID のリスト",
+      "items": { "type": "string" }
+    },
+    "duplicates": {
+      "description": "重複検知時の詳細情報"
+    },
+    "grade_cd": {
+      "type": "string",
+      "description": "関連グレードコード"
+    },
+    "date_str": {
+      "type": "string",
+      "description": "関連日付文字列"
+    }
+  },
+  "additionalProperties": true
+}

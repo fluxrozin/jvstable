@@ -136,6 +136,9 @@ nssm set jvstable-admin-ui AppRestartDelay 5000
 |---------|---------|---------|
 | JVStable-Realtime | 毎日 8:00 | `uv run python -m jvstable.cli realtime` |
 | JVStable-Night | 毎日 20:25 | `uv run python -m jvstable.cli load-data --log-file logs/night.log` |
+| JVStable-Audit | 毎日 21:00 | `uv run python -m jvstable.cli check-integrity --log-file logs/audit.log && uv run python -m jvstable.cli check-stubs --log-file logs/audit.log` |
+
+**JVStable-Audit** は JVStable-Night（load-data）の完了後に整合性チェックと残留ゴースト検知を実行する。不整合やゴーストが検出された場合は `error_logs` テーブルに記録され、admin-ui ダッシュボードから確認できる。`check-integrity` は不整合時に終了コード 1 を返すため、後続の `check-stubs` はスキップされる（`&&` による連結）。
 
 ### 3.2 GUI での登録手順（JVStable-Realtime）
 
@@ -258,6 +261,31 @@ $principal = New-ScheduledTaskPrincipal `
 
 Register-ScheduledTask `
     -TaskName "JVStable-Night" `
+    -Action $action `
+    -Trigger $trigger `
+    -Settings $settings `
+    -Principal $principal
+
+# audit タスク（毎日 21:00）
+$action = New-ScheduledTaskAction `
+    -Execute "C:\Windows\System32\cmd.exe" `
+    -Argument '/c "C:\Users\aoki\.local\bin\uv.exe" run python -m jvstable.cli check-integrity --log-file logs/audit.log && "C:\Users\aoki\.local\bin\uv.exe" run python -m jvstable.cli check-stubs --log-file logs/audit.log' `
+    -WorkingDirectory "C:\Users\aoki\Dropbox\Projects\jvstable"
+
+$trigger = New-ScheduledTaskTrigger -Daily -At 9:00PM
+
+$settings = New-ScheduledTaskSettingsSet `
+    -ExecutionTimeLimit (New-TimeSpan -Minutes 10) `
+    -AllowStartIfOnBatteries `
+    -DontStopIfGoingOnBatteries
+
+$principal = New-ScheduledTaskPrincipal `
+    -UserId $env:USERNAME `
+    -LogonType S4U `
+    -RunLevel Highest
+
+Register-ScheduledTask `
+    -TaskName "JVStable-Audit" `
     -Action $action `
     -Trigger $trigger `
     -Settings $settings `
@@ -619,6 +647,7 @@ nssm remove jvstable-admin-ui confirm
 # --- タスクスケジューラのタスク削除 ---
 schtasks /delete /tn "JVStable-Realtime" /f
 schtasks /delete /tn "JVStable-Night" /f
+schtasks /delete /tn "JVStable-Audit" /f
 
 # --- NSSM 自体のアンインストール（オプション） ---
 scoop uninstall nssm

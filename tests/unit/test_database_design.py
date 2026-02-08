@@ -25,7 +25,7 @@ _DESIGN_RECORD_SPEC_TO_SAVE_TARGET = {
     "O3": "odds",
     "O4": "odds",
     "HR": "payouts",
-    "H1": "ticket_counts",
+    "H1": "races",
     "HC": "training_records",
     "WC": "training_records",
     "CS": "courses",
@@ -274,7 +274,7 @@ def test_etl_watermark_functions_exist() -> None:
     assert callable(set_etl_watermark)
 
 
-# --- 設計書 14-data-quality-monitoring.md: 残留ゴースト検知 ---
+# --- 設計書 08-data-quality-audit.md: 残留ゴースト検知 ---
 
 
 def test_check_stubs_threshold_is_7_days() -> None:

@@ -100,7 +100,7 @@
 | ボリューム | ログ出力用（`./logs:/app/logs`） |
 | ネットワーク | Dockerネットワーク経由でPostgreSQLに接続 |
 
-**注**: プロジェクトコード（`src/jvstable/`配下のPythonソースコード、`pyproject.toml`等）はDockerfileの`COPY`命令でイメージに含める。開発時は必要に応じてボリュームマウントでホストのコードをマウント可能。
+**注**: プロジェクトコード（`src/jvstable/`配下のPythonソースコード、`pyproject.toml`等）は`Dockerfile.scraper`の`COPY`命令でイメージに含める。開発時は必要に応じてボリュームマウントでホストのコードをマウント可能。
 
 **プロジェクトコードが必要な理由**:
 
@@ -152,7 +152,7 @@
 
 ## 4. 実装詳細
 
-### 4.1 Dockerfile
+### 4.1 Dockerfile.scraper
 
 ```dockerfile
 FROM python:3.12-slim

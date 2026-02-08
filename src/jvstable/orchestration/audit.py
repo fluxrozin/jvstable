@@ -1,292 +1,231 @@
-"""ロード処理の監査（audit）モジュール.
+"""データ整合性チェックモジュール.
 
-進捗ファイルに記録された処理件数と DB 実件数を照合する。
+DB 内部の一貫性を検証する。
+- race_entries.race_date と races.date の不一致検知
+- race_entries の重複検知
+- 期間別件数サマリ（日付ごとのレース数・出走馬数）
+
+不整合が検出された場合は error_logs テーブルに記録する。
 """
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date
 from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-from jvstable.orchestration.progress import load_progress
+from jvstable.infra.error_logging import log_etl_error
 
 
-def audit_load(
+def check_integrity(
     engine: Engine,
-    progress_key: str | None = None,
-    phase: str = "races",
+    start_date: date | None = None,
+    end_date: date | None = None,
 ) -> dict[str, Any]:
-    """直近（または指定キー）の指定 phase ロードの処理件数とDB件数を照合する.
+    """DB 内部の整合性チェックを実行する.
 
-    phase=races: 進捗の start_date/end_date で DB の races/race_entries 件数と RA/SE 期待件数を比較する。
-    phase=odds: 進捗の start_date/end_date で DB の odds/odds_win_history/payouts/ticket_counts 件数と O1/O2 等の期待件数を比較する（1レコード→複数行のため参考値）。
-    phase=masters: 進捗の record_count_by_spec（処理レコード数）と DB のユニーク件数を参考表示する。同一キーが DIFN で複数回送られるため期待＞実件数になり得る。all_ok は常に True（終了コード 0）。
-    phase=mining: 進捗の start_date/end_date で DB の dm_mining_predictions/tm_mining_predictions 件数と DM/TM 期待件数を比較する。
+    検査項目:
+        1. race_entries.race_date と races.date の不一致
+        2. race_entries の重複（同一 race_id, horse_number, race_date が複数行）
+        3. 期間別件数サマリ（start_date / end_date 指定時のみ）
 
     Args:
-        engine: DBエンジン
-        progress_key: 進捗のキー（未指定時は直近の指定 phase で record_count_by_spec がある run）
-        phase: "races"（既定）, "odds", "masters", "mining"
+        engine: SQLAlchemy エンジン
+        start_date: 件数サマリの開始日（省略時はサマリをスキップ）
+        end_date: 件数サマリの終了日（省略時はサマリをスキップ）
 
     Returns:
-        phase, key, start_date, end_date, all_ok, error（該当 run がない場合）,
-        races 時: RA/SE の expected/actual/ok,
-        odds 時: expected (O1,O2,...), actual (odds, odds_win_history, payouts, ticket_counts),
-        masters 時: expected (UM,KS,CH,BN,BR), actual (horses, jockeys, trainers, owners, breeders),
-        mining 時: DM/TM の expected/actual/ok
+        {
+            "all_ok": bool,
+            "race_date_mismatches": [...],
+            "duplicate_entries": [...],
+            "count_summary": [...] | None,  # 期間指定時のみ
+        }
     """
-    runs = load_progress()
-    run_info: dict[str, Any] | None = None
-    chosen_key: str | None = None
+    with engine.connect() as conn:
+        # 2.1: race_entries.race_date と races.date の不一致
+        mismatches_rows = conn.execute(
+            text("""
+                SELECT re.race_id,
+                       re.race_date AS entries_date,
+                       r.date       AS races_date,
+                       COUNT(*)     AS mismatch_count
+                FROM race_entries re
+                JOIN races r ON re.race_id = r.race_id
+                WHERE re.race_date != r.date
+                GROUP BY re.race_id, re.race_date, r.date
+                ORDER BY re.race_id
+            """)
+        ).fetchall()
 
-    if progress_key and progress_key in runs:
-        run_info = runs[progress_key]
-        chosen_key = progress_key
-        if run_info.get("phase") != phase:
-            return {
-                "phase": phase,
-                "all_ok": False,
-                "key": chosen_key,
-                "error": f"指定 run (key={chosen_key}) の phase は {run_info.get('phase')} です。--phase {phase} と一致しません。",
+        race_date_mismatches = [
+            {
+                "race_id": row[0],
+                "entries_date": str(row[1]),
+                "races_date": str(row[2]),
+                "count": row[3],
             }
-    else:
-        candidates = [
-            (k, v)
-            for k, v in runs.items()
-            if v.get("phase") == phase
-            and isinstance(v.get("record_count_by_spec"), dict)
-            and v.get("completed_at")
+            for row in mismatches_rows
         ]
-        candidates.sort(key=lambda x: x[1].get("completed_at", ""), reverse=True)
-        if candidates:
-            chosen_key, run_info = candidates[0]
 
-    if not run_info or not chosen_key:
-        return {
-            "phase": phase,
-            "all_ok": False,
-            "error": f"照合対象の run がありません（load-data --phase {phase} を完了した進捗が logs/load_progress.json に必要です）",
-        }
+        # 2.2: race_entries の重複
+        duplicates_rows = conn.execute(
+            text("""
+                SELECT race_id, horse_number, race_date, COUNT(*) AS cnt
+                FROM race_entries
+                GROUP BY race_id, horse_number, race_date
+                HAVING COUNT(*) > 1
+                ORDER BY race_id, horse_number
+            """)
+        ).fetchall()
 
-    counts = run_info.get("record_count_by_spec") or {}
+        duplicate_entries = [
+            {
+                "race_id": row[0],
+                "horse_number": row[1],
+                "race_date": str(row[2]),
+                "count": row[3],
+            }
+            for row in duplicates_rows
+        ]
 
-    if phase == "masters":
-        return _audit_masters(engine, run_info, counts, chosen_key)
+        # 3: 期間別件数サマリ
+        count_summary: list[dict[str, Any]] | None = None
+        if start_date is not None and end_date is not None:
+            count_summary = _count_summary(conn, start_date, end_date)
 
-    start_s = run_info.get("start_date")
-    end_s = run_info.get("end_date")
-    if start_s is None or end_s is None:
-        return {
-            "phase": phase,
-            "all_ok": False,
-            "key": chosen_key,
-            "error": "run に start_date / end_date がありません",
-        }
+        # 不整合を error_logs に記録
+        _log_integrity_errors(conn, race_date_mismatches, duplicate_entries)
 
-    try:
-        start_date = datetime.strptime(str(start_s), "%Y-%m-%d").date()
-        end_date = datetime.strptime(str(end_s), "%Y-%m-%d").date()
-    except (ValueError, TypeError):
-        return {
-            "phase": phase,
-            "all_ok": False,
-            "key": chosen_key,
-            "start_date": start_s,
-            "end_date": end_s,
-            "error": "start_date / end_date の形式が不正です（YYYY-MM-DD）",
-        }
+    all_ok = len(race_date_mismatches) == 0 and len(duplicate_entries) == 0
 
-    if phase == "races":
-        return _audit_races(engine, start_date, end_date, counts, chosen_key)
-    if phase == "mining":
-        return _audit_mining(engine, start_date, end_date, counts, chosen_key)
-    # phase == "odds"
-    return _audit_odds(engine, start_date, end_date, counts, chosen_key)
-
-
-def _audit_masters(
-    engine: Engine,
-    run_info: dict[str, Any],
-    counts: dict[str, Any],
-    chosen_key: str,
-) -> dict[str, Any]:
-    """masters phase の監査."""
-    expected_um = counts.get("UM")
-    expected_ks = counts.get("KS")
-    expected_ch = counts.get("CH")
-    expected_bn = counts.get("BN")
-    expected_br = counts.get("BR")
-    with engine.connect() as conn:
-        actual_horses = conn.execute(text("SELECT COUNT(*) FROM horses")).scalar()
-        actual_jockeys = conn.execute(text("SELECT COUNT(*) FROM jockeys")).scalar()
-        actual_trainers = conn.execute(text("SELECT COUNT(*) FROM trainers")).scalar()
-        actual_owners = conn.execute(text("SELECT COUNT(*) FROM owners")).scalar()
-        actual_breeders = conn.execute(text("SELECT COUNT(*) FROM breeders")).scalar()
-    ok_um = expected_um is None or actual_horses >= expected_um
-    ok_ks = expected_ks is None or actual_jockeys >= expected_ks
-    ok_ch = expected_ch is None or actual_trainers >= expected_ch
-    ok_bn = expected_bn is None or actual_owners >= expected_bn
-    ok_br = expected_br is None or actual_breeders >= expected_br
     return {
-        "phase": "masters",
-        "all_ok": True,
-        "key": chosen_key,
-        "start_date": run_info.get("start_date"),
-        "end_date": run_info.get("end_date"),
-        "expected": {
-            "UM": expected_um,
-            "KS": expected_ks,
-            "CH": expected_ch,
-            "BN": expected_bn,
-            "BR": expected_br,
-        },
-        "actual": {
-            "horses": actual_horses,
-            "jockeys": actual_jockeys,
-            "trainers": actual_trainers,
-            "owners": actual_owners,
-            "breeders": actual_breeders,
-        },
-        "UM": {"expected": expected_um, "actual": actual_horses, "ok": ok_um},
-        "KS": {"expected": expected_ks, "actual": actual_jockeys, "ok": ok_ks},
-        "CH": {"expected": expected_ch, "actual": actual_trainers, "ok": ok_ch},
-        "BN": {"expected": expected_bn, "actual": actual_owners, "ok": ok_bn},
-        "BR": {"expected": expected_br, "actual": actual_breeders, "ok": ok_br},
+        "all_ok": all_ok,
+        "race_date_mismatches": race_date_mismatches,
+        "duplicate_entries": duplicate_entries,
+        "count_summary": count_summary,
     }
 
 
-def _audit_races(
-    engine: Engine,
-    start_date: date,
-    end_date: date,
-    counts: dict[str, Any],
-    chosen_key: str,
-) -> dict[str, Any]:
-    """races phase の監査."""
-    expected_ra = counts.get("RA")
-    expected_se = counts.get("SE")
-    with engine.connect() as conn:
-        actual_ra = conn.execute(
-            text("SELECT COUNT(*) FROM races WHERE date >= :start AND date <= :end"),
-            {"start": start_date, "end": end_date},
-        ).scalar()
-        actual_se = conn.execute(
-            text(
-                "SELECT COUNT(*) FROM race_entries WHERE race_date >= :start AND race_date <= :end"
+def _log_integrity_errors(
+    conn: Any,
+    race_date_mismatches: list[dict[str, Any]],
+    duplicate_entries: list[dict[str, Any]],
+) -> None:
+    """不整合を error_logs テーブルに記録する."""
+    if race_date_mismatches:
+        race_ids = [m["race_id"] for m in race_date_mismatches[:50]]
+        log_etl_error(
+            conn,
+            process_name="check_integrity",
+            error_type="RaceDateMismatch",
+            error_message=(
+                f"race_entries.race_date と races.date の不一致: {len(race_date_mismatches)} 件"
             ),
-            {"start": start_date, "end": end_date},
-        ).scalar()
-    ok_ra = expected_ra is not None and actual_ra == expected_ra
-    ok_se = expected_se is not None and actual_se == expected_se
-    all_ok = ok_ra and ok_se
-    return {
-        "phase": "races",
-        "all_ok": all_ok,
-        "key": chosen_key,
-        "start_date": str(start_date),
-        "end_date": str(end_date),
-        "RA": {"expected": expected_ra, "actual": actual_ra, "ok": ok_ra},
-        "SE": {"expected": expected_se, "actual": actual_se, "ok": ok_se},
-    }
+            severity_level="ERROR",
+            source_table="race_entries",
+            error_data={"race_ids": race_ids},
+        )
+
+    if duplicate_entries:
+        details = [
+            f"{d['race_id']}/{d['horse_number']}" for d in duplicate_entries[:50]
+        ]
+        log_etl_error(
+            conn,
+            process_name="check_integrity",
+            error_type="DuplicateRaceEntry",
+            error_message=(f"race_entries の重複: {len(duplicate_entries)} 件"),
+            severity_level="ERROR",
+            source_table="race_entries",
+            error_data={"duplicates": details},
+        )
 
 
-def _audit_mining(
-    engine: Engine,
+def _count_summary(
+    conn: Any,
     start_date: date,
     end_date: date,
-    counts: dict[str, Any],
-    chosen_key: str,
-) -> dict[str, Any]:
-    """mining phase の監査."""
-    expected_dm = counts.get("DM")
-    expected_tm = counts.get("TM")
-    with engine.connect() as conn:
-        actual_dm = conn.execute(
-            text("""
-                SELECT COUNT(*) FROM dm_mining_predictions d
-                INNER JOIN races r ON d.race_id = r.race_id
-                WHERE r.date >= :start AND r.date <= :end
-            """),
-            {"start": start_date, "end": end_date},
-        ).scalar()
-        actual_tm = conn.execute(
-            text("""
-                SELECT COUNT(*) FROM tm_mining_predictions t
-                INNER JOIN races r ON t.race_id = r.race_id
-                WHERE r.date >= :start AND r.date <= :end
-            """),
-            {"start": start_date, "end": end_date},
-        ).scalar()
-    ok_dm = expected_dm is not None and actual_dm == expected_dm
-    ok_tm = expected_tm is not None and actual_tm == expected_tm
-    all_ok = ok_dm and ok_tm
-    return {
-        "phase": "mining",
-        "all_ok": all_ok,
-        "key": chosen_key,
-        "start_date": str(start_date),
-        "end_date": str(end_date),
-        "DM": {"expected": expected_dm, "actual": actual_dm, "ok": ok_dm},
-        "TM": {"expected": expected_tm, "actual": actual_tm, "ok": ok_tm},
-    }
+) -> list[dict[str, Any]]:
+    """期間別件数サマリを取得する."""
+    rows = conn.execute(
+        text("""
+            SELECT
+                r.date,
+                COUNT(DISTINCT r.race_id) AS races_count,
+                COUNT(re.race_id)         AS entries_count
+            FROM races r
+            LEFT JOIN race_entries re
+                ON re.race_id = r.race_id AND re.race_date = r.date
+            WHERE r.date >= :start_date AND r.date <= :end_date
+            GROUP BY r.date
+            ORDER BY r.date
+        """),
+        {"start_date": start_date, "end_date": end_date},
+    ).fetchall()
+
+    return [
+        {
+            "date": str(row[0]),
+            "races_count": row[1],
+            "entries_count": row[2],
+        }
+        for row in rows
+    ]
 
 
-def _audit_odds(
-    engine: Engine,
-    start_date: date,
-    end_date: date,
-    counts: dict[str, Any],
-    chosen_key: str,
-) -> dict[str, Any]:
-    """odds phase の監査."""
-    expected_odds = {k: counts.get(k) for k in ("O1", "O2", "O3", "O4", "HR", "H1")}
-    with engine.connect() as conn:
-        actual_odds = conn.execute(
-            text("""
-                SELECT COUNT(*) FROM odds o
-                INNER JOIN races r ON o.race_id = r.race_id
-                WHERE r.date >= :start AND r.date <= :end
-            """),
-            {"start": start_date, "end": end_date},
-        ).scalar()
-        actual_odds_win_history = conn.execute(
-            text("""
-                SELECT COUNT(*) FROM odds_win_history o
-                INNER JOIN races r ON o.race_id = r.race_id
-                WHERE r.date >= :start AND r.date <= :end
-            """),
-            {"start": start_date, "end": end_date},
-        ).scalar()
-        actual_payouts = conn.execute(
-            text("""
-                SELECT COUNT(*) FROM payouts p
-                INNER JOIN races r ON p.race_id = r.race_id
-                WHERE r.date >= :start AND r.date <= :end
-            """),
-            {"start": start_date, "end": end_date},
-        ).scalar()
-        actual_ticket_counts = conn.execute(
-            text("""
-                SELECT COUNT(*) FROM ticket_counts t
-                INNER JOIN races r ON t.race_id = r.race_id
-                WHERE r.date >= :start AND r.date <= :end
-            """),
-            {"start": start_date, "end": end_date},
-        ).scalar()
-    return {
-        "phase": "odds",
-        "all_ok": True,
-        "key": chosen_key,
-        "start_date": str(start_date),
-        "end_date": str(end_date),
-        "expected": expected_odds,
-        "actual": {
-            "odds": actual_odds,
-            "odds_win_history": actual_odds_win_history,
-            "payouts": actual_payouts,
-            "ticket_counts": actual_ticket_counts,
-        },
-    }
+def format_integrity_output(result: dict[str, Any]) -> str:
+    """整合性チェック結果を文字列で整形する.
+
+    Args:
+        result: check_integrity の戻り値
+
+    Returns:
+        整形済み文字列
+    """
+    lines: list[str] = ["=== 整合性チェック結果 ==="]
+
+    # race_date 不一致
+    mismatches = result.get("race_date_mismatches", [])
+    lines.append(
+        f"\n1. race_entries.race_date と races.date の不一致: {len(mismatches)} 件"
+    )
+    for m in mismatches[:20]:
+        lines.append(
+            f"  - race_id={m['race_id']}  entries_date={m['entries_date']}  races_date={m['races_date']}  ({m['count']} 行)"
+        )
+    if len(mismatches) > 20:
+        lines.append(f"  ... 他 {len(mismatches) - 20} 件")
+
+    # 重複
+    duplicates = result.get("duplicate_entries", [])
+    lines.append(f"\n2. race_entries の重複: {len(duplicates)} 件")
+    for d in duplicates[:20]:
+        lines.append(
+            f"  - race_id={d['race_id']}  horse_number={d['horse_number']}  race_date={d['race_date']}  ({d['count']} 行)"
+        )
+    if len(duplicates) > 20:
+        lines.append(f"  ... 他 {len(duplicates) - 20} 件")
+
+    all_ok = result.get("all_ok", False)
+    lines.append(f"\n結果: {'OK（不整合なし）' if all_ok else '不整合あり'}")
+
+    # 期間別件数サマリ
+    summary = result.get("count_summary")
+    if summary is not None:
+        lines.append("")
+        if summary:
+            first_date = summary[0]["date"]
+            last_date = summary[-1]["date"]
+            lines.append(f"=== 期間別件数サマリ（{first_date} ～ {last_date}）===")
+        else:
+            lines.append("=== 期間別件数サマリ ===")
+            lines.append("  該当期間にレースデータなし")
+        for row in summary:
+            lines.append(
+                f"  {row['date']}  races={row['races_count']}  entries={row['entries_count']}"
+            )
+
+    return "\n".join(lines)

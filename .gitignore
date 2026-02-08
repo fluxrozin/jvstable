@@ -35,6 +35,9 @@ pglogs/
 # ブラウザセッション状態（Cookie/LocalStorage。認証情報を含む）
 sessions/
 
+# テーブルデータ（CSV等の作業用データ）
+table_data/
+
 # OS 生成ファイル
 .DS_Store
 Thumbs.db

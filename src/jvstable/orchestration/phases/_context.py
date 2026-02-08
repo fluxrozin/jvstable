@@ -70,8 +70,6 @@ class PhaseContext:
     odds_rows_in_file: int = field(default=0, init=False)
     odds_win_history_rows_in_file: int = field(default=0, init=False)
     payout_rows_in_file: int = field(default=0, init=False)
-    ticket_count_rows_in_file: int = field(default=0, init=False)
-    ticket_sales_history_rows_in_file: int = field(default=0, init=False)
 
     # race_exists キャッシュ用コールバック（外部から注入）
     race_exists_cached: Optional[Callable[[Any, str], bool]] = field(
@@ -151,8 +149,6 @@ class PhaseContext:
         self.odds_rows_in_file = 0
         self.odds_win_history_rows_in_file = 0
         self.payout_rows_in_file = 0
-        self.ticket_count_rows_in_file = 0
-        self.ticket_sales_history_rows_in_file = 0
 
     def close_training_stream(self) -> None:
         """調教バッファをフラッシュし、コミット・クローズする."""
@@ -242,14 +238,28 @@ class PhaseContext:
             self.odds_buf = None
 
     def close_all_streams(self) -> None:
-        """すべてのバッファストリームをクローズする."""
-        self.close_training_stream()
-        self.close_courses_stream()
-        self.close_mining_stream()
-        self.close_master_stream()
-        self.close_breeding_stream()
-        self.close_race_stream()
-        self.close_odds_stream()
+        """すべてのバッファストリームをクローズする.
+
+        1つのストリームのクローズに失敗しても、残りのストリームは
+        確実にクローズする。最初に発生した例外を最後に送出する。
+        """
+        first_error: Optional[Exception] = None
+        for close_fn in (
+            self.close_training_stream,
+            self.close_courses_stream,
+            self.close_mining_stream,
+            self.close_master_stream,
+            self.close_breeding_stream,
+            self.close_race_stream,
+            self.close_odds_stream,
+        ):
+            try:
+                close_fn()
+            except Exception as e:
+                if first_error is None:
+                    first_error = e
+        if first_error is not None:
+            raise first_error
 
     def finalize(
         self,

@@ -1,0 +1,172 @@
+"""infra.error_logging の単体テスト."""
+
+from __future__ import annotations
+
+from unittest.mock import MagicMock, patch
+
+from jvstable.infra.error_logging import log_etl_error, log_etl_error_batch
+
+
+def test_log_etl_error_inserts_into_db() -> None:
+    """conn が有効なとき error_logs に INSERT する."""
+    conn = MagicMock()
+    log_etl_error(
+        conn,
+        process_name="test_process",
+        error_type="TestError",
+        error_message="テストメッセージ",
+    )
+    conn.execute.assert_called_once()
+    call_args = conn.execute.call_args
+    params = call_args[0][1]
+    assert params["process_name"] == "test_process"
+    assert params["error_type"] == "TestError"
+    assert params["error_message"] == "テストメッセージ"
+    assert params["severity_level"] == "WARNING"
+
+
+def test_log_etl_error_with_all_params() -> None:
+    """全パラメータが正しく渡される."""
+    conn = MagicMock()
+    log_etl_error(
+        conn,
+        process_name="proc",
+        error_type="Type",
+        error_message="msg",
+        severity_level="ERROR",
+        source_table="races",
+        source_record_id="202501010101",
+        error_data={"key": "value"},
+        stack_trace="traceback...",
+    )
+    params = conn.execute.call_args[0][1]
+    assert params["severity_level"] == "ERROR"
+    assert params["source_table"] == "races"
+    assert params["source_record_id"] == "202501010101"
+    assert '"key": "value"' in params["error_data"]
+    assert params["stack_trace"] == "traceback..."
+
+
+def test_log_etl_error_conn_none_falls_back_to_logger() -> None:
+    """conn が None のとき logger.warning にフォールバックする."""
+    with patch("jvstable.infra.error_logging.logger") as mock_logger:
+        log_etl_error(
+            None,
+            process_name="test",
+            error_type="TestError",
+            error_message="フォールバック",
+        )
+    mock_logger.warning.assert_called_once()
+    msg = mock_logger.warning.call_args[0][0]
+    assert "TestError" in msg
+    assert "フォールバック" in msg
+
+
+def test_log_etl_error_conn_none_error_level() -> None:
+    """severity_level=ERROR のとき logger.error にフォールバックする."""
+    with patch("jvstable.infra.error_logging.logger") as mock_logger:
+        log_etl_error(
+            None,
+            process_name="test",
+            error_type="TestError",
+            error_message="重大エラー",
+            severity_level="ERROR",
+        )
+    mock_logger.error.assert_called_once()
+
+
+def test_log_etl_error_db_failure_falls_back_to_logger() -> None:
+    """DB INSERT が例外を投げても logger にフォールバックし、例外を伝播しない."""
+    conn = MagicMock()
+    conn.execute.side_effect = Exception("DB error")
+    with patch("jvstable.infra.error_logging.logger") as mock_logger:
+        log_etl_error(
+            conn,
+            process_name="test",
+            error_type="TestError",
+            error_message="DB失敗時",
+        )
+    # logger.warning（フォールバック）が呼ばれる
+    mock_logger.warning.assert_called()
+
+
+def test_log_etl_error_batch_merges_record_ids() -> None:
+    """log_etl_error_batch が record_ids を error_data に含める."""
+    conn = MagicMock()
+    log_etl_error_batch(
+        conn,
+        process_name="batch_test",
+        error_type="MissingReference",
+        error_message="3 件スキップ",
+        source_table="dm_mining_predictions",
+        record_ids=["id1", "id2", "id3"],
+    )
+    conn.execute.assert_called_once()
+    params = conn.execute.call_args[0][1]
+    assert params["source_record_id"] == "3 件"
+    assert '"id1"' in params["error_data"]
+    assert '"id2"' in params["error_data"]
+    assert '"id3"' in params["error_data"]
+
+
+def test_log_etl_error_batch_empty_record_ids() -> None:
+    """record_ids が空のとき source_record_id は None."""
+    conn = MagicMock()
+    log_etl_error_batch(
+        conn,
+        process_name="batch_test",
+        error_type="TestError",
+        error_message="空のバッチ",
+        record_ids=[],
+    )
+    params = conn.execute.call_args[0][1]
+    assert params["source_record_id"] is None
+
+
+# --- 各 error_type の統合的な検証 ---
+
+
+def test_normalize_grade_cd_logs_unknown_code() -> None:
+    """未知の grade_cd で UnknownCode がログされる."""
+    with patch("jvstable.loaders._common.log_etl_error") as mock_log:
+        from jvstable.loaders._common import normalize_grade_cd
+
+        result = normalize_grade_cd("Z")
+    assert result is None
+    mock_log.assert_called_once()
+    kwargs = mock_log.call_args
+    assert kwargs[1]["error_type"] == "UnknownCode"
+
+
+def test_normalize_grade_cd_no_log_for_valid() -> None:
+    """有効な grade_cd ではログされない."""
+    with patch("jvstable.loaders._common.log_etl_error") as mock_log:
+        from jvstable.loaders._common import normalize_grade_cd
+
+        result = normalize_grade_cd("A")
+    assert result == "A"
+    mock_log.assert_not_called()
+
+
+def test_normalize_grade_cd_no_log_for_none() -> None:
+    """None ではログされない."""
+    with patch("jvstable.loaders._common.log_etl_error") as mock_log:
+        from jvstable.loaders._common import normalize_grade_cd
+
+        result = normalize_grade_cd(None)
+    assert result is None
+    mock_log.assert_not_called()
+
+
+def test_build_race_context_logs_validation_failure() -> None:
+    """race_id 必須要素が欠けているとき ValidationFailure がログされる."""
+    with patch("jvstable.loaders.races.core.log_etl_error") as mock_log:
+        from jvstable.loaders.races.core import build_race_context
+
+        result = build_race_context(
+            {"race_id": {"year": "", "month_day": "0101"}, "race_info": {}}
+        )
+    assert result is None
+    mock_log.assert_called()
+    kwargs = mock_log.call_args
+    assert kwargs[1]["error_type"] == "ValidationFailure"

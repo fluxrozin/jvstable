@@ -36,19 +36,16 @@ def test_init_db_creates_required_base_tables(db_engine) -> None:
         # オッズ系
         "odds",
         "odds_win_history",
-        # 払戻・票数
+        # 払戻
         "payouts",
-        "ticket_counts",
         # 調教・異動
         "training_records",
-        "jockey_transfers",
         # 血統
         "pedigree_closure",
         # 拡張・履歴
         "race_entries_extra",
         "race_events",
         "race_entry_snapshots",
-        "ticket_sales_history",
         # ログ
         "error_logs",
         "audit_logs",
@@ -82,14 +79,18 @@ def test_init_db_creates_race_entries_partitions(db_engine) -> None:
     """
     init_database_schema(db_engine)
 
-    # 2022〜2027 の年単位パーティション + default
+    # 2020〜2028 の年単位パーティション + default
+    # pg_partman は "{parent}_p{YYYYMMDD}" 形式でパーティションを生成する
     expected_partitions = [
-        "race_entries_2022",
-        "race_entries_2023",
-        "race_entries_2024",
-        "race_entries_2025",
-        "race_entries_2026",
-        "race_entries_2027",
+        "race_entries_p20200101",
+        "race_entries_p20210101",
+        "race_entries_p20220101",
+        "race_entries_p20230101",
+        "race_entries_p20240101",
+        "race_entries_p20250101",
+        "race_entries_p20260101",
+        "race_entries_p20270101",
+        "race_entries_p20280101",
         "race_entries_default",
     ]
 

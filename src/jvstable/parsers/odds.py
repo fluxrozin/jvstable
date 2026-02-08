@@ -139,6 +139,7 @@ def parse_o1(data: bytes) -> Optional[dict[str, Any]]:
         "record_spec": "O1",
         "race_id": race_id,
         "race_date": race_date,
+        "data_kbn": header.record_type or None,
         "announcement_time": happyo,
         "jv_created_date": jv_created_date,
         "rows": rows,
@@ -471,9 +472,9 @@ def parse_hr(data: bytes) -> Optional[dict[str, Any]]:
 
 
 def parse_h1(data: bytes) -> Optional[dict[str, Any]]:
-    """H1（票数・全賭式）をパースし、ticket_counts 用の行リストを返す.
+    """H1（全賭式票数）をパースし、券種別プール合計を返す.
 
-    JV_H1_HYOSU_ZENKAKE: HyoTansyo[28] at 84+15*i, HyoFukusyo[28] at 504+15*i.
+    JV_H1_HYOSU_ZENKAKE:
     HyoTotal[14] at 28800+11*i (1-based) → 0-based 28799:
       [0-6] 票数合計（単勝, 複勝, 枠連, 馬連, ワイド, 馬単, 3連複）
       [7-13] 返還票数合計（同順）
@@ -487,27 +488,6 @@ def parse_h1(data: bytes) -> Optional[dict[str, Any]]:
     if not race_id:
         return None
     jv_created_date = _make_date_to_iso(header.make_date)
-    rows: list[dict[str, Any]] = []
-    for ticket_type, start in [("win", 83), ("place", 503)]:
-        for i in range(28):
-            base = start + 15 * i
-            umaban = extract_string(data, base, 2).strip()
-            hyo = extract_string(data, base + 2, 11).strip()
-            if not umaban:
-                continue
-            n = parse_int(umaban)
-            if n is None:
-                continue
-            cnt = parse_int(hyo) if hyo else None
-            rows.append(
-                {
-                    "race_id": race_id,
-                    "ticket_type": ticket_type,
-                    "horse_numbers": [n],
-                    "ticket_count": cnt if cnt is not None else 0,
-                    "jv_created_date": jv_created_date,
-                }
-            )
 
     # HyoTotal[14]: 券種別の票数合計・返還票数合計（1-based 28800 → 0-based 28799）
     totals: dict[str, int] = {}
@@ -535,16 +515,15 @@ def parse_h1(data: bytes) -> Optional[dict[str, Any]]:
         "record_spec": "H1",
         "race_id": race_id,
         "jv_created_date": jv_created_date,
-        "rows": rows,
         "totals": totals,
         "refunds": refunds,
     }
 
 
 def parse_h6(data: bytes) -> Optional[dict[str, Any]]:
-    """H6（3連単票数）をパースし、ticket_counts 用の行リストを返す.
+    """H6（3連単票数）をパースし、3連単プール合計を返す.
 
-    JV_H6_HYOSU_SANRENTAN: HyoSanrentan[4896] at 51+21*i.
+    JV_H6_HYOSU_SANRENTAN:
     HyoTotal[2] at 102867+11*i (1-based) → 0-based 102866:
       [0] 3連単票数合計, [1] 3連単返還票数合計
     """
@@ -557,29 +536,6 @@ def parse_h6(data: bytes) -> Optional[dict[str, Any]]:
     if not race_id:
         return None
     jv_created_date = _make_date_to_iso(header.make_date)
-    rows: list[dict[str, Any]] = []
-    for i in range(4896):
-        base = 50 + 21 * i
-        if base + 21 > len(data):
-            break
-        kumi = extract_string(data, base, 6).strip()
-        hyo = extract_string(data, base + 6, 11).strip()
-        if not kumi:
-            continue
-        nums = [parse_int(kumi[j : j + 2]) for j in (0, 2, 4)]
-        if any(x is None for x in nums):
-            continue
-        horse_nums = [x for x in nums if x is not None]
-        cnt = parse_int(hyo) if hyo else None
-        rows.append(
-            {
-                "race_id": race_id,
-                "ticket_type": "trifecta",
-                "horse_numbers": horse_nums,
-                "ticket_count": cnt if cnt is not None else 0,
-                "jv_created_date": jv_created_date,
-            }
-        )
 
     # HyoTotal[2]: 3連単の票数合計・返還票数合計（1-based 102867 → 0-based 102866）
     totals: dict[str, int] = {}
@@ -595,7 +551,6 @@ def parse_h6(data: bytes) -> Optional[dict[str, Any]]:
         "record_spec": "H6",
         "race_id": race_id,
         "jv_created_date": jv_created_date,
-        "rows": rows,
         "totals": totals,
         "refunds": refunds,
     }

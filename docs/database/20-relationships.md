@@ -14,99 +14,143 @@
 6. [データ品質モニタリング](#6-データ品質モニタリング)
 7. [チェック制約・ユニーク制約](#7-チェック制約ユニーク制約)
 8. [トリガー関数一覧](#8-トリガー関数一覧)
+9. [ストアドプロシージャ一覧](#9-ストアドプロシージャ一覧)
 
 ---
 
 ## 1. リレーションシップ
 
-### ER図
+### ER図（FK制約あり）
 
 ```mermaid
 erDiagram
     races ||--|{ race_entries : "contains"
     races ||--|{ odds : "has"
-    races ||--|{ odds_win_history : "has"
     races ||--|{ payouts : "has"
-    races ||--|{ ticket_counts : "has"
-    races }|--|| courses : "held_at"
+    races ||--|{ race_entries_extra : "has"
+    races ||--|{ dm_mining_predictions : "has"
+    races ||--|{ tm_mining_predictions : "has"
 
     horses ||--|{ race_entries : "enters"
     horses ||--|{ training_records : "has"
-    
+
     jockeys |o--|{ race_entries : "rides"
     trainers |o--|{ race_entries : "trains"
     owners |o--|{ race_entries : "owns"
+```
 
-    jockeys }o--|| trainers : "belongs_to"
-    jockey_transfers }|--|| jockeys : "history_of"
-    
-    horses }o--|| breeders : "bred_by"
-    horses |o--|| horses : "sire"
-    horses |o--|| horses : "dam"
+### ER図（論理的関連・FK制約なし）
+
+```mermaid
+erDiagram
+    races ||--|{ odds_win_history : "has (no FK)"
+    races ||--|{ race_events : "has (no FK)"
+    races ||--|{ race_entry_snapshots : "has (no FK)"
+
+    jockeys }o--|| trainers : "belongs_to (no FK)"
+    horses }o--|| breeders : "bred_by (no FK)"
+    horses }o--|| trainers : "trained_by (no FK)"
+    horses }o--|| owners : "owned_by (no FK)"
+    horses |o--|| horses : "sire (no FK)"
+    horses |o--|| horses : "dam (no FK)"
+
+    breeding_horses |o--|| breeding_horses : "sire (no FK)"
+    breeding_horses |o--|| breeding_horses : "dam (no FK)"
 ```
 
 ### テキスト記述
 
+**FK制約あり（実線）**:
+
 ```
-races (1) ----< (N) race_entries
-horses (1) ----< (N) race_entries
-jockeys (1) ----< (N) race_entries
-trainers (1) ----< (N) race_entries
-owners (1) ----< (N) race_entries
-trainers (1) ----< (N) jockeys (所属騎手)
-horses (1) ----< (N) training_records
-races (1) ----< (N) odds
-races (1) ----< (N) odds_win_history
-races (1) ----< (N) payouts
+races (1) ────< (N) race_entries
+horses (1) ────< (N) race_entries
+jockeys (1) ────< (N) race_entries
+trainers (1) ────< (N) race_entries
+owners (1) ────< (N) race_entries
+horses (1) ────< (N) training_records
+races (1) ────< (N) odds
+races (1) ────< (N) payouts
+races (1) ────< (N) race_entries_extra
+races (1) ────< (N) dm_mining_predictions
+races (1) ────< (N) tm_mining_predictions
+```
 
-race_entries (1) ----< (1) race_entries_extra (race_id, horse_numberで結合)
+**FK制約なし（論理的関連のみ）**:
 
-horses.sire_cd -----> horses.horse_cd (父馬)
-horses.dam_cd -----> horses.horse_cd (母馬)
-horses.dam_sire_cd -----> horses.horse_cd (母父/BMS)
+```
+races (1) ···· (N) odds_win_history（パーティションテーブル、アプリケーション層で整合性担保）
+races (1) ···· (N) race_events（イベントログ、疎結合）
+races (1) ···· (N) race_entry_snapshots（スナップショット履歴、疎結合）
+
+trainers (1) ···· (N) jockeys（所属騎手。地方・海外騎手対応のためFK省略）
+breeders (1) ···· (N) horses（生産者。マスタ間の緩い結合）
+trainers (1) ···· (N) horses（管理調教師。マスタ間の緩い結合）
+owners (1) ···· (N) horses（馬主。マスタ間の緩い結合）
+
+horses.sire_cd ····> horses.horse_cd（父馬。自己参照循環回避のためFK省略）
+horses.dam_cd ····> horses.horse_cd（母馬。同上）
+horses.dam_sire_cd ····> horses.horse_cd（母父/BMS。同上）
+
+race_entries (1) ···· (0..1) race_entries_extra（race_id, horse_numberで結合。race_entries_extraのFK先はraces）
 ```
 
 ---
 
 ## 2. 外部キー制約
 
-### 必須の外部キー制約
+### 実装済みの外部キー制約
+
+以下のFKは `schemas/init.sql` の `CREATE TABLE` 文内で定義されている。
+
+#### race_entries テーブル（名前付き CONSTRAINT）
 
 ```sql
-ALTER TABLE race_entries ADD CONSTRAINT fk_race_entries_race_id 
-FOREIGN KEY (race_id) REFERENCES races(race_id);
+CONSTRAINT fk_race_entries_race_id FOREIGN KEY (race_id) REFERENCES races(race_id)
+CONSTRAINT fk_race_entries_horse_cd FOREIGN KEY (horse_cd) REFERENCES horses(horse_cd)
+CONSTRAINT fk_race_entries_jockey_cd FOREIGN KEY (jockey_cd) REFERENCES jockeys(jockey_cd)
+CONSTRAINT fk_race_entries_trainer_cd FOREIGN KEY (trainer_cd) REFERENCES trainers(trainer_cd)
+CONSTRAINT fk_race_entries_owner_cd FOREIGN KEY (owner_cd) REFERENCES owners(owner_cd)
+```
 
-ALTER TABLE race_entries ADD CONSTRAINT fk_race_entries_horse_cd 
-FOREIGN KEY (horse_cd) REFERENCES horses(horse_cd);
+#### race_entries_extra テーブル（名前付き CONSTRAINT）
 
-ALTER TABLE race_entries ADD CONSTRAINT fk_race_entries_jockey_cd 
-FOREIGN KEY (jockey_cd) REFERENCES jockeys(jockey_cd);
+```sql
+CONSTRAINT fk_race_entries_extra_race_id FOREIGN KEY (race_id) REFERENCES races(race_id)
+```
 
-ALTER TABLE race_entries ADD CONSTRAINT fk_race_entries_trainer_cd 
-FOREIGN KEY (trainer_cd) REFERENCES trainers(trainer_cd);
+#### その他のテーブル（インライン REFERENCES）
 
-ALTER TABLE race_entries ADD CONSTRAINT fk_race_entries_owner_cd 
-FOREIGN KEY (owner_cd) REFERENCES owners(owner_cd);
+```sql
+-- odds
+race_id VARCHAR(12) NOT NULL REFERENCES races(race_id)
 
-ALTER TABLE training_records ADD CONSTRAINT fk_training_records_horse_cd 
-FOREIGN KEY (horse_cd) REFERENCES horses(horse_cd);
+-- payouts
+race_id VARCHAR(12) NOT NULL REFERENCES races(race_id)
 
-ALTER TABLE odds ADD CONSTRAINT fk_odds_race_id 
-FOREIGN KEY (race_id) REFERENCES races(race_id);
+-- training_records
+horse_cd VARCHAR(10) NOT NULL REFERENCES horses(horse_cd)
 
-ALTER TABLE payouts ADD CONSTRAINT fk_payouts_race_id 
-FOREIGN KEY (race_id) REFERENCES races(race_id);
+-- dm_mining_predictions
+race_id VARCHAR(12) NOT NULL REFERENCES races(race_id)
 
-ALTER TABLE ticket_counts ADD CONSTRAINT fk_ticket_counts_race_id 
-FOREIGN KEY (race_id) REFERENCES races(race_id);
+-- tm_mining_predictions
+race_id VARCHAR(12) NOT NULL REFERENCES races(race_id)
 ```
 
 ### 設定しない外部キー制約
 
 | テーブル | フィールド | 参照先 | 理由 |
 |---------|-----------|--------|------|
-| `horses` | `sire_cd` 等 | `horses.horse_cd` | 自己参照による初期ロード時の循環参照回避のため |
+| `horses` | `sire_cd`, `dam_cd` 等 | `horses.horse_cd` | 自己参照による初期ロード時の循環参照回避のため |
+| `horses` | `breeder_cd` | `breeders.breeder_cd` | マスタ間の緩い結合（ロード順序の柔軟性確保） |
+| `horses` | `trainer_cd` | `trainers.trainer_cd` | 同上 |
+| `horses` | `owner_cd` | `owners.owner_cd` | 同上 |
 | `jockeys` | `trainer_cd` | `trainers.trainer_cd` | 地方・海外騎手はJRA調教師を持たない場合があるため |
+| `odds_win_history` | `race_id` | `races.race_id` | パーティションテーブルのためFK省略。アプリケーション層で整合性を担保する |
+| `race_events` | `race_id` | `races.race_id` | イベントログの疎結合設計のため |
+| `race_entry_snapshots` | `race_id` | `races.race_id` | スナップショット履歴の疎結合設計のため |
+| `breeding_horses` | `horse_cd` | `horses.horse_cd` | コード体系が異なる場合があるため（繁殖登録番号 vs 血統登録番号） |
 
 ---
 
@@ -137,7 +181,7 @@ CREATE OR REPLACE FUNCTION ensure_jockey_exists() RETURNS TRIGGER AS $$
 BEGIN
     IF NEW.jockey_cd IS NOT NULL THEN
         INSERT INTO jockeys (jockey_cd, jockey_name, is_stub, created_at, updated_at)
-        VALUES (NEW.jockey_cd, '未登録騎手', TRUE, NOW(), NOW())
+        VALUES (NEW.jockey_cd, COALESCE(NEW.jockey_name, '未登録騎手'), TRUE, NOW(), NOW())
         ON CONFLICT (jockey_cd) DO NOTHING;
     END IF;
     RETURN NEW;
@@ -148,7 +192,7 @@ CREATE OR REPLACE FUNCTION ensure_trainer_exists() RETURNS TRIGGER AS $$
 BEGIN
     IF NEW.trainer_cd IS NOT NULL THEN
         INSERT INTO trainers (trainer_cd, trainer_name, is_stub, created_at, updated_at)
-        VALUES (NEW.trainer_cd, '未登録調教師', TRUE, NOW(), NOW())
+        VALUES (NEW.trainer_cd, COALESCE(NEW.trainer_name, '未登録調教師'), TRUE, NOW(), NOW())
         ON CONFLICT (trainer_cd) DO NOTHING;
     END IF;
     RETURN NEW;
@@ -159,7 +203,7 @@ CREATE OR REPLACE FUNCTION ensure_owner_exists() RETURNS TRIGGER AS $$
 BEGIN
     IF NEW.owner_cd IS NOT NULL THEN
         INSERT INTO owners (owner_cd, owner_name, is_stub, created_at, updated_at)
-        VALUES (NEW.owner_cd, '未登録馬主', TRUE, NOW(), NOW())
+        VALUES (NEW.owner_cd, COALESCE(NEW.owner_name, '未登録馬主'), TRUE, NOW(), NOW())
         ON CONFLICT (owner_cd) DO NOTHING;
     END IF;
     RETURN NEW;
@@ -170,7 +214,7 @@ CREATE OR REPLACE FUNCTION ensure_horse_exists() RETURNS TRIGGER AS $$
 BEGIN
     IF NEW.horse_cd IS NOT NULL THEN
         INSERT INTO horses (horse_cd, horse_name, is_stub, created_at, updated_at)
-        VALUES (NEW.horse_cd, '未登録馬', TRUE, NOW(), NOW())
+        VALUES (NEW.horse_cd, COALESCE(NEW.horse_name, '未登録馬'), TRUE, NOW(), NOW())
         ON CONFLICT (horse_cd) DO NOTHING;
     END IF;
     RETURN NEW;
@@ -202,10 +246,11 @@ FOR EACH ROW EXECUTE FUNCTION ensure_horse_exists();
 
 ### ETL順序
 
-1. **Level 0（マスタ）**: `courses`, `jockeys`, `trainers`, `owners`, `breeders`
-2. **Level 1（基本）**: `horses`
+1. **Level 0（マスタ）**: `courses`, `code_masters`, `jockeys`, `trainers`, `owners`, `breeders`
+2. **Level 1（基本）**: `horses`, `breeding_horses`
 3. **Level 2（トランザクション）**: `races`, `race_entries`
-4. **Level 3（従属）**: `odds`, `payouts`, `training_records`
+4. **Level 3（従属）**: `odds`, `odds_win_history`, `payouts`, `training_records`, `race_entries_extra`, `dm_mining_predictions`, `tm_mining_predictions`
+5. **Level 4（イベント・スナップショット）**: `race_events`, `race_entry_snapshots`
 
 ---
 
@@ -303,50 +348,9 @@ WITH stale_stubs AS (
 SELECT table_name, code AS record_id, created_at, NOW() - created_at AS duration
 FROM stale_stubs
 ORDER BY created_at ASC;
-
--- 自動通知プロシージャ
-CREATE OR REPLACE PROCEDURE check_stale_stubs()
-LANGUAGE plpgsql AS $$
-DECLARE
-    stale_count INTEGER;
-BEGIN
-    WITH stale_stubs AS (
-        SELECT 'jockeys' AS table_name, jockey_cd AS code, created_at
-        FROM jockeys WHERE is_stub = TRUE AND created_at < NOW() - INTERVAL '7 days'
-        UNION ALL
-        SELECT 'trainers', trainer_cd, created_at
-        FROM trainers WHERE is_stub = TRUE AND created_at < NOW() - INTERVAL '7 days'
-        UNION ALL
-        SELECT 'owners', owner_cd, created_at
-        FROM owners WHERE is_stub = TRUE AND created_at < NOW() - INTERVAL '7 days'
-        UNION ALL
-        SELECT 'breeders', breeder_cd, created_at
-        FROM breeders WHERE is_stub = TRUE AND created_at < NOW() - INTERVAL '7 days'
-        UNION ALL
-        SELECT 'horses', horse_cd, created_at
-        FROM horses WHERE is_stub = TRUE AND created_at < NOW() - INTERVAL '7 days'
-    )
-    SELECT COUNT(*) INTO stale_count FROM stale_stubs;
-    
-    IF stale_count > 0 THEN
-        INSERT INTO error_logs (
-            process_name,
-            error_type,
-            severity_level,
-            error_message,
-            occurred_at
-        ) VALUES (
-            'stale_stub_checker',
-            'Data Quality',
-            'WARNING',
-            format('Found %s stale stub records (older than 7 days)', stale_count),
-            NOW()
-        );
-        RAISE NOTICE 'Found % stale stub records', stale_count;
-    END IF;
-END;
-$$;
 ```
+
+**備考**: 残留ゴースト検知は Python アプリケーション側（`src/jvstable/orchestration/check_stubs.py`）で実装している。DB側にストアドプロシージャとしては定義していない。
 
 ### データ品質メトリクス
 
@@ -354,7 +358,7 @@ $$;
 |------------|------|--------|------------|
 | データ完全性率 | 必須フィールドがNULLでない割合 | ≥ 99.5% | < 99.0% |
 | ゴーストレコード率 | is_stub=TRUEの割合 | ≤ 0.5% | > 1.0% |
-| 残留ゴースト率 | 3日以上経過したゴーストの割合 | ≤ 5.0% | > 10.0% |
+| 残留ゴースト率 | 7日以上経過したゴーストの割合 | ≤ 5.0% | > 10.0% |
 | データ整合性率 | FK制約違反がない割合 | = 100% | < 99.9% |
 | 冗長フィールド同期率 | race_date同期率 | = 100% | < 99.9% |
 
@@ -383,9 +387,9 @@ CHECK (race_number >= 1 AND race_number <= 14);
 ALTER TABLE races ADD CONSTRAINT chk_grade_cd 
 CHECK (grade_cd IS NULL OR grade_cd IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' '));
 
--- 距離（400-6000m。芝〜障害を許容。race_entries にのみ定義）
-ALTER TABLE race_entries ADD CONSTRAINT chk_distance 
-CHECK (distance IS NULL OR (distance >= 400 AND distance <= 6000));
+-- グレードコード変更前（同上）
+ALTER TABLE races ADD CONSTRAINT chk_grade_cd_before 
+CHECK (grade_cd_before IS NULL OR grade_cd_before IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' '));
 ```
 
 #### race_entriesテーブル
@@ -397,9 +401,9 @@ CHECK (distance IS NULL OR (distance >= 400 AND distance <= 6000));
 ALTER TABLE race_entries ADD CONSTRAINT chk_post_final_position 
 CHECK (post_final_position IS NULL OR (post_final_position >= 1 AND post_final_position <= 18));
 
--- 馬番（1-18番）
+-- 馬番（1-18番、NULL=仮登録）
 ALTER TABLE race_entries ADD CONSTRAINT chk_horse_number 
-CHECK (horse_number >= 1 AND horse_number <= 18);
+CHECK (horse_number IS NULL OR (horse_number >= 1 AND horse_number <= 18));
 
 -- 枠番（1-8枠）
 ALTER TABLE race_entries ADD CONSTRAINT chk_bracket_number 
@@ -424,6 +428,10 @@ CHECK (post_dead_heat_count IS NULL OR (post_dead_heat_count >= 0 AND post_dead_
 -- レコード更新区分
 ALTER TABLE race_entries ADD CONSTRAINT chk_post_record_update_type 
 CHECK (post_record_update_type IS NULL OR post_record_update_type IN ('0', '1', '2'));
+
+-- 距離（400-6000m。芝〜障害を許容。例: 中山障害4250m）
+ALTER TABLE race_entries ADD CONSTRAINT chk_distance 
+CHECK (distance IS NULL OR (distance >= 400 AND distance <= 6000));
 ```
 
 #### horsesテーブル
@@ -434,6 +442,16 @@ CHECK (post_record_update_type IS NULL OR post_record_update_type IN ('0', '1', 
 -- ステータス
 ALTER TABLE horses ADD CONSTRAINT chk_horses_status 
 CHECK (status IS NULL OR status IN ('active', 'retired', 'deceased', 'deleted'));
+```
+
+#### course_recordsテーブル
+
+**実装箇所**: `schemas/init.sql`
+
+```sql
+-- レコード種別（1: コースレコード, 2: タイムレコード）
+ALTER TABLE course_records ADD CONSTRAINT chk_course_records_record_type 
+CHECK (record_type IN ('1', '2'));
 ```
 
 ### ユニーク制約
@@ -448,6 +466,35 @@ UNIQUE (year, month_day, course_cd, round_number, day_number, race_number);
 -- 出走馬の一意性
 ALTER TABLE race_entries ADD CONSTRAINT uk_race_entries_unique 
 UNIQUE (race_id, horse_number, race_date);
+
+-- 出走馬追加情報の一意性
+ALTER TABLE race_entries_extra ADD CONSTRAINT uk_race_entries_extra_unique 
+UNIQUE (race_id, horse_number);
+
+-- 出走馬スナップショットの一意性
+ALTER TABLE race_entry_snapshots ADD CONSTRAINT uk_race_entry_snapshots 
+UNIQUE (race_id, horse_number, snapshot_timing, snapshot_time);
+
+-- オッズの一意性（パーティションキー含む）
+ALTER TABLE odds ADD UNIQUE (race_id, odds_type, horse_numbers, race_date);
+
+-- 単勝オッズ履歴の一意性（パーティションキー含む）
+ALTER TABLE odds_win_history ADD UNIQUE (race_id, horse_number, announcement_timestamp, race_date);
+
+-- 払戻金の一意性
+ALTER TABLE payouts ADD UNIQUE (race_id, payout_type, horse_numbers);
+
+-- 調教記録の一意性（パーティションキー含む）
+ALTER TABLE training_records ADD UNIQUE (horse_cd, training_date, training_time, course_type, training_course_cd);
+```
+
+**暫定登録（仮登録）用の条件付きユニークインデックス**:
+
+```sql
+-- horse_number IS NULL の場合は horse_cd + race_id で一意性を担保する
+-- horse_cd='0000000000'（スタブ）は除外
+CREATE UNIQUE INDEX idx_race_entries_tentative ON race_entries (race_id, horse_cd, race_date)
+    WHERE horse_number IS NULL AND horse_cd <> '0000000000';
 ```
 
 ---
@@ -462,16 +509,22 @@ UNIQUE (race_id, horse_number, race_date);
 
 | トリガー名 | テーブル | タイミング | 目的 | 関数名 |
 |-----------|---------|----------|------|--------|
-| `trg_sync_race_date` | `races` | AFTER UPDATE | `race_entries.race_date`の同期 | `sync_race_date()` |
-| `trg_update_descendant_pedigree` | `horses` | AFTER UPDATE | 血統名称の更新伝播 | `update_descendant_pedigree()` |
+| `trg_sync_race_date` | `races` | AFTER UPDATE OF date | `race_entries.race_date`の同期 | `sync_race_date()` |
+| `trg_update_descendant_pedigree` | `horses` | AFTER UPDATE（`horse_name`変更時） | 血統名称の更新伝播 | `update_descendant_pedigree()` |
 | `trg_ensure_jockey_exists_before_insert` | `race_entries` | BEFORE INSERT OR UPDATE | ゴーストレコード作成（騎手） | `ensure_jockey_exists()` |
 | `trg_ensure_trainer_exists_before_insert` | `race_entries` | BEFORE INSERT OR UPDATE | ゴーストレコード作成（調教師） | `ensure_trainer_exists()` |
 | `trg_ensure_owner_exists_before_insert` | `race_entries` | BEFORE INSERT OR UPDATE | ゴーストレコード作成（馬主） | `ensure_owner_exists()` |
 | `trg_ensure_horse_exists_before_insert` | `race_entries` | BEFORE INSERT OR UPDATE | ゴーストレコード作成（馬） | `ensure_horse_exists()` |
 
-### 8.2 トリガー詳細
+### 8.2 ユーティリティ関数（トリガー未使用）
 
-#### 8.2.1 `trg_sync_race_date`（race_date同期）
+| 関数名 | 目的 | 備考 |
+|--------|------|------|
+| `update_updated_at_column()` | `updated_at`カラムの自動更新 | 汎用関数として定義済み。必要に応じてトリガーに接続可能である |
+
+### 8.3 トリガー詳細
+
+#### 8.3.1 `trg_sync_race_date`（race_date同期）
 
 **実装箇所**: `schemas/init.sql`
 
@@ -481,17 +534,17 @@ UNIQUE (race_id, horse_number, race_date);
 
 **動作**: `races.date`が変更された場合、同じ`race_id`を持つすべての`race_entries`レコードの`race_date`を更新する。
 
-#### 8.2.2 `trg_update_descendant_pedigree`（血統名称更新伝播）
+#### 8.3.2 `trg_update_descendant_pedigree`（血統名称更新伝播）
 
 **実装箇所**: `schemas/init.sql`
 
-**目的**: `horses`テーブルの血統名称（`sire_name`, `dam_name`等）が更新された際に、子孫馬の血統名称を自動的に更新する。
+**目的**: `horses`テーブルの`horse_name`が更新された際に、その馬を祖先として持つ子孫馬の血統名称カラムを自動的に更新する。
 
 **定義場所**: [10-tables-master.md](10-tables-master.md)（血統名称の更新伝播セクション）
 
-**動作**: 親馬の血統名称が変更された場合、その馬を祖先に持つすべての子孫馬の血統名称を再計算する。
+**動作**: 親馬の`horse_name`が変更された場合、1代目（`sire_name`, `dam_name`）、2代目（`sire_sire_name`等）、3代目（`sire_sire_sire_name`等）の全14カラムを対象に更新する。トリガーの`WHEN`句で`OLD.horse_name IS DISTINCT FROM NEW.horse_name`を条件としており、名称変更時のみ発火する。
 
-#### 8.2.3 ゴーストレコード作成トリガー
+#### 8.3.3 ゴーストレコード作成トリガー
 
 **実装箇所**: `schemas/init.sql`
 
@@ -503,5 +556,45 @@ UNIQUE (race_id, horse_number, race_date);
 
 - `jockey_cd`が指定されているが`jockeys`テーブルに存在しない場合、`is_stub = TRUE`のゴーストレコードを作成
 - `trainer_cd`, `owner_cd`, `horse_cd`についても同様
+- ゴーストの名称には`COALESCE(NEW.jockey_name, '未登録騎手')`を使用し、`race_entries`側の名称が利用可能な場合はそれを採用する
 
 **注意**: ゴーストレコードは後で正式なデータに置き換えられる前提で作成される。
+
+---
+
+## 9. ストアドプロシージャ一覧
+
+**実装場所**: `schemas/init.sql`
+
+### 9.1 一覧表
+
+| プロシージャ名 | 目的 | 呼び出し方 |
+|---------------|------|-----------|
+| `refresh_training_record_race_ids()` | 調教記録と対応するレースの紐付け | `CALL refresh_training_record_race_ids()` |
+| `refresh_pedigree_closure(p_max_generation)` | 血統閉包テーブルの再構築 | `CALL refresh_pedigree_closure(4)` |
+
+### 9.2 詳細
+
+#### 9.2.1 `refresh_training_record_race_ids()`
+
+**目的**: `training_records.race_id`が`NULL`のレコードに対して、調教日以降のその馬の最初の出走レースを対応付ける。
+
+**動作**:
+
+- バッチサイズ100,000件で繰り返し更新する
+- `DISTINCT ON`で`training_records`の各行に対して最も近い次走を特定する
+- `work_mem`を一時的に256MBに増加してソート・ハッシュ結合を高速化する
+- バッチごとにCOMMITしてロック解放・WAL肥大化を防止する
+
+#### 9.2.2 `refresh_pedigree_closure(p_max_generation)`
+
+**目的**: `pedigree_closure`テーブルを完全に再構築する。
+
+**引数**: `p_max_generation`（3, 4, 5のいずれか。デフォルト: 4）
+
+**動作**:
+
+- 既存のインデックスを削除後、`TRUNCATE`でテーブルをクリアする
+- 1〜3代: `horses`テーブルの非正規化カラム（`sire_cd`, `dam_cd`等）から直接INSERTする
+- 4〜5代: `breeding_horses`テーブルの`sire_breeding_reg_no`, `dam_breeding_reg_no`を辿って拡張する
+- 完了後にインデックスを再作成し、`ANALYZE`を実行する

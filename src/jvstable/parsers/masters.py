@@ -64,7 +64,7 @@ def _parse_sei_ruikei_info(chunk: bytes) -> dict[str, Any]:
 def parse_um(data: bytes, *, use_old_format: bool = False) -> Optional[dict[str, Any]]:
     """競走馬マスタ（UM）をパースし、horses 用辞書を返す.
 
-    JVData_Specifications_format.csv １３．競走馬マスタ、jv_data_mapping に準拠。
+    JVData_Specifications_format.csv １３．競走馬マスタ、JVData_Struct.cs に準拠。
     DIFF（旧フォーマット）では生産者コードが5バイト。DIFN（2023年8月以降）では8バイトに拡張。
 
     Args:

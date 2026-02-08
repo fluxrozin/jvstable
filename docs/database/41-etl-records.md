@@ -1,6 +1,6 @@
 # レコード種別別ETL設計詳細
 
-JV-Dataの各レコード種別に対するETL処理の詳細を定義する。マッピング、処理フロー、冗長フィールドの同期方法を網羅する。
+JV-Dataの各レコード種別に対するETL処理の詳細を定義する。マッピング、処理フロー、バッファリング戦略、冗長フィールドの同期方法を網羅する。
 
 ---
 
@@ -15,173 +15,357 @@ JV-Dataの各レコード種別に対するETL処理の詳細を定義する。�
 7. [コース情報（CS）](#7-コース情報cs)
 8. [レコードマスタ（RC）](#8-レコードマスタrc)
 9. [繁殖馬マスタ（HN）](#9-繁殖馬マスタhn)
-10. [変更情報の取り込みフロー](#10-変更情報の取り込みフロー)
-11. [スナップショット生成ポリシー](#11-スナップショット生成ポリシー)
-12. [地方・海外データの欠損対応](#12-地方海外データの欠損対応)
+10. [マスタデータ（UM, KS, CH, BN, BR）](#10-マスタデータum-ks-ch-bn-br)
+11. [マイニング予想（DM, TM）](#11-マイニング予想dm-tm)
+12. [除外情報（JG）](#12-除外情報jg)
+13. [速報系レコード（WH, WE, AV, JC, TC, CC）](#13-速報系レコードwh-we-av-jc-tc-cc)
+14. [変更情報の取り込みフロー](#14-変更情報の取り込みフロー)
+15. [スナップショット生成ポリシー](#15-スナップショット生成ポリシー)
+16. [地方・海外データの欠損対応](#16-地方海外データの欠損対応)
+
+---
+
+## 全体アーキテクチャ
+
+### データフロー
+
+```
+JV-Link API → parse_record() → Handler → Buffer → Loader → Database
+```
+
+### フェーズ別レコード種別マッピング
+
+| フェーズ | 処理対象レコード | ハンドラ | バッファ |
+|:------:|:-----------------|:---------|:---------|
+| **masters** | UM, KS, CH, BN, BR, RC | `handle_master_record()` | `MasterBuffer` |
+| **races** | RA, SE, CS, HC(skip), WC(skip), DM, TM | `handle_race_record()` 等 | `RaceBuffer`, `CoursesBuffer`, `MiningBuffer` |
+| **odds** | O1-O4, HR, H1, H6, WH/WE/AV/JC/TC/CC(option=2), DM/TM(option=2) | `handle_odds_record()` 等 | `OddsBuffer` |
+| **mining** | DM, TM | `handle_mining_record()` | `MiningBuffer` |
+| **pedigree** | HN | `handle_breeding_record()` | `BreedingBuffer` |
+
+### スキップリスト（read_loop.py）
+
+- **phase=races**: O1-O6, HR, H1, H6, WF をスキップ。RACE ストリーム内の CS/HC/WC もスキップ（COMM/SLOP/WOOD で取り込むため）
+- **phase=odds**: BR, BN, KS, CH, UM, CS, HC, WC, RA, SE, WF, JG をスキップ
+- **phase=masters**: UM, KS, CH, BN, BR, RC 以外をスキップ
+- **phase=pedigree**: HN のみ処理、他はすべてスキップ
+
+### バッチサイズ定数（`orchestration/constants.py`）
+
+| 定数名 | 値 | 用途 |
+|:-------|:---|:-----|
+| `MASTER_BATCH_UPSERT_SIZE` | 500 | マスタ系バッチ UPSERT の1回あたり件数 |
+| `MASTER_BATCH_COMMIT_SIZE` | 1000 | マスタ系コミット間隔 |
+| `RACES_BATCH_COMMIT_SIZE` | 20 | レースフェーズのコミット間隔（レース数） |
+| `ODDS_BATCH_SIZE` | 10000 | オッズ一括投入のバッチサイズ |
+| `ODDS_COMMIT_EVERY_BATCHES` | 10 | オッズコミット間隔（バッチ回数） |
+| `ODDS_PARALLEL_THRESHOLD` | 5000 | オッズ並列処理の閾値（行数） |
+| `ODDS_PARALLEL_MAX_WORKERS` | 4 | オッズ並列ワーカー数上限 |
+| `MINING_BATCH_UPSERT_SIZE` | 200 | マイニングバッチ UPSERT の1回あたり件数 |
+| `BREEDING_BATCH_UPSERT_SIZE` | 200 | 血統バッチ UPSERT の1回あたり件数 |
+| `BREEDING_BATCH_COMMIT_SIZE` | 1000 | 血統コミット間隔 |
+| `JV_GETS_BUFFER_SIZE` | 110000 | JVGets バッファサイズ（H6対応） |
 
 ---
 
 ## 1. レース詳細（RA）
 
-**レコードID**: `RA`  
-**構造体**: `JV_RA_RACE`  
+**レコードID**: `RA`
+**構造体**: `JV_RA_RACE`
 **提供タイミング**: 木曜〜（レース基本情報）
+**ハンドラ**: `handle_race_record()`
+**バッファ**: `RaceBuffer`
+**ローダー**: `upsert_races_batch()`（`loaders/races/core.py`）
 
 **ETL設計**:
 
 1. **対象テーブル**: `races`
 2. **処理フロー**:
-   - `races`テーブルに対して`UPSERT`（INSERT ON CONFLICT）を実行
-   - キー: `race_id`（YYYYKKJJRRNN形式）
-   - 事前情報と事後情報を同一カラムで管理（`post_`プレフィックスで区別）
+   - `RaceBuffer` に RA レコードを蓄積し、後続の SE レコードと紐付けてバッチ処理する
+   - `races` テーブルに対して `UPSERT`（INSERT ON CONFLICT）を実行
+   - キー: `race_id`（YYYYKKJJRRNN形式、VARCHAR(12)）
+   - `COALESCE(EXCLUDED.field, races.field)` で既存値を保持（NULL での上書きを防止）
+   - `course_records` テーブルからコースレコード（`record_type='2'`）を参照し、`post_record_type`・`post_record_time` を設定
 
 3. **マッピング**:
-   - `Year` + `MonthDay` + `JyoCD` + `Kaiji` + `Nichiji` + `RaceNum` → `race_id`
-   - `KaisaiNengappi` → `date`
-   - `JyoCD` → `course_cd`
-   - `Kaiji` → `round_number`
-   - `Nichiji` → `day_number`
-   - `RaceNum` → `race_number`
-   - `YoubiCD` → `weekday_cd`
-   - `Hondai` → `race_name`
-   - `GradeCD` → `grade_cd`
-   - `Kyori` → `distance`
-   - `TrackCD` → `track_cd`
-   - `TenkoCD` → `weather_cd`
-   - `BabaJoutaiCD` → `track_condition_cd`
-   - `HassoJikoku` → `start_time`
-   - `TorokuTosu` → `entry_count`
-   - `ShussoTosu` → `starter_count`
-   - `NyusenTosu` → `post_finisher_count`（事後情報）
-   - `LapTime` → `post_lap_time`（事後情報、NUMERIC[]配列）
-   - `HaronTimeS3` → `post_first_3f_time`（事後情報）
-   - `HaronTimeL3` → `post_last_3f_time`（事後情報）
+
+   | JV-Data フィールド | DB カラム | 特記 |
+   |:-------------------|:----------|:-----|
+   | Year + MonthDay + JyoCD + Kaiji + Nichiji + RaceNum | `race_id` | YYYYKKJJRRNN形式で構築 |
+   | KaisaiNengappi | `date` | Year + MonthDay → `YYYY-MM-DD` |
+   | JyoCD | `course_cd` | |
+   | Kaiji | `round_number` | 2桁ゼロ埋め |
+   | Nichiji | `day_number` | 2桁ゼロ埋め |
+   | RaceNum | `race_number` | 1-14の範囲でバリデーション |
+   | YoubiCD | `weekday_cd` | |
+   | Hondai | `race_name` | |
+   | Fukudai | `race_name_sub` | |
+   | Kakko | `race_name_bracket` | |
+   | HondaiEng | `race_name_eng` | |
+   | FukudaiEng | `race_name_sub_eng` | |
+   | KakkoEng | `race_name_bracket_eng` | |
+   | Ryakusyo10 | `race_name_short_10` | |
+   | Ryakusyo6 | `race_name_short_6` | |
+   | Ryakusyo3 | `race_name_short_3` | |
+   | Kubun | `race_type` | |
+   | GradeCD | `grade_cd` | A-L・空白のみ許可、不正値は NULL |
+   | GradeCDBefore | `grade_cd_before` | 同上 |
+   | RaceTypeCd | `race_type_cd` | |
+   | QualificationCd | `qualification_cd` | |
+   | WeightClassCd | `weight_class_cd` | |
+   | EligibilityCodes[5] | `eligibility_codes` | JSONB配列、全空なら NULL |
+   | EligibilityName | `eligibility_name` | |
+   | Kyori | `distance` | |
+   | KyoriBefore | `distance_before` | |
+   | TrackCD | `track_cd` | |
+   | TrackCDBefore | `track_cd_before` | |
+   | CourseTypeCd | `course_type_cd` | |
+   | CourseTypeCdBefore | `course_type_cd_before` | |
+   | TokuNum, Nkai | `graded_race_info` | JSONB: `[toku_num, nkai]` |
+   | HassoJikoku | `start_time` | HHMM形式文字列 |
+   | ─ | `start_time_value` | `start_time` から TIME 型に変換 |
+   | HassoJikokuBefore | `start_time_before` | |
+   | TorokuTosu | `entry_count` | |
+   | ShussoTosu | `starter_count` | |
+   | TenkoCD | `weather_cd` | |
+   | BabaJoutaiCD | `track_condition_cd` | |
+   | TrackMoisture | `track_moisture` | |
+   | NyusenTosu | `post_finisher_count` | 事後情報 |
+   | LapTime[25] | `post_lap_time` | NUMERIC[] 配列（÷10、小数1桁） |
+   | SteeplechaseMileTime | `post_steeplechase_mile_time` | 事後情報 |
+   | HaronTimeS3 | `post_first_3f_time` | 事後情報 |
+   | HaronTimeS4 | `post_first_4f_time` | 事後情報 |
+   | HaronTimeL3 | `post_last_3f_time` | 事後情報 |
+   | HaronTimeL4 | `post_last_4f_time` | 事後情報 |
+   | PrizeMoney[7] | `post_prize_money` | JSONB配列（×100、万円→円） |
+   | PrizeMoneyBefore[5] | `post_prize_money_before` | 同上 |
+   | PrizeMoneyAdditional[5] | `post_prize_money_additional` | 同上 |
+   | PrizeMoneyAdditionalBefore[3] | `post_prize_money_additional_before` | 同上 |
+   | CornerInfo[4] | `post_corner_info` | JSONB: `[{corner, syukaisu, jyuni}]` |
+   | RecordUpdateType | `post_record_update_type` | 事後情報 |
+   | ─ | `post_record_type` | `course_records` テーブルから参照 |
+   | ─ | `post_record_time` | `course_records` テーブルから参照 |
+   | RECORD_ID.MakeDate | `jv_created_date` | ISO日付に変換 |
 
 ---
 
 ## 2. 馬毎レース情報（SE）
 
-**レコードID**: `SE`  
-**構造体**: `JV_SE_RACE_UMA`  
+**レコードID**: `SE`
+**構造体**: `JV_SE_RACE_UMA`
 **提供タイミング**: 木曜〜（出馬表・成績）
+**ハンドラ**: `handle_race_record()`
+**バッファ**: `RaceBuffer`（RA と紐付けて蓄積）
+**ローダー**: `upsert_race_entries_batch()`（`loaders/races/entries.py`）
 
 **ETL設計**:
 
 1. **対象テーブル**: `race_entries`
 2. **処理フロー**:
-   - `race_entries`テーブルに対して`UPSERT`（INSERT ON CONFLICT）を実行
-   - キー: `race_id`, `horse_number`（パーティションキー`race_date`を含む）
-   - 冗長フィールド（`race_date`, `jockey_name`, `trainer_name`等）を同期
+   - `RaceBuffer` に SE レコードを蓄積し、対応する RA レコードとバッチ処理する
+   - `race_entries` テーブルに対して `UPSERT`（INSERT ON CONFLICT）を実行
+   - キー: `(race_id, horse_number, race_date)`（パーティションキー含む）
+   - `horse_number` が NULL（暫定出走）の場合は既存の NULL 行を UPDATE し、なければ INSERT
+   - ゴーストレコード（`is_stub=TRUE`）を事前にバッチ作成（`ensure_stub_masters_for_race_entries_batch()`）
+   - 冗長フィールド（`jockey_name`, `trainer_name` 等）を同期
 
 3. **マッピング**:
-   - `RaceID` → `race_id`
-   - `KettoNum` → `horse_cd`
-   - `Umaban` → `horse_number`
-   - `Wakuban` → `bracket_number`
-   - `Bamei` → `horse_name`
-   - `KisyuCode` → `jockey_cd`
-   - `KisyuRyakusyo` → `jockey_short_name`
-   - `ChokyosiCode` → `trainer_cd`
-   - `ChokyosiRyakusyo` → `trainer_short_name`
-   - `BanusiName` → `owner_name`
-   - `Fukusyoku` → `clothing_info`
-   - `Futan` → `impost_weight`
-   - `Odds` → `odds`
-   - `Ninki` → `popularity`
-   - `KakuteiJyuni` → `post_final_position`（事後情報）
-   - `Time` → `post_time`（事後情報）
 
-   **注意**: 以下のフィールドはJV-Dataの`JV_SE_RACE_UMA`には含まれていないため、別途取得が必要：
-   - `jockey_name`: `jockeys.jockey_name`から取得（冗長化フィールド）
-   - `trainer_name`: `trainers.trainer_name`から取得（冗長化フィールド）
-   - `owner_cd`: `owner_name`から逆引き、または`JV_BN_BANUSI`から取得（冗長化フィールド）
+   | JV-Data フィールド | DB カラム | 特記 |
+   |:-------------------|:----------|:-----|
+   | RACE_ID | `race_id` | YYYYKKJJRRNN形式 |
+   | RACE_ID → race_date | `race_date` | 冗長化フィールド |
+   | RACE_ID → jyo_cd | `course_cd` | 冗長化フィールド |
+   | RECORD_ID.record_type | `record_type` | |
+   | Wakuban | `bracket_number` | 1-8でバリデーション |
+   | Umaban | `horse_number` | 1-18でバリデーション、範囲外は NULL（暫定） |
+   | KettoNum | `horse_cd` | **必須** |
+   | Bamei | `horse_name` | |
+   | SymbolCd | `horse_symbol_cd` | |
+   | SexCd | `horse_sex_cd` | |
+   | BreedCd | `breed_cd` | |
+   | CoatColorCd | `coat_color_cd` | |
+   | Age | `horse_age` | |
+   | BelongingCd | `belonging_cd` | |
+   | ChokyosiCode | `trainer_cd` | |
+   | ChokyosiRyakusyo | `trainer_short_name` | |
+   | ─ | `trainer_name` | `trainers` テーブルから取得（冗長化）|
+   | BanusiCode | `owner_cd` | |
+   | BanusiName | `owner_name` | |
+   | Fukusyoku | `clothing_info` | |
+   | Futan | `impost_weight` | ≥1000→÷100, ≥100→÷10、40.0-80.0 でクランプ |
+   | FutanBefore | `impost_weight_before` | 同上の正規化 |
+   | Blinker | `blinker` | |
+   | KisyuCode | `jockey_cd` | |
+   | KisyuCodeBefore | `jockey_cd_before` | |
+   | KisyuRyakusyo | `jockey_short_name` | |
+   | KisyuNameBefore | `jockey_name_before` | |
+   | ─ | `jockey_name` | `jockeys` テーブルから取得（冗長化）|
+   | MinaraiCD | `apprentice_cd` | |
+   | MinaraiCDBefore | `apprentice_cd_before` | |
+   | Bataiju | `body_weight` | 300-700 の範囲外は NULL |
+   | ZogenSa（符号） | `weight_diff_sign` | |
+   | ZogenSa（差） | `weight_diff` | |
+   | IjyoCD | `exception_cd` | 空なら "0" |
+   | ─ | `is_cancelled` | `exception_cd` が "1","2","3" なら TRUE |
+   | Odds | `odds` | ÷10（例: 3521 → 352.1） |
+   | Ninki | `popularity` | |
+   | ChakuJyuni（入線） | `post_finish_order` | 事後情報 |
+   | KakuteiJyuni | `post_final_position` | 1-18 でバリデーション |
+   | DJType | `post_dead_heat_type` | |
+   | DJCount | `post_dead_heat_count` | |
+   | ─ | `post_is_dead_heat` | `post_dead_heat_count > 0` なら TRUE |
+   | Time | `post_time` | HHMM形式文字列 |
+   | ─ | `post_time_sec` | `post_time` から秒（float）に変換 |
+   | ChakusaCD | `post_margin_cd` | |
+   | ─ | `post_margin_length` | `post_margin_cd` からコード変換（例: "1__" → 1.00） |
+   | ChakusaCDPlus | `post_margin_plus_cd` | |
+   | ChakusaCDPlusPlus | `post_margin_plus_plus_cd` | |
+   | Jyuni1c | `post_position_1c` | 通過順位 |
+   | Jyuni2c | `post_position_2c` | |
+   | Jyuni3c | `post_position_3c` | |
+   | Jyuni4c | `post_position_4c` | |
+   | Honsyokin | `post_prize_money` | ×100（万円→円） |
+   | Fukasyokin | `post_prize_money_additional` | ×100 |
+   | KohanS4F | `post_last_4f_time` | 事後情報 |
+   | KohanS3F | `post_last_3f_time` | 事後情報 |
+   | WinnerInfo[3] | `post_winner_info` | JSONB: `[{horse_cd, horse_name}]` |
+   | ─ | `post_winner_horse_cd` | `post_winner_info` の先頭 horse_cd |
+   | TimeDiff | `post_time_diff_sec` | ÷10、小数1桁 |
+   | RecordUpdateType | `post_record_update_type` | |
+   | DMType | `dm_type` | |
+   | DMTime | `dm_time` | |
+   | DMErrorPlus | `dm_error_plus` | |
+   | DMErrorMinus | `dm_error_minus` | |
+   | DMRank | `dm_rank` | |
+   | RunningStyleType | `running_style_type` | |
+   | RECORD_ID.MakeDate | `jv_created_date` | ISO日付に変換 |
 
-4. **冗長フィールドの同期**:
-   - `race_date`: `races.date`から取得（必須）
-   - `jockey_name`: `jockeys.jockey_name`から取得（スナップショット）
-   - `trainer_name`: `trainers.trainer_name`から取得（スナップショット）
-   - `owner_cd`: `owner_name`から逆引き、または`JV_BN_BANUSI`（馬主マスタ）から取得
-   - `breed_cd`: `horses.breed_cd`から取得（スナップショット）
-   - `course_cd`, `track_cd`, `distance`, `track_condition_cd`: `races`テーブルから取得
+4. **冗長フィールドの同期**（`sync_race_entries_redundant_batch()`）:
+   - `race_date`: `races.date` から取得（必須）
+   - `jockey_name`: `jockeys.jockey_name` から取得。名前キャッシュにより同一バッチ内で重複クエリを回避
+   - `trainer_name`: `trainers.trainer_name` から取得。同上
+   - `track_cd`, `distance`, `track_condition_cd`: `races` テーブルから同期
+
+5. **RaceBuffer のバッチ処理フロー**:
+   1. ゴーストレコード作成（バッチ）
+   2. 騎手・調教師名の一括取得（キャッシュ活用）
+   3. `races` UPSERT（バッチ）
+   4. `race_entries` UPSERT（レース単位、名前は取得済み）
+   5. 冗長フィールド同期（バッチ）
+   6. 20 レースごとにコミット
 
 ---
 
 ## 3. オッズ情報（O1-O6）
 
-**レコードID**: `O1`（単複）、`O2`（馬連）、`O3`（ワイド）、`O4`（馬単）、`O5`（3連複）、`O6`（3連単）  
-**提供タイミング**: 発売中（速報系）  
-**投入方針**: **odds** には単勝・複勝・枠連・馬連・ワイド・馬単の**確定値（事後情報）**を格納する。**O1** は時系列を `odds_win_history` に、単複枠の確定値を `odds` に投入。**O2〜O4** は馬連・ワイド・馬単の確定値を `odds` に投入。**O5/O6** はパースせず読み飛ばす（DB に投入しない）。
+**レコードID**: `O1`（単複枠）、`O2`（馬連）、`O3`（ワイド）、`O4`（馬単）、`O5`（3連複）、`O6`（3連単）
+**提供タイミング**: 発売中（速報系）
+**ハンドラ**: `handle_odds_record()`
+**バッファ**: `OddsBuffer`
+**ローダー**: `upsert_odds_batch()`（`loaders/odds.py`）
+
+**投入方針**:
+
+- **O1**: 単勝・複勝・枠連の確定値を `odds` に、単勝の時系列を `odds_win_history` に投入
+- **O2-O4**: 馬連・ワイド・馬単の確定値を `odds` に投入
+- **O5/O6**: パーサーは実装済みだが、ハンドラで処理対象外（`handle_odds_record()` は O1-O4, HR, H1, H6 のみ処理）。DB に投入しない
 
 **ETL設計**:
 
 1. **対象テーブル**:
-   - `odds`（最新値）
-   - `odds_win_history`（単勝オッズのみ時系列データ）
+   - `odds`（確定値）
+   - `odds_win_history`（単勝オッズの時系列データ）
 
 2. **処理フロー**:
-   - `odds`テーブルに対して`UPSERT`（INSERT ON CONFLICT）を実行
-   - キー: `race_id`, `odds_type`, `horse_numbers`
-   - 単勝・複勝・枠連の確定値（`O1`）を **odds** に、単勝の時系列を **odds_win_history** に保存。馬連・ワイド・馬単の確定値（O2〜O4）を **odds** に保存
+   - `OddsBuffer` にレコードを蓄積し、`ODDS_BATCH_SIZE`（10000行）ごとにバッチ UPSERT
+   - `ODDS_PARALLEL_THRESHOLD`（5000行）以上で並列処理（最大 `ODDS_PARALLEL_MAX_WORKERS`=4 ワーカー）
+   - `ODDS_COMMIT_EVERY_BATCHES`（10バッチ）ごとにコミット
+   - キー: `(race_id, odds_type, horse_numbers, race_date)`
 
 3. **マッピング**:
-   - `RaceID` → `race_id`
-   - レコードIDから`odds_type`を決定（`O1` → `'win'`, `'place'`, `'quinella_bracket'`、`O2` → `'quinella'`、`O3` → `'wide'`、`O4` → `'exacta'` 等）
-   - `Umaban` / `Kumiban` → `horse_numbers`（JSONB配列）
-   - `Odds` → `odds_value`
-   - `Ninki` → `popularity`
+
+   | レコード | odds_type | horse_numbers | 値カラム |
+   |:---------|:----------|:-------------|:---------|
+   | O1 単勝 | `'win'` | `[馬番]` | `odds_value`（÷10） |
+   | O1 複勝 | `'place'` | `[馬番]` | `odds_low`, `odds_high`（÷10） |
+   | O1 枠連 | `'quinella_bracket'` | `[枠番, 枠番]` | `odds_value`（÷10） |
+   | O2 馬連 | `'quinella'` | `[馬番, 馬番]`（ソート済） | `odds_value`（÷10） |
+   | O3 ワイド | `'wide'` | `[馬番, 馬番]`（ソート済） | `odds_low`, `odds_high`（÷10） |
+   | O4 馬単 | `'exacta'` | `[馬番, 馬番]`（順序保持） | `odds_value`（÷10） |
+
+   **オッズ変換**: JV-Data のオッズ値は10倍整数（例: 3521 → 352.1）。`odds_jv_to_float()` で÷10に変換する。
 
 ---
 
 ## 4. 払戻金情報（HR）
 
-**レコードID**: `HR`  
-**構造体**: `JV_HR_PAY`  
+**レコードID**: `HR`
+**構造体**: `JV_HR_PAY`
 **提供タイミング**: レース後
+**ハンドラ**: `handle_odds_record()`
+**バッファ**: `OddsBuffer`（`_payout_buffer`）
+**ローダー**: `upsert_payouts_batch()`（`loaders/odds.py`）
 
 **ETL設計**:
 
 1. **対象テーブル**: `payouts`
 2. **処理フロー**:
-   - `payouts`テーブルに対して`UPSERT`（INSERT ON CONFLICT）を実行
-   - キー: `race_id`, `payout_type`, `horse_numbers`
+   - `OddsBuffer` の `_payout_buffer` に蓄積してバッチ UPSERT
+   - キー: `(race_id, payout_type, horse_numbers)`
 
 3. **マッピング**:
-   - `RaceID` → `race_id`
-   - 券種から`payout_type`を決定（`Tansyo` → `'win'`, `Fukusyo` → `'place'`等）
-   - `Umaban` / `Kumiban` → `horse_numbers`（JSONB配列）
-   - `Pay` → `payout_amount`
-   - `Ninki` → `popularity`
+
+   | 券種 | payout_type | horse_numbers | 特記 |
+   |:-----|:-----------|:-------------|:-----|
+   | 単勝（PayTansyo[3]） | `'win'` | `[馬番]` | |
+   | 複勝（PayFukusyo[5]） | `'place'` | `[馬番]` | |
+   | 枠連（PayWakuren[3]） | `'quinella_bracket'` | `[枠番, 枠番]` | |
+   | 馬連（PayUmaren[3]） | `'quinella'` | `[馬番, 馬番]`（ソート済） | |
+   | ワイド（PayWide[7]） | `'wide'` | `[馬番, 馬番]`（ソート済） | |
+   | 馬単（PayUmatan[6]） | `'exacta'` | `[馬番, 馬番]`（順序保持） | |
+   | 3連複（PaySanren[3]） | `'trio'` | `[馬番, 馬番, 馬番]`（ソート済） | |
+   | 3連単（PaySanrentan[6]） | `'trifecta'` | `[馬番, 馬番, 馬番]`（順序保持） | |
+
+   **horse_numbers の順序**: quinella, wide, trio はソート済み。exacta, trifecta は順序保持（着順に意味があるため）。
 
 ---
 
 ## 5. 票数情報（H1, H6）
 
-**レコードID**: `H1`（単勝・複勝）、`H6`（3連単・**ローダーで投入しない**）  
+**レコードID**: `H1`（全賭式票数）、`H6`（3連単票数）
 **提供タイミング**: 確定後
+**ハンドラ**: `handle_odds_record()`
+**ローダー**: `loaders/odds.py`（即時 UPDATE、バッファリングなし）
 
 **ETL設計**:
 
 1. **対象テーブル**:
-   - `ticket_counts`（H1 のみ投入。H6 はパースせず読み飛ばす）
+   - `races.post_ticket_pools`（H1: 7券種合計、H6: 3連単合計を JSONB マージで投入）
 
 2. **処理フロー**:
-   - H1 のみ `ticket_counts` に UPSERT（INSERT ON CONFLICT）。H6 は先頭 2 バイトでスキップ。
-   - キー: `race_id`, `ticket_type`, `horse_numbers`
+   - H1: HyoTotal（7券種合計・返還）を `races.post_ticket_pools` に UPDATE
+   - H6: HyoTotal（3連単合計・返還）を `races.post_ticket_pools` に JSONB `||` でマージ UPDATE
+   - `post_ticket_pools` は H1 と H6 が別レコードで届くため、`COALESCE(post_ticket_pools, '{}'::jsonb) || :pools` でマージする
+   - JV-Data の票数単位（百円）を **円** に変換して格納する
+   - 馬番別の個別票数は `odds` テーブルのオッズ値と `post_ticket_pools` のプール合計から導出可能なため、別テーブルには保存しない
+   - **バッファリングせず即時 UPDATE** する（OddsBuffer 内で直接処理）
 
 3. **マッピング**:
    - `RaceID` → `race_id`
-   - `Shikibetsu` → `ticket_type`（`'win'`, `'place'`等）
-   - `Umaban` / `Kumiban` → `horse_numbers`（JSONB配列）
-   - `Hyosu` → `ticket_count`
+   - `HyoTotal[0-6]` → `post_ticket_pools.{券種}.total`（×100、百円→円に変換）
+   - `HyoTotal[7-13]` → `post_ticket_pools.{券種}.refund`（×100、百円→円に変換）
 
 ---
 
 ## 6. 調教記録（HC, WC）
 
-**レコードID**: `HC`（坂路）、`WC`（ウッドチップ等）  
+**レコードID**: `HC`（坂路）、`WC`（ウッドチップ等）
 **提供タイミング**: 毎日
+**ハンドラ**: `handle_training_record()`
+**バッファ**: `TrainingBuffer`（未使用）
 
-**注意**: HC/WC（調教データ）はデータ量が莫大なため、現状ではロードをスキップしている。以下のETL設計は将来の実装に備えたものである。
+**注意**: HC/WC（調教データ）はデータ量が莫大なため、現状ではロードをスキップしている。ハンドラは常に `False` を返し、バッファへの蓄積を行わない。以下のETL設計は将来の実装に備えたものである。
 
 **ETL設計**（将来実装用）:
 
@@ -210,6 +394,12 @@ JV-Dataの各レコード種別に対するETL処理の詳細を定義する。�
 
 ## 7. コース情報（CS）
 
+**レコードID**: `CS`
+**構造体**: `JV_CS_COURSE`
+**ハンドラ**: `handle_courses_record()`
+**バッファ**: `CoursesBuffer`（phase=races 時）
+**ローダー**: `upsert_course()`（`loaders/courses.py`）
+
 ### データソースと役割
 
 | 優先度 | ソース名 | 構造体/URL | 取得データ | 役割 |
@@ -223,9 +413,10 @@ JV-Dataの各レコード種別に対するETL処理の詳細を定義する。�
 
 1. **入力**: `JV_CS_COURSE` (レコードID: CS)
 2. **処理**:
+    - phase=races 時は `CoursesBuffer` でバッチ処理（`MASTER_BATCH_UPSERT_SIZE`=500件ごと）
+    - phase=races 以外は即時 `upsert_course()` で個別処理
     - `courses` テーブルに対して `UPSERT` (INSERT ON CONFLICT) を実行
     - `course_cd`, `track_cd`, `distance` をキーとする
-    - `modification_date` (改修年月日), `course_description` (コース説明) を更新
 3. **完了状態**:
     - 全ての有効なコースレコードが存在する状態
     - この時点でシステム（レース分析等）は稼働可能となる（物理定数はNULLの状態）
@@ -237,36 +428,37 @@ JV-Dataの各レコード種別に対するETL処理の詳細を定義する。�
 1. **入力**: Webスクレイピング (Playwright)
 2. **処理**:
     - Phase 1で作成されたレコードに対し、`UPDATE` を実行
-    - 対象カラム: `straight_distance`, `slope_max`, `full_gate` 等
+    - 対象カラム: `straight_distance`, `elevation_diff`, `full_gate` 等
 3. **リスク対策 (Fail-Soft)**:
     - DOM構造変更等でスクレイピングが失敗しても、Phase 1のデータが保護されているため、システム全体は停止しない
 
 ### JV_CS_COURSE マッピング
 
-- **レコードID**: `CS`
-- **データ区分**: `1`:新規登録, `2`:更新, `0`:削除
-- **マッピング**:
-  - `JyoCD` → `course_cd`
-  - `TrackCD` → `track_cd`
-  - `Kyori` → `distance`
-  - `KaishuDate` → `modification_date` (改修後最初の開催日)
-  - `CourseEx` → `course_description` (最大6800バイト)
+- `JyoCD` → `course_cd`
+- `TrackCD` → `track_cd`
+- `Kyori` → `distance`
+- `KaishuDate` → `modification_date` (改修後最初の開催日)
+- `CourseEx` → `course_description` (最大6800バイト)
 
 ---
 
 ## 8. レコードマスタ（RC）
 
-**レコードID**: `RC`  
-**構造体**: `JV_RC_RECORD`  
+**レコードID**: `RC`
+**構造体**: `JV_RC_RECORD`
 **データ種別**: DIFF / DIFN（蓄積系ソフト用蓄積情報）。セットアップ時は「1986年以降のコースレコード履歴、2003年以降のG1レコード履歴」。
+**ハンドラ**: `handle_master_record()`
+**バッファ**: `MasterBuffer`
+**ローダー**: `upsert_course_records_batch()`（`loaders/masters/`）
 
 **ETL設計**:
 
 1. **対象テーブル**: `course_records`
 2. **処理フロー**:
-   - phase=masters で DIFF/DIFN を開いた際に RC レコードをパースし、`course_records` に UPSERT する
+   - phase=masters で DIFF/DIFN を開いた際に RC レコードをパースし、`MasterBuffer` に蓄積
+   - `MASTER_BATCH_UPSERT_SIZE`（500件）ごとにバッチ UPSERT、`MASTER_BATCH_COMMIT_SIZE`（1000件）ごとにコミット
    - キー: `(course_cd, track_cd, distance, record_type)`
-   - 他マスタと同様に **バッチ 200 件で UPSERT**、**1000 件ごとにコミット**（DB ボトルネック軽減）
+   - 重複行は `dedupe_rows_by_key()` で最後の出現が優先
 3. **マッピング**:
    - RACE_ID（オフセット13, 16バイト）内の `JyoCD` → `course_cd`
    - `Kyori` → `distance`
@@ -280,17 +472,20 @@ JV-Dataの各レコード種別に対するETL処理の詳細を定義する。�
 
 ## 9. 繁殖馬マスタ（HN）
 
-**レコードID**: `HN`  
-**構造体**: `JV_HN_HANSYOKU`（繁殖馬マスタ、251バイト）  
+**レコードID**: `HN`
+**構造体**: `JV_HN_HANSYOKU`（繁殖馬マスタ、251バイト）
 **提供タイミング**: 随時（データ種別 BLDN ストリーム）
+**ハンドラ**: `handle_breeding_record()`
+**バッファ**: `BreedingBuffer`
+**ローダー**: `upsert_breeding_horses_batch()`（`loaders/breeding.py`）
 
 **ETL設計**:
 
 1. **対象テーブル**: `breeding_horses`
 2. **処理フロー**:
-   - phase=pedigree で BLDN ストリームを取得した際に HN レコードをパースし、`breeding_horses` に UPSERT する
+   - phase=pedigree で BLDN ストリームを取得した際に HN レコードをパースし、`BreedingBuffer` に蓄積
+   - `BREEDING_BATCH_UPSERT_SIZE`（200件）ごとにバッチ UPSERT、`BREEDING_BATCH_COMMIT_SIZE`（1000件）ごとにコミット
    - キー: `breeding_reg_no`（繁殖登録番号）
-   - 血統閉包（`pedigree_closure`）の 4・5 代拡張に使用する。`refresh_pedigree_closure` 実行前に BLDN を流すと曾祖父母以降の世代が補完される
 3. **マッピング**:
    - 繁殖登録番号（項番4）→ `breeding_reg_no`
    - 血統登録番号（KettoNum）→ `horse_cd`（horses.horse_cd に対応。外国繁殖馬等は NULL）
@@ -302,7 +497,150 @@ JV-Dataの各レコード種別に対するETL処理の詳細を定義する。�
 
 ---
 
-## 10. 変更情報の取り込みフロー
+## 10. マスタデータ（UM, KS, CH, BN, BR）
+
+**レコードID**: `UM`（競走馬）、`KS`（騎手）、`CH`（調教師）、`BN`（馬主）、`BR`（生産者）
+**提供タイミング**: 随時（データ種別 DIFF/DIFN）
+**ハンドラ**: `handle_master_record()`
+**バッファ**: `MasterBuffer`（レコード種別ごとに個別バッファ）
+**ローダー**: `loaders/masters/` 配下の各種バッチ関数
+
+**ETL設計**:
+
+1. **対象テーブル・キー**:
+
+   | レコード | テーブル | 主キー | ローダー関数 |
+   |:---------|:---------|:-------|:-------------|
+   | UM | `horses` | `horse_cd` | `upsert_horses_batch()` |
+   | KS | `jockeys` | `jockey_cd` | `upsert_jockeys_batch()` |
+   | CH | `trainers` | `trainer_cd` | `upsert_trainers_batch()` |
+   | BN | `owners` | `owner_cd` | `upsert_owners_batch()` |
+   | BR | `breeders` | `breeder_cd` | `upsert_breeders_batch()` |
+
+2. **処理フロー**:
+   - `MasterBuffer` にレコード種別ごとに蓄積
+   - `MASTER_BATCH_UPSERT_SIZE`（500件）ごとにバッチ UPSERT（`insertmanyvalues` 最適化）
+   - `MASTER_BATCH_COMMIT_SIZE`（1000件）ごとにコミット
+   - 重複行は `dedupe_rows_by_key()` で最後の出現が優先（Last Write Wins）
+   - 全レコード種別で単一コネクション・トランザクションを共有
+
+3. **UPSERT パターン**:
+   - `INSERT ... ON CONFLICT DO UPDATE SET ...`
+   - 主キー以外の全カラムを更新
+   - ゴーストレコード（`is_stub=TRUE`）も正規データで上書き
+
+4. **ゴーストレコード（スタブ）**:
+   - SE ロード時に未登録のマスタコード（`horse_cd`, `jockey_cd`, `trainer_cd`, `owner_cd`）があれば、`is_stub=TRUE` でスタブを自動作成
+   - `ensure_stub_masters_for_race_entries_batch()` でバッチ処理（既存コードを先にチェックし、不足分のみ INSERT）
+   - 後続のマスタロードで正規データに上書きされる
+
+---
+
+## 11. マイニング予想（DM, TM）
+
+**レコードID**: `DM`（タイム型予想）、`TM`（対戦型予想）
+**ハンドラ**: `handle_mining_record()`
+**バッファ**: `MiningBuffer`（DM/TM 別バッファ）
+**ローダー**: `loaders/mining.py`
+
+**ETL設計**:
+
+1. **対象テーブル**:
+
+   | レコード | テーブル |
+   |:---------|:---------|
+   | DM | `dm_mining_predictions` |
+   | TM | `tm_mining_predictions` |
+
+2. **処理フロー**:
+   - phase=races, mining, または odds（option=2）で処理
+   - `MiningBuffer` に DM/TM 別に蓄積
+   - `MASTER_BATCH_UPSERT_SIZE`（500件）ごとにバッチ UPSERT、`MASTER_BATCH_COMMIT_SIZE`（1000件）ごとにコミット
+   - 単一コネクションを DM/TM で共有
+
+---
+
+## 12. 除外情報（JG）
+
+**レコードID**: `JG`
+**構造体**: `JV_JG_JOGAISHA`
+**ハンドラ**: `handle_jg_record()`
+**バッファ**: なし（即時 UPDATE）
+
+**ETL設計**:
+
+1. **対象テーブル**: `race_entries`
+2. **処理フロー**:
+   - バッファリングせず即時に `UPDATE` を実行
+   - `exception_cd` と `is_cancelled = TRUE` を設定
+   - `race_id` と `horse_cd` で対象行を特定（`horse_number` ではなく `horse_cd` で検索）
+   - 更新失敗時はログに警告を出力し、処理を継続（Fail-Soft）
+
+---
+
+## 13. 速報系レコード（WH, WE, AV, JC, TC, CC）
+
+**ハンドラ**: `handle_speed_report_record()`
+**バッファ**: なし（即時 UPDATE）
+**ローダー**: `loaders/speed_report.py`
+**処理条件**: phase=odds かつ option=2（RACE ストリーム / リアルタイムモード）の場合のみ
+
+### WH（馬体重）→ `race_entries`
+
+| フィールド | カラム | 特記 |
+|:-----------|:-------|:-----|
+| HorseNumber | WHERE 条件 | |
+| BodyWeight | `body_weight` | 0 または 999 は NULL |
+| WeightDiffSign | `weight_diff_sign` | |
+| WeightDiff | `weight_diff` | 999 は NULL |
+
+### WE（天候・馬場状態）→ `races`
+
+| フィールド | カラム | 特記 |
+|:-----------|:-------|:-----|
+| race_id_prefix | WHERE 条件 | `LIKE prefix_pattern` で該当レース全件更新 |
+| WeatherCd | `weather_cd` | COALESCE で既存値保持 |
+| TrackConditionCd | `track_condition_cd` | COALESCE で既存値保持 |
+| WeatherCdBefore | `weather_cd_before` | |
+| TrackConditionCdBefore | `track_condition_cd_before` | |
+
+### AV（出走取消・競走除外）→ `race_entries`
+
+| フィールド | カラム | 特記 |
+|:-----------|:-------|:-----|
+| ExceptionCd | `exception_cd` | 空なら "1" をデフォルト |
+| ─ | `is_cancelled` | TRUE に設定 |
+
+### JC（騎手変更）→ `race_entries`
+
+| フィールド | カラム | 特記 |
+|:-----------|:-------|:-----|
+| JockeyCd（変更後） | `jockey_cd` | COALESCE で既存値保持 |
+| JockeyName（変更後） | `jockey_name` | COALESCE で既存値保持 |
+| ApprenticeCd（変更後） | `apprentice_cd` | COALESCE で既存値保持 |
+| JockeyCdBefore | `jockey_cd_before` | |
+| JockeyNameBefore | `jockey_name_before` | |
+| ApprenticeCdBefore | `apprentice_cd_before` | |
+
+### TC（発走時刻変更）→ `races`
+
+| フィールド | カラム | 特記 |
+|:-----------|:-------|:-----|
+| StartTime | `start_time` | COALESCE で既存値保持 |
+| StartTimeBefore | `start_time_before` | |
+
+### CC（コース変更）→ `races`
+
+| フィールド | カラム | 特記 |
+|:-----------|:-------|:-----|
+| Distance | `distance` | COALESCE で既存値保持 |
+| TrackCd | `track_cd` | COALESCE で既存値保持 |
+| DistanceBefore | `distance_before` | |
+| TrackCdBefore | `track_cd_before` | |
+
+---
+
+## 14. 変更情報の取り込みフロー
 
 JV-Dataから配信される「変更通知」を受信した際の、`race_events` へのログ記録とメインテーブル (`races`, `race_entries`) の更新ロジックを定義する。
 
@@ -359,7 +697,7 @@ WHERE race_id = [RaceID];
 
 ---
 
-## 11. スナップショット生成ポリシー
+## 15. スナップショット生成ポリシー
 
 予測AIの学習用に、レース直前（確定前）とレース確定後の状態を`race_entry_snapshots`に保存する。
 
@@ -403,7 +741,7 @@ COMMIT;
 
 ---
 
-## 12. 地方・海外データの欠損対応
+## 16. 地方・海外データの欠損対応
 
 地方交流戦や海外競馬データ取り込み時は、JV-Dataのキー体系や補助データに欠損が生じる。以下の方針でNULL許容・緩和運用を行う。
 
@@ -424,6 +762,6 @@ COMMIT;
 
 ## 関連ドキュメント
 
-- [40-etl-overview.md](40-etl-overview.md): ETL概要・設計原則・トランザクション管理
+- [40-etl-overview.md](40-etl-overview.md): ETL データルール・SQL パターン
 - [42-etl-encoding.md](42-etl-encoding.md): 文字コード変換・正規化
 - [20-relationships.md](20-relationships.md): ゴーストレコードパターン

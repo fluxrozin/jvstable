@@ -41,12 +41,12 @@ JVRTOpen を使用したリアルタイム速報データ取得コマンド（`r
 | **0B32** | 速報オッズ（馬連） | レース単位 | O2 | odds |
 | **0B33** | 速報オッズ（ワイド） | レース単位 | O3 | odds |
 | **0B34** | 速報オッズ（馬単） | レース単位 | O4 | odds |
-| **0B20** | 速報票数（全賭式） | レース単位 | H1, H6 | ticket_counts |
+| **0B20** | 速報票数（全賭式） | レース単位 | H1, H6 | races.post_ticket_pools |
 | **0B11** | 速報馬体重 | レース単位 | WH | race_entries.body_weight |
 | **0B14** | 速報開催情報（一括） | **開催日単位** | WE, AV, JC, TC, CC | races, race_entries |
 | **0B13** | 速報タイム型マイニング予想 | レース単位 | DM | dm_mining_predictions |
 | **0B17** | 速報対戦型マイニング予想 | レース単位 | TM | tm_mining_predictions |
-| **0B41** | 時系列オッズ（単複枠） | レース単位 | O1 | odds_win_history |
+
 
 ### 2.2 key 形式
 
@@ -174,12 +174,12 @@ uv run python -m jvstable.cli realtime --race-id 202605010211,202605010212 --onc
 | RA | レース詳細 | 0B15 | races | UPSERT |
 | SE | 馬毎レース情報 | 0B15 | race_entries | UPSERT |
 | HR | 払戻 | 0B15 | payouts | UPSERT |
-| O1 | オッズ（単複枠） | 0B31, 0B41 | odds, odds_win_history | UPSERT / INSERT |
+| O1 | オッズ（単複枠） | 0B31 | odds, odds_win_history | UPSERT / INSERT |
 | O2 | オッズ（馬連） | 0B32 | odds | UPSERT |
 | O3 | オッズ（ワイド） | 0B33 | odds | UPSERT |
 | O4 | オッズ（馬単） | 0B34 | odds | UPSERT |
-| H1 | 票数1 | 0B20 | ticket_counts, ticket_sales_history | UPSERT / INSERT |
-| H6 | 票数6（3連単） | 0B20 | ticket_counts, ticket_sales_history | UPSERT / INSERT |
+| H1 | 票数1 | 0B20 | races.post_ticket_pools | UPDATE |
+| H6 | 票数6（3連単） | 0B20 | races.post_ticket_pools | UPDATE |
 | WH | 馬体重 | 0B11 | race_entries.body_weight | UPDATE |
 | WE | 天候馬場状態 | 0B14 | races | UPDATE |
 | AV | 出走取消・競走除外 | 0B14 | race_entries | UPDATE |
@@ -205,7 +205,7 @@ uv run python -m jvstable.cli realtime --race-id 202605010211,202605010212 --onc
 | `parsers/races.py` | RA, SE | レース・出走馬パース |
 | `loaders/races.py` | races, race_entries | レース・出走馬反映 |
 | `parsers/odds.py` | O1〜O4, H1, HR | オッズ・票数・払戻パース |
-| `loaders/odds.py` | odds, odds_win_history, ticket_counts, payouts | オッズ系反映 |
+| `loaders/odds.py` | odds, odds_win_history, payouts, races.post_ticket_pools | オッズ系反映 |
 | `parsers/speed_report.py` | WH, WE, AV, JC, TC, CC | 速報系パース |
 | `loaders/speed_report.py` | race_entries, races | 速報系反映 |
 | `parsers/mining.py` | DM, TM | マイニング予想パース |
@@ -267,7 +267,6 @@ def get_today_courses(conn, target_date: date) -> list[str]:
 │   ├── 0B11（馬体重）: WH
 │   ├── 0B13（マイニング）: DM
 │   ├── 0B17（マイニング）: TM
-│   ├── 0B41（時系列オッズ）: O1
 │   └── パース → DB保存（UPSERT）
 └── 発走済み・確定済みレースはスキップ
 ```
@@ -668,7 +667,7 @@ src/jvstable/
 │   └── mining.py                # 既存: DM, TM
 └── loaders/
     ├── races.py                 # 既存: races, race_entries
-    ├── odds.py                  # 既存: odds, odds_win_history, payouts, ticket_counts
+    ├── odds.py                  # 既存: odds, odds_win_history, payouts, races.post_ticket_pools
     ├── speed_report.py          # 既存: 速報系反映
     └── mining.py                # 既存: dm_mining_predictions, tm_mining_predictions
 ```
@@ -698,6 +697,82 @@ py -3.12-32 scripts/list_realtime_files.py 202602010501 0B30
 
 ---
 
+## 10.5 実装 SQL パターン
+
+realtime コマンドで実際に使用されている SQL パターンを示す。UPSERT/UPDATE の SQL パターン（RA/SE→races/race_entries、O1-O4→odds、WH/WE/AV/JC/TC/CC の反映）は [40-etl-overview.md §7](../../database/40-etl-overview.md#7-sql-パターンupsertupdate) を参照。
+
+### 10.5.1 当日のレース一覧取得
+
+`cli/realtime.py` `get_races_for_date()` で使用。
+
+```sql
+SELECT race_id, course_cd, race_number, start_time_value, date
+FROM races
+WHERE date = :date
+  AND course_cd = ANY(:courses)   -- courses指定時のみ
+ORDER BY start_time_value, race_number;
+```
+
+### 10.5.2 レース存在チェック（キャッシュ付き）
+
+`cli/realtime.py` `_race_exists_cb()` で使用。ローダーからのコールバックとして渡される。
+
+```sql
+SELECT 1 FROM races WHERE race_id = :race_id LIMIT 1;
+```
+
+### 10.5.3 race_entries.odds の更新（O1 単勝）
+
+`cli/realtime.py` `_update_race_entries_odds()` で使用。リアルタイム取得した単勝オッズを反映する。
+
+```sql
+UPDATE race_entries
+SET odds = :odds_value, updated_at = CURRENT_TIMESTAMP
+WHERE race_id = :race_id AND horse_number = :horse_number;
+```
+
+### 10.5.4 オッズ異常検知
+
+`cli/realtime.py` `_detect_and_save_anomalies()` で使用。`odds_win_history` の最初と最後の値を比較する。
+
+```sql
+-- オッズ履歴を馬番ごとに時系列で取得
+SELECT horse_number, odds_value, announcement_timestamp
+FROM odds_win_history
+WHERE race_id = :race_id
+ORDER BY horse_number, announcement_timestamp;
+
+-- 異常検知結果を race_entries に保存
+UPDATE race_entries
+SET odds_anomaly = :anomaly, updated_at = CURRENT_TIMESTAMP
+WHERE race_id = :race_id AND horse_number = :horse_number;
+```
+
+### 10.5.5 レースイベントの記録
+
+`cli/realtime.py` `_insert_race_event()` で使用。天候変更・騎手変更・出走取消等のイベントを記録する。
+
+```sql
+INSERT INTO race_events (race_id, event_type, happened_at, payload)
+VALUES (:race_id, :event_type, CURRENT_TIMESTAMP, :payload);
+```
+
+### 10.5.6 出馬表スナップショットの保存
+
+`cli/realtime.py` `_save_snapshot()` で使用。`pre_race`（発走前）と `post_race`（成績確定後）の2タイミングで保存する。
+
+```sql
+INSERT INTO race_entry_snapshots
+    (race_id, horse_number, snapshot_timing, snapshot_time, payload)
+SELECT
+    re.race_id, re.horse_number, :snapshot_timing,
+    CURRENT_TIMESTAMP, row_to_json(re.*)::jsonb
+FROM race_entries re
+WHERE re.race_id = :race_id AND re.horse_number IS NOT NULL;
+```
+
+---
+
 ## 11. 関連ドキュメント
 
 - 運用シナリオ: [../operations/03-scenarios.md](../operations/03-scenarios.md)
@@ -718,7 +793,7 @@ py -3.12-32 scripts/list_realtime_files.py 202602010501 0B30
 | パーサ（WH, WE, AV, JC, TC, CC） | ✅ 実装済み |
 | パーサ（DM, TM） | ✅ 実装済み |
 | ローダー（races, race_entries） | ✅ 実装済み |
-| ローダー（odds, payouts, ticket_counts） | ✅ 実装済み |
+| ローダー（odds, payouts） | ✅ 実装済み |
 | ローダー（速報系反映） | ✅ 実装済み |
 | ローダー（mining） | ✅ 実装済み |
 | JVRTOpen ラッパー | ✅ 実装済み |
@@ -733,4 +808,4 @@ py -3.12-32 scripts/list_realtime_files.py 202602010501 0B30
 | 日付 | 内容 |
 |------|------|
 | 2026-02-05 | 初版作成 |
-| 2026-02-05 | 取得対象 dataspec を明確化（0B15, 0B31〜0B34, 0B20, 0B11, 0B14, 0B13, 0B17, 0B41） |
+| 2026-02-05 | 取得対象 dataspec を明確化（0B15, 0B31〜0B34, 0B20, 0B11, 0B14, 0B13, 0B17） |
