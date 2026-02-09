@@ -42,7 +42,7 @@
 | 最新マスタ正の方針 | 名称変更履歴を持たず、常に最新情報を正とする（YAGNI適用） |
 | ゴーストレコードパターン | データロード順序依存を解消しつつFK制約を維持する |
 | データ品質モニタリング | 残留ゴースト検知など、システムの健全性を維持する |
-| パーティショニング | 6テーブルを年単位でレンジパーティション（pg_partman + pg_jobmon 自動管理） |
+| パーティショニング | 6テーブルを年単位でレンジパーティション（pg_partman + pg_cron 自動管理） |
 | 速報データ統合 | 6種の速報（WH/WE/AV/JC/TC/CC）を既存テーブルに統合する |
 | グラフ分析対応 | 血統・人脈・異質・競走関係のVIEWを提供する |
 | 機械学習対応 | MV によるフラットビュー、時系列JSON、統計の事前計算を行う |
@@ -60,7 +60,7 @@
 - マテリアライズドビューの `CONCURRENTLY` リフレッシュ
 - PL/pgSQL によるストアドプロシージャ
 
-`pg_partman`（自動パーティション管理）、`pg_jobmon`（パーティションメンテナンスの監視・ログ）、および `pg_cron`（タスクスケジューリング）を使用している。`init.sql` 内で `partman.create_parent()` を呼び出してパーティションセットを登録し、`pg_cron`（毎月1日 02:00）で `run_maintenance_proc()` を実行して新年度パーティションを自動作成する。pg_jobmon はメンテナンスの成否・所要時間を `jobmon.job_log` テーブルに記録し、3回連続失敗時にアラートを発する。
+`pg_partman`（自動パーティション管理）および `pg_cron`（タスクスケジューリング）を使用している。`init.sql` 内で `partman.create_parent()` を呼び出してパーティションセットを登録し、`pg_cron`（毎月1日 02:00）で `run_maintenance_proc()` を実行して新年度パーティションを自動作成する。メンテナンスの成否は PostgreSQL のサーバーログで確認する。
 
 ---
 
@@ -78,7 +78,7 @@ JV-Dataで定義された一意識別子をそのまま主キーとして使用�
 | `horses` | `horse_cd` | VARCHAR(10) | 血統登録番号 |
 | `jockeys` | `jockey_cd` | VARCHAR(5) | 騎手コード |
 | `trainers` | `trainer_cd` | VARCHAR(5) | 調教師コード |
-| `breeders` | `breeder_cd` | VARCHAR(5) | 生産者コード |
+| `breeders` | `breeder_cd` | VARCHAR(8) | 生産者コード |
 | `owners` | `owner_cd` | VARCHAR(6) | 馬主コード |
 | `breeding_horses` | `breeding_reg_no` | VARCHAR(10) | 繁殖登録番号 |
 | `etl_watermarks` | `phase` | VARCHAR(20) | ETLフェーズ名 |
@@ -89,10 +89,10 @@ JV-Dataで定義された一意識別子をそのまま主キーとして使用�
 |---------|-------|------|
 | `code_masters` | `(code_type, code_value)` | コード種別＋コード値 |
 | `courses` | `(course_cd, track_cd, distance)` | 競馬場＋トラック＋距離 |
-| `course_records` | `(course_cd, track_cd, distance, record_type)` | コース＋レコード種別 |
+| `course_records` | `(course_cd, track_cd, distance, record_category)` | コース＋レコード種別 |
 | `pedigree_closure` | `(ancestor_cd, descendant_cd, generation)` | 祖先＋子孫＋世代 |
-| `dm_mining_predictions` | `(race_id, horse_number, record_type)` | レース＋馬番＋データ区分 |
-| `tm_mining_predictions` | `(race_id, horse_number, record_type)` | レース＋馬番＋データ区分 |
+| `dm_mining_predictions` | `(race_id, horse_number, prediction_phase)` | レース＋馬番＋データ区分 |
+| `tm_mining_predictions` | `(race_id, horse_number, prediction_phase)` | レース＋馬番＋データ区分 |
 
 ### トランザクション・履歴テーブル（サロゲートキー）
 
@@ -103,7 +103,7 @@ SERIAL/BIGSERIAL を主キーとし、複合ユニーク制約で一意性を保
 | `race_entries` | `(id, race_date)` | `race_date` | `(race_id, horse_number, race_date)` |
 | `odds` | `(id, race_date)` | `race_date` | `(race_id, odds_type, horse_numbers, race_date)` |
 | `odds_win_history` | `(id, race_date)` | `race_date` | `(race_id, horse_number, announcement_timestamp, race_date)` |
-| `payouts` | `id` | — | `(race_id, payout_type, horse_numbers)` |
+| `payouts` | `(id, race_date)` | `race_date` | `(race_id, payout_type, horse_numbers, race_date)` |
 | `training_records` | `(id, training_date)` | `training_date` | `(horse_cd, training_date, training_time, course_type, training_course_cd)` |
 | `race_entries_extra` | `id` | — | `(race_id, horse_number)` |
 | `race_events` | `(id, happened_at)` | `happened_at` | — |
@@ -163,7 +163,7 @@ SERIAL/BIGSERIAL を主キーとし、複合ユニーク制約で一意性を保
 
 | カラム | 同期元 | 理由 |
 |--------|--------|------|
-| `race_date` | `races.date` | 前走データ取得時のJOIN回避、パーティションキー |
+| `race_date` | `races.race_date` | 前走データ取得時のJOIN回避、パーティションキー |
 | `course_cd` | `races.course_cd` | 条件検索用 |
 | `track_cd` | `races.track_cd` | 条件検索用 |
 | `distance` | `races.distance` | 条件検索用 |
@@ -187,7 +187,7 @@ SERIAL/BIGSERIAL を主キーとし、複合ユニーク制約で一意性を保
 
 ## JV-Data構造体の統合方針
 
-JV-Dataの30以上の構造体を27テーブル + 8MV + 8VIEW に統合している。各構造体がどのテーブルに対応するかのマッピングは、アプリケーション設計書を参照する。
+JV-Dataの30以上の構造体を24テーブル + 8MV + 8VIEW に統合している。各構造体がどのテーブルに対応するかのマッピングは、アプリケーション設計書を参照する。
 
 → 詳細: [03-data-sources.md](../app/spec/03-data-sources.md) セクション 5「JV-Data構造体のテーブルマッピング」
 
@@ -211,9 +211,9 @@ JV-Dataの30以上の構造体を27テーブル + 8MV + 8VIEW に統合してい
 ### パーティション管理方式
 
 - **pg_partman 自動管理**: `init.sql` 内で `partman.create_parent()` を呼び出し、パーティションセットを pg_partman に登録する
-- `p_start_partition => '2020-01-01'`、`p_premake => 2` で、2020年から現在年+2年先まで自動作成する
+- `p_start_partition => '1986-01-01'`、`p_premake => 2` で、JV-Dataセットアップデータの提供開始年（1986年）から現在年+2年先まで自動作成する
 - 新年度パーティションは `pg_cron`（毎月1日 02:00）で `run_maintenance_proc()` を実行して自動追加される
-- `pg_jobmon` でメンテナンスの成否・所要時間を `jobmon.job_log` に記録し、3回連続失敗時にアラートを発する
+- メンテナンスの成否は PostgreSQL のサーバーログで確認する
 - パーティション命名規則は pg_partman の標準形式（`{table}_p{YYYYMMDD}`）に従う
 
 ### パーティションキーの制約
@@ -228,7 +228,6 @@ PostgreSQLの制約により、パーティションテーブルの主キーに�
 以下のテーブルはデータ量が比較的小さいか、パーティション化のメリットが薄いため、通常テーブルとする。
 
 - `races`（レース数は年間数千件程度）
-- `odds`, `payouts`（レース単位のデータ量が限定的）
 
 ---
 
@@ -331,13 +330,13 @@ GNN・Embedding 向けにリレーショナルデータからエッジリスト�
 
 ### 地方・海外対応
 
-- `belonging_cd` は全マスタで **NULL許容**である。NAR/海外・未確定時は未設定でよい
+- `region_cd` は全マスタで **NULL許容**である。NAR/海外・未確定時は未設定でよい
 - `training_records.race_id` は任意（**NULL許容**）である。プロシージャ `refresh_training_record_race_ids()` で後方から推定更新する
 - FK は厳密整合性よりロード継続性を優先し、欠損時は **Ghost Record**（`is_stub=TRUE`）で暫定登録する
 
 **外国馬・地方馬の扱い**:
 
-- **中央競馬所属外の馬**: `belonging_cd = '3'`（地方）または`'4'`（外国）として管理
+- **中央競馬所属外の馬**: `region_cd = '3'`（地方）または`'4'`（外国）として管理
 - **horse_cd体系**: JV-Dataの血統登録番号体系に準拠（中央・地方・外国で統一）
 - **データ取得方針**: 中央競馬のレースに出走した地方・外国馬のみを対象とする
 
@@ -375,7 +374,7 @@ GNN・Embedding 向けにリレーショナルデータからエッジリスト�
 | 4 | `breeders` | 生産者情報 | `breeder_cd` |
 | 5 | `owners` | 馬主情報 | `owner_cd` |
 | 6 | `courses` | コース物理特性 | `(course_cd, track_cd, distance)` |
-| 7 | `course_records` | コースレコードタイム | `(course_cd, track_cd, distance, record_type)` |
+| 7 | `course_records` | コースレコードタイム | `(course_cd, track_cd, distance, record_category)` |
 | 8 | `breeding_horses` | 繁殖馬マスタ（血統閉包4・5代用） | `breeding_reg_no` |
 | 9 | `code_masters` | 各種コード値の意味を管理 | `(code_type, code_value)` |
 
@@ -393,17 +392,17 @@ GNN・Embedding 向けにリレーショナルデータからエッジリスト�
 
 → 参照: [11-tables-races.md](11-tables-races.md)
 
-### オッズ・払戻金テーブル（4テーブル）
+### オッズ・払戻金テーブル（3テーブル）
 
 | # | テーブル | 説明 | パーティション |
 |---|---------|------|-------------|
-| 1 | `odds` | オッズ確定値（単複枠馬連ワイド馬単） | — |
+| 1 | `odds` | オッズ確定値（単複枠馬連ワイド馬単） | `race_date` |
 | 2 | `odds_win_history` | 単勝オッズ履歴 | `race_date` |
-| 3 | `payouts` | 払戻金情報 | — |
+| 3 | `payouts` | 払戻金情報 | `race_date` |
 
 → 参照: [12-tables-odds.md](12-tables-odds.md)
 
-### 補助テーブル（8テーブル）
+### 補助テーブル（7テーブル）
 
 | # | テーブル | 説明 |
 |---|---------|------|

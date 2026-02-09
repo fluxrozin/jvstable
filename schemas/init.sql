@@ -1,6 +1,6 @@
 -- jvstable Phase 1 スキーマ初期化
 -- 設計書: docs/database/10-tables-master.md, 11-tables-races.md, 12-tables-odds.md, 13-tables-auxiliary.md
--- 実行順: マスタ(horses, jockeys, trainers, breeders, owners) → races → race_entries
+-- 実行順: マスタ(breeders, owners, trainers, jockeys, horses) → races → race_entries
 --
 -- 日時型: すべて TIMESTAMP WITH TIME ZONE（timestamptz）を使用する。JST として扱う場合は
 -- 接続文字列に timezone=Asia/Tokyo を指定するか、セッションで SET timezone = 'Asia/Tokyo' を実行する。
@@ -13,23 +13,11 @@
 -- =============================================================================
 -- 0. 拡張（Extensions）
 -- =============================================================================
--- dblink + pg_jobmon: pg_partman のジョブ監視・ログ（Dockerfile.postgres で別途インストール済み）
--- pg_jobmon は dblink で自律トランザクションを使用するが、接続時にデフォルトロール
--- （postgres）を使用する。POSTGRES_USER が postgres 以外の場合や、テスト用 DB では
--- pg_jobmon を省略しても pg_partman は正常に動作する。
--- cron.database_name と一致するメイン DB でのみインストールする。
-DO $$
-BEGIN
-    IF current_database() = current_setting('cron.database_name', TRUE) THEN
-        CREATE EXTENSION IF NOT EXISTS dblink;
-        CREATE SCHEMA IF NOT EXISTS jobmon;
-        CREATE EXTENSION IF NOT EXISTS pg_jobmon SCHEMA jobmon;
-    ELSE
-        RAISE NOTICE 'dblink + pg_jobmon: skipped (not cron.database_name)';
-    END IF;
-END $$;
-
 -- pg_partman: パーティション自動管理（Dockerfile.postgres で別途インストール済み）
+-- 注: pg_jobmon（メンテナンス監視）は使用しない。dblink 経由で postgres ロールに
+-- 再接続する仕様のため POSTGRES_USER が postgres 以外の環境で動作しない。
+-- pg_partman は pg_jobmon なしで正常に動作し、メンテナンスの成否は PostgreSQL の
+-- サーバーログで確認できる。
 CREATE SCHEMA IF NOT EXISTS partman;
 CREATE EXTENSION IF NOT EXISTS pg_partman SCHEMA partman;
 
@@ -62,12 +50,12 @@ END $$;
 CREATE EXTENSION IF NOT EXISTS vector;
 
 -- =============================================================================
--- 1. マスタテーブル（FK 依存順: breeders, owners, jockeys, trainers, horses）
+-- 1. マスタテーブル（FK 依存順: breeders, owners, trainers, jockeys, horses）
 -- =============================================================================
 
 -- 1.1 breeders（生産者情報）JV_BR_BREEDER（フル仕様）1段ネストなし
 CREATE TABLE IF NOT EXISTS breeders (
-    breeder_cd VARCHAR(5) PRIMARY KEY,
+    breeder_cd VARCHAR(8) PRIMARY KEY,
     breeder_name_co VARCHAR(72),
     breeder_name VARCHAR(72) NOT NULL,
     breeder_name_phonetic VARCHAR(72),
@@ -97,7 +85,32 @@ CREATE TABLE IF NOT EXISTS owners (
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- 1.3 jockeys（騎手情報）JV_KS_KISYU 騎手マスタ4173バイトフル対応
+-- 1.3 trainers（調教師情報）JV_CH_CHOKYOSI 調教師マスタ3862バイトフル対応
+CREATE TABLE IF NOT EXISTS trainers (
+    trainer_cd VARCHAR(5) PRIMARY KEY,
+    trainer_name VARCHAR(34) NOT NULL,
+    trainer_name_phonetic VARCHAR(30),
+    trainer_name_eng VARCHAR(80),
+    trainer_short_name VARCHAR(8),
+    birth_date DATE,
+    gender_cd VARCHAR(1),
+    region_cd VARCHAR(1),
+    invitation_area VARCHAR(20),
+    issue_date DATE,
+    deletion_date DATE,
+    deletion_type VARCHAR(1),
+    data_division VARCHAR(1),
+    recent_results JSONB,
+    current_season_record JSONB,
+    prior_season_record JSONB,
+    career_record JSONB,
+    is_stub BOOLEAN DEFAULT FALSE,
+    jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 1.4 jockeys（騎手情報）JV_KS_KISYU 騎手マスタ4173バイトフル対応
 CREATE TABLE IF NOT EXISTS jockeys (
     jockey_cd VARCHAR(5) PRIMARY KEY,
     jockey_name VARCHAR(34) NOT NULL,
@@ -109,14 +122,13 @@ CREATE TABLE IF NOT EXISTS jockeys (
     license_cd VARCHAR(1),
     apprentice_cd VARCHAR(1),
     region_cd VARCHAR(1),
-    belonging_cd VARCHAR(1),
     invitation_area VARCHAR(20),
-    trainer_cd VARCHAR(5),
-    trainer_short_name VARCHAR(8),
+    trainer_cd VARCHAR(5),            -- 所属調教師コード（ChokyosiCode）
+    trainer_short_name VARCHAR(8),    -- 所属調教師略称
     issue_date DATE,
     deletion_date DATE,
     deletion_type VARCHAR(1),
-    record_type VARCHAR(1),
+    data_division VARCHAR(1),
     license_history JSONB,
     race_debut_history JSONB,
     recent_results JSONB,
@@ -126,33 +138,8 @@ CREATE TABLE IF NOT EXISTS jockeys (
     is_stub BOOLEAN DEFAULT FALSE,
     jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-);
-
--- 1.4 trainers（調教師情報）JV_CH_CHOKYOSI 調教師マスタ3862バイトフル対応
-CREATE TABLE IF NOT EXISTS trainers (
-    trainer_cd VARCHAR(5) PRIMARY KEY,
-    trainer_name VARCHAR(34) NOT NULL,
-    trainer_name_phonetic VARCHAR(30),
-    trainer_name_eng VARCHAR(80),
-    trainer_short_name VARCHAR(8),
-    birth_date DATE,
-    gender_cd VARCHAR(1),
-    region_cd VARCHAR(1),
-    belonging_cd VARCHAR(1),
-    invitation_area VARCHAR(20),
-    issue_date DATE,
-    deletion_date DATE,
-    deletion_type VARCHAR(1),
-    record_type VARCHAR(1),
-    recent_results JSONB,
-    current_season_record JSONB,
-    prior_season_record JSONB,
-    career_record JSONB,
-    is_stub BOOLEAN DEFAULT FALSE,
-    jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_jockeys_trainer_cd FOREIGN KEY (trainer_cd) REFERENCES trainers(trainer_cd)
 );
 
 -- 1.5 horses（馬情報）JV_UM_UMA 競走馬マスタ1609バイトフル対応
@@ -166,16 +153,16 @@ CREATE TABLE IF NOT EXISTS horses (
     breed_cd VARCHAR(1),
     coat_color_cd VARCHAR(2),
     horse_symbol_cd VARCHAR(2),
-    belonging_cd VARCHAR(1),
+    region_cd VARCHAR(1),
     status VARCHAR(10),
-    record_type VARCHAR(1),
+    data_division VARCHAR(1),
     registration_date DATE,
     deletion_date DATE,
     jra_facility_flag VARCHAR(1),
     trainer_cd VARCHAR(5),
     trainer_short_name VARCHAR(8),
     invitation_area VARCHAR(20),
-    breeder_cd VARCHAR(5),
+    breeder_cd VARCHAR(8),
     breeder_name VARCHAR(72),
     birthplace_name VARCHAR(20),
     owner_cd VARCHAR(6),
@@ -229,7 +216,10 @@ CREATE TABLE IF NOT EXISTS horses (
     jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT chk_horses_status CHECK (status IS NULL OR status IN ('active', 'retired', 'deceased', 'deleted'))
+    CONSTRAINT chk_horses_status CHECK (status IS NULL OR status IN ('active', 'retired', 'deceased', 'deleted')),
+    CONSTRAINT fk_horses_trainer_cd FOREIGN KEY (trainer_cd) REFERENCES trainers(trainer_cd),
+    CONSTRAINT fk_horses_breeder_cd FOREIGN KEY (breeder_cd) REFERENCES breeders(breeder_cd),
+    CONSTRAINT fk_horses_owner_cd FOREIGN KEY (owner_cd) REFERENCES owners(owner_cd)
 );
 
 -- =============================================================================
@@ -237,14 +227,14 @@ CREATE TABLE IF NOT EXISTS horses (
 -- =============================================================================
 CREATE TABLE IF NOT EXISTS races (
     race_id VARCHAR(12) PRIMARY KEY,
-    date DATE NOT NULL,
-    year VARCHAR(4) GENERATED ALWAYS AS (LPAD((EXTRACT(YEAR FROM date)::INTEGER)::TEXT, 4, '0')) STORED,
-    month_day VARCHAR(4) GENERATED ALWAYS AS (LPAD((EXTRACT(MONTH FROM date)::INTEGER)::TEXT, 2, '0') || LPAD((EXTRACT(DAY FROM date)::INTEGER)::TEXT, 2, '0')) STORED,
+    race_date DATE NOT NULL,
+    year VARCHAR(4) GENERATED ALWAYS AS (LPAD((EXTRACT(YEAR FROM race_date)::INTEGER)::TEXT, 4, '0')) STORED,
+    month_day VARCHAR(4) GENERATED ALWAYS AS (LPAD((EXTRACT(MONTH FROM race_date)::INTEGER)::TEXT, 2, '0') || LPAD((EXTRACT(DAY FROM race_date)::INTEGER)::TEXT, 2, '0')) STORED,
     course_cd VARCHAR(2) NOT NULL,
     round_number VARCHAR(2) NOT NULL,
     day_number VARCHAR(2) NOT NULL,
     race_number INTEGER NOT NULL,
-    record_type VARCHAR(1),
+    data_division VARCHAR(1),
     weekday_cd VARCHAR(1),
     qualification_cd VARCHAR(3),
     weight_class_cd VARCHAR(1),
@@ -316,7 +306,7 @@ CREATE TABLE IF NOT EXISTS race_entries (
     horse_cd VARCHAR(10) NOT NULL,
     race_date DATE NOT NULL,
     interval_days INTEGER,
-    record_type VARCHAR(1),
+    data_division VARCHAR(1),
     course_cd VARCHAR(2),
     track_cd VARCHAR(2),
     distance INTEGER,
@@ -329,7 +319,7 @@ CREATE TABLE IF NOT EXISTS race_entries (
     breed_cd VARCHAR(1),
     coat_color_cd VARCHAR(2),
     horse_symbol_cd VARCHAR(2),
-    belonging_cd VARCHAR(1),
+    region_cd VARCHAR(1),
     jockey_cd VARCHAR(5),
     jockey_name VARCHAR(34),
     jockey_short_name VARCHAR(8),
@@ -351,11 +341,11 @@ CREATE TABLE IF NOT EXISTS race_entries (
     weight_diff INTEGER,
     is_cancelled BOOLEAN DEFAULT FALSE,
     exception_cd VARCHAR(1) DEFAULT '0',
-    dm_type VARCHAR(1),
-    dm_time VARCHAR(5),
-    dm_rank INTEGER,
-    dm_error_plus VARCHAR(4),
-    dm_error_minus VARCHAR(4),
+    post_dm_type VARCHAR(1),
+    post_dm_time VARCHAR(5),
+    post_dm_rank INTEGER,
+    post_dm_error_plus VARCHAR(4),
+    post_dm_error_minus VARCHAR(4),
     running_style_type VARCHAR(1),
     odds DECIMAL(10, 2),                 -- 単勝オッズ（倍率）。JV-Data は10倍の値を ETL で ÷10
     popularity INTEGER,
@@ -409,7 +399,7 @@ CREATE TABLE IF NOT EXISTS race_entries (
 ) PARTITION BY RANGE (race_date);
 
 -- パーティション（pg_partman による自動管理）
--- 2022年から現在年+2年先まで年単位パーティションを自動作成する。
+-- JV-Dataセットアップデータは1986年以降を提供するため、1986年からパーティションを作成する。
 -- 以降は pg_cron（毎月1日 02:00）で run_maintenance_proc() を実行し、
 -- 新年度パーティションが自動追加される。
 SELECT partman.create_parent(
@@ -417,9 +407,9 @@ SELECT partman.create_parent(
     p_control => 'race_date',
     p_interval => '1 year',
     p_premake => 2,
-    p_start_partition => '2020-01-01',
+    p_start_partition => '1986-01-01',
     p_default_table => true,
-    p_jobmon => true
+    p_jobmon => false
 );
 
 -- 検索用インデックスは schemas/indexes.sql をロード完了後に実行（大量ロード高速化）
@@ -478,22 +468,22 @@ CREATE TABLE IF NOT EXISTS course_records (
     course_cd VARCHAR(2) NOT NULL,
     track_cd VARCHAR(2) NOT NULL,
     distance INTEGER NOT NULL,
-    record_type VARCHAR(1) NOT NULL,
+    record_category VARCHAR(1) NOT NULL,
     record_time VARCHAR(4),
     record_time_sec NUMERIC(5, 2),
     set_race_id VARCHAR(12),
     set_date DATE,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (course_cd, track_cd, distance, record_type),
-    CONSTRAINT chk_course_records_record_type CHECK (record_type IN ('1', '2'))
+    PRIMARY KEY (course_cd, track_cd, distance, record_category),
+    CONSTRAINT chk_course_records_record_category CHECK (record_category IN ('1', '2'))
 );
 
 -- 3.3 odds（オッズ情報）単勝・複勝・枠連・馬連・ワイド・馬単の確定値（事後情報）を格納。JV_OD_ODDS / O1〜O4 のみ投入（O5/O6 はローダーで投入しない）（年単位パーティション）
 CREATE TABLE IF NOT EXISTS odds (
     id SERIAL,
     race_id VARCHAR(12) NOT NULL REFERENCES races(race_id),
-    race_date DATE NOT NULL,       -- パーティションキー（races.date から冗長化）
+    race_date DATE NOT NULL,       -- パーティションキー（races.race_date から冗長化）
     odds_type VARCHAR(20) NOT NULL,
     horse_number_1 INTEGER,
     horse_number_2 INTEGER,
@@ -516,15 +506,15 @@ SELECT partman.create_parent(
     p_control => 'race_date',
     p_interval => '1 year',
     p_premake => 2,
-    p_start_partition => '2020-01-01',
+    p_start_partition => '1986-01-01',
     p_default_table => true,
-    p_jobmon => true
+    p_jobmon => false
 );
 
--- 3.3 odds_win_history（単勝オッズ履歴）
+-- 3.4 odds_win_history（単勝オッズ履歴）
 CREATE TABLE IF NOT EXISTS odds_win_history (
     id SERIAL,
-    race_id VARCHAR(12) NOT NULL,
+    race_id VARCHAR(12) NOT NULL REFERENCES races(race_id),
     horse_number INTEGER NOT NULL,           -- 馬番（単勝のみなので常に1要素）
     odds_value DECIMAL(12, 2) NOT NULL,
     popularity INTEGER,
@@ -543,15 +533,16 @@ SELECT partman.create_parent(
     p_control => 'race_date',
     p_interval => '1 year',
     p_premake => 2,
-    p_start_partition => '2020-01-01',
+    p_start_partition => '1986-01-01',
     p_default_table => true,
-    p_jobmon => true
+    p_jobmon => false
 );
 
--- 3.4 payouts（払戻金情報）JV_HR_PAY（払戻金は億円級になるため BIGINT）
+-- 3.5 payouts（払戻金情報）JV_HR_PAY（払戻金は億円級になるため BIGINT）（年単位パーティション）
 CREATE TABLE IF NOT EXISTS payouts (
-    id SERIAL PRIMARY KEY,
+    id SERIAL,
     race_id VARCHAR(12) NOT NULL REFERENCES races(race_id),
+    race_date DATE NOT NULL,               -- パーティションキー（races.race_date から冗長化）
     payout_type VARCHAR(20) NOT NULL,
     horse_numbers JSONB NOT NULL,
     payout_amount BIGINT,
@@ -559,19 +550,21 @@ CREATE TABLE IF NOT EXISTS payouts (
     jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE(race_id, payout_type, horse_numbers)
+    PRIMARY KEY (id, race_date),
+    UNIQUE(race_id, payout_type, horse_numbers, race_date)
+) PARTITION BY RANGE (race_date);
+-- パーティション（pg_partman による自動管理）
+SELECT partman.create_parent(
+    p_parent_table => 'public.payouts',
+    p_control => 'race_date',
+    p_interval => '1 year',
+    p_premake => 2,
+    p_start_partition => '1986-01-01',
+    p_default_table => true,
+    p_jobmon => false
 );
--- 既存の payouts が INTEGER で作られている場合は BIGINT に変更（Phase 2 以降）
-DO $$
-BEGIN
-    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'payouts') THEN
-        IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'payouts' AND column_name = 'payout_amount' AND data_type = 'integer') THEN
-            ALTER TABLE payouts ALTER COLUMN payout_amount TYPE BIGINT;
-        END IF;
-    END IF;
-END $$;
 
--- 3.5 training_records（調教記録）JV_HC_HANRO / JV_WC_WOOD（年単位パーティション）
+-- 3.6 training_records（調教記録）JV_HC_HANRO / JV_WC_WOOD（年単位パーティション）
 CREATE TABLE IF NOT EXISTS training_records (
     id SERIAL,
     horse_cd VARCHAR(10) NOT NULL REFERENCES horses(horse_cd),
@@ -602,9 +595,9 @@ SELECT partman.create_parent(
     p_control => 'training_date',
     p_interval => '1 year',
     p_premake => 2,
-    p_start_partition => '2020-01-01',
+    p_start_partition => '1986-01-01',
     p_default_table => true,
-    p_jobmon => true
+    p_jobmon => false
 );
 
 -- =============================================================================
@@ -613,7 +606,7 @@ SELECT partman.create_parent(
 --        tables-races.md, tables-odds.md
 -- =============================================================================
 
--- 4.2 code_masters（コードマスター）
+-- 4.1 code_masters（コードマスター）
 CREATE TABLE IF NOT EXISTS code_masters (
     code_type VARCHAR(30) NOT NULL,
     code_value VARCHAR(10) NOT NULL,
@@ -625,7 +618,7 @@ CREATE TABLE IF NOT EXISTS code_masters (
     PRIMARY KEY (code_type, code_value)
 );
 
--- 4.3 pedigree_closure（血統閉包テーブル）
+-- 4.2 pedigree_closure（血統閉包テーブル）
 CREATE TABLE IF NOT EXISTS pedigree_closure (
     ancestor_cd VARCHAR(10) NOT NULL,
     descendant_cd VARCHAR(10) NOT NULL,
@@ -636,7 +629,7 @@ CREATE TABLE IF NOT EXISTS pedigree_closure (
     PRIMARY KEY (ancestor_cd, descendant_cd, generation)
 );
 
--- 4.4 breeding_horses（繁殖馬マスタ・HN）
+-- 4.3 breeding_horses（繁殖馬マスタ・HN）
 -- BLDN ストリームで取得。pedigree_closure の 4・5 代拡張に使用する。
 CREATE TABLE IF NOT EXISTS breeding_horses (
     breeding_reg_no VARCHAR(10) NOT NULL,
@@ -659,7 +652,7 @@ CREATE TABLE IF NOT EXISTS breeding_horses (
 );
 -- 検索用インデックスは schemas/indexes.sql を参照（README: init.sql にはインデックス定義を含めない）
 
--- 4.5 race_entries_extra（出走馬追加情報）
+-- 4.4 race_entries_extra（出走馬追加情報）
 CREATE TABLE IF NOT EXISTS race_entries_extra (
     id SERIAL PRIMARY KEY,
     race_id VARCHAR(12) NOT NULL,
@@ -676,7 +669,7 @@ CREATE TABLE IF NOT EXISTS race_entries_extra (
     CONSTRAINT fk_race_entries_extra_race_id FOREIGN KEY (race_id) REFERENCES races(race_id)
 );
 
--- 4.6 race_events（レース変更イベントログ）
+-- 4.5 race_events（レース変更イベントログ）
 CREATE TABLE IF NOT EXISTS race_events (
     id SERIAL,
     race_id VARCHAR(12) NOT NULL,
@@ -692,12 +685,12 @@ SELECT partman.create_parent(
     p_control => 'happened_at',
     p_interval => '1 year',
     p_premake => 2,
-    p_start_partition => '2020-01-01',
+    p_start_partition => '1986-01-01',
     p_default_table => true,
-    p_jobmon => true
+    p_jobmon => false
 );
 
--- 4.8 race_entry_snapshots（出走馬スナップショット履歴）
+-- 4.6 race_entry_snapshots（出走馬スナップショット履歴）
 CREATE TABLE IF NOT EXISTS race_entry_snapshots (
     id BIGSERIAL,
     race_id VARCHAR(12) NOT NULL,
@@ -715,12 +708,12 @@ SELECT partman.create_parent(
     p_control => 'snapshot_time',
     p_interval => '1 year',
     p_premake => 2,
-    p_start_partition => '2020-01-01',
+    p_start_partition => '1986-01-01',
     p_default_table => true,
-    p_jobmon => true
+    p_jobmon => false
 );
 
--- 4.11 error_logs（エラーログ）
+-- 4.7 error_logs（エラーログ）
 CREATE TABLE IF NOT EXISTS error_logs (
     id BIGSERIAL PRIMARY KEY,
     process_name VARCHAR(50) NOT NULL,
@@ -736,7 +729,7 @@ CREATE TABLE IF NOT EXISTS error_logs (
     resolution_note TEXT
 );
 
--- 4.12 audit_logs（データ監査ログ）
+-- 4.8 audit_logs（データ監査ログ）
 CREATE TABLE IF NOT EXISTS audit_logs (
     id BIGSERIAL PRIMARY KEY,
     table_name VARCHAR(50) NOT NULL,
@@ -748,11 +741,11 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     changed_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- 4.13 dm_mining_predictions（タイム型データマイニング予想）JV_DM_INFO
+-- 4.9 dm_mining_predictions（タイム型データマイニング予想）JV_DM_INFO
 CREATE TABLE IF NOT EXISTS dm_mining_predictions (
     race_id VARCHAR(12) NOT NULL REFERENCES races(race_id),
     horse_number SMALLINT NOT NULL,
-    record_type VARCHAR(1) NOT NULL,
+    prediction_phase VARCHAR(1) NOT NULL,
     dm_time VARCHAR(5),
     dm_error_plus VARCHAR(4),
     dm_error_minus VARCHAR(4),
@@ -760,32 +753,32 @@ CREATE TABLE IF NOT EXISTS dm_mining_predictions (
     made_hm VARCHAR(4),
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (race_id, horse_number, record_type)
+    PRIMARY KEY (race_id, horse_number, prediction_phase)
 );
 -- 検索用インデックスは schemas/indexes.sql を参照
 
--- 4.14 tm_mining_predictions（対戦型データマイニング予想）JV_TM_INFO
+-- 4.10 tm_mining_predictions（対戦型データマイニング予想）JV_TM_INFO
 CREATE TABLE IF NOT EXISTS tm_mining_predictions (
     race_id VARCHAR(12) NOT NULL REFERENCES races(race_id),
     horse_number SMALLINT NOT NULL,
-    record_type VARCHAR(1) NOT NULL,
+    prediction_phase VARCHAR(1) NOT NULL,
     tm_score VARCHAR(5),
     made_date DATE,
     made_hm VARCHAR(4),
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (race_id, horse_number, record_type)
+    PRIMARY KEY (race_id, horse_number, prediction_phase)
 );
 -- 検索用インデックスは schemas/indexes.sql を参照
 
--- 4.15 etl_watermarks（増分取得用水準）Phase 3 M3-2 用。設計書: 13-tables-auxiliary.md §8
+-- 4.11 etl_watermarks（増分取得用水準）Phase 3 M3-2 用。設計書: 13-tables-auxiliary.md §8
 CREATE TABLE IF NOT EXISTS etl_watermarks (
     phase VARCHAR(20) NOT NULL PRIMARY KEY,
     last_fetched_at TIMESTAMP WITH TIME ZONE NOT NULL,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- 4.15b training_records.race_id 推定更新（調教日以降のその馬の最初の出走を対応付け）
+-- 4.12 training_records.race_id 推定更新（調教日以降のその馬の最初の出走を対応付け）
 -- バッチ処理 + DISTINCT ON で大量データでも高速・低負荷に更新
 -- training_date をサブクエリから返し、UPDATE の WHERE 条件に含めることで
 -- パーティションプルーニングを有効にしている。
@@ -835,7 +828,7 @@ BEGIN
 END;
 $$;
 
--- 4.16 pedigree_closure 再構築プロシージャ（世代別 INSERT で再帰 CTE を廃止し高速化）
+-- 4.13 pedigree_closure 再構築プロシージャ（世代別 INSERT で再帰 CTE を廃止し高速化）
 CREATE OR REPLACE PROCEDURE refresh_pedigree_closure(p_max_generation INTEGER DEFAULT 4)
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -995,12 +988,38 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
--- race_entries.race_date 同期（races.date 更新時）
+-- updated_at トリガーを全テーブルにアタッチ
+-- パーティションテーブルの場合、親テーブルのトリガーは全パーティションに自動伝播する
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY[
+        'breeders', 'owners', 'jockeys', 'trainers', 'horses',
+        'races', 'race_entries', 'courses', 'course_records',
+        'odds', 'odds_win_history', 'payouts', 'training_records',
+        'code_masters', 'breeding_horses', 'race_entries_extra',
+        'dm_mining_predictions', 'tm_mining_predictions', 'etl_watermarks'
+    ]
+    LOOP
+        EXECUTE format(
+            'DROP TRIGGER IF EXISTS trg_updated_at_%I ON %I', tbl, tbl
+        );
+        EXECUTE format(
+            'CREATE TRIGGER trg_updated_at_%I '
+            'BEFORE UPDATE ON %I '
+            'FOR EACH ROW EXECUTE FUNCTION update_updated_at_column()',
+            tbl, tbl
+        );
+    END LOOP;
+END $$;
+
+-- race_entries.race_date 同期（races.race_date 更新時）
 CREATE OR REPLACE FUNCTION sync_race_date()
 RETURNS TRIGGER AS $$
 BEGIN
-    IF TG_OP = 'UPDATE' AND OLD.date IS DISTINCT FROM NEW.date THEN
-        UPDATE race_entries SET race_date = NEW.date
+    IF TG_OP = 'UPDATE' AND OLD.race_date IS DISTINCT FROM NEW.race_date THEN
+        UPDATE race_entries SET race_date = NEW.race_date
         WHERE race_id = NEW.race_id;
     END IF;
     RETURN NEW;
@@ -1009,7 +1028,7 @@ $$ LANGUAGE plpgsql;
 
 DROP TRIGGER IF EXISTS trg_sync_race_date ON races;
 CREATE TRIGGER trg_sync_race_date
-    AFTER UPDATE OF date ON races
+    AFTER UPDATE OF race_date ON races
     FOR EACH ROW EXECUTE FUNCTION sync_race_date();
 
 -- 血統名称更新伝播（horses.horse_name 更新時に子孫馬の血統名称を自動更新）
@@ -1061,10 +1080,19 @@ END;
 $$ LANGUAGE plpgsql;
 
 CREATE OR REPLACE FUNCTION ensure_trainer_exists() RETURNS TRIGGER AS $$
+DECLARE
+    v_name VARCHAR;
 BEGIN
     IF NEW.trainer_cd IS NOT NULL THEN
+        -- race_entries には trainer_name、jockeys には trainer_short_name があるため
+        -- テーブルごとに参照するカラムを切り替える
+        IF TG_TABLE_NAME = 'race_entries' THEN
+            v_name := NEW.trainer_name;
+        ELSIF TG_TABLE_NAME = 'jockeys' THEN
+            v_name := NEW.trainer_short_name;
+        END IF;
         INSERT INTO trainers (trainer_cd, trainer_name, is_stub, created_at, updated_at)
-        VALUES (NEW.trainer_cd, COALESCE(NEW.trainer_name, '未登録調教師'), TRUE, NOW(), NOW())
+        VALUES (NEW.trainer_cd, COALESCE(v_name, '未登録調教師'), TRUE, NOW(), NOW())
         ON CONFLICT (trainer_cd) DO NOTHING;
     END IF;
     RETURN NEW;
@@ -1092,6 +1120,39 @@ BEGIN
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
+
+-- ゴーストレコード作成トリガー（horses への挿入・更新時に参照先マスタが存在しない場合に自動作成）
+CREATE OR REPLACE FUNCTION ensure_horse_master_refs() RETURNS TRIGGER AS $$
+BEGIN
+    IF NEW.trainer_cd IS NOT NULL THEN
+        INSERT INTO trainers (trainer_cd, trainer_name, is_stub, created_at, updated_at)
+        VALUES (NEW.trainer_cd, COALESCE(NEW.trainer_short_name, '未登録調教師'), TRUE, NOW(), NOW())
+        ON CONFLICT (trainer_cd) DO NOTHING;
+    END IF;
+    IF NEW.breeder_cd IS NOT NULL THEN
+        INSERT INTO breeders (breeder_cd, breeder_name, is_stub, created_at, updated_at)
+        VALUES (NEW.breeder_cd, COALESCE(NEW.breeder_name, '未登録生産者'), TRUE, NOW(), NOW())
+        ON CONFLICT (breeder_cd) DO NOTHING;
+    END IF;
+    IF NEW.owner_cd IS NOT NULL THEN
+        INSERT INTO owners (owner_cd, owner_name, is_stub, created_at, updated_at)
+        VALUES (NEW.owner_cd, COALESCE(NEW.owner_name, '未登録馬主'), TRUE, NOW(), NOW())
+        ON CONFLICT (owner_cd) DO NOTHING;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_ensure_horse_master_refs ON horses;
+CREATE TRIGGER trg_ensure_horse_master_refs
+    BEFORE INSERT OR UPDATE ON horses
+    FOR EACH ROW EXECUTE FUNCTION ensure_horse_master_refs();
+
+-- ゴーストレコード作成トリガー（jockeys への挿入・更新時に所属調教師マスタが存在しない場合に自動作成）
+DROP TRIGGER IF EXISTS trg_ensure_trainer_exists_on_jockeys ON jockeys;
+CREATE TRIGGER trg_ensure_trainer_exists_on_jockeys
+    BEFORE INSERT OR UPDATE ON jockeys
+    FOR EACH ROW EXECUTE FUNCTION ensure_trainer_exists();
 
 DROP TRIGGER IF EXISTS trg_ensure_jockey_exists_before_insert ON race_entries;
 CREATE TRIGGER trg_ensure_jockey_exists_before_insert

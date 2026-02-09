@@ -414,8 +414,8 @@ async def run_realtime_loop(conn, target_date: date) -> None:
 def has_races_today(conn, target_date: date) -> bool:
     """当日にレースがあるか判定する."""
     result = conn.execute(text("""
-        SELECT COUNT(*) FROM races WHERE date = :date
-    """), {"date": target_date})
+        SELECT COUNT(*) FROM races WHERE race_date = :race_date
+    """), {"race_date": target_date})
     return result.scalar() > 0
 ```
 
@@ -636,7 +636,7 @@ def netkeiba_to_jvlink_key(conn, netkeiba_id: str) -> str | None:
         JVRTOpenのkey形式（例: 202602010511）、見つからない場合はNone
     """
     result = conn.execute(text("""
-        SELECT date, course_cd, race_number FROM races
+        SELECT race_date, course_cd, race_number FROM races
         WHERE race_id = :race_id
     """), {"race_id": netkeiba_id})
     row = result.fetchone()

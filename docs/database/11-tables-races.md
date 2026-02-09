@@ -37,14 +37,14 @@ CREATE TABLE races (
     -- ============================================
     -- 識別・開催情報（RACE_ID / レコードヘッダー）
     -- ============================================
-    date DATE NOT NULL,                -- レース開催日（KaisaiNengappi）
-    year VARCHAR(4) GENERATED ALWAYS AS (LPAD((EXTRACT(YEAR FROM date)::INTEGER)::TEXT, 4, '0')) STORED,
-    month_day VARCHAR(4) GENERATED ALWAYS AS (LPAD((EXTRACT(MONTH FROM date)::INTEGER)::TEXT, 2, '0') || LPAD((EXTRACT(DAY FROM date)::INTEGER)::TEXT, 2, '0')) STORED,
+    race_date DATE NOT NULL,           -- レース開催日（KaisaiNengappi）
+    year VARCHAR(4) GENERATED ALWAYS AS (LPAD((EXTRACT(YEAR FROM race_date)::INTEGER)::TEXT, 4, '0')) STORED,
+    month_day VARCHAR(4) GENERATED ALWAYS AS (LPAD((EXTRACT(MONTH FROM race_date)::INTEGER)::TEXT, 2, '0') || LPAD((EXTRACT(DAY FROM race_date)::INTEGER)::TEXT, 2, '0')) STORED,
     course_cd VARCHAR(2) NOT NULL,     -- 競馬場コード
     round_number VARCHAR(2) NOT NULL,  -- 回次
     day_number VARCHAR(2) NOT NULL,    -- 日次
     race_number INTEGER NOT NULL,     -- レース番号
-    record_type VARCHAR(1),              -- データ区分（1:出走馬名表 2:出馬表 3-7:速報〜成績 9:中止 0:削除）
+    data_division VARCHAR(1),              -- データ区分（1:出走馬名表 2:出馬表 3-7:速報〜成績 9:中止 0:削除）
     weekday_cd VARCHAR(1),             -- 曜日コード
     qualification_cd VARCHAR(3),       -- 競走記号コード（RACE_JYOKEN.KigoCD）
     weight_class_cd VARCHAR(1),        -- 重量種別コード（RACE_JYOKEN.JyuryoCD）
@@ -134,9 +134,9 @@ CREATE TABLE race_entries (
     id BIGSERIAL,                         -- 主キー（サロゲート）。パーティションのため race_date と複合
     race_id VARCHAR(12) NOT NULL,         -- レース識別子（YYYYKKJJRRNN形式）。races.race_id を参照
     horse_cd VARCHAR(10) NOT NULL,       -- 血統登録番号。horses.horse_cd を参照
-    race_date DATE NOT NULL,             -- パーティションキー（races.date から冗長化）
+    race_date DATE NOT NULL,             -- パーティションキー（races.race_date から冗長化）
     interval_days INTEGER,               -- 前走からの日数（データロード時に Python で一括計算）
-    record_type VARCHAR(1),              -- データ区分（1:出走馬名表 2:出馬表 3-7:速報〜成績 9:中止 0:削除）
+    data_division VARCHAR(1),              -- データ区分（1:出走馬名表 2:出馬表 3-7:速報〜成績 9:中止 0:削除）
     
     -- 検索用非正規化カラム（races から同期）
     course_cd VARCHAR(2),                -- 競馬場コード（コード表2000）
@@ -160,7 +160,7 @@ CREATE TABLE race_entries (
     breed_cd VARCHAR(1),                 -- 品種コード（コード表2201、horses から冗長化）
     coat_color_cd VARCHAR(2),            -- 毛色コード（コード表2203）
     horse_symbol_cd VARCHAR(2),           -- 馬記号コード（コード表2204）
-    belonging_cd VARCHAR(1),             -- 東西所属コード（コード表2301）
+    region_cd VARCHAR(1),                -- 東西所属コード（コード表2301）
     
     -- 騎手・調教師情報
     jockey_cd VARCHAR(5),                 -- 騎手コード。jockeys.jockey_cd を参照
@@ -189,12 +189,12 @@ CREATE TABLE race_entries (
     is_cancelled BOOLEAN DEFAULT FALSE,  -- 出走取消フラグ（exception_cd から導出可能）
     exception_cd VARCHAR(1) DEFAULT '0',  -- 異常区分コード（取消・除外・中止・失格、コード表2101）
     
-    -- マイニング情報（DM/TM等、別レコード由来）
-    dm_type VARCHAR(1),                  -- マイニング区分（1:前日 2:当日 3:直前）
-    dm_time VARCHAR(5),                   -- マイニング予想走破タイム（9分99秒99形式）
-    dm_rank INTEGER,                      -- マイニング予想順位（01～18位）
-    dm_error_plus VARCHAR(4),             -- マイニング予想誤差(信頼度)＋（99秒99で設定）
-    dm_error_minus VARCHAR(4),            -- マイニング予想誤差(信頼度)－（99秒99で設定）
+    -- マイニング情報（DM/TM等、別レコード由来・確定値）
+    post_dm_type VARCHAR(1),                  -- マイニング区分（1:前日 2:当日 3:直前）。レース確定後の確定値
+    post_dm_time VARCHAR(5),                   -- マイニング予想走破タイム（9分99秒99形式）。レース確定後の確定値
+    post_dm_rank INTEGER,                      -- マイニング予想順位（01～18位）。レース確定後の確定値
+    post_dm_error_plus VARCHAR(4),             -- マイニング予想誤差(信頼度)＋（99秒99で設定）。レース確定後の確定値
+    post_dm_error_minus VARCHAR(4),            -- マイニング予想誤差(信頼度)－（99秒99で設定）。レース確定後の確定値
     running_style_type VARCHAR(1),        -- 今回レース脚質判定（1:逃 2:先 3:差 4:追 0:初期値）
     
     -- オッズ・人気
@@ -318,7 +318,7 @@ JV-Data の賞金は **百円単位**（本賞金・付加賞金・獲得賞金�
 
 ### race_dateの同期メカニズム
 
-`race_entries.race_date`は`races.date`から冗長化されたフィールドであり、パーティションキーとして使用されるため、**必須で同期**する必要がある。
+`race_entries.race_date`は`races.race_date`から冗長化されたフィールドであり、パーティションキーとして使用されるため、**必須で同期**する必要がある。
 
 **同期トリガー**:
 
@@ -327,25 +327,25 @@ JV-Data の賞金は **百円単位**（本賞金・付加賞金・獲得賞金�
 CREATE OR REPLACE FUNCTION sync_race_date()
 RETURNS TRIGGER AS $$
 BEGIN
-    IF TG_OP = 'UPDATE' AND OLD.date IS DISTINCT FROM NEW.date THEN
-        UPDATE race_entries SET race_date = NEW.date
+    IF TG_OP = 'UPDATE' AND OLD.race_date IS DISTINCT FROM NEW.race_date THEN
+        UPDATE race_entries SET race_date = NEW.race_date
         WHERE race_id = NEW.race_id;
     END IF;
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
 
--- races.date更新時にrace_entries.race_dateを自動同期
+-- races.race_date更新時にrace_entries.race_dateを自動同期
 CREATE TRIGGER trg_sync_race_date
-AFTER UPDATE OF date ON races
+AFTER UPDATE OF race_date ON races
 FOR EACH ROW EXECUTE FUNCTION sync_race_date();
 ```
 
 **ETL時の同期ルール**:
 
-- `race_entries`挿入時: `race_date`は必ず`races.date`から取得して設定する
-- `races.date`更新時: トリガーにより自動的に`race_entries.race_date`が更新される
-- 整合性チェック: 日次バッチで`race_entries.race_date`と`races.date`の一致を確認する
+- `race_entries`挿入時: `race_date`は必ず`races.race_date`から取得して設定する
+- `races.race_date`更新時: トリガーにより自動的に`race_entries.race_date`が更新される
+- 整合性チェック: 日次バッチで`race_entries.race_date`と`races.race_date`の一致を確認する
 
 → 参照: [40-etl-overview.md#冗長フィールドの同期ルール](40-etl-overview.md#冗長フィールドの同期ルール)
 
@@ -406,7 +406,7 @@ SELECT partman.create_parent(
     p_premake => 2,
     p_start_partition => '2020-01-01',
     p_default_table => true,
-    p_jobmon => true
+    p_jobmon => false
 );
 ```
 

@@ -351,8 +351,8 @@ def save_realtime_records(
                 race_id,
                 len(se_list),
             )
-            # 成績確定（record_type='7'）のSEが含まれていれば post_race 対象
-            if any(se.get("record_type") == "7" for se in se_list):
+            # 成績確定（data_division='7'）のSEが含まれていれば post_race 対象
+            if any(se.get("data_division") == "7" for se in se_list):
                 post_race_snapshot_ids.append(race_id)
         except Exception as e:
             nested.rollback()
@@ -496,8 +496,7 @@ def _update_race_entries_odds(conn: Connection, rows: list[dict[str, Any]]) -> N
         conn.execute(
             text("""
                 UPDATE race_entries
-                SET odds = :odds_value,
-                    updated_at = CURRENT_TIMESTAMP
+                SET odds = :odds_value
                 WHERE race_id = :race_id AND horse_number = :horse_number
             """),
             {
@@ -529,8 +528,7 @@ def _update_body_weight(conn: Connection, rows: list[dict[str, Any]]) -> None:
             text("""
                 UPDATE race_entries
                 SET body_weight = :body_weight,
-                    weight_diff = :weight_diff,
-                    updated_at = CURRENT_TIMESTAMP
+                    weight_diff = :weight_diff
                 WHERE race_id = :race_id AND horse_number = :horse_number
             """),
             {
@@ -563,8 +561,7 @@ def _update_weather(conn: Connection, parsed: dict[str, Any]) -> None:
                     track_moisture = COALESCE(:track_moisture, track_moisture),
                     weather_cd_before = COALESCE(:weather_cd_before, weather_cd_before),
                     track_condition_cd_before = COALESCE(:track_condition_cd_before, track_condition_cd_before),
-                    track_moisture_before = COALESCE(:track_moisture_before, track_moisture_before),
-                    updated_at = CURRENT_TIMESTAMP
+                    track_moisture_before = COALESCE(:track_moisture_before, track_moisture_before)
                 WHERE race_id LIKE :race_id_prefix || '%'
             """),
             {
@@ -603,8 +600,7 @@ def _update_exception(conn: Connection, parsed: dict[str, Any]) -> None:
         conn.execute(
             text("""
                 UPDATE race_entries
-                SET exception_cd = :exception_cd,
-                    updated_at = CURRENT_TIMESTAMP
+                SET exception_cd = :exception_cd
                 WHERE race_id = :race_id AND horse_number = :horse_number
             """),
             {
@@ -641,8 +637,7 @@ def _update_jockey_change(conn: Connection, parsed: dict[str, Any]) -> None:
             text("""
                 UPDATE race_entries
                 SET jockey_cd = COALESCE(:jockey_cd, jockey_cd),
-                    jockey_cd_before = COALESCE(:jockey_cd_before, jockey_cd_before),
-                    updated_at = CURRENT_TIMESTAMP
+                    jockey_cd_before = COALESCE(:jockey_cd_before, jockey_cd_before)
                 WHERE race_id = :race_id AND horse_number = :horse_number
             """),
             {
@@ -690,8 +685,7 @@ def _update_start_time(conn: Connection, parsed: dict[str, Any]) -> None:
                 UPDATE races
                 SET start_time = COALESCE(:start_time, start_time),
                     start_time_value = COALESCE(:start_time_value, start_time_value),
-                    start_time_before = COALESCE(:start_time_before, start_time_before),
-                    updated_at = CURRENT_TIMESTAMP
+                    start_time_before = COALESCE(:start_time_before, start_time_before)
                 WHERE race_id = :race_id
             """),
             {
@@ -733,8 +727,7 @@ def _update_course_change(conn: Connection, parsed: dict[str, Any]) -> None:
                 SET distance = COALESCE(:distance, distance),
                     track_cd = COALESCE(:track_cd, track_cd),
                     distance_before = COALESCE(:distance_before, distance_before),
-                    track_cd_before = COALESCE(:track_cd_before, track_cd_before),
-                    updated_at = CURRENT_TIMESTAMP
+                    track_cd_before = COALESCE(:track_cd_before, track_cd_before)
                 WHERE race_id = :race_id
             """),
             {
@@ -834,8 +827,7 @@ def _detect_and_save_anomalies(conn: Connection, race_id: str) -> None:
                 conn.execute(
                     text("""
                         UPDATE race_entries
-                        SET odds_anomaly = :anomaly,
-                            updated_at = CURRENT_TIMESTAMP
+                        SET odds_anomaly = :anomaly
                         WHERE race_id = :race_id AND horse_number = :horse_number
                     """),
                     {
@@ -861,7 +853,7 @@ def netkeiba_to_jvlink_key(conn: Connection, netkeiba_id: str) -> str | None:
     """
     result = conn.execute(
         text("""
-            SELECT date, course_cd, race_number FROM races
+            SELECT race_date, course_cd, race_number FROM races
             WHERE race_id = :race_id
         """),
         {"race_id": netkeiba_id},
@@ -884,9 +876,9 @@ def get_today_courses(conn: Connection, target_date: date) -> list[str]:
     result = conn.execute(
         text("""
             SELECT DISTINCT course_cd FROM races
-            WHERE date = :date AND course_cd IS NOT NULL
+            WHERE race_date = :race_date AND course_cd IS NOT NULL
         """),
-        {"date": target_date},
+        {"race_date": target_date},
     )
     return [row[0] for row in result.fetchall()]
 
@@ -900,11 +892,11 @@ def get_races_for_date(
         レース情報のリスト（race_id, course_cd, race_number, start_time_value）
     """
     query = """
-        SELECT race_id, course_cd, race_number, start_time_value, date
+        SELECT race_id, course_cd, race_number, start_time_value, race_date
         FROM races
-        WHERE date = :date
+        WHERE race_date = :race_date
     """
-    params: dict = {"date": target_date}
+    params: dict = {"race_date": target_date}
 
     if courses:
         query += " AND course_cd = ANY(:courses)"
@@ -919,7 +911,7 @@ def get_races_for_date(
             "course_cd": row[1],
             "race_number": row[2],
             "start_time": row[3],
-            "date": row[4],
+            "race_date": row[4],
         }
         for row in result.fetchall()
     ]
@@ -1027,7 +1019,7 @@ def process_race_realtime(
         成功した場合True
     """
     race_id = race["race_id"]
-    race_date = race["date"]
+    race_date = race["race_date"]
     course_cd = race["course_cd"]
     race_number = race["race_number"]
 
@@ -1293,7 +1285,7 @@ def realtime(
                         "course_cd": row.course_cd,
                         "race_number": row.race_number,
                         "start_time": row.start_time_value,
-                        "date": row.date,
+                        "race_date": row.race_date,
                     }
 
                     # dataspecs が指定されている場合はそれを使用

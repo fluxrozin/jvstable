@@ -274,8 +274,7 @@ def handle_jg_record(
                 text("""
                     UPDATE race_entries
                     SET exception_cd = :exception_cd,
-                        is_cancelled = TRUE,
-                        updated_at = CURRENT_TIMESTAMP
+                        is_cancelled = TRUE
                     WHERE race_id = :race_id AND horse_cd = :horse_cd
                 """),
                 {

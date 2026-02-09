@@ -43,14 +43,10 @@ erDiagram
 
 ```mermaid
 erDiagram
-    races ||--|{ odds_win_history : "has (no FK)"
     races ||--|{ race_events : "has (no FK)"
     races ||--|{ race_entry_snapshots : "has (no FK)"
 
-    jockeys }o--|| trainers : "belongs_to (no FK)"
-    horses }o--|| breeders : "bred_by (no FK)"
-    horses }o--|| trainers : "trained_by (no FK)"
-    horses }o--|| owners : "owned_by (no FK)"
+    jockeys }o--|| trainers : "belongs_to (FK)"
     horses |o--|| horses : "sire (no FK)"
     horses |o--|| horses : "dam (no FK)"
 
@@ -79,14 +75,14 @@ races (1) ────< (N) tm_mining_predictions
 **FK制約なし（論理的関連のみ）**:
 
 ```
-races (1) ···· (N) odds_win_history（パーティションテーブル、アプリケーション層で整合性担保）
-races (1) ···· (N) race_events（イベントログ、疎結合）
-races (1) ···· (N) race_entry_snapshots（スナップショット履歴、疎結合）
+races (1) ──── (N) odds_win_history（FK制約あり、PostgreSQL 18でパーティションテーブルのFK対応済み）
+races (1) ···· (N) race_events（イベントログ、疎結合。下記参照）
+races (1) ···· (N) race_entry_snapshots（スナップショット履歴、疎結合。下記参照）
 
-trainers (1) ···· (N) jockeys（所属騎手。地方・海外騎手対応のためFK省略）
-breeders (1) ···· (N) horses（生産者。マスタ間の緩い結合）
-trainers (1) ···· (N) horses（管理調教師。マスタ間の緩い結合）
-owners (1) ···· (N) horses（馬主。マスタ間の緩い結合）
+trainers (1) ──── (N) jockeys（所属調教師。FK制約あり＋ゴーストレコードトリガーで整合性担保）
+trainers (1) ──── (N) horses（管理調教師。FK制約あり＋ゴーストレコードトリガーで整合性担保）
+breeders (1) ──── (N) horses（生産者。FK制約あり＋ゴーストレコードトリガーで整合性担保）
+owners (1) ──── (N) horses（馬主。FK制約あり＋ゴーストレコードトリガーで整合性担保）
 
 horses.sire_cd ····> horses.horse_cd（父馬。自己参照循環回避のためFK省略）
 horses.dam_cd ····> horses.horse_cd（母馬。同上）
@@ -119,10 +115,31 @@ CONSTRAINT fk_race_entries_owner_cd FOREIGN KEY (owner_cd) REFERENCES owners(own
 CONSTRAINT fk_race_entries_extra_race_id FOREIGN KEY (race_id) REFERENCES races(race_id)
 ```
 
+#### horses テーブル（名前付き CONSTRAINT）
+
+```sql
+CONSTRAINT fk_horses_trainer_cd FOREIGN KEY (trainer_cd) REFERENCES trainers(trainer_cd)
+CONSTRAINT fk_horses_breeder_cd FOREIGN KEY (breeder_cd) REFERENCES breeders(breeder_cd)
+CONSTRAINT fk_horses_owner_cd FOREIGN KEY (owner_cd) REFERENCES owners(owner_cd)
+```
+
+※ ゴーストレコードトリガー `ensure_horse_master_refs()` により、参照先マスタが存在しない場合はスタブを自動作成する。
+
+#### jockeys テーブル（名前付き CONSTRAINT）
+
+```sql
+CONSTRAINT fk_jockeys_trainer_cd FOREIGN KEY (trainer_cd) REFERENCES trainers(trainer_cd)
+```
+
+※ ゴーストレコードトリガー `ensure_trainer_exists()` により、所属調教師マスタが存在しない場合はスタブを自動作成する。
+
 #### その他のテーブル（インライン REFERENCES）
 
 ```sql
 -- odds
+race_id VARCHAR(12) NOT NULL REFERENCES races(race_id)
+
+-- odds_win_history
 race_id VARCHAR(12) NOT NULL REFERENCES races(race_id)
 
 -- payouts
@@ -143,14 +160,16 @@ race_id VARCHAR(12) NOT NULL REFERENCES races(race_id)
 | テーブル | フィールド | 参照先 | 理由 |
 |---------|-----------|--------|------|
 | `horses` | `sire_cd`, `dam_cd` 等 | `horses.horse_cd` | 自己参照による初期ロード時の循環参照回避のため |
-| `horses` | `breeder_cd` | `breeders.breeder_cd` | マスタ間の緩い結合（ロード順序の柔軟性確保） |
-| `horses` | `trainer_cd` | `trainers.trainer_cd` | 同上 |
-| `horses` | `owner_cd` | `owners.owner_cd` | 同上 |
-| `jockeys` | `trainer_cd` | `trainers.trainer_cd` | 地方・海外騎手はJRA調教師を持たない場合があるため |
-| `odds_win_history` | `race_id` | `races.race_id` | パーティションテーブルのためFK省略。アプリケーション層で整合性を担保する |
-| `race_events` | `race_id` | `races.race_id` | イベントログの疎結合設計のため |
-| `race_entry_snapshots` | `race_id` | `races.race_id` | スナップショット履歴の疎結合設計のため |
+| `race_events` | `race_id` | `races.race_id` | イベントログの疎結合設計（後述） |
+| `race_entry_snapshots` | `race_id` | `races.race_id` | スナップショット履歴の疎結合設計（後述） |
 | `breeding_horses` | `horse_cd` | `horses.horse_cd` | コード体系が異なる場合があるため（繁殖登録番号 vs 血統登録番号） |
+
+**`race_events` / `race_entry_snapshots` に FK を設定しない理由**:
+
+1. **書き込み保証**: レース変更イベント（出走取消、騎手変更等）やスナップショットは、対象レースの状態に関わらず確実に記録する必要がある。FK 制約があるとレースが存在しない一時的なタイミングで INSERT が失敗する
+2. **削除時の独立性**: レースデータの再投入（DELETE → INSERT）時にイベントログまで連鎖削除（CASCADE）されるのは不適切である。ON DELETE SET NULL は `race_id NOT NULL` と矛盾し、ON DELETE RESTRICT はレースの再投入を妨げる
+3. **ログの性質**: これらはレースの「付属データ」ではなく「発生した事実の記録」であり、参照先の存在に依存しない設計が適切である
+4. **整合性の担保**: アプリケーション層で `race_id` の存在チェックを行い、データ品質モニタリング（`race_events.race_id NOT IN (SELECT race_id FROM races)` の定期検知）で補完する
 
 ---
 
@@ -242,6 +261,11 @@ FOR EACH ROW EXECUTE FUNCTION ensure_owner_exists();
 CREATE TRIGGER trg_ensure_horse_exists_before_insert
 BEFORE INSERT OR UPDATE ON race_entries
 FOR EACH ROW EXECUTE FUNCTION ensure_horse_exists();
+
+-- jockeys テーブル: 所属調教師のゴーストレコード作成
+CREATE TRIGGER trg_ensure_trainer_exists_on_jockeys
+BEFORE INSERT OR UPDATE ON jockeys
+FOR EACH ROW EXECUTE FUNCTION ensure_trainer_exists();
 ```
 
 ### ETL順序
@@ -450,8 +474,8 @@ CHECK (status IS NULL OR status IN ('active', 'retired', 'deceased', 'deleted'))
 
 ```sql
 -- レコード種別（1: コースレコード, 2: タイムレコード）
-ALTER TABLE course_records ADD CONSTRAINT chk_course_records_record_type 
-CHECK (record_type IN ('1', '2'));
+ALTER TABLE course_records ADD CONSTRAINT chk_course_records_record_category 
+CHECK (record_category IN ('1', '2'));
 ```
 
 ### ユニーク制約
@@ -481,8 +505,8 @@ ALTER TABLE odds ADD UNIQUE (race_id, odds_type, horse_numbers, race_date);
 -- 単勝オッズ履歴の一意性（パーティションキー含む）
 ALTER TABLE odds_win_history ADD UNIQUE (race_id, horse_number, announcement_timestamp, race_date);
 
--- 払戻金の一意性
-ALTER TABLE payouts ADD UNIQUE (race_id, payout_type, horse_numbers);
+-- 払戻金の一意性（パーティションキー含む）
+ALTER TABLE payouts ADD UNIQUE (race_id, payout_type, horse_numbers, race_date);
 
 -- 調教記録の一意性（パーティションキー含む）
 ALTER TABLE training_records ADD UNIQUE (horse_cd, training_date, training_time, course_type, training_course_cd);
@@ -528,11 +552,11 @@ CREATE UNIQUE INDEX idx_race_entries_tentative ON race_entries (race_id, horse_c
 
 **実装箇所**: `schemas/init.sql`
 
-**目的**: `races.date`が更新された際に、関連する`race_entries.race_date`を自動的に同期する。
+**目的**: `races.race_date`が更新された際に、関連する`race_entries.race_date`を自動的に同期する。
 
 **定義場所**: [11-tables-races.md](11-tables-races.md#race_dateの同期メカニズム)
 
-**動作**: `races.date`が変更された場合、同じ`race_id`を持つすべての`race_entries`レコードの`race_date`を更新する。
+**動作**: `races.race_date`が変更された場合、同じ`race_id`を持つすべての`race_entries`レコードの`race_date`を更新する。
 
 #### 8.3.2 `trg_update_descendant_pedigree`（血統名称更新伝播）
 

@@ -84,7 +84,7 @@ DataLoader から抽出された責務別モジュール群。
 | `orchestration.buffers/` | バッファ管理パッケージ。一覧は 2.2.1 参照 |
 | `orchestration.progress` | レジューム用進捗管理（`logs/load_progress.json` の読み書き） |
 | `orchestration.metrics` | メトリクス収集・出力（処理件数、経過時間のログ出力、ボトルネック分析） |
-| `orchestration.audit` | ロード結果の照合・監査（`race_entries.race_date` vs `races.date` の整合性チェック等） |
+| `orchestration.audit` | ロード結果の照合・監査（`race_entries.race_date` vs `races.race_date` の整合性チェック等） |
 | `orchestration.check_stubs` | 残留ゴースト検知（7日以上 `is_stub=TRUE` のレコード） |
 | `orchestration.derived_columns` | 派生カラムの一括計算・更新（`interval_days`, `post_speed_figure` 等） |
 | `orchestration.constants` | 定数定義（バッチサイズ、コミット間隔、JV-Link バッファサイズなど） |

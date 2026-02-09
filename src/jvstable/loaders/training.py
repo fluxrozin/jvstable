@@ -156,8 +156,7 @@ def upsert_training_records_batch(conn: Conn, rows: List[Dict[str, Any]]) -> Non
             evaluation_rank = EXCLUDED.evaluation_rank,
             training_comment = EXCLUDED.training_comment,
             race_id = EXCLUDED.race_id,
-            jv_created_date = EXCLUDED.jv_created_date,
-            updated_at = CURRENT_TIMESTAMP
+            jv_created_date = EXCLUDED.jv_created_date
         """
     )
     conn.execute(stmt, flat)
@@ -227,8 +226,7 @@ def upsert_training_record(engine: Engine, data: Dict[str, Any]) -> None:
                     furlong_4_time = EXCLUDED.furlong_4_time,
                     lap_1_time = EXCLUDED.lap_1_time,
                     source_type = EXCLUDED.source_type,
-                    jv_created_date = EXCLUDED.jv_created_date,
-                    updated_at = CURRENT_TIMESTAMP
+                    jv_created_date = EXCLUDED.jv_created_date
             """),
             {
                 "horse_cd": horse_cd,

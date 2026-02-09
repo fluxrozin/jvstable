@@ -186,8 +186,7 @@ def test_stub_overwritten_by_real_master_data(db_engine) -> None:
                 VALUES ('1234567890', '正式馬名', FALSE)
                 ON CONFLICT (horse_cd) DO UPDATE SET
                     horse_name = EXCLUDED.horse_name,
-                    is_stub = EXCLUDED.is_stub,
-                    updated_at = CURRENT_TIMESTAMP
+                    is_stub = EXCLUDED.is_stub
             """)
         )
 

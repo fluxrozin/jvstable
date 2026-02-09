@@ -86,7 +86,7 @@ CREATE TABLE course_records (
     course_cd VARCHAR(2) NOT NULL,       -- 競馬場コード（コード表2000）
     track_cd VARCHAR(2) NOT NULL,        -- トラックコード（コード表2009）
     distance INTEGER NOT NULL,          -- 距離（メートル）
-    record_type VARCHAR(1) NOT NULL,    -- レコード区分（1:基準タイム 2:コースレコード）
+    record_category VARCHAR(1) NOT NULL,    -- レコード区分（1:基準タイム 2:コースレコード）
     
     record_time VARCHAR(4),             -- レコードタイム（例: 1085 = 1:08.5、JV_RC_RECORD.RecTime）
     record_time_sec NUMERIC(5, 2),      -- 秒数（例: 1085 → 68.5秒）。ETL で record_time から Python が算出して投入
@@ -98,14 +98,14 @@ CREATE TABLE course_records (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     
-    PRIMARY KEY (course_cd, track_cd, distance, record_type),
-    CONSTRAINT chk_record_type CHECK (record_type IN ('1', '2'))
+    PRIMARY KEY (course_cd, track_cd, distance, record_category),
+    CONSTRAINT chk_course_records_record_category CHECK (record_category IN ('1', '2'))
 );
 ```
 
 **インデックス定義**: `schemas/indexes.sql` を参照。コース参照用に `(course_cd, track_cd, distance)` の検索が主であるため、主キーで十分な場合が多い。
 
-**ETL**: RC レコード受信時、またはレース事後情報で `post_record_update_type` が '1' または '2' のときに `(course_cd, track_cd, distance, record_type)` をキーに UPSERT する。races の `post_record_type` / `post_record_time` は race フェーズで本テーブルを `(course_cd, track_cd, distance, record_type='2')` で参照して投入する（全レースでそのコースの現在のコースレコードを参照用に投入）。
+**ETL**: RC レコード受信時、またはレース事後情報で `post_record_update_type` が '1' または '2' のときに `(course_cd, track_cd, distance, record_category)` をキーに UPSERT する。races の `post_record_type` / `post_record_time` は race フェーズで本テーブルを `(course_cd, track_cd, distance, record_category='2')` で参照して投入する（全レースでそのコースの現在のコースレコードを参照用に投入）。
 
 ---
 
@@ -141,16 +141,16 @@ CREATE TABLE horses (
     breed_cd VARCHAR(1),                -- 品種コード
     coat_color_cd VARCHAR(2),           -- 毛色コード
     horse_symbol_cd VARCHAR(2),        -- 馬記号コード（UmaKigoCD）
-    belonging_cd VARCHAR(1),            -- 東西所属コード（1:関東, 2:関西, 3:地方, 4:外国）
+    region_cd VARCHAR(1),               -- 東西所属コード（1:関東, 2:関西, 3:地方, 4:外国）
     status VARCHAR(10),                 -- ステータス（'active':現役, 'retired':引退, 'deceased':死亡, 'deleted':抹消）
-    record_type VARCHAR(1),              -- データ区分（レコードヘッダ）
+    data_division VARCHAR(1),              -- データ区分（レコードヘッダ）
     registration_date DATE,             -- 競走馬登録年月日（RegDate）
     deletion_date DATE,                 -- 競走馬抹消年月日（DelDate）
     jra_facility_flag VARCHAR(1),       -- JRA施設在きゅうフラグ（ZaikyuFlag）
     trainer_cd VARCHAR(5),              -- 調教師コード（ChokyosiCode）
     trainer_short_name VARCHAR(8),      -- 調教師名略称（ChokyosiRyakusyo）
     invitation_area VARCHAR(20),        -- 招待地域名（Syotai）
-    breeder_cd VARCHAR(5),              -- 生産者コード（breedersテーブル参照）
+    breeder_cd VARCHAR(8),              -- 生産者コード（breedersテーブル参照）
     breeder_name VARCHAR(72),           -- 生産者名（BreederName）
     birthplace_name VARCHAR(20),        -- 産地名（SanchiName）
     owner_cd VARCHAR(6),                -- 馬主コード（BanusiCode）
@@ -236,6 +236,20 @@ CREATE TABLE horses (
     CONSTRAINT chk_horses_status CHECK (status IS NULL OR status IN ('active', 'retired', 'deceased', 'deleted'))
 );
 ```
+
+**`status` カラムの変換ロジック**:
+
+他のマスタテーブル（`jockeys`, `trainers`）では JV-Data の `DelKubun`（抹消区分）をそのまま `deletion_type` として保持するが、`horses` テーブルでは ETL 時にアプリケーション向けの `status` に変換する。
+
+| JV-Data `DelKubun` | `status` 値 | 意味 |
+|---|---|---|
+| `'0'` | `'active'` | 現役 |
+| `'1'` | `'retired'` | 抹消（引退） |
+| 空・NULL | `NULL` | 未確定 |
+
+CHECK 制約では `'deceased'`（死亡）・`'deleted'`（登録抹消）も許容するが、現在の ETL では `DelKubun` の `0`/`1` の2値のみ使用する。将来的に外部データソースからの補完で `deceased` 等を設定する拡張が可能である。
+
+変換は `src/jvstable/loaders/masters/horses.py` の `_build_horse_params()` で実行される。`horses` テーブルには `deletion_type` カラムは存在せず、`status` に一本化されている。
 
 **インデックス定義**: `schemas/indexes.sql` を参照。特に血統検索用インデックス（`idx_horses_sire_cd`、`idx_horses_dam_cd`、`idx_horses_dam_sire_cd`）は重要。
 
@@ -353,8 +367,7 @@ CREATE TABLE jockeys (
     gender_cd VARCHAR(1),                -- 性別区分
     license_cd VARCHAR(1),               -- 騎乗資格コード
     apprentice_cd VARCHAR(1),            -- 見習コード
-    region_cd VARCHAR(1),                -- 東西所属コード
-    belonging_cd VARCHAR(1),             -- 所属コード（1:関東, 2:関西, 3:地方, 4:外国）
+    region_cd VARCHAR(1),                -- 東西所属コード（1:関東, 2:関西, 3:地方, 4:外国）
     invitation_area VARCHAR(20),         -- 招待地域名
     
     -- 所属情報
@@ -367,7 +380,7 @@ CREATE TABLE jockeys (
     deletion_type VARCHAR(1),            -- 抹消区分
     
     -- 騎手マスタフル仕様（JV_KS_KISYU 4173バイト）
-    record_type VARCHAR(1),             -- データ区分（レコードヘッダ DataKubun）
+    data_division VARCHAR(1),             -- データ区分（レコードヘッダ DataKubun）
     license_history JSONB,                   -- 初騎乗情報（2件: 平地・障害 HATUKIJYO_INFO）
     race_debut_history JSONB,                    -- 初勝利情報（2件: 平地・障害 HATUSYORI_INFO）
     recent_results JSONB,                 -- 最近重賞勝利情報（3件 SAIKIN_JYUSYO_INFO）
@@ -379,9 +392,14 @@ CREATE TABLE jockeys (
     jv_created_date DATE,                -- JV-Dataデータ作成年月日（yyyymmdd形式）
     is_stub BOOLEAN DEFAULT FALSE,       -- ゴーストレコードフラグ
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_jockeys_trainer_cd FOREIGN KEY (trainer_cd) REFERENCES trainers(trainer_cd)
 );
 ```
+
+**外部キー制約**:
+
+- `trainer_cd` → `trainers.trainer_cd`（所属調教師。ゴーストレコードトリガー `ensure_trainer_exists` で自動作成）
 
 **インデックス定義**: `schemas/indexes.sql` を参照。
 
@@ -410,8 +428,7 @@ CREATE TABLE trainers (
     -- 基本情報
     birth_date DATE,                      -- 生年月日
     gender_cd VARCHAR(1),                 -- 性別コード（位置194 SexCD）
-    region_cd VARCHAR(1),                 -- 東西所属コード（位置195 TozaiCD）
-    belonging_cd VARCHAR(1),              -- 所属コード（位置195 TozaiCD、1:関東, 2:関西, 3:地方, 4:外国）
+    region_cd VARCHAR(1),                 -- 東西所属コード（位置195 TozaiCD、1:関東, 2:関西, 3:地方, 4:外国）
     invitation_area VARCHAR(20),          -- 招待地区（位置196 Syotai）
     
     -- 免許情報
@@ -420,7 +437,7 @@ CREATE TABLE trainers (
     deletion_type VARCHAR(1),             -- 抹消区分
     
     -- 拡張（CH 3862バイトフル）
-    record_type VARCHAR(1),                -- データ区分（ヘッダ）
+    data_division VARCHAR(1),                -- データ区分（ヘッダ）
     recent_results JSONB,                  -- 最近重賞勝利 SAIKIN_JYUSYO_INFO×3（位置216、各163B）
     current_season_record JSONB,                     -- 本年成績 HON_ZEN_RUIKEISEI_INFO（位置705、1052B）
     prior_season_record JSONB,                     -- 前年成績 HON_ZEN_RUIKEISEI_INFO（位置1757、1052B）
@@ -448,7 +465,7 @@ JV_BR_BREEDER構造体に対応する。生産者の基本情報および本年�
 
 ```sql
 CREATE TABLE breeders (
-    breeder_cd VARCHAR(5) PRIMARY KEY,    -- 生産者コード（JV: 12, 8バイト）
+    breeder_cd VARCHAR(8) PRIMARY KEY,    -- 生産者コード（JV: 12, 8バイト）
     
     -- 名称（JV_BR_BREEDER）
     breeder_name_co VARCHAR(72),           -- 生産者名(法人格有)（JV: 20, 72バイト）

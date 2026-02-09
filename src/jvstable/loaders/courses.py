@@ -80,8 +80,7 @@ def upsert_courses_batch(conn: Conn, rows: List[Dict[str, Any]]) -> None:
         ON CONFLICT (course_cd, track_cd, distance) DO UPDATE SET
             modification_date = EXCLUDED.modification_date,
             course_description = EXCLUDED.course_description,
-            jv_created_date = EXCLUDED.jv_created_date,
-            updated_at = CURRENT_TIMESTAMP
+            jv_created_date = EXCLUDED.jv_created_date
         """
     )
     conn.execute(stmt, flat)
@@ -114,8 +113,7 @@ def upsert_course(engine: Engine, data: Dict[str, Any]) -> None:
                 ON CONFLICT (course_cd, track_cd, distance) DO UPDATE SET
                     modification_date = EXCLUDED.modification_date,
                     course_description = EXCLUDED.course_description,
-                    jv_created_date = EXCLUDED.jv_created_date,
-                    updated_at = CURRENT_TIMESTAMP
+                    jv_created_date = EXCLUDED.jv_created_date
             """),
             {
                 "course_cd": course_cd,
@@ -149,14 +147,14 @@ def _record_time_to_seconds(record_time: Optional[str]) -> Optional[float]:
 def _dedupe_course_records_rows(
     rows: List[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
-    """course_records を (course_cd, track_cd, distance, record_type) で重複除去。"""
+    """course_records を (course_cd, track_cd, distance, record_category) で重複除去。"""
     seen: Dict[tuple, Dict[str, Any]] = {}
     for data in rows:
         k = (
             data.get("course_cd"),
             data.get("track_cd"),
             data.get("distance"),
-            data.get("record_type"),
+            data.get("record_category"),
         )
         if all(x is not None for x in k):
             seen[k] = data
@@ -168,12 +166,12 @@ def _course_record_row_params(data: Dict[str, Any], i: int) -> Optional[Dict[str
     course_cd_raw = data.get("course_cd")
     track_cd_raw = data.get("track_cd")
     distance = data.get("distance")
-    record_type = data.get("record_type")
+    record_category = data.get("record_category")
     if (
         course_cd_raw is None
         or track_cd_raw is None
         or distance is None
-        or record_type is None
+        or record_category is None
     ):
         return None
     course_cd = (
@@ -188,7 +186,7 @@ def _course_record_row_params(data: Dict[str, Any], i: int) -> Optional[Dict[str
         f"course_cd_{i}": course_cd,
         f"track_cd_{i}": track_cd,
         f"distance_{i}": distance,
-        f"record_type_{i}": record_type,
+        f"record_category_{i}": record_category,
         f"record_time_{i}": record_time,
         f"record_time_sec_{i}": record_time_sec,
         f"set_race_id_{i}": set_race_id,
@@ -215,21 +213,20 @@ def upsert_course_records_batch(conn: Conn, rows: List[Dict[str, Any]]) -> None:
     for p in params_list:
         flat.update(p)
     placeholders = [
-        f"(:course_cd_{i}, :track_cd_{i}, :distance_{i}, :record_type_{i},"
+        f"(:course_cd_{i}, :track_cd_{i}, :distance_{i}, :record_category_{i},"
         f" :record_time_{i}, :record_time_sec_{i}, :set_race_id_{i}, CAST(:set_date_{i} AS date))"
         for i in range(n)
     ]
     stmt = text(
-        "INSERT INTO course_records (course_cd, track_cd, distance, record_type,"
+        "INSERT INTO course_records (course_cd, track_cd, distance, record_category,"
         " record_time, record_time_sec, set_race_id, set_date) VALUES "
         + ", ".join(placeholders)
         + """
-        ON CONFLICT (course_cd, track_cd, distance, record_type) DO UPDATE SET
+        ON CONFLICT (course_cd, track_cd, distance, record_category) DO UPDATE SET
             record_time = EXCLUDED.record_time,
             record_time_sec = EXCLUDED.record_time_sec,
             set_race_id = EXCLUDED.set_race_id,
-            set_date = EXCLUDED.set_date,
-            updated_at = CURRENT_TIMESTAMP
+            set_date = EXCLUDED.set_date
         """
     )
     conn.execute(stmt, flat)

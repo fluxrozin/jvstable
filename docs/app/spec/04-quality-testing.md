@@ -64,7 +64,7 @@
 |----|------|----------|
 | V01 | init-db 実行後、設計書で定義された全テーブルが存在する | schemas/init.sql のテーブルが作成されている |
 | V02 | load-data で RA+SE を取得した場合、races と race_entries にレコードが増える | 冗長化（race_date）が設定されている |
-| V03 | race_entries.race_date が races.date と一致する | 冗長フィールドが同期されている |
+| V03 | race_entries.race_date が races.race_date と一致する | 冗長フィールドが同期されている |
 | V04 | 同一期間で load-data を 2 回実行してもレコード数が増えない | UPSERT で冪等 |
 | V05 | 存在しない jockey_cd を参照する SE を投入した場合、ゴーストレコードが作成される | FK エラーにならない |
 

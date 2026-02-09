@@ -29,7 +29,7 @@ _metadata = MetaData()
 _breeders_table = Table(
     "breeders",
     _metadata,
-    Column("breeder_cd", String(5), primary_key=True),
+    Column("breeder_cd", String(8), primary_key=True),
     Column("breeder_name", String(72)),
     Column("breeder_name_co", String(72)),
     Column("breeder_name_phonetic", String(50)),

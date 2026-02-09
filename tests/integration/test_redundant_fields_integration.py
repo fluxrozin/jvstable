@@ -87,7 +87,7 @@ def _make_mock_api(ra_bytes: bytes, se_list: list[bytes]) -> MagicMock:
 @pytest.mark.integration
 def test_race_entries_race_date_matches_races_date(db_engine) -> None:
     """
-    race_entries.race_date が races.date と一致すること (F03).
+    race_entries.race_date が races.race_date と一致すること (F03).
 
     acceptance-checklist 3.3: 冗長フィールドが同期されていること。
     """
@@ -115,7 +115,7 @@ def test_race_entries_race_date_matches_races_date(db_engine) -> None:
     with db_engine.connect() as conn:
         result = conn.execute(
             text("""
-                SELECT r.date AS races_date, re.race_date AS entries_race_date
+                SELECT r.race_date AS races_date, re.race_date AS entries_race_date
                 FROM races r
                 JOIN race_entries re ON r.race_id = re.race_id
                 WHERE r.race_id = '202505010211'
@@ -126,7 +126,7 @@ def test_race_entries_race_date_matches_races_date(db_engine) -> None:
     races_date, entries_race_date = result
     assert races_date == entries_race_date, (
         f"race_entries.race_date ({entries_race_date}) が "
-        f"races.date ({races_date}) と一致すること"
+        f"races.race_date ({races_date}) と一致すること"
     )
 
 

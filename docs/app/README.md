@@ -30,6 +30,8 @@
 | [operations/05-backup-recovery.md](operations/05-backup-recovery.md) | バックアップ・リカバリ |
 | [operations/06-devops.md](operations/06-devops.md) | CI/CD・監視・ログ・セキュリティ |
 | [operations/07-startup-automation.md](operations/07-startup-automation.md) | 起動方式・自動化（Windowsサービス + タスクスケジューラ） |
+| [operations/08-data-quality-audit.md](operations/08-data-quality-audit.md) | データ品質監査 |
+| [operations/09-postgresql-server.md](operations/09-postgresql-server.md) | PostgreSQL サーバー構築（docker-compose / NAS） |
 
 ### extension/（拡張）
 
@@ -80,6 +82,6 @@
 ## 関連ドキュメント
 
 - データベース設計: [../database/00-index.md](../database/00-index.md)
-- インフラストラクチャ: [../infrastructure/](../infrastructure/)
+- PostgreSQL 構築: [operations/09-postgresql-server.md](operations/09-postgresql-server.md)
 - プロジェクト README: [../../README.md](../../README.md)
 - トラブルシューティング: [../../TROUBLESHOOTING.md](../../TROUBLESHOOTING.md)

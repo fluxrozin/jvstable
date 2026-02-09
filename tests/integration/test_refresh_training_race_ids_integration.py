@@ -47,7 +47,7 @@ def test_refresh_training_record_race_ids_sets_race_id(db_engine) -> None:
         )
         conn.execute(
             text("""
-                INSERT INTO races (race_id, date, course_cd, round_number, day_number, race_number)
+                INSERT INTO races (race_id, race_date, course_cd, round_number, day_number, race_number)
                 VALUES ('202401150101', '2024-01-15', '05', '01', '01', 1)
             """)
         )

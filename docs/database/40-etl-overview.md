@@ -128,7 +128,7 @@ JV-Dataは、同一のレースに対して時間の経過とともに複数の�
 
 | テーブル | 冗長フィールド | 元フィールド | 用途 |
 |---------|--------------|------------|------|
-| `race_entries` | `race_date` | `races.date` | 前走データ取得時のJOIN回避、パーティションキー |
+| `race_entries` | `race_date` | `races.race_date` | 前走データ取得時のJOIN回避、パーティションキー |
 | `race_entries` | `jockey_name` | `jockeys.jockey_name` | 出馬表取得時のJOIN回避（スナップショット） |
 | `race_entries` | `trainer_name` | `trainers.trainer_name` | 出馬表取得時のJOIN回避（スナップショット） |
 | `race_entries` | `course_cd` | `races.course_cd` | 条件付き過去走検索の高速化 |
@@ -143,7 +143,7 @@ JV-Dataは、同一のレースに対して時間の経過とともに複数の�
 
 **race_entries.race_date の同期**:
 
-`race_entries.race_date`は`races.date`から取得した冗長フィールドであり、パーティションキーとして使用されるため、**必須で同期**する必要がある。
+`race_entries.race_date`は`races.race_date`から取得した冗長フィールドであり、パーティションキーとして使用されるため、**必須で同期**する必要がある。
 
 ```sql
 -- race_entries挿入時の同期例
@@ -157,7 +157,7 @@ INSERT INTO race_entries (
 SELECT 
     :race_id,
     :horse_cd,
-    (SELECT date FROM races WHERE race_id = :race_id) AS race_date,
+    (SELECT race_date FROM races WHERE race_id = :race_id) AS race_date,
     :horse_number,
     ...
 FROM staging_table;
@@ -172,16 +172,16 @@ FROM staging_table;
 冗長フィールドの整合性を保つため、定期的に整合性チェックを実行する。
 
 ```sql
--- race_entries.race_dateとraces.dateの整合性チェック
+-- race_entries.race_dateとraces.race_dateの整合性チェック
 SELECT
     re.race_id,
     re.race_date AS entries_date,
-    r.date AS races_date,
+    r.race_date AS races_date,
     COUNT(*) AS mismatch_count
 FROM race_entries re
 JOIN races r ON re.race_id = r.race_id
-WHERE re.race_date != r.date
-GROUP BY re.race_id, re.race_date, r.date;
+WHERE re.race_date != r.race_date
+GROUP BY re.race_id, re.race_date, r.race_date;
 ```
 
 **実行タイミング**: 日次バッチ（ETL完了後）
@@ -338,10 +338,10 @@ stmt = stmt.on_conflict_do_update(
 ```sql
 -- DM（タイム型）
 INSERT INTO dm_mining_predictions (
-    race_id, horse_number, record_type,
+    race_id, horse_number, prediction_phase,
     dm_time, dm_error_plus, dm_error_minus, made_date, made_hm
 ) VALUES (...)
-ON CONFLICT (race_id, horse_number, record_type) DO UPDATE SET
+ON CONFLICT (race_id, horse_number, prediction_phase) DO UPDATE SET
     dm_time = EXCLUDED.dm_time,
     dm_error_plus = EXCLUDED.dm_error_plus,
     dm_error_minus = EXCLUDED.dm_error_minus,
@@ -351,9 +351,9 @@ ON CONFLICT (race_id, horse_number, record_type) DO UPDATE SET
 
 -- TM（対戦型）
 INSERT INTO tm_mining_predictions (
-    race_id, horse_number, record_type, tm_score, made_date, made_hm
+    race_id, horse_number, prediction_phase, tm_score, made_date, made_hm
 ) VALUES (...)
-ON CONFLICT (race_id, horse_number, record_type) DO UPDATE SET
+ON CONFLICT (race_id, horse_number, prediction_phase) DO UPDATE SET
     tm_score = EXCLUDED.tm_score,
     made_date = EXCLUDED.made_date,
     made_hm = EXCLUDED.made_hm,

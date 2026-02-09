@@ -36,7 +36,7 @@ SELECT
     re.breed_cd,
     re.coat_color_cd,
     re.horse_symbol_cd,
-    re.belonging_cd,
+    re.region_cd,
     -- 騎手情報
     re.jockey_cd,
     re.jockey_name,
@@ -57,10 +57,10 @@ SELECT
     -- オッズ・人気
     re.odds,
     re.popularity,
-    -- マイニング情報
-    re.dm_type,
-    re.dm_time,
-    re.dm_rank,
+    -- マイニング情報（確定値）
+    re.post_dm_type,
+    re.post_dm_time,
+    re.post_dm_rank,
     re.running_style_type,
     -- 装具
     re.blinker,
@@ -206,7 +206,7 @@ ORDER BY re.horse_number;
 -- 指定馬の前走データ（最新5走、正常完走のみ）
 SELECT
     re.race_id,
-    r.date AS race_date,
+    r.race_date,
     r.course_cd,
     r.race_number,
     r.race_name,
@@ -266,7 +266,7 @@ WHERE re.post_final_position IS NOT NULL
 -- 指定騎手の前走データ（最新5走、正常完走のみ）
 SELECT
     re.race_id,
-    r.date AS race_date,
+    r.race_date,
     r.course_cd,
     r.race_number,
     r.race_name,
@@ -302,7 +302,7 @@ LIMIT 5;
 -- 指定調教師の前走データ（最新5走、正常完走のみ）
 SELECT
     re.race_id,
-    r.date AS race_date,
+    r.race_date,
     r.course_cd,
     r.race_number,
     r.race_name,
@@ -339,7 +339,7 @@ LIMIT 5;
 -- 指定馬主の前走データ（最新5走、正常完走のみ）
 SELECT
     re.race_id,
-    r.date AS race_date,
+    r.race_date,
     r.course_cd,
     r.race_number,
     r.race_name,

@@ -434,8 +434,8 @@ for race in races:
 def has_races_today(conn, target_date: date) -> bool:
     """当日にレースがあるか判定する."""
     result = conn.execute(text("""
-        SELECT COUNT(*) FROM races WHERE date = :date
-    """), {"date": target_date})
+        SELECT COUNT(*) FROM races WHERE race_date = :race_date
+    """), {"race_date": target_date})
     return result.scalar() > 0
 ```
 

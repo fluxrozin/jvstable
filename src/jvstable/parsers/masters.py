@@ -123,13 +123,13 @@ def parse_um(data: bytes, *, use_old_format: bool = False) -> Optional[dict[str,
         dam_sire_dam_cd, dam_sire_dam_name = pedigree(11)
         dam_dam_sire_cd, dam_dam_sire_name = pedigree(12)
         dam_dam_dam_cd, dam_dam_dam_name = pedigree(13)
-        belonging_cd = extract_string(data, 848, 1)
+        region_cd = extract_string(data, 848, 1)
         trainer_cd = extract_string(data, 849, 5).strip() or None
         trainer_short_name = extract_string(data, 854, 8).strip() or None
         invitation_area = extract_string(data, 862, 20).strip() or None
         breeder_cd_len = 5 if use_old_format else 8
         breeder_cd_raw = extract_string(data, 882, breeder_cd_len)
-        breeder_cd = breeder_cd_raw.strip()[:5] if breeder_cd_raw else ""
+        breeder_cd = breeder_cd_raw.strip() if breeder_cd_raw else ""
         breeder_name = extract_string(data, 890, 72).strip() or None
         birthplace_name = extract_string(data, 962, 20)
         owner_cd = extract_string(data, 982, 6).strip() or None
@@ -165,13 +165,13 @@ def parse_um(data: bytes, *, use_old_format: bool = False) -> Optional[dict[str,
             "breed_cd": breed_cd.strip() or None,
             "coat_color_cd": coat_color_cd.strip() or None,
             "horse_symbol_cd": horse_symbol_cd.strip() or None,
-            "belonging_cd": belonging_cd.strip() or None,
+            "region_cd": region_cd.strip() or None,
             "breeder_cd": breeder_cd or None,
             "breeder_name": breeder_name,
             "breeding_num": breeding_num or None,
             "birthplace_name": birthplace_name.strip() or None,
             "deletion_type": del_kubun if del_kubun else None,
-            "record_type": header.record_type.strip() or None,
+            "data_division": header.record_type.strip() or None,
             "registration_date": registration_date,
             "deletion_date": deletion_date,
             "jra_facility_flag": jra_facility_flag,
@@ -348,7 +348,7 @@ def parse_ks(data: bytes) -> Optional[dict[str, Any]]:
             "issue_date": ymd_to_date(issue_ymd) if issue_ymd else None,
             "deletion_date": ymd_to_date(deletion_ymd) if deletion_ymd else None,
             "deletion_type": del_kubun if del_kubun else None,
-            "record_type": header.record_type.strip() or None,
+            "data_division": header.record_type.strip() or None,
             "license_history": hatu_ki_jyo,
             "race_debut_history": hatu_syori,
             "recent_results": saikin_jyusyo,
@@ -388,7 +388,7 @@ def parse_ch(data: bytes) -> Optional[dict[str, Any]]:
         deletion_ymd = extract_string(data, 25, 8)
         birth_ymd = extract_string(data, 33, 8)
         gender_cd = extract_string(data, 193, 1).strip() or None
-        belonging_cd = extract_string(data, 194, 1).strip() or None
+        region_cd = extract_string(data, 194, 1).strip() or None
         invitation_area = extract_string(data, 195, 20).strip() or None
 
         def _saikin_jyusyo_ch(i: int) -> dict[str, Any]:
@@ -447,13 +447,12 @@ def parse_ch(data: bytes) -> Optional[dict[str, Any]]:
             "trainer_name_eng": extract_string(data, 113, 80).strip() or None,
             "birth_date": ymd_to_date(birth_ymd) if birth_ymd else None,
             "gender_cd": gender_cd,
-            "region_cd": belonging_cd,
-            "belonging_cd": belonging_cd,
+            "region_cd": region_cd,
             "invitation_area": invitation_area,
             "issue_date": ymd_to_date(issue_ymd) if issue_ymd else None,
             "deletion_date": ymd_to_date(deletion_ymd) if deletion_ymd else None,
             "deletion_type": del_kubun if del_kubun else None,
-            "record_type": header.record_type.strip() or None,
+            "data_division": header.record_type.strip() or None,
             "recent_results": saikin_jyusyo,
             "current_season_record": hon_ruikei,
             "prior_season_record": zen_ruikei,
@@ -545,7 +544,7 @@ def parse_br(data: bytes, *, use_old_format: bool = False) -> Optional[dict[str,
     try:
         breeder_cd_len = 5 if use_old_format else 8
         breeder_cd_raw = extract_string(data, 11, breeder_cd_len)
-        breeder_cd = breeder_cd_raw.strip()[:5] if breeder_cd_raw else ""
+        breeder_cd = breeder_cd_raw.strip() if breeder_cd_raw else ""
         if not breeder_cd:
             return None
         breeder_name_co = (

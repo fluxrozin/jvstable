@@ -87,6 +87,16 @@
 | `jv_created_date` | DATE | JV-Dataデータ作成年月日（yyyymmdd形式から変換） |
 | `is_stub` | BOOLEAN | ゴーストレコードフラグ（マスタテーブルのみ） |
 
+### カラム名の略語・ドメイン用語
+
+カラム名に使用する略語・ドメイン固有の用語を以下に定義する。
+
+| 略語・用語 | 正式名称 | 使用箇所 | 説明 |
+|-----------|---------|---------|------|
+| `dm` | Data Mining | `post_dm_type`, `post_dm_time`, `post_dm_rank`, `post_dm_error_plus`, `post_dm_error_minus`, `dm_mining_predictions` | JV-Data のデータマイニング予想。走破タイム・順位を予測する |
+| `tm` | Target Mining | `tm_score`, `tm_mining_predictions` | JV-Data のターゲットマイニング予想。スコアで予測する |
+| `discourse_evaluation` | 談話評価 | `race_entries_extra.discourse_evaluation` | 関係者談話（厩舎関係者・記者等）に基づく出走馬の評価。スクレイピングで取得 |
+
 ---
 
 ## テーブル名・オブジェクト名の命名規則
@@ -126,7 +136,7 @@
 
 **コンテキストが不明確な場合（プレフィックス付与）**:
 
-- `race_entries.race_date`: `races.date`から冗長化されたフィールドのため、`race_`プレフィックスを付与する
+- `race_entries.race_date`: `races.race_date`から冗長化されたフィールドのため、`race_`プレフィックスを付与する
 - `race_entries.race_id`: `races.race_id`を参照するため、`race_`プレフィックスを付与する
 
 ### ビュー・マテリアライズドビュー
@@ -279,8 +289,8 @@ $$ LANGUAGE plpgsql IMMUTABLE;
 | `HaronTimeL3` | `post_last_3f_time` | 後3ハロンタイム（事後情報） |
 | `CornerInfo` | `post_corner_info` | コーナー通過順位（JSONB、事後情報） |
 | `RecKubun` | `post_record_update_type` | レコード更新区分（事後情報） |
-| `Honsyokin` | `post_prize_money` | 本賞金（JSONB、事後情報） |
-| `Fukasyokin` | `post_prize_money_additional` | 付加賞金（JSONB、事後情報） |
+| `Honsyokin` | `post_prize_money` | 着順別本賞金配列（JSONB、事後情報）。※ `race_entries.post_prize_money` は個別馬の獲得本賞金で DECIMAL(12,0) |
+| `Fukasyokin` | `post_prize_money_additional` | 着順別付加賞金配列（JSONB、事後情報）。※ `race_entries.post_prize_money_additional` は個別馬の獲得付加賞金で DECIMAL(12,0) |
 
 **派生カラム（GENERATED）**:
 
@@ -323,7 +333,7 @@ $$ LANGUAGE plpgsql IMMUTABLE;
 | （派生） | `is_cancelled` | 出走取消フラグ（exception_cdから導出） |
 | `Odds` | `odds` | 単勝オッズ（DECIMAL(10,2), ETLで÷10） |
 | `Ninki` | `popularity` | 人気順 |
-| （計算値） | `odds_anomaly` | オッズ異常検知結果 |
+| （計算値） | `odds_anomaly` | オッズ異常検知結果（VARCHAR(10)、`realtime` コマンドで投入。`drop`:急落/-50%以上, `surge`:急騰/+100%以上, NULL:正常。詳細は [10-realtime-command.md](../app/spec/10-realtime-command.md) §6.3 参照） |
 | `NyusenJyuni` | `post_finish_order` | 入線順位（事後情報） |
 | `KakuteiJyuni` | `post_final_position` | 確定着順（事後情報） |
 | `Time` | `post_time` | 走破タイム（VARCHAR(4)、事後情報） |
@@ -332,8 +342,8 @@ $$ LANGUAGE plpgsql IMMUTABLE;
 | （派生） | `post_margin_length` | 着差馬身数（DECIMAL(4,2)、`post_margin_cd`から換算） |
 | `Jyuni1c`～`Jyuni4c` | `post_position_1c`～`post_position_4c` | コーナー順位（事後情報） |
 | `HaronTimeL3` | `post_last_3f_time` | 後3ハロンタイム（DECIMAL(4,1)、事後情報） |
-| `Honsyokin` | `post_prize_money` | 獲得本賞金（DECIMAL(12,0)、ETLで×100） |
-| `Fukasyokin` | `post_prize_money_additional` | 獲得付加賞金（DECIMAL(12,0)、ETLで×100） |
+| `Honsyokin` | `post_prize_money` | 獲得本賞金（DECIMAL(12,0)、ETLで×100）。※ `races.post_prize_money` は着順別配列で JSONB |
+| `Fukasyokin` | `post_prize_money_additional` | 獲得付加賞金（DECIMAL(12,0)、ETLで×100）。※ `races.post_prize_money_additional` は着順別配列で JSONB |
 | （派生） | `post_time_diff_sec` | 勝ち馬とのタイム差（DECIMAL(4,1)） |
 | （派生） | `post_speed_figure` | 簡易スピード指数（DECIMAL(5,1)） |
 | （外部） | `post_speed_figure_nishida` | 西田式スピード指数（DECIMAL(5,1)、https://jiro8.sakura.ne.jp/ からスクレイピング） |
@@ -343,7 +353,7 @@ $$ LANGUAGE plpgsql IMMUTABLE;
 
 | カラム | 同期元 | 説明 |
 |--------|--------|------|
-| `race_date` | `races.date` | レース日付（パーティションキー） |
+| `race_date` | `races.race_date` | レース日付（パーティションキー） |
 | `course_cd` | `races.course_cd` | 競馬場コード |
 | `track_cd` | `races.track_cd` | トラックコード |
 | `distance` | `races.distance` | 距離 |
@@ -362,7 +372,7 @@ $$ LANGUAGE plpgsql IMMUTABLE;
 | `HinsyuCd` | `breed_cd` | 品種コード |
 | `KeiroCd` | `coat_color_cd` | 毛色コード |
 | `UmaKigoCd` | `horse_symbol_cd` | 馬記号コード |
-| `SyozokuCd` | `belonging_cd` | 所属コード |
+| `SyozokuCd` | `region_cd` | 東西所属コード（`TozaiCd`と統一） |
 | `DelKubun` | `status` | 状態（active/retired/deceased/deleted, 導出） |
 | `TourokDate` | `registration_date` | 登録日 |
 | `DelDate` | `deletion_date` | 抹消日 |
@@ -415,8 +425,7 @@ $$ LANGUAGE plpgsql IMMUTABLE;
 | `SexCd` | `gender_cd` | 性別コード |
 | `SikakuCd` | `license_cd` | 騎乗資格コード |
 | `MinaraiCd` | `apprentice_cd` | 見習コード |
-| `TozaiCd` | `region_cd` | 東西所属コード |
-| `SyozokuCd` | `belonging_cd` | 所属コード |
+| `TozaiCd` / `SyozokuCd` | `region_cd` | 東西所属コード |
 | `MenkyoJouhou` | `license_history` | 免許情報履歴（JSONB） |
 | `HatsuKijou` | `race_debut_history` | 初騎乗情報（JSONB） |
 | `SaikinJisseki` | `recent_results` | 最近成績（JSONB） |
@@ -433,8 +442,7 @@ $$ LANGUAGE plpgsql IMMUTABLE;
 | `ChokyosiNameKana` | `trainer_name_phonetic` | 調教師名フリガナ |
 | `ChokyosiNameEng` | `trainer_name_eng` | 調教師名英語 |
 | `ChokyosiRyakusyo` | `trainer_short_name` | 調教師略称 |
-| `TozaiCd` | `region_cd` | 東西所属コード |
-| `SyozokuCd` | `belonging_cd` | 所属コード |
+| `TozaiCd` / `SyozokuCd` | `region_cd` | 東西所属コード |
 
 ### 生産者情報（breeders）
 
@@ -551,10 +559,13 @@ $$ LANGUAGE plpgsql IMMUTABLE;
 |---------|------------|------|
 | `RaceId` | `race_id` | レースID |
 | `Umaban` | `horse_number` | 馬番（SMALLINT） |
-| `DataKubun` | `record_type` | データ区分 |
-| `DMTime` | `dm_time` | 予想タイム（DM） |
-| `DMErrorPlus` | `dm_error_plus` | 誤差プラス（DM） |
-| `DMErrorMinus` | `dm_error_minus` | 誤差マイナス（DM） |
+| `DataKubun` | `data_division` | データ区分 |
+| `DMTime` | `post_dm_time`（`race_entries`） | 予想タイム（DM）。`race_entries` は確定値として `post_dm_time` を使用 |
+| `DMTime` | `dm_time`（`dm_mining_predictions`） | 予想タイム（DM）。`dm_mining_predictions` は速報値として `dm_time` を使用 |
+| `DMErrorPlus` | `post_dm_error_plus`（`race_entries`） | 誤差プラス（DM）。`race_entries` は確定値として `post_dm_error_plus` を使用 |
+| `DMErrorPlus` | `dm_error_plus`（`dm_mining_predictions`） | 誤差プラス（DM）。`dm_mining_predictions` は速報値として `dm_error_plus` を使用 |
+| `DMErrorMinus` | `post_dm_error_minus`（`race_entries`） | 誤差マイナス（DM）。`race_entries` は確定値として `post_dm_error_minus` を使用 |
+| `DMErrorMinus` | `dm_error_minus`（`dm_mining_predictions`） | 誤差マイナス（DM）。`dm_mining_predictions` は速報値として `dm_error_minus` を使用 |
 | `TMScore` | `tm_score` | 予想スコア（TM） |
 | `MadeDate` | `made_date` | 作成日 |
 | `MadeHM` | `made_hm` | 作成時分 |

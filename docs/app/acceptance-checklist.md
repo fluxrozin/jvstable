@@ -31,7 +31,7 @@
 |---|----------|----------|------|
 | 1 | RA+SE が含まれる期間で `load-data` を実行する | SE が取得され、`race_entries` に保存されること | ☐ |
 | 2 | 同一レース内で `horse_number` が一意である | 重複なく保存されていること | ☐ |
-| 3 | `race_entries.race_date` が `races.date` と一致する | 冗長フィールドが同期されていること | ☐ |
+| 3 | `race_entries.race_date` が `races.race_date` と一致する | 冗長フィールドが同期されていること | ☐ |
 | 4 | `jockey_name`, `trainer_name` が設定されている | マスタから取得した冗長フィールドが入っていること | ☐ |
 
 ---

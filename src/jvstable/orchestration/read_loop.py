@@ -5,6 +5,7 @@ data_loader から抽出した読み取りループ処理。
 
 from __future__ import annotations
 
+import gc
 import logging
 import time
 from datetime import datetime
@@ -264,6 +265,7 @@ def run_read_loop(
                 t_after_get = time.monotonic()
                 jv_gets_elapsed_file += t_after_get - t_before_get
             return_code, data, filename = rec
+            del rec  # COM 由来タプルを即座に解放
             current_read_filename = filename
 
             if return_code > 0:
@@ -423,6 +425,14 @@ def run_read_loop(
                         handle_race_record(ctx, record_spec, parsed, data)
                     elif record_spec == "JG":
                         handle_jg_record(ctx, record_spec, parsed)
+
+                    # 処理済みデータを即座に解放（COM メモリ圧迫防止）
+                    del parsed
+                del data
+
+                # 1000 レコードごとに GC を強制実行し COM オブジェクトの残留を回収する
+                if raw_records_from_stream % 1000 == 0:
+                    gc.collect()
 
             elif return_code == -1:
                 # ファイルの切替

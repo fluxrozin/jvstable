@@ -52,7 +52,9 @@ def load_odds_phase(
     # 指定期間にレースが1件も無いとオッズが一切入らないため、事前に警告する。
     with config.engine.connect() as conn:
         race_count = conn.execute(
-            text("SELECT COUNT(*) FROM races WHERE date >= :start AND date <= :end"),
+            text(
+                "SELECT COUNT(*) FROM races WHERE race_date >= :start AND race_date <= :end"
+            ),
             {"start": config.start_date, "end": config.end_date},
         ).scalar()
         total_races = conn.execute(

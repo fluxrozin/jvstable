@@ -1,7 +1,7 @@
 """データ整合性チェックモジュール.
 
 DB 内部の一貫性を検証する。
-- race_entries.race_date と races.date の不一致検知
+- race_entries.race_date と races.race_date の不一致検知
 - race_entries の重複検知
 - 期間別件数サマリ（日付ごとのレース数・出走馬数）
 
@@ -27,7 +27,7 @@ def check_integrity(
     """DB 内部の整合性チェックを実行する.
 
     検査項目:
-        1. race_entries.race_date と races.date の不一致
+        1. race_entries.race_date と races.race_date の不一致
         2. race_entries の重複（同一 race_id, horse_number, race_date が複数行）
         3. 期間別件数サマリ（start_date / end_date 指定時のみ）
 
@@ -45,17 +45,17 @@ def check_integrity(
         }
     """
     with engine.connect() as conn:
-        # 2.1: race_entries.race_date と races.date の不一致
+        # 2.1: race_entries.race_date と races.race_date の不一致
         mismatches_rows = conn.execute(
             text("""
                 SELECT re.race_id,
                        re.race_date AS entries_date,
-                       r.date       AS races_date,
+                       r.race_date  AS races_date,
                        COUNT(*)     AS mismatch_count
                 FROM race_entries re
                 JOIN races r ON re.race_id = r.race_id
-                WHERE re.race_date != r.date
-                GROUP BY re.race_id, re.race_date, r.date
+                WHERE re.race_date != r.race_date
+                GROUP BY re.race_id, re.race_date, r.race_date
                 ORDER BY re.race_id
             """)
         ).fetchall()
@@ -122,7 +122,7 @@ def _log_integrity_errors(
             process_name="check_integrity",
             error_type="RaceDateMismatch",
             error_message=(
-                f"race_entries.race_date と races.date の不一致: {len(race_date_mismatches)} 件"
+                f"race_entries.race_date と races.race_date の不一致: {len(race_date_mismatches)} 件"
             ),
             severity_level="ERROR",
             source_table="race_entries",
@@ -153,15 +153,15 @@ def _count_summary(
     rows = conn.execute(
         text("""
             SELECT
-                r.date,
+                r.race_date,
                 COUNT(DISTINCT r.race_id) AS races_count,
                 COUNT(re.race_id)         AS entries_count
             FROM races r
             LEFT JOIN race_entries re
-                ON re.race_id = r.race_id AND re.race_date = r.date
-            WHERE r.date >= :start_date AND r.date <= :end_date
-            GROUP BY r.date
-            ORDER BY r.date
+                ON re.race_id = r.race_id AND re.race_date = r.race_date
+            WHERE r.race_date >= :start_date AND r.race_date <= :end_date
+            GROUP BY r.race_date
+            ORDER BY r.race_date
         """),
         {"start_date": start_date, "end_date": end_date},
     ).fetchall()
@@ -190,7 +190,7 @@ def format_integrity_output(result: dict[str, Any]) -> str:
     # race_date 不一致
     mismatches = result.get("race_date_mismatches", [])
     lines.append(
-        f"\n1. race_entries.race_date と races.date の不一致: {len(mismatches)} 件"
+        f"\n1. race_entries.race_date と races.race_date の不一致: {len(mismatches)} 件"
     )
     for m in mismatches[:20]:
         lines.append(

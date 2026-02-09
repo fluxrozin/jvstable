@@ -28,6 +28,7 @@
 | `'4'` | 競走中止 | **対象** | スタートしており、馬体に負荷がかかっている |
 | `'5'` | 失格 | **対象** | 物理的には完走している |
 | `'6'` | 落馬再騎乗 | **対象** | 完走している |
+| `'7'` | 降着 | **対象** | 物理的には完走している（レース後の着順変更） |
 
 ```sql
 CREATE VIEW v_race_entries_valid AS
@@ -58,39 +59,47 @@ LIMIT 5;
 | `3` (競走除外) | レース前離脱 | 対象外 | 競走不成立 |
 | `4` (競走中止) | レース中離脱 | **対象** | スタートしており、馬体に負荷がかかっている |
 | `5` (失格) | レース後処分 | **対象** | 物理的には完走している |
+| `6` (落馬再騎乗) | 完走 | **対象** | 落馬後に再騎乗し完走している |
+| `7` (降着) | レース後の着順変更 | **対象** | 物理的には完走している |
 
 ```sql
 CREATE VIEW v_horse_previous_races AS
 SELECT
     re.horse_cd,
-    r.date AS race_date,
+    re.race_date,                      -- 冗長化カラム（races から同期済み）
     re.race_id,
     re.horse_number,
-    r.race_name,
-    r.course_cd,
-    r.distance,
-    r.track_cd,
-    r.grade_cd,
-    r.weather_cd,
-    r.track_condition_cd,
+    r.race_name,                       -- races からのみ取得可能
+    re.course_cd,                      -- 冗長化カラム
+    re.distance,                       -- 冗長化カラム
+    re.track_cd,                       -- 冗長化カラム
+    r.grade_cd,                        -- races からのみ取得可能
+    r.weather_cd,                      -- races からのみ取得可能
+    re.track_condition_cd,             -- 冗長化カラム
     re.jockey_cd,
     re.impost_weight,
     re.body_weight,
     re.weight_diff,
     re.odds,
     re.popularity,
+    re.interval_days,
+    re.running_style_type,
     re.post_final_position,
     re.post_time_sec,
     re.post_margin_length,
     re.post_position_3c,
     re.post_position_4c,
     re.post_last_3f_time,
+    re.post_speed_figure,
+    re.post_pace_position_4c_ratio,
     re.exception_cd
 FROM race_entries re
-JOIN races r ON re.race_id = r.race_id
-WHERE (re.exception_cd IS NULL OR re.exception_cd IN ('0', '4', '5', '6'))
-ORDER BY r.date DESC;
+JOIN races r ON re.race_id = r.race_id  -- race_name, grade_cd, weather_cd のために必要
+WHERE (re.exception_cd IS NULL OR re.exception_cd IN ('0', '4', '5', '6', '7'))
+ORDER BY re.race_date DESC;
 ```
+
+> **設計注記**: `race_date`, `course_cd`, `distance`, `track_cd`, `track_condition_cd` は `race_entries` の冗長化カラムから取得している。`races` テーブルとの JOIN は `race_name`, `grade_cd`, `weather_cd` の取得のためにのみ必要である。
 
 ---
 
@@ -216,6 +225,85 @@ FROM v_horse_race_sequence;
 - **処理内容**: `v_horse_previous_races`ビューをベースに、`jsonb_agg`で各馬のレース履歴をJSON配列として集約
 - **使用ケース**: Transformer、LSTM/GRU等のシーケンスモデルの学習データ生成
 - **注意**: 全馬のデータを取得する場合、処理時間がかかる可能性があるため、必要に応じてフィルタリングを行う
+
+---
+
+## 5. 出走馬総合特徴量VIEW（LightGBM向け）
+
+出走馬の基本情報・統計・血統・レースレベル特徴量・前走5走フラット展開を1クエリで取得可能にする統合VIEWである。LightGBM等の勾配ブースティングモデルに直接投入可能なフラットDataFrameを生成する。
+
+**構成要素:**
+
+| セクション | ソース | カラム数 | 説明 |
+|-----------|--------|---------|------|
+| 出走馬基本情報 | `race_entries` | 27 | 基本情報＋事後情報＋冗長カラム |
+| レースレベル特徴量 | `mv_ml_features` | 6 | 天候・ラップタイム |
+| 血統情報 | `horses` | 5 | 父・母・BMS・父父・品種 |
+| 馬統計 | `mv_horse_statistics` | 4 | 出走数・勝率・連対率・複勝率 |
+| 騎手統計 | `mv_jockey_statistics` | 3 | 出走数・勝率・連対率 |
+| 調教師統計 | `mv_trainer_statistics` | 3 | 出走数・勝率・複勝率 |
+| 騎手×調教師コンビ統計 | `mv_jockey_trainer_statistics` | 2 | 出走数・勝率 |
+| 騎手コース統計 | `mv_jockey_course_statistics` | 2 | 出走数・勝率 |
+| BMS統計 | `mv_broodmare_sire_statistics` | 4 | 出走数・勝率・複勝率・平均着順 |
+| 前走1（最新） | `race_entries` LATERAL | 12 | 着順・タイム・上3F・指数・着差・オッズ・人気・距離・トラック・馬場・斤量・間隔 |
+| 前走2 | `race_entries` LATERAL | 7 | 着順・タイム・上3F・指数・距離・トラック・間隔 |
+| 前走3〜5 | `race_entries` LATERAL | 各3 | 着順・タイム・指数 |
+
+**JOIN構造:**
+
+```
+race_entries re
+├── JOIN mv_ml_features ml ON race_id
+├── JOIN horses h ON horse_cd
+├── LEFT JOIN mv_horse_statistics hs ON horse_cd
+├── LEFT JOIN mv_jockey_statistics js ON jockey_cd
+├── LEFT JOIN mv_trainer_statistics ts ON trainer_cd
+├── LEFT JOIN mv_jockey_trainer_statistics jts ON jockey_cd + trainer_cd
+├── LEFT JOIN mv_jockey_course_statistics jcs ON jockey_cd + course_cd + track_cd
+├── LEFT JOIN mv_broodmare_sire_statistics bms ON dam_sire_cd
+├── LEFT JOIN LATERAL p1 (前走1)
+├── LEFT JOIN LATERAL p2 (前走2, p1依存)
+├── LEFT JOIN LATERAL p3 (前走3, p2依存)
+├── LEFT JOIN LATERAL p4 (前走4, p3依存)
+└── LEFT JOIN LATERAL p5 (前走5, p4依存)
+WHERE is_cancelled = FALSE
+```
+
+**使用例:**
+
+```sql
+-- LightGBM用学習データ取得（特定期間）
+SELECT *
+FROM v_ml_entry_all_features
+WHERE race_date BETWEEN '2020-01-01' AND '2025-12-31';
+
+-- 特定レースの全出走馬の特徴量取得（推論時）
+SELECT *
+FROM v_ml_entry_all_features
+WHERE race_id = :race_id;
+```
+
+**パフォーマンス特性:**
+
+- **統計MV**: `REFRESH MATERIALIZED VIEW CONCURRENTLY` で事前計算済み。JOIN コストは最小
+- **前走LATERAL JOIN**: `idx_race_entries_horse_date` インデックスを使用し、馬ごとに高速取得
+- **注意**: 全データ取得時は前走 LATERAL JOIN が支配的なコストとなる。日付範囲でのフィルタリングを推奨
+
+---
+
+## ビュー一覧（views.sql との対応）
+
+| # | ビュー名 | 種別 | 設計書 | 概要 |
+|---|---------|------|--------|------|
+| 1 | `v_race_entries_valid` | VIEW | 本ドキュメント §1 | 正常出走（`exception_cd = '0'`）のみ |
+| 2 | `v_horse_previous_races` | VIEW | 本ドキュメント §2 | 前走データフィルタリング |
+| 3 | `v_race_entries_with_pedigree` | VIEW | 本ドキュメント §3 | 出馬表 + 血統データ |
+| 4 | `v_horse_race_sequence` | VIEW | 本ドキュメント §4 | Deep Learning 用シーケンス |
+| 5 | `v_ml_entry_all_features` | VIEW | 本ドキュメント §5 | LightGBM 用出走馬総合特徴量 |
+| 6 | `v_graph_pedigree_edges` | VIEW | [31-views-graph.md](31-views-graph.md) §1 | 血統グラフエッジ |
+| 7 | `v_graph_human_edges` | VIEW | [31-views-graph.md](31-views-graph.md) §2 | 人脈グラフエッジ |
+| 8 | `v_graph_hetero_edges` | VIEW | [31-views-graph.md](31-views-graph.md) §3 | 異質グラフエッジ |
+| 9 | `v_graph_competition_edges` | VIEW | [31-views-graph.md](31-views-graph.md) §4 | 競走関係グラフエッジ |
 
 ---
 

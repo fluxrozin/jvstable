@@ -41,7 +41,7 @@ def parse_dm(data: bytes) -> Optional[dict[str, Any]]:
     race_id = race_id_from_data(data, 11)
     if not race_id:
         return None
-    record_type = (header.record_type or "").strip() or "1"
+    prediction_phase = (header.record_type or "").strip() or "1"
     make_ymd = header.make_date
     made_date = (
         ymd_to_date(
@@ -102,7 +102,7 @@ def parse_dm(data: bytes) -> Optional[dict[str, Any]]:
             {
                 "race_id": race_id,
                 "horse_number": horse_number,
-                "record_type": record_type,
+                "prediction_phase": prediction_phase,
                 "dm_time": dm_time or None,
                 "dm_error_plus": dm_error_plus or None,
                 "dm_error_minus": dm_error_minus or None,
@@ -113,7 +113,7 @@ def parse_dm(data: bytes) -> Optional[dict[str, Any]]:
     return {
         "record_spec": "DM",
         "race_id": race_id,
-        "record_type": record_type,
+        "prediction_phase": prediction_phase,
         "made_date": made_date,
         "made_hm": made_hm,
         "entries": entries,
@@ -143,7 +143,7 @@ def parse_tm(data: bytes) -> Optional[dict[str, Any]]:
     race_id = race_id_from_data(data, 11)
     if not race_id:
         return None
-    record_type = (header.record_type or "").strip() or "1"
+    prediction_phase = (header.record_type or "").strip() or "1"
     make_ymd = header.make_date
     made_date = (
         ymd_to_date(
@@ -202,7 +202,7 @@ def parse_tm(data: bytes) -> Optional[dict[str, Any]]:
             {
                 "race_id": race_id,
                 "horse_number": horse_number,
-                "record_type": record_type,
+                "prediction_phase": prediction_phase,
                 "tm_score": tm_score,
                 "made_date": made_date,
                 "made_hm": made_hm or None,
@@ -211,7 +211,7 @@ def parse_tm(data: bytes) -> Optional[dict[str, Any]]:
     return {
         "record_spec": "TM",
         "race_id": race_id,
-        "record_type": record_type,
+        "prediction_phase": prediction_phase,
         "made_date": made_date,
         "made_hm": made_hm,
         "entries": entries,

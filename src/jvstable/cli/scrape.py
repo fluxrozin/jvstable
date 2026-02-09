@@ -110,17 +110,17 @@ def _get_dates_missing_race_names(*, setup: bool = False) -> list[date]:
 
     if setup:
         query = (
-            "SELECT DISTINCT date FROM races "
+            "SELECT DISTINCT race_date FROM races "
             "WHERE race_name_netkeiba IS NULL "
-            "ORDER BY date"
+            "ORDER BY race_date"
         )
     else:
         query = (
-            "SELECT DISTINCT date FROM races "
+            "SELECT DISTINCT race_date FROM races "
             "WHERE race_name_netkeiba IS NULL "
-            "  AND date BETWEEN CURRENT_DATE - INTERVAL '3 days' "
+            "  AND race_date BETWEEN CURRENT_DATE - INTERVAL '3 days' "
             "                AND CURRENT_DATE + INTERVAL '3 days' "
-            "ORDER BY date"
+            "ORDER BY race_date"
         )
 
     with engine.connect() as conn:
@@ -159,17 +159,14 @@ def _save_danwa_to_db(entries: list[DanwaEntry]) -> int:
                 text(
                     "INSERT INTO race_entries_extra "
                     "  (race_id, horse_number, discourse_evaluation,"
-                    "   stable_comment_source, stable_comment,"
-                    "   updated_at) "
+                    "   stable_comment_source, stable_comment) "
                     "VALUES "
                     "  (:race_id, :horse_number, :discourse_evaluation,"
-                    "   :stable_comment_source, :stable_comment,"
-                    "   CURRENT_TIMESTAMP) "
+                    "   :stable_comment_source, :stable_comment) "
                     "ON CONFLICT (race_id, horse_number) DO UPDATE SET "
                     "  discourse_evaluation = EXCLUDED.discourse_evaluation,"
                     "  stable_comment_source = EXCLUDED.stable_comment_source,"
-                    "  stable_comment = EXCLUDED.stable_comment,"
-                    "  updated_at = EXCLUDED.updated_at"
+                    "  stable_comment = EXCLUDED.stable_comment"
                 ),
                 {
                     "race_id": entry.race_id,
@@ -203,7 +200,7 @@ def _get_race_ids_for_date(target_date: str) -> list[str]:
     with engine.connect() as conn:
         rows = conn.execute(
             text(
-                "SELECT race_id FROM races WHERE date = :target_date ORDER BY race_id"
+                "SELECT race_id FROM races WHERE race_date = :target_date ORDER BY race_id"
             ),
             {"target_date": target_date},
         ).fetchall()
@@ -237,8 +234,8 @@ def _get_race_ids_missing_danwa(*, setup: bool = False) -> list[str]:
     date_filter = ""
     if not setup:
         date_filter = (
-            "  AND r.date BETWEEN CURRENT_DATE - INTERVAL '3 days' "
-            "                  AND CURRENT_DATE + INTERVAL '3 days' "
+            "  AND r.race_date BETWEEN CURRENT_DATE - INTERVAL '3 days' "
+            "                      AND CURRENT_DATE + INTERVAL '3 days' "
         )
 
     query = (

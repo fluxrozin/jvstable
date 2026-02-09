@@ -60,6 +60,7 @@ CREATE INDEX IF NOT EXISTS idx_race_entries_race_horse_number ON race_entries(ra
 CREATE INDEX IF NOT EXISTS idx_race_entries_race_popularity ON race_entries(race_id, popularity);
 CREATE INDEX IF NOT EXISTS idx_race_entries_race_position ON race_entries(race_id, post_final_position);
 CREATE INDEX IF NOT EXISTS idx_race_entries_date_horse ON race_entries(race_date, horse_cd);
+CREATE INDEX IF NOT EXISTS idx_race_entries_horse_position ON race_entries(horse_cd, post_final_position);
 CREATE INDEX IF NOT EXISTS idx_race_entries_winner_info ON race_entries USING GIN (post_winner_info);
 -- 暫定登録（horse_number IS NULL）の一意制約。horse_cd='0000000000'（スタブ）は重複許容のため除外
 CREATE UNIQUE INDEX IF NOT EXISTS idx_race_entries_tentative ON race_entries (race_id, horse_cd, race_date)

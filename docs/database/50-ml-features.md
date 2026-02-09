@@ -359,17 +359,41 @@ CALL refresh_all_statistics();
 
 **更新タイミング**: `load-data` や日次バッチの完了後に実行する。
 
+**実行方法**:
+
+| 方法 | コマンド | 用途 |
+|------|---------|------|
+| CLI | `jvstable refresh-statistics` | バッチスクリプトからの呼び出し（推奨） |
+| SQL | `CALL refresh_all_statistics();` | psql / PgAdmin 等からの手動実行 |
+
+**スケジュール**: pg_cron による定期実行は現時点では設定していない。日次バッチの最終ステップとして CLI コマンドを実行する運用を推奨する。pg_cron ジョブとして自動化する場合は `init.sql` の pg_cron セクションにジョブを追加すること。
+
 ---
 
 ## 5. 機械学習用フラットビュー
 
 一般的な機械学習ライブラリ（Pandas, LightGBMなど）はJSON形式のデータを直接扱うのが苦手であるため、JSONBフィールドを数値カラムに展開したマテリアライズドビューを提供する。
 
+**設計方針（スコープ）**: `mv_ml_features` は **レースレベル**（`races` テーブル）の JSONB / 配列カラムをフラットな数値カラムに展開することを目的とする。`race_entries`（馬単位）のデータは含まない。理由は以下のとおりである。
+
+1. `race_entries` のカラムは大半が数値型であり、JSONB 展開の必要がない
+2. レースレベルと馬レベルを 1 つの MV にまとめると、行数が `レース数 × 出走頭数` に膨大化し、リフレッシュコストが増大する
+3. 馬単位の特徴量は `race_entries` から直接取得するか、`v_horse_previous_races` で前走データとして取得する設計である
+
+馬単位の特徴量とレースレベルの JSONB 展開を結合する場合は、以下のように JOIN する。
+
+```sql
+SELECT re.*, ml.lap_time_01, ml.lap_time_02, ml.corner_1_pos
+FROM race_entries re
+JOIN mv_ml_features ml ON re.race_id = ml.race_id
+WHERE re.race_id = :race_id;
+```
+
 ```sql
 CREATE MATERIALIZED VIEW mv_ml_features AS
 SELECT
     r.race_id,
-    r.date,
+    r.race_date,
     r.course_cd,
     r.distance,
     r.track_cd,
@@ -413,8 +437,8 @@ FROM races r
 WHERE r.post_lap_time IS NOT NULL;
 
 CREATE UNIQUE INDEX idx_mv_ml_features_race_id ON mv_ml_features(race_id);
-CREATE INDEX idx_mv_ml_features_date ON mv_ml_features(date);
-CREATE INDEX idx_mv_ml_features_course_date ON mv_ml_features(course_cd, date DESC);
+CREATE INDEX idx_mv_ml_features_date ON mv_ml_features(race_date);
+CREATE INDEX idx_mv_ml_features_course_date ON mv_ml_features(course_cd, race_date DESC);
 ```
 
 **使用例**:
@@ -422,8 +446,8 @@ CREATE INDEX idx_mv_ml_features_course_date ON mv_ml_features(course_cd, date DE
 ```sql
 -- 機械学習ライブラリ（Pandas等）で直接読み込み可能
 SELECT * FROM mv_ml_features
-WHERE date >= '2026-01-01'
-ORDER BY date DESC;
+WHERE race_date >= '2026-01-01'
+ORDER BY race_date DESC;
 ```
 
 ---

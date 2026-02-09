@@ -37,8 +37,7 @@ def apply_wh_body_weight(
                 UPDATE race_entries SET
                     body_weight = :body_weight,
                     weight_diff_sign = :weight_diff_sign,
-                    weight_diff = :weight_diff,
-                    updated_at = CURRENT_TIMESTAMP
+                    weight_diff = :weight_diff
                 WHERE race_id = :race_id AND horse_number = :horse_number AND race_date = CAST(:race_date AS date)
             """),
             {
@@ -76,8 +75,7 @@ def apply_we_weather(
                 track_moisture = COALESCE(:track_moisture, track_moisture),
                 weather_cd_before = COALESCE(:weather_cd_before, weather_cd_before),
                 track_condition_cd_before = COALESCE(:track_condition_cd_before, track_condition_cd_before),
-                track_moisture_before = COALESCE(:track_moisture_before, track_moisture_before),
-                updated_at = CURRENT_TIMESTAMP
+                track_moisture_before = COALESCE(:track_moisture_before, track_moisture_before)
             WHERE race_id LIKE :prefix_pattern
         """),
         {
@@ -108,8 +106,7 @@ def apply_av_exception(
         text("""
             UPDATE race_entries SET
                 exception_cd = :exception_cd,
-                is_cancelled = TRUE,
-                updated_at = CURRENT_TIMESTAMP
+                is_cancelled = TRUE
             WHERE race_id = :race_id AND horse_number = :horse_number AND race_date = CAST(:race_date AS date)
         """),
         {
@@ -140,8 +137,7 @@ def apply_jc_jockey_change(
                 apprentice_cd = COALESCE(:apprentice_cd, apprentice_cd),
                 jockey_cd_before = COALESCE(:jockey_cd_before, jockey_cd_before),
                 jockey_name_before = COALESCE(:jockey_name_before, jockey_name_before),
-                apprentice_cd_before = COALESCE(:apprentice_cd_before, apprentice_cd_before),
-                updated_at = CURRENT_TIMESTAMP
+                apprentice_cd_before = COALESCE(:apprentice_cd_before, apprentice_cd_before)
             WHERE race_id = :race_id AND horse_number = :horse_number AND race_date = CAST(:race_date AS date)
         """),
         {
@@ -173,8 +169,7 @@ def apply_tc_start_time(
         text("""
             UPDATE races SET
                 start_time = COALESCE(:start_time, start_time),
-                start_time_before = COALESCE(:start_time_before, start_time_before),
-                updated_at = CURRENT_TIMESTAMP
+                start_time_before = COALESCE(:start_time_before, start_time_before)
             WHERE race_id = :race_id
         """),
         {
@@ -204,8 +199,7 @@ def apply_cc_course_change(
                 distance = COALESCE(:distance, distance),
                 track_cd = COALESCE(:track_cd, track_cd),
                 distance_before = COALESCE(:distance_before, distance_before),
-                track_cd_before = COALESCE(:track_cd_before, track_cd_before),
-                updated_at = CURRENT_TIMESTAMP
+                track_cd_before = COALESCE(:track_cd_before, track_cd_before)
             WHERE race_id = :race_id
         """),
         {

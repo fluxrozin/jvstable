@@ -248,7 +248,7 @@ class RaceBuffer:
         for i, race_id in enumerate(self._pending_race_ids):
             race_params = self._pending_race_params[i]
             se_list = self._pending_se_lists[i]
-            race_date = race_params["date"]
+            race_date = race_params["race_date"]
             course_cd = race_params["course_cd"]
             loaders_races.upsert_race_entries_batch(
                 self._conn,

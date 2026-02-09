@@ -45,8 +45,9 @@ uv run python -m jvstable.cli load-data [オプション]
 | `--end-date` | 取得終了日（YYYY-MM-DD）。省略時は実行日の3日後 |
 | `--phase` | 取得対象（masters / races / odds / mining / **pedigree**）。省略時は一連実行（--setup でないときは masters → pedigree → races → odds → mining。--setup 時は races → odds → mining のみ）。**pedigree** は BLDN ストリームで繁殖馬マスタ（HN）を取得し breeding_horses に投入する（4・5 代閉包用）。 |
 | `--setup` | option=4（セットアップ）で取得。初回構築時に使用 |
+| `--force` | 完了済みフェーズもスキップせず再実行する |
 | `--courses` | 競馬場コードをカンマ区切りで指定（例: `01,05`） |
-| `--log-file PATH` | ログ出力先ファイル |
+| `--log-file PATH` | ログ出力先ファイル（既定: `logs/load-data.log`） |
 
 ### 2.2 日付省略時の動作
 
@@ -163,7 +164,7 @@ uv run python -m jvstable.cli refresh-pedigree [GENERATIONS] [オプション]
 
 ---
 
-### 6.1 refresh-training-race-ids
+## 7. refresh-training-race-ids
 
 `training_records.race_id` を推定で更新する。`race_id` が NULL の行について、調教日以降のその馬の最初の出走（race_entries）を対応付けして SET する。load-data の後に手動または日次バッチで実行する。
 
@@ -177,7 +178,7 @@ uv run python -m jvstable.cli refresh-training-race-ids [オプション]
 
 ---
 
-## 7. refresh-statistics
+## 8. refresh-statistics
 
 統計マテリアライズドビュー（mv_horse_statistics 等）を一括更新する。load-data や日次バッチ後に実行する（psql が使えない環境向け）。
 
@@ -191,7 +192,7 @@ uv run python -m jvstable.cli refresh-statistics [オプション]
 
 ---
 
-## 8. refresh-derived
+## 9. refresh-derived
 
 派生カラム（`interval_days`, `post_pace_position_4c_ratio`, `post_speed_figure`）を更新する。
 
@@ -234,7 +235,7 @@ uv run python -m jvstable.cli refresh-derived --target post_speed_figure
 
 ---
 
-## 9. check-stubs
+## 10. check-stubs
 
 残留ゴースト（7 日以上 is_stub=TRUE）を検知する。
 
@@ -260,9 +261,9 @@ breeders: 0 件
 
 ---
 
-## 10. check-integrity
+## 11. check-integrity
 
-DB 内部の整合性チェックを実行する。race_entries.race_date と races.date の不一致、および race_entries の重複（同一 race_id, horse_number, race_date が複数行）を検知する。不整合がある場合は終了コード 1 を返す。`--start-date` / `--end-date` を指定すると、期間別件数サマリ（日付ごとのレース数・出走馬数）も出力する。
+DB 内部の整合性チェックを実行する。race_entries.race_date と races.race_date の不一致、および race_entries の重複（同一 race_id, horse_number, race_date が複数行）を検知する。不整合がある場合は終了コード 1 を返す。`--start-date` / `--end-date` を指定すると、期間別件数サマリ（日付ごとのレース数・出走馬数）も出力する。
 
 ```bash
 uv run python -m jvstable.cli check-integrity [オプション]
@@ -279,7 +280,7 @@ uv run python -m jvstable.cli check-integrity [オプション]
 ```
 === 整合性チェック結果 ===
 
-1. race_entries.race_date と races.date の不一致: 0 件
+1. race_entries.race_date と races.race_date の不一致: 0 件
 
 2. race_entries の重複: 0 件
 
@@ -298,7 +299,7 @@ uv run python -m jvstable.cli check-integrity [オプション]
 
 ---
 
-## 11. realtime（リアルタイム速報データ取得）
+## 12. realtime（リアルタイム速報データ取得）
 
 レース当日にオッズ・馬体重などの速報データをリアルタイムで取得する。`JVOpen`（蓄積系）ではなく `JVRTOpen`（リアルタイム系）を使用する。
 
@@ -314,7 +315,7 @@ uv run python -m jvstable.cli realtime [オプション]
 | `--race-id` | netkeiba形式のレースID（YYYYJJKKDDRR）を指定してオンデマンド取得 |
 | `--dataspec` | 取得する dataspec（カンマ区切り）。既定: 全対象 |
 | `--once` | 1回実行して終了（ポーリングしない） |
-| `--log-file PATH` | ログ出力先ファイル |
+| `--log-file PATH` | ログ出力先ファイル（既定: `logs/real-time.log`） |
 
 ポーリング間隔は既定10分（`POLL_INTERVAL_MIN = 10`）である。
 
@@ -334,7 +335,7 @@ uv run python -m jvstable.cli realtime [オプション]
 
 ---
 
-## 12. scrape（スクレイピング）
+## 13. scrape（スクレイピング）
 
 Web サイトからデータをスクレイピングする。ローカル環境（VPN なし・ブラウザ表示）と Docker 環境（NordVPN 経由）の両方に対応する。
 
@@ -342,7 +343,7 @@ Web サイトからデータをスクレイピングする。ローカル環境�
 uv run jvstable scrape [オプション]
 ```
 
-### 12.1 オプション
+### 13.1 オプション
 
 | オプション | 説明 |
 |------------|------|
@@ -365,14 +366,14 @@ uv run jvstable scrape [オプション]
 | デフォルト | ±3 日間の未取得分 | 日次更新（NAS タスクスケジューラ） |
 | `--setup` | 全期間の未取得分 | 初回バックフィル（手動実行） |
 
-### 12.2 取得データ
+### 13.2 取得データ
 
 | ソース | 取得内容 | 保存先 |
 |--------|---------|--------|
 | netkeiba | レース名 | `races.race_name_netkeiba` |
-| 競馬ブック | 厩舎の話（談話） | `race_entries_extra`（`discourse_evaluation`, `stable_comment_source`, `stable_comment`, `stable_comment_date`） |
+| 競馬ブック | 厩舎の話（談話） | `race_entries_extra`（`discourse_evaluation`, `stable_comment_source`, `stable_comment`） |
 
-### 12.3 実行例
+### 13.3 実行例
 
 ```bash
 # --- 初回バックフィル（--setup: 全期間の未取得分） ---
@@ -394,13 +395,13 @@ uv run jvstable scrape --source keibabook --race-id 202101010101 --skip-vpn --no
 uv run jvstable scrape --source keibabook --date 2021-02-13 --skip-vpn --no-headless --session-dir ./sessions
 ```
 
-### 12.4 セッション永続化
+### 13.4 セッション永続化
 
 `--session-dir` を指定すると、ログイン後の Cookie/LocalStorage を `session.json` に保存する。次回実行時にセッションが有効であればログインをスキップし、無効であれば再ログインして保存し直す。
 
 セッション永続化が有効な場合、終了時にログアウトを行わない（ログアウトするとセッションが無効化されるため）。
 
-### 12.5 前提条件
+### 13.5 前提条件
 
 - **初回のみ**: Playwright の Chromium をインストールする。
 
@@ -414,7 +415,7 @@ uv run playwright install chromium
 
 ---
 
-## 13. Alembic（マイグレーション）
+## 14. Alembic（マイグレーション）
 
 既存 DB にスキーマ変更を適用する場合は Alembic を使用する。
 
@@ -436,7 +437,7 @@ uv run alembic history
 
 ---
 
-## 14. 共通オプション
+## 15. 共通オプション
 
 すべてのコマンドで使用できるオプション。
 
@@ -444,7 +445,7 @@ uv run alembic history
 |------------|------|
 | `--log-file PATH` | ログ出力先ファイル（既定: `logs/jvstable.log`） |
 
-### 14.1 ログレベル
+### 15.1 ログレベル
 
 環境変数 `LOG_LEVEL` でログレベルを切り替える。
 
@@ -461,7 +462,7 @@ LOG_LEVEL=DEBUG uv run python -m jvstable.cli load-data ...
 
 ---
 
-## 15. 関連ドキュメント
+## 16. 関連ドキュメント
 
 - 初回セットアップ: [01-setup.md](01-setup.md)
 - 運用シナリオ: [03-scenarios.md](03-scenarios.md)

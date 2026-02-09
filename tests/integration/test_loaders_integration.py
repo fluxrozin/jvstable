@@ -92,7 +92,7 @@ def test_upsert_odds_batch_requires_existing_race(db_engine) -> None:
         # 存在するレースを1件挿入
         conn.execute(
             text("""
-                INSERT INTO races (race_id, date, course_cd, round_number, day_number, race_number)
+                INSERT INTO races (race_id, race_date, course_cd, round_number, day_number, race_number)
                 VALUES ('202505010101', '2025-01-01', '05', 1, 1, 1)
             """)
         )
@@ -143,7 +143,7 @@ def test_upsert_payout_batch_inserts_payouts(db_engine) -> None:
         )
         conn.execute(
             text("""
-                INSERT INTO races (race_id, date, course_cd, round_number, day_number, race_number)
+                INSERT INTO races (race_id, race_date, course_cd, round_number, day_number, race_number)
                 VALUES ('202505010101', '2025-01-01', '05', 1, 1, 1)
             """)
         )
@@ -158,6 +158,7 @@ def test_upsert_payout_batch_inserts_payouts(db_engine) -> None:
         rows = [
             {
                 "race_id": "202505010101",
+                "race_date": "2025-01-01",
                 "payout_type": "win",
                 "horse_numbers": [1],
                 "payout_amount": 250,
@@ -165,6 +166,7 @@ def test_upsert_payout_batch_inserts_payouts(db_engine) -> None:
             },
             {
                 "race_id": "202505010101",
+                "race_date": "2025-01-01",
                 "payout_type": "exacta",
                 "horse_numbers": [1, 2],
                 "payout_amount": 1500,
@@ -232,7 +234,7 @@ def test_upsert_dm_mining_predictions_requires_existing_race(db_engine) -> None:
         )
         conn.execute(
             text("""
-                INSERT INTO races (race_id, date, course_cd, round_number, day_number, race_number)
+                INSERT INTO races (race_id, race_date, course_cd, round_number, day_number, race_number)
                 VALUES ('202505010101', '2025-01-01', '05', 1, 1, 1)
             """)
         )
@@ -242,7 +244,7 @@ def test_upsert_dm_mining_predictions_requires_existing_race(db_engine) -> None:
             {
                 "race_id": "202505010101",  # 存在する
                 "horse_number": 1,
-                "record_type": "1",
+                "prediction_phase": "1",
                 "dm_time": "1085",
                 "made_date": "2025-01-01",
                 "made_hm": "0930",
@@ -250,7 +252,7 @@ def test_upsert_dm_mining_predictions_requires_existing_race(db_engine) -> None:
             {
                 "race_id": "999999999999",  # 存在しない
                 "horse_number": 2,
-                "record_type": "1",
+                "prediction_phase": "1",
                 "dm_time": "1100",
                 "made_date": "2025-01-01",
                 "made_hm": "0930",
@@ -280,7 +282,7 @@ def test_upsert_tm_mining_predictions_batch_inserts(db_engine) -> None:
         )
         conn.execute(
             text("""
-                INSERT INTO races (race_id, date, course_cd, round_number, day_number, race_number)
+                INSERT INTO races (race_id, race_date, course_cd, round_number, day_number, race_number)
                 VALUES ('202505010101', '2025-01-01', '05', 1, 1, 1)
             """)
         )
@@ -290,7 +292,7 @@ def test_upsert_tm_mining_predictions_batch_inserts(db_engine) -> None:
             {
                 "race_id": "202505010101",
                 "horse_number": 1,
-                "record_type": "2",
+                "prediction_phase": "2",
                 "tm_score": 85,
                 "made_date": "2025-01-01",
                 "made_hm": "0930",
@@ -298,7 +300,7 @@ def test_upsert_tm_mining_predictions_batch_inserts(db_engine) -> None:
             {
                 "race_id": "202505010101",
                 "horse_number": 2,
-                "record_type": "2",
+                "prediction_phase": "2",
                 "tm_score": 78,
                 "made_date": "2025-01-01",
                 "made_hm": "0930",

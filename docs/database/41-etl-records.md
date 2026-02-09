@@ -85,7 +85,7 @@ JV-Link API → parse_record() → Handler → Buffer → Loader → Database
    - `races` テーブルに対して `UPSERT`（INSERT ON CONFLICT）を実行
    - キー: `race_id`（YYYYKKJJRRNN形式、VARCHAR(12)）
    - `COALESCE(EXCLUDED.field, races.field)` で既存値を保持（NULL での上書きを防止）
-   - `course_records` テーブルからコースレコード（`record_type='2'`）を参照し、`post_record_type`・`post_record_time` を設定
+   - `course_records` テーブルからコースレコード（`record_category='2'`）を参照し、`post_record_type`・`post_record_time` を設定
 
 3. **マッピング**:
 
@@ -176,7 +176,7 @@ JV-Link API → parse_record() → Handler → Buffer → Loader → Database
    | RACE_ID | `race_id` | YYYYKKJJRRNN形式 |
    | RACE_ID → race_date | `race_date` | 冗長化フィールド |
    | RACE_ID → jyo_cd | `course_cd` | 冗長化フィールド |
-   | RECORD_ID.record_type | `record_type` | |
+   | RECORD_ID.record_type | `data_division` | |
    | Wakuban | `bracket_number` | 1-8でバリデーション |
    | Umaban | `horse_number` | 1-18でバリデーション、範囲外は NULL（暫定） |
    | KettoNum | `horse_cd` | **必須** |
@@ -186,7 +186,7 @@ JV-Link API → parse_record() → Handler → Buffer → Loader → Database
    | BreedCd | `breed_cd` | |
    | CoatColorCd | `coat_color_cd` | |
    | Age | `horse_age` | |
-   | BelongingCd | `belonging_cd` | |
+   | BelongingCd | `region_cd` | |
    | ChokyosiCode | `trainer_cd` | |
    | ChokyosiRyakusyo | `trainer_short_name` | |
    | ─ | `trainer_name` | `trainers` テーブルから取得（冗長化）|
@@ -233,16 +233,16 @@ JV-Link API → parse_record() → Handler → Buffer → Loader → Database
    | ─ | `post_winner_horse_cd` | `post_winner_info` の先頭 horse_cd |
    | TimeDiff | `post_time_diff_sec` | ÷10、小数1桁 |
    | RecordUpdateType | `post_record_update_type` | |
-   | DMType | `dm_type` | |
-   | DMTime | `dm_time` | |
-   | DMErrorPlus | `dm_error_plus` | |
-   | DMErrorMinus | `dm_error_minus` | |
-   | DMRank | `dm_rank` | |
+   | DMType | `post_dm_type` | レース確定後の確定値（post_ プレフィックス） |
+   | DMTime | `post_dm_time` | レース確定後の確定値（post_ プレフィックス） |
+   | DMErrorPlus | `post_dm_error_plus` | レース確定後の確定値（post_ プレフィックス） |
+   | DMErrorMinus | `post_dm_error_minus` | レース確定後の確定値（post_ プレフィックス） |
+   | DMRank | `post_dm_rank` | レース確定後の確定値（post_ プレフィックス） |
    | RunningStyleType | `running_style_type` | |
    | RECORD_ID.MakeDate | `jv_created_date` | ISO日付に変換 |
 
 4. **冗長フィールドの同期**（`sync_race_entries_redundant_batch()`）:
-   - `race_date`: `races.date` から取得（必須）
+   - `race_date`: `races.race_date` から取得（必須）
    - `jockey_name`: `jockeys.jockey_name` から取得。名前キャッシュにより同一バッチ内で重複クエリを回避
    - `trainer_name`: `trainers.trainer_name` から取得。同上
    - `track_cd`, `distance`, `track_condition_cd`: `races` テーブルから同期
@@ -457,13 +457,13 @@ JV-Link API → parse_record() → Handler → Buffer → Loader → Database
 2. **処理フロー**:
    - phase=masters で DIFF/DIFN を開いた際に RC レコードをパースし、`MasterBuffer` に蓄積
    - `MASTER_BATCH_UPSERT_SIZE`（500件）ごとにバッチ UPSERT、`MASTER_BATCH_COMMIT_SIZE`（1000件）ごとにコミット
-   - キー: `(course_cd, track_cd, distance, record_type)`
+   - キー: `(course_cd, track_cd, distance, record_category)`
    - 重複行は `dedupe_rows_by_key()` で最後の出現が優先
 3. **マッピング**:
    - RACE_ID（オフセット13, 16バイト）内の `JyoCD` → `course_cd`
    - `Kyori` → `distance`
    - `TrackCD` → `track_cd`
-   - `RecKubun` → `record_type`（1:基準タイム, 2:コースレコードのみ投入。3:参考・4:備考はスキップ）
+   - `RecKubun` → `record_category`（1:基準タイム, 2:コースレコードのみ投入。3:参考・4:備考はスキップ）
    - `RecTime` → `record_time`
    - RACE_ID から `set_race_id`, `set_date` を生成
 4. **データ区分**: `0`（該当レコード削除）の場合はスキップする。
@@ -528,6 +528,11 @@ JV-Link API → parse_record() → Handler → Buffer → Loader → Database
    - `INSERT ... ON CONFLICT DO UPDATE SET ...`
    - 主キー以外の全カラムを更新
    - ゴーストレコード（`is_stub=TRUE`）も正規データで上書き
+
+5. **`horses.status` の変換ロジック**:
+   - 他のマスタ（`jockeys`, `trainers`）は JV-Data の `DelKubun` をそのまま `deletion_type` として保持する
+   - `horses` のみ ETL 時に `DelKubun` → `status` に変換する（`deletion_type` カラムは存在しない）
+   - 変換表: `'0'` → `'active'`（現役）、`'1'` → `'retired'`（抹消）、空/NULL → `NULL`（未確定）
 
 4. **ゴーストレコード（スタブ）**:
    - SE ロード時に未登録のマスタコード（`horse_cd`, `jockey_cd`, `trainer_cd`, `owner_cd`）があれば、`is_stub=TRUE` でスタブを自動作成
@@ -746,7 +751,7 @@ COMMIT;
 地方交流戦や海外競馬データ取り込み時は、JV-Dataのキー体系や補助データに欠損が生じる。以下の方針でNULL許容・緩和運用を行う。
 
 - **所属・トレセン区分**:
-  - `belonging_cd` は 1:関東, 2:関西, 3:地方, 4:外国 を採用（NULL許容）
+  - `region_cd` は 1:関東, 2:関西, 3:地方, 4:外国 を採用（NULL許容）
   - `training_center_type`はNULL許容。NAR/海外は未設定でよい
 - **マスタ結合の緩和**:
   - `jockeys`, `trainers`, `owners`, `horses` のFKは基本ガイドライン上「参照用」であり、欠損時は**Ghost Record**（is_stub=TRUE）を許容して先行ロードを行う

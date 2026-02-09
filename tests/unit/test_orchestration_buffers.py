@@ -76,7 +76,7 @@ class TestRaceBuffer:
         # build_race_params がパラメータ辞書を返すようにモック
         mock_build_params.return_value = {
             "race_id": "202405010101",
-            "date": "2024-01-01",
+            "race_date": "2024-01-01",
             "course_cd": "05",
         }
 
@@ -501,7 +501,7 @@ class TestRaceBufferExtended:
 
         mock_build_params.return_value = {
             "race_id": "202405010101",
-            "date": "2024-01-01",
+            "race_date": "2024-01-01",
             "course_cd": "05",
         }
         mock_fetch_names.return_value = ({}, {})
@@ -536,7 +536,7 @@ class TestRaceBufferExtended:
 
         mock_build_params.return_value = {
             "race_id": "202405010101",
-            "date": "2024-01-01",
+            "race_date": "2024-01-01",
             "course_cd": "05",
         }
 
@@ -604,7 +604,7 @@ class TestRaceBufferExtended:
             call_count[0] += 1
             return {
                 "race_id": f"20240501010{call_count[0]}",
-                "date": "2024-01-01",
+                "race_date": "2024-01-01",
                 "course_cd": "05",
             }
 

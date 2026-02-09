@@ -129,8 +129,8 @@ def test_record_time_to_seconds_none() -> None:
 def test_dedupe_course_records_rows_unique() -> None:
     """_dedupe_course_records_rows: キーが一意なときはそのまま返す."""
     rows = [
-        {"course_cd": "05", "track_cd": "22", "distance": 2000, "record_type": "1"},
-        {"course_cd": "06", "track_cd": "22", "distance": 1600, "record_type": "1"},
+        {"course_cd": "05", "track_cd": "22", "distance": 2000, "record_category": "1"},
+        {"course_cd": "06", "track_cd": "22", "distance": 1600, "record_category": "1"},
     ]
     result = _dedupe_course_records_rows(rows)
     assert len(result) == 2
@@ -143,14 +143,14 @@ def test_dedupe_course_records_rows_duplicate() -> None:
             "course_cd": "05",
             "track_cd": "22",
             "distance": 2000,
-            "record_type": "1",
+            "record_category": "1",
             "x": 1,
         },
         {
             "course_cd": "05",
             "track_cd": "22",
             "distance": 2000,
-            "record_type": "1",
+            "record_category": "1",
             "x": 2,
         },
     ]
@@ -177,7 +177,7 @@ def test_course_record_row_params_valid() -> None:
         "course_cd": "05",
         "track_cd": "22",
         "distance": 2000,
-        "record_type": "1",
+        "record_category": "1",
         "record_time": "1123",
         "set_race_id": "202401010101",
         "set_date": "2024-01-01",
@@ -185,7 +185,7 @@ def test_course_record_row_params_valid() -> None:
     result = _course_record_row_params(data, 0)
     assert result is not None
     assert result["course_cd_0"] == "05"
-    assert result["record_type_0"] == "1"
+    assert result["record_category_0"] == "1"
     assert result["record_time_sec_0"] == 60 + 12 + 0.3
 
 
@@ -297,7 +297,7 @@ def test_upsert_course_records_batch_success() -> None:
             "course_cd": "05",
             "track_cd": "22",
             "distance": 2000,
-            "record_type": "1",
+            "record_category": "1",
             "record_time": "1123",
         },
     ]

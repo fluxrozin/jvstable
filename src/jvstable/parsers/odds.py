@@ -404,6 +404,7 @@ def parse_hr(data: bytes) -> Optional[dict[str, Any]]:
     if header.record_spec != "HR":
         return None
     race_id = race_id_from_data(data, 11)
+    race_date = race_date_from_data(data, 11)
     if not race_id:
         return None
     jv_created_date = _make_date_to_iso(header.make_date)
@@ -454,6 +455,7 @@ def parse_hr(data: bytes) -> Optional[dict[str, Any]]:
             rows.append(
                 {
                     "race_id": race_id,
+                    "race_date": race_date,
                     "payout_type": payout_type,
                     "horse_numbers": horse_nums,
                     "payout_amount": payout_amt,
@@ -466,6 +468,7 @@ def parse_hr(data: bytes) -> Optional[dict[str, Any]]:
     return {
         "record_spec": "HR",
         "race_id": race_id,
+        "race_date": race_date,
         "jv_created_date": jv_created_date,
         "rows": rows,
     }

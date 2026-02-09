@@ -164,12 +164,16 @@ class JRAVanAPI:
                 lastfiletimestamp,
             )
 
-            return (
-                return_code,
-                readcount.value if hasattr(readcount, "value") else 0,
-                downloadcount.value if hasattr(downloadcount, "value") else 0,
-                lastfiletimestamp.value if hasattr(lastfiletimestamp, "value") else "",
+            # Python ネイティブ値を抽出してから VARIANT を即座に解放する
+            rc_val = return_code
+            read_val = readcount.value if hasattr(readcount, "value") else 0
+            dl_val = downloadcount.value if hasattr(downloadcount, "value") else 0
+            ts_val = (
+                lastfiletimestamp.value if hasattr(lastfiletimestamp, "value") else ""
             )
+            del readcount, downloadcount, lastfiletimestamp
+
+            return (rc_val, read_val, dl_val, ts_val)
         except Exception as e:
             raise RuntimeError(f"JVOpenエラー: {e}")
 
@@ -216,12 +220,14 @@ class JRAVanAPI:
 
             return_code = self.api.JVRead(buff, buffer_size, filename)
 
+            # Python ネイティブ値を抽出してから VARIANT を即座に解放する
             data = buff.value if hasattr(buff, "value") and buff.value else None
             file_name = (
                 filename.value
                 if hasattr(filename, "value") and filename.value
                 else None
             )
+            del buff, filename
 
             return (return_code, data, file_name)
         except Exception as e:
@@ -259,6 +265,7 @@ class JRAVanAPI:
 
             return_code = self.api.JVGets(buff, buffer_size, filename)
 
+            # Python ネイティブ値を抽出してから VARIANT / COM バッファを即座に解放する
             data = None
             if return_code > 0 and buff and hasattr(buff, "value") and buff.value:
                 buff_val = buff.value
@@ -267,12 +274,14 @@ class JRAVanAPI:
                 elif hasattr(buff_val, "__iter__"):
                     # 配列の場合は、bytesに変換
                     data = bytes(buff_val)
+                del buff_val
 
             file_name = (
                 filename.value
                 if hasattr(filename, "value") and filename.value
                 else None
             )
+            del buff, filename
 
             return (return_code, data, file_name)
         except Exception as e:

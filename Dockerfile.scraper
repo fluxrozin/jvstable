@@ -55,17 +55,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # 作業ディレクトリの設定
 WORKDIR /app
 
-# Python仮想環境の作成
-RUN python3 -m venv /app/venv
-ENV PATH="/app/venv/bin:$PATH"
+# uv のインストール（スタンドアロンバイナリ）
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
 # プロジェクトコードのコピー
 COPY pyproject.toml uv.lock README.md ./
 COPY src/ ./src/
 
-# Python依存関係のインストール
-RUN pip install --no-cache-dir uv && \
-    uv pip install -e .
+# Python依存関係のインストール（uv.lock で再現性を確保）
+# uv sync が /app/.venv を自動作成する
+RUN uv sync --extra scraper --no-dev
+ENV PATH="/app/.venv/bin:$PATH"
 
 # Playwrightブラウザのインストール
 RUN playwright install chromium && \

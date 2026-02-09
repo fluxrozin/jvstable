@@ -21,7 +21,7 @@
 
 | 項目 | 設定値 / 方針 | 理由・対策 |
 |---|---|---|
-| **対象DB** | **PostgreSQL 18.1** (Docker) | `jvstable-postgres:18.1` カスタムイメージ（`Dockerfile.postgres`）で運用。`pg_partman`, `pg_cron`, `pg_jobmon`, `pgvector` を含む |
+| **対象DB** | **PostgreSQL 18.1** (Docker) | `jvstable-postgres:18.1` カスタムイメージ（`Dockerfile.postgres`）で運用。`pg_partman`, `pg_cron`, `pgvector` を含む |
 | **想定同時接続数** | **最大 100** | アプリの並列接続を考慮しても、PostgreSQL デフォルトの 100 で十分 |
 | **レスポンス目標** | 出馬表取得: **1.0 秒以内**、更新処理: **0.5 秒以内** | レース 10 分前の利用時、バックグラウンドで「オッズ更新（書き込み）」が走っていても、予想画面の「出馬表（読み込み）」がブロックされないことが重要 |
 | **ハードウェア資源** | メモリ: **1GB〜2GB** 割り当て | NAS は他のタスクも動くため、Docker コンテナへのメモリ割り当て制限を設定 |
@@ -94,7 +94,25 @@
 
 ---
 
-## 2.5 load-data のパフォーマンス計測（手動）
+## 2.5 バルクロード時のインデックス管理
+
+`race_entries` は 17 個のインデックスを持つため、初回バルクロード時はインデックスなしでデータを投入し、完了後に一括作成する運用を推奨する。詳細は [21-indexes.md §10](21-indexes.md#10-バルクロード時のインデックス管理) を参照。
+
+```bash
+# 初回バルクロード: テーブルのみ → データ投入 → インデックス一括作成
+jvstable init-db
+jvstable load-data --phase masters
+jvstable load-data --phase races
+jvstable load-data --phase odds
+jvstable apply-indexes    # indexes.sql を実行
+jvstable apply-views      # views.sql を実行
+```
+
+日次の増分ロードではインデックス削除は不要である（差分 UPSERT のコストは小さい）。
+
+---
+
+## 2.6 load-data のパフォーマンス計測（手動）
 
 CI にはパフォーマンス閾値を設けず、必要に応じて**手動**で 1 年分（または 1 ヶ月分）の load-data の所要時間・メモリ使用量を計測する。
 
@@ -157,7 +175,9 @@ CI にはパフォーマンス閾値を設けず、必要に応じて**手動**�
 
 ### 3.2 自動化運用 (pg_partman)
 
-`init.sql` で `partman.create_parent()` を呼び出し、6 テーブルのパーティションセットを pg_partman に登録している。`p_start_partition => '2020-01-01'` で 2020 年から、`p_premake => 2` で現在年 + 2 年先までパーティションを自動作成する。`p_jobmon => true` で pg_jobmon によるメンテナンス監視を有効にしている。
+`init.sql` で `partman.create_parent()` を呼び出し、7 テーブルのパーティションセットを pg_partman に登録している。`p_start_partition => '1986-01-01'` で JV-Data セットアップデータの提供開始年（1986 年）から、`p_premake => 2` で現在年 + 2 年先までパーティションを自動作成する。`p_jobmon => false` でメンテナンス監視を無効にしている（pg_jobmon は dblink 経由で postgres ロールに再接続するため、POSTGRES_USER が postgres 以外の環境で動作しない。メンテナンスの成否は PostgreSQL のサーバーログで確認できる）。
+
+> **設計判断**: 以前は `p_start_partition = '2020-01-01'` としていたが、JV-Data の初回セットアップ（`fromtime = "19860101000000"`）で 1986 年以降の全データをロードする運用のため、1986〜2019 年の 34 年分のデータが DEFAULT パーティションに集約されるリスクがあった。race_entries だけで約 166 万行（49,000 行/年 × 34 年）になり、partition pruning が効かない。空パーティションのオーバーヘッドは無視できるため、`'1986-01-01'` に変更して全年度を適切にパーティショニングしている。
 
 ```sql
 -- race_entries（パーティションキー: race_date, DATE）
@@ -166,9 +186,9 @@ SELECT partman.create_parent(
     p_control => 'race_date',
     p_interval => '1 year',
     p_premake => 2,
-    p_start_partition => '2020-01-01',
+    p_start_partition => '1986-01-01',
     p_default_table => true,
-    p_jobmon => true
+    p_jobmon => false
 );
 
 -- odds（パーティションキー: race_date, DATE）
@@ -177,9 +197,9 @@ SELECT partman.create_parent(
     p_control => 'race_date',
     p_interval => '1 year',
     p_premake => 2,
-    p_start_partition => '2020-01-01',
+    p_start_partition => '1986-01-01',
     p_default_table => true,
-    p_jobmon => true
+    p_jobmon => false
 );
 
 -- odds_win_history（パーティションキー: race_date, DATE）
@@ -188,9 +208,9 @@ SELECT partman.create_parent(
     p_control => 'race_date',
     p_interval => '1 year',
     p_premake => 2,
-    p_start_partition => '2020-01-01',
+    p_start_partition => '1986-01-01',
     p_default_table => true,
-    p_jobmon => true
+    p_jobmon => false
 );
 
 -- training_records（パーティションキー: training_date, DATE）
@@ -199,9 +219,9 @@ SELECT partman.create_parent(
     p_control => 'training_date',
     p_interval => '1 year',
     p_premake => 2,
-    p_start_partition => '2020-01-01',
+    p_start_partition => '1986-01-01',
     p_default_table => true,
-    p_jobmon => true
+    p_jobmon => false
 );
 
 -- race_events（パーティションキー: happened_at, TIMESTAMPTZ）
@@ -210,9 +230,9 @@ SELECT partman.create_parent(
     p_control => 'happened_at',
     p_interval => '1 year',
     p_premake => 2,
-    p_start_partition => '2020-01-01',
+    p_start_partition => '1986-01-01',
     p_default_table => true,
-    p_jobmon => true
+    p_jobmon => false
 );
 
 -- race_entry_snapshots（パーティションキー: snapshot_time, TIMESTAMPTZ）
@@ -221,9 +241,9 @@ SELECT partman.create_parent(
     p_control => 'snapshot_time',
     p_interval => '1 year',
     p_premake => 2,
-    p_start_partition => '2020-01-01',
+    p_start_partition => '1986-01-01',
     p_default_table => true,
-    p_jobmon => true
+    p_jobmon => false
 );
 ```
 
@@ -233,7 +253,7 @@ SELECT partman.create_parent(
 
 過去データを後からパーティションに分割するには `partition_data_proc()` を使用する（後述の「DEFAULT パーティションのデータ再配置」を参照）。
 
-本プロジェクトでは過去データ（2020 年〜）のロードが前提のため、`p_start_partition => '2020-01-01'` を明示的に指定してパーティションを事前作成している。
+本プロジェクトでは JV-Data セットアップデータ（1986 年〜）の全件ロードが前提のため、`p_start_partition => '1986-01-01'` を明示的に指定して全年度のパーティションを事前作成している。`race_events` や `race_entry_snapshots` のようにアプリケーション運用後に初めてデータが生成されるテーブルでも、空パーティションのオーバーヘッドは無視できるため、統一的に `'1986-01-01'` を使用している。
 
 **自動メンテナンス（pg_cron）**:
 
@@ -275,39 +295,7 @@ SELECT * FROM partman.show_partitions('public.race_entries');
 SELECT * FROM cron.job WHERE jobname = 'partman-maintenance';
 ```
 
-### 3.3 pg_jobmon（メンテナンス監視）
-
-pg_jobmon は pg_partman のメンテナンス実行を監視し、成否・所要時間をログに記録する拡張である。`Dockerfile.postgres` で PGXN からインストールし、`init.sql` で `CREATE EXTENSION` している。
-
-**提供する機能**:
-
-| 機能 | 説明 |
-|------|------|
-| 実行ログ記録 | `run_maintenance()` の実行結果を `jobmon.job_log` / `jobmon.job_detail` に記録する |
-| 連続失敗アラート | デフォルトで 3 回連続失敗すると `jobmon.job_status_text` が `CRITICAL` になる |
-| 実行統計 | 各メンテナンスの所要時間をテーブル別に記録する |
-
-**監視クエリ**:
-
-```sql
--- 直近のメンテナンス実行履歴
-SELECT job_name, status, start_time, end_time, (end_time - start_time) AS duration
-FROM jobmon.job_log
-ORDER BY start_time DESC
-LIMIT 20;
-
--- 失敗したジョブの詳細
-SELECT l.job_name, l.status, l.start_time, d.detail
-FROM jobmon.job_log l
-JOIN jobmon.job_detail d ON l.job_id = d.job_id
-WHERE l.status = 'CRITICAL'
-ORDER BY l.start_time DESC;
-
--- DEFAULT パーティションにデータが入っていないかチェック
-SELECT * FROM partman.check_default();
-```
-
-### 3.4 DEFAULT パーティションのデータ再配置
+### 3.3 DEFAULT パーティションのデータ再配置
 
 `p_start_partition` を省略してデータをロードした場合や、想定外の日付のデータが DEFAULT パーティションに入った場合、以下の手順で適切なパーティションに再配置できる。
 
@@ -342,7 +330,7 @@ CALL partman.partition_data_proc('public.race_entry_snapshots');
 SELECT * FROM partman.check_default();
 ```
 
-`partman.check_default()` は DEFAULT パーティションにデータが存在するテーブルを返す。pg_jobmon が有効な場合、`run_maintenance()` 内で自動的にチェックされ、結果がログに記録される。
+`partman.check_default()` は DEFAULT パーティションにデータが存在するテーブルを返す。定期的に手動で確認するか、監視スクリプトに組み込むことを推奨する。
 
 **既存 DB への導入**:
 
@@ -376,6 +364,8 @@ SELECT * FROM partman.check_default();
 ---
 
 ## 5. セキュリティとアクセス制御
+
+> **設計判断**: 本システムは個人利用（単一ユーザー環境）を前提としているため、行レベルセキュリティ（RLS）やデータマスキングは現時点では不要である。マルチユーザー環境への移行時に再検討する。
 
 ### 5.1 ユーザーとロール設計
 
@@ -473,7 +463,7 @@ CREATE TABLE IF NOT EXISTS error_logs (
 
 | コマンド | 検査内容 | 推奨頻度 |
 |---|---|---|
-| `check-integrity` | `race_entries.race_date` と `races.date` の一致、重複レコード検出 | 日次（夜間バッチ後） |
+| `check-integrity` | `race_entries.race_date` と `races.race_date` の一致、重複レコード検出 | 日次（夜間バッチ後） |
 | `check-stubs` | 7 日以上残留するゴーストレコード（`is_stub=TRUE`）の検出 | 日次（夜間バッチ後） |
 
 **自動化**: Windows タスクスケジューラで毎日 21:00 に `check-integrity && check-stubs` を実行する構成が推奨される（[07-startup-automation.md](../app/operations/07-startup-automation.md) 参照）。
@@ -488,7 +478,7 @@ CREATE TABLE IF NOT EXISTS error_logs (
 
 | サービス | イメージ | 用途 |
 |---|---|---|
-| `db` | `jvstable-postgres:18.1`（カスタムビルド） | PostgreSQL 本体。`pg_partman`, `pg_cron`, `pg_jobmon`, `pgvector` を含む |
+| `db` | `jvstable-postgres:18.1`（カスタムビルド） | PostgreSQL 本体。`pg_partman`, `pg_cron`, `pgvector` を含む |
 | `backups` | `prodrigestivill/postgres-backup-local:18` | 自動バックアップ（週次、60 日保持） |
 | `pgadmin` | `dpage/pgadmin4:latest` | DB 管理 UI（ポート 5050） |
 | `scraper` | `jvstable-scraper`（カスタムビルド） | Web スクレイピング（NordVPN 対応） |
@@ -545,19 +535,67 @@ docker exec jvstable-postgres pg_dump -U ${DB_USER} ${DB_NAME} | gzip > backup_$
 
 4. **サービス再開**: 動作確認後、アプリを再開
 
-### 7.3 インデックスメンテナンス
+### 7.3 バックアップ検証（リストアテスト）
+
+バックアップの健全性を保証するため、定期的にリストアテストを実施する。
+
+**実施頻度**: 四半期に1回（推奨）
+
+**手順**:
+
+1. **テスト用コンテナを起動**:
+
+    ```bash
+    # 本番とは別のコンテナでリストアテスト
+    docker run --name jvstable-restore-test -e POSTGRES_USER=myuser -e POSTGRES_DB=jvstable_test -d postgres:18
+    ```
+
+2. **バックアップをリストア**:
+
+    ```bash
+    zcat ./pgdumps/last/jvstable_db-latest.sql.gz | docker exec -i jvstable-restore-test psql -U myuser -d jvstable_test
+    ```
+
+3. **検証クエリの実行**:
+
+    ```sql
+    -- テーブル数の確認
+    SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE';
+
+    -- 主要テーブルのレコード数確認
+    SELECT 'races' AS tbl, COUNT(*) FROM races
+    UNION ALL SELECT 'race_entries', COUNT(*) FROM race_entries
+    UNION ALL SELECT 'horses', COUNT(*) FROM horses;
+
+    -- パーティションの確認
+    SELECT parent_table, count(*) AS partition_count FROM partman.part_config GROUP BY parent_table;
+
+    -- ゴーストレコードの確認
+    SELECT 'horses' AS tbl, COUNT(*) FILTER (WHERE is_stub) FROM horses
+    UNION ALL SELECT 'jockeys', COUNT(*) FILTER (WHERE is_stub) FROM jockeys;
+    ```
+
+4. **テスト用コンテナを削除**:
+
+    ```bash
+    docker rm -f jvstable-restore-test
+    ```
+
+**判定基準**: テーブル数・レコード数が本番と一致し、クエリがエラーなく実行できればリストア成功とする。
+
+### 7.4 インデックスメンテナンス
 
 - **REINDEX**: 月次メンテナンスウィンドウ等で実行（ロックがかかるため注意）
 - **VACUUM FULL**: 基本的には自動 VACUUM に任せるが、著しい肥大化時は手動実行
 
-### 7.4 ストアドプロシージャ（init.sql で定義）
+### 7.5 ストアドプロシージャ（init.sql で定義）
 
 | プロシージャ / 関数 | 用途 |
 |---|---|
 | `refresh_pedigree_closure(p_max_generation)` | 血統クロージャテーブルの再構築（3〜5 世代） |
 | `refresh_training_record_race_ids()` | `training_records.race_id` の紐付け更新（10 万件バッチ） |
 | `update_updated_at_column()` | `updated_at` カラム自動更新トリガー関数 |
-| `sync_race_date()` | `races.date` 更新時に `race_entries.race_date` を同期するトリガー関数 |
+| `sync_race_date()` | `races.race_date` 更新時に `race_entries.race_date` を同期するトリガー関数 |
 | `update_descendant_pedigree()` | 馬名変更時に子孫の血統名を伝播するトリガー関数 |
 | `ensure_jockey_exists()` 等 | ゴーストレコード自動作成トリガー関数（4 種） |
 

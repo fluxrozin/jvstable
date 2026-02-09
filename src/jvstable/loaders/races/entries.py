@@ -85,8 +85,7 @@ def sync_race_entries_redundant(conn: Conn, race_id: str) -> None:
             UPDATE race_entries e SET
                 track_cd = r.track_cd,
                 distance = r.distance,
-                track_condition_cd = r.track_condition_cd,
-                updated_at = CURRENT_TIMESTAMP
+                track_condition_cd = r.track_condition_cd
             FROM races r
             WHERE r.race_id = e.race_id AND e.race_id = :race_id
         """),
@@ -103,8 +102,7 @@ def sync_race_entries_redundant_batch(conn: Conn, race_ids: List[str]) -> None:
             UPDATE race_entries e SET
                 track_cd = r.track_cd,
                 distance = r.distance,
-                track_condition_cd = r.track_condition_cd,
-                updated_at = CURRENT_TIMESTAMP
+                track_condition_cd = r.track_condition_cd
             FROM races r
             WHERE r.race_id = e.race_id AND e.race_id = ANY(:race_ids)
         """),
@@ -327,19 +325,19 @@ def _build_race_entry_params(
     post_winner_horse_cd = se.get("post_winner_horse_cd")
     post_time_diff_sec = se.get("post_time_diff_sec")
     post_record_update_type = se.get("post_record_update_type")
-    dm_type = se.get("dm_type")
-    dm_time = se.get("dm_time")
-    dm_rank = se.get("dm_rank")
-    dm_error_plus = se.get("dm_error_plus")
-    dm_error_minus = se.get("dm_error_minus")
+    post_dm_type = se.get("post_dm_type")
+    post_dm_time = se.get("post_dm_time")
+    post_dm_rank = se.get("post_dm_rank")
+    post_dm_error_plus = se.get("post_dm_error_plus")
+    post_dm_error_minus = se.get("post_dm_error_minus")
     running_style_type = se.get("running_style_type")
-    record_type = se.get("record_type")
+    data_division = se.get("data_division")
     params = {
         "race_id": race_id,
         "horse_cd": horse_cd,
         "race_date": race_date,
         "course_cd": course_cd,
-        "record_type": record_type,
+        "data_division": data_division,
         "bracket_number": bracket_number,
         "horse_number": horse_number_for_db,
         "horse_name": se.get("horse_name"),
@@ -348,7 +346,7 @@ def _build_race_entry_params(
         "breed_cd": se.get("breed_cd"),
         "coat_color_cd": se.get("coat_color_cd"),
         "horse_symbol_cd": se.get("horse_symbol_cd"),
-        "belonging_cd": se.get("belonging_cd"),
+        "region_cd": se.get("region_cd"),
         "jockey_cd": jockey_cd,
         "jockey_name": jockey_name,
         "jockey_short_name": se.get("jockey_short_name"),
@@ -395,11 +393,11 @@ def _build_race_entry_params(
         "post_winner_horse_cd": post_winner_horse_cd,
         "post_time_diff_sec": post_time_diff_sec,
         "post_record_update_type": post_record_update_type,
-        "dm_type": dm_type,
-        "dm_time": dm_time,
-        "dm_rank": dm_rank,
-        "dm_error_plus": dm_error_plus,
-        "dm_error_minus": dm_error_minus,
+        "post_dm_type": post_dm_type,
+        "post_dm_time": post_dm_time,
+        "post_dm_rank": post_dm_rank,
+        "post_dm_error_plus": post_dm_error_plus,
+        "post_dm_error_minus": post_dm_error_minus,
         "running_style_type": running_style_type,
         "jv_created_date": se.get("jv_created_date"),
     }
@@ -460,7 +458,7 @@ def upsert_race_entry(
         result = conn.execute(
             text("""
                 UPDATE race_entries SET
-                    record_type = :record_type,
+                    data_division = :data_division,
                     bracket_number = :bracket_number,
                     horse_name = :horse_name,
                     horse_sex_cd = :horse_sex_cd,
@@ -468,7 +466,7 @@ def upsert_race_entry(
                     breed_cd = :breed_cd,
                     coat_color_cd = :coat_color_cd,
                     horse_symbol_cd = :horse_symbol_cd,
-                    belonging_cd = :belonging_cd,
+                    region_cd = :region_cd,
                     jockey_cd = :jockey_cd,
                     jockey_name = :jockey_name,
                     jockey_short_name = :jockey_short_name,
@@ -515,14 +513,13 @@ def upsert_race_entry(
                     post_winner_horse_cd = :post_winner_horse_cd,
                     post_time_diff_sec = :post_time_diff_sec,
                     post_record_update_type = :post_record_update_type,
-                    dm_type = :dm_type,
-                    dm_time = :dm_time,
-                    dm_rank = :dm_rank,
-                    dm_error_plus = :dm_error_plus,
-                    dm_error_minus = :dm_error_minus,
+                    post_dm_type = :post_dm_type,
+                    post_dm_time = :post_dm_time,
+                    post_dm_rank = :post_dm_rank,
+                    post_dm_error_plus = :post_dm_error_plus,
+                    post_dm_error_minus = :post_dm_error_minus,
                     running_style_type = :running_style_type,
-                    jv_created_date = :jv_created_date,
-                    updated_at = CURRENT_TIMESTAMP
+                    jv_created_date = :jv_created_date
                 WHERE race_id = :race_id AND horse_cd = :horse_cd AND race_date = :race_date
                   AND horse_number IS NULL
             """),
@@ -533,8 +530,8 @@ def upsert_race_entry(
         conn.execute(
             text("""
                 INSERT INTO race_entries (
-                    race_id, horse_cd, race_date, course_cd, record_type, bracket_number, horse_number,
-                    horse_name, horse_sex_cd, horse_age, breed_cd, coat_color_cd, horse_symbol_cd, belonging_cd,
+                    race_id, horse_cd, race_date, course_cd, data_division, bracket_number, horse_number,
+                    horse_name, horse_sex_cd, horse_age, breed_cd, coat_color_cd, horse_symbol_cd, region_cd,
                     jockey_cd, jockey_name, jockey_short_name,
                     apprentice_cd, apprentice_cd_before, jockey_cd_before, jockey_name_before,
                     trainer_cd, trainer_name, trainer_short_name, owner_cd, owner_name,
@@ -546,11 +543,11 @@ def upsert_race_entry(
                     post_position_1c, post_position_2c, post_position_3c, post_position_4c,
                     post_prize_money, post_prize_money_additional, post_last_3f_time, post_last_4f_time,
                     post_winner_info, post_winner_horse_cd, post_time_diff_sec, post_record_update_type,
-                    dm_type, dm_time, dm_rank, dm_error_plus, dm_error_minus, running_style_type,
+                    post_dm_type, post_dm_time, post_dm_rank, post_dm_error_plus, post_dm_error_minus, running_style_type,
                     jv_created_date
                 ) VALUES (
-                    :race_id, :horse_cd, :race_date, :course_cd, :record_type, :bracket_number, NULL,
-                    :horse_name, :horse_sex_cd, :horse_age, :breed_cd, :coat_color_cd, :horse_symbol_cd, :belonging_cd,
+                    :race_id, :horse_cd, :race_date, :course_cd, :data_division, :bracket_number, NULL,
+                    :horse_name, :horse_sex_cd, :horse_age, :breed_cd, :coat_color_cd, :horse_symbol_cd, :region_cd,
                     :jockey_cd, :jockey_name, :jockey_short_name,
                     :apprentice_cd, :apprentice_cd_before, :jockey_cd_before, :jockey_name_before,
                     :trainer_cd, :trainer_name, :trainer_short_name, :owner_cd, :owner_name,
@@ -562,7 +559,7 @@ def upsert_race_entry(
                     :post_position_1c, :post_position_2c, :post_position_3c, :post_position_4c,
                     :post_prize_money, :post_prize_money_additional, :post_last_3f_time, :post_last_4f_time,
                     CAST(:post_winner_info AS jsonb), :post_winner_horse_cd, :post_time_diff_sec, :post_record_update_type,
-                    :dm_type, :dm_time, :dm_rank, :dm_error_plus, :dm_error_minus, :running_style_type,
+                    :post_dm_type, :post_dm_time, :post_dm_rank, :post_dm_error_plus, :post_dm_error_minus, :running_style_type,
                     :jv_created_date
                 )
             """),
@@ -572,7 +569,7 @@ def upsert_race_entry(
         result = conn.execute(
             text("""
                 UPDATE race_entries SET
-                    record_type = :record_type,
+                    data_division = :data_division,
                     bracket_number = :bracket_number,
                     horse_number = :horse_number,
                     horse_name = :horse_name,
@@ -581,7 +578,7 @@ def upsert_race_entry(
                     breed_cd = :breed_cd,
                     coat_color_cd = :coat_color_cd,
                     horse_symbol_cd = :horse_symbol_cd,
-                    belonging_cd = :belonging_cd,
+                    region_cd = :region_cd,
                     jockey_cd = :jockey_cd,
                     jockey_name = :jockey_name,
                     jockey_short_name = :jockey_short_name,
@@ -628,14 +625,13 @@ def upsert_race_entry(
                     post_winner_horse_cd = :post_winner_horse_cd,
                     post_time_diff_sec = :post_time_diff_sec,
                     post_record_update_type = :post_record_update_type,
-                    dm_type = :dm_type,
-                    dm_time = :dm_time,
-                    dm_rank = :dm_rank,
-                    dm_error_plus = :dm_error_plus,
-                    dm_error_minus = :dm_error_minus,
+                    post_dm_type = :post_dm_type,
+                    post_dm_time = :post_dm_time,
+                    post_dm_rank = :post_dm_rank,
+                    post_dm_error_plus = :post_dm_error_plus,
+                    post_dm_error_minus = :post_dm_error_minus,
                     running_style_type = :running_style_type,
-                    jv_created_date = :jv_created_date,
-                    updated_at = CURRENT_TIMESTAMP
+                    jv_created_date = :jv_created_date
                 WHERE race_id = :race_id AND horse_cd = :horse_cd AND race_date = :race_date
                   AND horse_number IS NULL
             """),
@@ -646,8 +642,8 @@ def upsert_race_entry(
         conn.execute(
             text("""
                 INSERT INTO race_entries (
-                    race_id, horse_cd, race_date, course_cd, record_type, bracket_number, horse_number,
-                    horse_name, horse_sex_cd, horse_age, breed_cd, coat_color_cd, horse_symbol_cd, belonging_cd,
+                    race_id, horse_cd, race_date, course_cd, data_division, bracket_number, horse_number,
+                    horse_name, horse_sex_cd, horse_age, breed_cd, coat_color_cd, horse_symbol_cd, region_cd,
                     jockey_cd, jockey_name, jockey_short_name,
                     apprentice_cd, apprentice_cd_before, jockey_cd_before, jockey_name_before,
                     trainer_cd, trainer_name, trainer_short_name, owner_cd, owner_name,
@@ -659,11 +655,11 @@ def upsert_race_entry(
                     post_position_1c, post_position_2c, post_position_3c, post_position_4c,
                     post_prize_money, post_prize_money_additional, post_last_3f_time, post_last_4f_time,
                     post_winner_info, post_winner_horse_cd, post_time_diff_sec, post_record_update_type,
-                    dm_type, dm_time, dm_rank, dm_error_plus, dm_error_minus, running_style_type,
+                    post_dm_type, post_dm_time, post_dm_rank, post_dm_error_plus, post_dm_error_minus, running_style_type,
                     jv_created_date
                 ) VALUES (
-                    :race_id, :horse_cd, :race_date, :course_cd, :record_type, :bracket_number, :horse_number,
-                    :horse_name, :horse_sex_cd, :horse_age, :breed_cd, :coat_color_cd, :horse_symbol_cd, :belonging_cd,
+                    :race_id, :horse_cd, :race_date, :course_cd, :data_division, :bracket_number, :horse_number,
+                    :horse_name, :horse_sex_cd, :horse_age, :breed_cd, :coat_color_cd, :horse_symbol_cd, :region_cd,
                     :jockey_cd, :jockey_name, :jockey_short_name,
                     :apprentice_cd, :apprentice_cd_before, :jockey_cd_before, :jockey_name_before,
                     :trainer_cd, :trainer_name, :trainer_short_name, :owner_cd, :owner_name,
@@ -675,18 +671,18 @@ def upsert_race_entry(
                     :post_position_1c, :post_position_2c, :post_position_3c, :post_position_4c,
                     :post_prize_money, :post_prize_money_additional, :post_last_3f_time, :post_last_4f_time,
                     CAST(:post_winner_info AS jsonb), :post_winner_horse_cd, :post_time_diff_sec, :post_record_update_type,
-                    :dm_type, :dm_time, :dm_rank, :dm_error_plus, :dm_error_minus, :running_style_type,
+                    :post_dm_type, :post_dm_time, :post_dm_rank, :post_dm_error_plus, :post_dm_error_minus, :running_style_type,
                     :jv_created_date
                 )
                 ON CONFLICT (race_id, horse_number, race_date) DO UPDATE SET
-                    record_type = EXCLUDED.record_type,
+                    data_division = EXCLUDED.data_division,
                     horse_name = EXCLUDED.horse_name,
                     horse_sex_cd = EXCLUDED.horse_sex_cd,
                     horse_age = EXCLUDED.horse_age,
                     breed_cd = EXCLUDED.breed_cd,
                     coat_color_cd = EXCLUDED.coat_color_cd,
                     horse_symbol_cd = EXCLUDED.horse_symbol_cd,
-                    belonging_cd = EXCLUDED.belonging_cd,
+                    region_cd = EXCLUDED.region_cd,
                     jockey_cd = EXCLUDED.jockey_cd,
                     jockey_name = EXCLUDED.jockey_name,
                     jockey_short_name = EXCLUDED.jockey_short_name,
@@ -733,13 +729,12 @@ def upsert_race_entry(
                     post_winner_horse_cd = EXCLUDED.post_winner_horse_cd,
                     post_time_diff_sec = EXCLUDED.post_time_diff_sec,
                     post_record_update_type = EXCLUDED.post_record_update_type,
-                    dm_type = EXCLUDED.dm_type,
-                    dm_time = EXCLUDED.dm_time,
-                    dm_rank = EXCLUDED.dm_rank,
-                    dm_error_plus = EXCLUDED.dm_error_plus,
-                    dm_error_minus = EXCLUDED.dm_error_minus,
-                    running_style_type = EXCLUDED.running_style_type,
-                    updated_at = CURRENT_TIMESTAMP
+                    post_dm_type = EXCLUDED.post_dm_type,
+                    post_dm_time = EXCLUDED.post_dm_time,
+                    post_dm_rank = EXCLUDED.post_dm_rank,
+                    post_dm_error_plus = EXCLUDED.post_dm_error_plus,
+                    post_dm_error_minus = EXCLUDED.post_dm_error_minus,
+                    running_style_type = EXCLUDED.running_style_type
             """),
             params,
         )
@@ -751,7 +746,7 @@ _RACE_ENTRY_BULK_COLUMNS = (
     "horse_cd",
     "race_date",
     "course_cd",
-    "record_type",
+    "data_division",
     "bracket_number",
     "horse_number",
     "horse_name",
@@ -760,7 +755,7 @@ _RACE_ENTRY_BULK_COLUMNS = (
     "breed_cd",
     "coat_color_cd",
     "horse_symbol_cd",
-    "belonging_cd",
+    "region_cd",
     "jockey_cd",
     "jockey_name",
     "jockey_short_name",
@@ -807,11 +802,11 @@ _RACE_ENTRY_BULK_COLUMNS = (
     "post_winner_horse_cd",
     "post_time_diff_sec",
     "post_record_update_type",
-    "dm_type",
-    "dm_time",
-    "dm_rank",
-    "dm_error_plus",
-    "dm_error_minus",
+    "post_dm_type",
+    "post_dm_time",
+    "post_dm_rank",
+    "post_dm_error_plus",
+    "post_dm_error_minus",
     "running_style_type",
     "jv_created_date",
 )
@@ -893,7 +888,7 @@ def upsert_race_entries_batch(
                 "post_position_4c",
                 "post_prize_money",
                 "post_prize_money_additional",
-                "dm_rank",
+                "post_dm_rank",
             ):
                 set_parts.append(f"{col} = NULLIF(TRIM(t.{col}), '')::integer")
             elif col in (
@@ -919,7 +914,6 @@ def upsert_race_entries_batch(
                 set_parts.append(f"{col} = NULLIF(TRIM(t.{col}), '')::date")
             else:
                 set_parts.append(f"{col} = NULLIF(TRIM(t.{col}), '')")
-        set_parts.append("updated_at = CURRENT_TIMESTAMP")
         set_clause = ", ".join(set_parts)
         conn.execute(
             text(
@@ -975,7 +969,7 @@ def upsert_race_entries_batch(
             "post_position_4c",
             "post_prize_money",
             "post_prize_money_additional",
-            "dm_rank",
+            "post_dm_rank",
         ):
             select_cols.append(f"NULLIF(TRIM(t.{col}), '')::integer")
         elif col in (
@@ -1016,14 +1010,14 @@ def upsert_race_entries_batch(
                 AS t({unnest_cols})
             ) t
             ON CONFLICT (race_id, horse_number, race_date) DO UPDATE SET
-                record_type = EXCLUDED.record_type,
+                data_division = EXCLUDED.data_division,
                 horse_name = EXCLUDED.horse_name,
                 horse_sex_cd = EXCLUDED.horse_sex_cd,
                 horse_age = EXCLUDED.horse_age,
                 breed_cd = EXCLUDED.breed_cd,
                 coat_color_cd = EXCLUDED.coat_color_cd,
                 horse_symbol_cd = EXCLUDED.horse_symbol_cd,
-                belonging_cd = EXCLUDED.belonging_cd,
+                region_cd = EXCLUDED.region_cd,
                 jockey_cd = EXCLUDED.jockey_cd,
                 jockey_name = EXCLUDED.jockey_name,
                 jockey_short_name = EXCLUDED.jockey_short_name,
@@ -1070,14 +1064,13 @@ def upsert_race_entries_batch(
                 post_winner_horse_cd = EXCLUDED.post_winner_horse_cd,
                 post_time_diff_sec = EXCLUDED.post_time_diff_sec,
                 post_record_update_type = EXCLUDED.post_record_update_type,
-                dm_type = EXCLUDED.dm_type,
-                dm_time = EXCLUDED.dm_time,
-                dm_rank = EXCLUDED.dm_rank,
-                dm_error_plus = EXCLUDED.dm_error_plus,
-                dm_error_minus = EXCLUDED.dm_error_minus,
+                post_dm_type = EXCLUDED.post_dm_type,
+                post_dm_time = EXCLUDED.post_dm_time,
+                post_dm_rank = EXCLUDED.post_dm_rank,
+                post_dm_error_plus = EXCLUDED.post_dm_error_plus,
+                post_dm_error_minus = EXCLUDED.post_dm_error_minus,
                 running_style_type = EXCLUDED.running_style_type,
-                jv_created_date = EXCLUDED.jv_created_date,
-                updated_at = CURRENT_TIMESTAMP
+                jv_created_date = EXCLUDED.jv_created_date
             """
         ),
         arrays,

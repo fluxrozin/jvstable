@@ -152,16 +152,16 @@ _course_records_cache_loaded: bool = False
 def load_course_records_cache(conn: Conn) -> None:
     """course_records テーブルを一括読み込みしてキャッシュに格納する。
 
-    record_type='2'（コースレコード）のみを対象とする。
+    record_category='2'（コースレコード）のみを対象とする。
     """
     global _course_records_cache, _course_records_cache_loaded
     if _course_records_cache_loaded:
         return
     rows = conn.execute(
         text("""
-            SELECT course_cd, track_cd, distance, record_type, record_time
+            SELECT course_cd, track_cd, distance, record_category, record_time
             FROM course_records
-            WHERE record_type = '2'
+            WHERE record_category = '2'
         """)
     ).fetchall()
     _course_records_cache.clear()
@@ -169,16 +169,16 @@ def load_course_records_cache(conn: Conn) -> None:
         course_cd = (str(row[0]).strip() if row[0] else "").zfill(2)
         track_cd = (str(row[1]).strip() if row[1] else "").zfill(2)
         distance = row[2]
-        record_type = row[3]
+        record_category = row[3]
         record_time = row[4]
         if distance is not None:
             # (course_cd, track_cd, distance) でキャッシュ
             key = (course_cd, track_cd, int(distance))
-            _course_records_cache[key] = (record_type, record_time)
+            _course_records_cache[key] = (record_category, record_time)
             # track_cd なしのフォールバック用キーも追加
             fallback_key = (course_cd, "", int(distance))
             if fallback_key not in _course_records_cache:
-                _course_records_cache[fallback_key] = (record_type, record_time)
+                _course_records_cache[fallback_key] = (record_category, record_time)
     _course_records_cache_loaded = True
     logger.debug("course_records キャッシュをロード: %d 件", len(_course_records_cache))
 
@@ -201,7 +201,7 @@ def _lookup_course_record_for_race(
 
     キャッシュがロード済みの場合はキャッシュから取得する（高速）。
     post_record_type / post_record_time は「そのコースの現在のレコード」として
-    全レースで投入する。record_type = '2'（コースレコード）の行を参照する。
+    全レースで投入する。record_category = '2'（コースレコード）の行を参照する。
     """
     if not course_cd or distance is None:
         return (None, None)
@@ -234,15 +234,15 @@ def _lookup_course_record_for_race(
         "course_cd": course_cd_norm,
         "track_cd": track_cd_norm,
         "distance": distance,
-        "record_type": "2",  # コースレコードを参照
+        "record_category": "2",  # コースレコードを参照
     }
-    # 1) (course_cd, track_cd, distance, record_type='2') の現在行
+    # 1) (course_cd, track_cd, distance, record_category='2') の現在行
     row = conn.execute(
         text("""
-            SELECT record_type, record_time
+            SELECT record_category, record_time
             FROM course_records
             WHERE course_cd = :course_cd AND track_cd = :track_cd
-              AND distance = :distance AND record_type = :record_type
+              AND distance = :distance AND record_category = :record_category
         """),
         params,
     ).fetchone()
@@ -254,21 +254,21 @@ def _lookup_course_record_for_race(
         params_alt = {**params, "course_cd": course_cd_alt}
         row = conn.execute(
             text("""
-                SELECT record_type, record_time
+                SELECT record_category, record_time
                 FROM course_records
                 WHERE course_cd = :course_cd AND track_cd = :track_cd
-                  AND distance = :distance AND record_type = :record_type
+                  AND distance = :distance AND record_category = :record_category
             """),
             params_alt,
         ).fetchone()
         if row is not None:
             return (row[0], row[1])
-    # 3) track_cd を無視して (course_cd, distance, record_type='2') のみで検索
+    # 3) track_cd を無視して (course_cd, distance, record_category='2') のみで検索
     row = conn.execute(
         text("""
-            SELECT record_type, record_time
+            SELECT record_category, record_time
             FROM course_records
-            WHERE course_cd = :course_cd AND distance = :distance AND record_type = :record_type
+            WHERE course_cd = :course_cd AND distance = :distance AND record_category = :record_category
             LIMIT 1
         """),
         params,
@@ -281,12 +281,12 @@ def _lookup_course_record_for_race(
 # races 一括 INSERT/UPDATE で unnest に渡すカラム順
 _RACE_BULK_COLUMNS = (
     "race_id",
-    "date",
+    "race_date",
     "course_cd",
     "round_number",
     "day_number",
     "race_number",
-    "record_type",
+    "data_division",
     "weekday_cd",
     "race_name",
     "race_name_sub",
@@ -368,8 +368,8 @@ def upsert_races_batch(conn: Conn, race_params_list: List[Dict[str, Any]]) -> No
     # SELECT 句: 型キャストを追加
     select_cols = []
     for col in _RACE_BULK_COLUMNS:
-        if col == "date":
-            select_cols.append("t.date::date")
+        if col == "race_date":
+            select_cols.append("t.race_date::date")
         elif col == "jv_created_date":
             select_cols.append("NULLIF(TRIM(t.jv_created_date), '')::date")
         elif col in (
@@ -408,7 +408,7 @@ def upsert_races_batch(conn: Conn, race_params_list: List[Dict[str, Any]]) -> No
                 AS t({unnest_cols})
             ) t
             ON CONFLICT (race_id) DO UPDATE SET
-                record_type = COALESCE(EXCLUDED.record_type, races.record_type),
+                data_division = COALESCE(EXCLUDED.data_division, races.data_division),
                 weekday_cd = COALESCE(EXCLUDED.weekday_cd, races.weekday_cd),
                 race_name = COALESCE(EXCLUDED.race_name, races.race_name),
                 race_name_sub = COALESCE(EXCLUDED.race_name_sub, races.race_name_sub),
@@ -457,8 +457,7 @@ def upsert_races_batch(conn: Conn, race_params_list: List[Dict[str, Any]]) -> No
                 post_record_update_type = COALESCE(EXCLUDED.post_record_update_type, races.post_record_update_type),
                 post_record_type = COALESCE(EXCLUDED.post_record_type, races.post_record_type),
                 post_record_time = COALESCE(EXCLUDED.post_record_time, races.post_record_time),
-                jv_created_date = COALESCE(EXCLUDED.jv_created_date, races.jv_created_date),
-                updated_at = CURRENT_TIMESTAMP
+                jv_created_date = COALESCE(EXCLUDED.jv_created_date, races.jv_created_date)
         """),
         arrays,
     )
@@ -468,12 +467,12 @@ def upsert_race(
     conn: Conn,
     *,
     race_id: str,
-    date: str,
+    race_date: str,
     course_cd: str,
     round_number: str,
     day_number: str,
     race_number: int,
-    record_type: Optional[str] = None,
+    data_division: Optional[str] = None,
     weekday_cd: Optional[str] = None,
     race_name: Optional[str] = None,
     race_name_sub: Optional[str] = None,
@@ -554,8 +553,8 @@ def upsert_race(
     conn.execute(
         text("""
             INSERT INTO races (
-                race_id, date, course_cd, round_number, day_number, race_number,
-                record_type, weekday_cd, race_name, race_name_sub, race_name_bracket,
+                race_id, race_date, course_cd, round_number, day_number, race_number,
+                data_division, weekday_cd, race_name, race_name_sub, race_name_bracket,
                 race_name_eng, race_name_sub_eng, race_name_bracket_eng,
                 race_name_short_10, race_name_short_6, race_name_short_3, race_type,
                 qualification_cd, weight_class_cd, eligibility_codes, graded_race_info,
@@ -570,8 +569,8 @@ def upsert_race(
                 post_corner_info, post_record_update_type, post_record_type, post_record_time,
                 jv_created_date
             ) VALUES (
-                :race_id, :date, :course_cd, :round_number, :day_number, :race_number,
-                :record_type, :weekday_cd, :race_name, :race_name_sub, :race_name_bracket,
+                :race_id, :race_date, :course_cd, :round_number, :day_number, :race_number,
+                :data_division, :weekday_cd, :race_name, :race_name_sub, :race_name_bracket,
                 :race_name_eng, :race_name_sub_eng, :race_name_bracket_eng,
                 :race_name_short_10, :race_name_short_6, :race_name_short_3, :race_type,
                 :qualification_cd, :weight_class_cd, CAST(:eligibility_codes AS jsonb), CAST(:graded_race_info AS jsonb),
@@ -588,7 +587,7 @@ def upsert_race(
                 :jv_created_date
             )
             ON CONFLICT (race_id) DO UPDATE SET
-                record_type = COALESCE(EXCLUDED.record_type, races.record_type),
+                data_division = COALESCE(EXCLUDED.data_division, races.data_division),
                 weekday_cd = COALESCE(EXCLUDED.weekday_cd, races.weekday_cd),
                 race_name = COALESCE(EXCLUDED.race_name, races.race_name),
                 race_name_sub = COALESCE(EXCLUDED.race_name_sub, races.race_name_sub),
@@ -637,17 +636,16 @@ def upsert_race(
                 post_record_update_type = COALESCE(EXCLUDED.post_record_update_type, races.post_record_update_type),
                 post_record_type = COALESCE(EXCLUDED.post_record_type, races.post_record_type),
                 post_record_time = COALESCE(EXCLUDED.post_record_time, races.post_record_time),
-                jv_created_date = COALESCE(EXCLUDED.jv_created_date, races.jv_created_date),
-                updated_at = CURRENT_TIMESTAMP
+                jv_created_date = COALESCE(EXCLUDED.jv_created_date, races.jv_created_date)
         """),
         {
             "race_id": race_id,
-            "date": date,
+            "race_date": race_date,
             "course_cd": course_cd,
             "round_number": round_number,
             "day_number": day_number,
             "race_number": race_number,
-            "record_type": record_type,
+            "data_division": data_division,
             "weekday_cd": weekday_cd,
             "race_name": race_name,
             "race_name_sub": race_name_sub,
@@ -783,12 +781,12 @@ def build_race_params(
     start_time_value = _hhmm_to_time(start_time)
     return {
         "race_id": race_id,
-        "date": race_date,
+        "race_date": race_date,
         "course_cd": course_cd,
         "round_number": round_number,
         "day_number": day_number,
         "race_number": race_number,
-        "record_type": race_data.get("record_type") or None,
+        "data_division": race_data.get("data_division") or None,
         "weekday_cd": weekday_cd,
         "race_name": race_name,
         "race_name_sub": race_name_sub,
@@ -873,12 +871,12 @@ def upsert_race_from_ra(engine: Engine, race_data: Dict[str, Any]) -> None:
         upsert_race(
             conn,
             race_id=race_id,
-            date=race_date,
+            race_date=race_date,
             course_cd=course_cd,
             round_number=round_number,
             day_number=day_number,
             race_number=race_number,
-            record_type=race_data.get("record_type") or None,
+            data_division=race_data.get("data_division") or None,
             weekday_cd=weekday_cd,
             race_name=race_name,
             race_name_sub=race_name_sub,
@@ -984,12 +982,12 @@ def flush_race_and_entries(
         upsert_race(
             c,
             race_id=race_id,
-            date=race_date,
+            race_date=race_date,
             course_cd=course_cd,
             round_number=round_number,
             day_number=day_number,
             race_number=race_number,
-            record_type=race_data.get("record_type") or None,
+            data_division=race_data.get("data_division") or None,
             weekday_cd=weekday_cd,
             race_name=race_name,
             race_name_sub=race_name_sub,

@@ -214,16 +214,22 @@ WHERE winner.post_final_position IS NOT NULL
 SELECT * FROM v_graph_competition_edges
 WHERE edge_attr->>'race_id' IN (
     SELECT race_id FROM races 
-    WHERE date >= '2026-01-01' AND date < '2026-02-01'
+    WHERE race_date >= '2026-01-01' AND race_date < '2026-02-01'
 );
 ```
 
-**パフォーマンス特性**:
+**性能警告**:
+
+> **`SELECT * FROM v_graph_competition_edges` を WHERE 句なしで実行してはならない。**
+>
+> 本ビューは `race_entries` の自己結合であり、フィルタなしでは全年度の全レースに対して `n*(n-1)/2` の組み合わせを生成する。
 
 - **データ量**: 1レースあたり最大 `n*(n-1)/2` エッジ（n=出走頭数）
 - **18頭立ての場合**: 最大 153 エッジ/レース
 - **年間データ量**: 約 50万エッジ/年（3,500レース × 平均143エッジ）
-- **注意**: 全期間のデータを取得すると膨大になるため、フィルタリングを推奨
+- **全年度（20年分）**: 約 1,000万エッジ — フィルタなしでは極めて重い
+- **推奨**: 必ず `race_id`、`edge_attr->>'grade_cd'`、`edge_attr->>'race_id'` 等でフィルタすること
+- **大規模取得が必要な場合**: 対象期間を絞って MATERIALIZED VIEW に書き出すか、テーブル関数化してフィルタを強制することを検討する
 
 **使用例（フィルタリング）**:
 
@@ -232,7 +238,7 @@ WHERE edge_attr->>'race_id' IN (
 SELECT * FROM v_graph_competition_edges
 WHERE edge_attr->>'grade_cd' IN ('A', 'B', 'C');
 
--- 特定期間の対戦関係を取得
+-- 特定期間の対戦関係を取得（race_idの先頭4桁で年度フィルタ）
 SELECT * FROM v_graph_competition_edges
 WHERE edge_attr->>'race_id' LIKE '2026%';
 ```

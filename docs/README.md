@@ -33,15 +33,6 @@ PostgreSQL スキーマ・ETL・容量計画の正本。
 | [app/operations/](app/operations/) | 運用（セットアップ・コマンド・シナリオ・マイグレーション・バックアップ・DevOps） |
 | [app/extension/](app/extension/) | 拡張設計（スクレイピング・バックアップ高度化・監視・管理 UI） |
 
-### infrastructure/（インフラストラクチャ）
-
-実行環境・サーバー構築。
-
-| ファイル | 内容 |
-|----------|------|
-| [infrastructure/README](infrastructure/README.md) | 入り口 |
-| [infrastructure/postgresql-server](infrastructure/postgresql-server.md) | PostgreSQL サーバー構築（docker-compose / NAS） |
-
 ---
 
 ## 読み方
@@ -49,7 +40,7 @@ PostgreSQL スキーマ・ETL・容量計画の正本。
 ### 初めて読む場合
 
 1. [app/spec/01-product.md](app/spec/01-product.md) で全体像を把握
-2. [infrastructure/postgresql-server.md](infrastructure/postgresql-server.md) で DB 構築
+2. [app/operations/09-postgresql-server.md](app/operations/09-postgresql-server.md) で DB 構築
 3. [app/operations/01-setup.md](app/operations/01-setup.md) でセットアップ
 
 ### テーブル定義を確認する場合

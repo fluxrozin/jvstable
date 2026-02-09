@@ -13,9 +13,7 @@ dependencies = [
     "fastapi>=0.115.0",
     "flask>=3.1.2",
     "lxml>=6.0.2",
-    "numpy<2",
     "openpyxl>=3.1.5",
-    "pandas<2",
     "pg8000>=1.31.5",
     "playwright>=1.57.0",
     "playwright-stealth>=2.0.1",
@@ -28,6 +26,16 @@ dependencies = [
     "sqlalchemy>=2.0.46",
     "uvicorn>=0.30.0",
     "waitress>=3.0.2",
+]
+
+[project.optional-dependencies]
+datalab = [
+    "pandas<2",
+    "numpy<2",
+]
+scraper = [
+    "pandas>=2.1",
+    "numpy>=1.26",
 ]
 
 [project.scripts]
@@ -64,8 +72,12 @@ dev = [
 markers = [
     "integration: 結合テスト（PostgreSQL 接続が必要、DB 未設定時はスキップ）",
 ]
-# scripts/ 配下は手動実行用スクリプトであり、pytest の収集対象外とする
-norecursedirs = ["scripts"]
 
 [tool.uv]
 link-mode = "copy"
+conflicts = [
+    [
+        { extra = "datalab" },
+        { extra = "scraper" },
+    ],
+]

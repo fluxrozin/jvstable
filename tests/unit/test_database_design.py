@@ -203,7 +203,7 @@ def test_races_table_required_fields() -> None:
     params = list(sig.parameters.keys())
     required_fields = [
         "race_id",
-        "date",
+        "race_date",
         "course_cd",
         "round_number",
         "day_number",

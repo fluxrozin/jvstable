@@ -355,7 +355,7 @@ JV-Data の **DM**（タイム型データマイニング予想、レコード�
 
 - レース単位のタイム型マイニング予想の参照（前日/当日/直前の別保持）
 - `race_entries` との JOIN による出走馬別予想タイムの取得
-- 予想順位は本テーブルの `dm_time` から導出可能（または `race_entries.dm_rank` の冗長値を利用）
+- 予想順位は本テーブルの `dm_time` から導出可能（または `race_entries.post_dm_rank` の冗長値を利用）
 
 ### JV-Data 対応
 
@@ -367,7 +367,7 @@ JV-Data の **DM**（タイム型データマイニング予想、レコード�
 CREATE TABLE dm_mining_predictions (
     race_id VARCHAR(12) NOT NULL REFERENCES races(race_id),
     horse_number SMALLINT NOT NULL,          -- 馬番（01～18）
-    record_type VARCHAR(1) NOT NULL,         -- データ区分（1:前日 2:当日 3:直前 7:成績 0:削除）
+    prediction_phase VARCHAR(1) NOT NULL,         -- データ区分（1:前日 2:当日 3:直前 7:成績 0:削除）
     
     -- タイム型マイニング予想（JV DM_INFO 由来）
     dm_time VARCHAR(5),                      -- 予想走破タイム（9分99秒99形式）
@@ -381,7 +381,7 @@ CREATE TABLE dm_mining_predictions (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     
-    PRIMARY KEY (race_id, horse_number, record_type)
+    PRIMARY KEY (race_id, horse_number, prediction_phase)
 );
 ```
 
@@ -389,9 +389,9 @@ CREATE TABLE dm_mining_predictions (
 
 ### データ更新方針
 
-- **ETL**: DM レコード受信時に `(race_id, horse_number, record_type)` で UPSERT（INSERT ON CONFLICT UPDATE）。更新時は `updated_at` を自動更新する。
+- **ETL**: DM レコード受信時に `(race_id, horse_number, prediction_phase)` で UPSERT（INSERT ON CONFLICT UPDATE）。更新時は `updated_at` を自動更新する。
 - **速報マイニング（0B13）の扱い**: 速報系データ種別 0B13（速報タイム型データマイニング予想）で取得する場合も、本テーブルに速報値を逐次 UPSERT で上書きする。最終的に確定値で上書きされた結果が残る（オッズと同様の運用。詳細は [12-tables-odds.md](12-tables-odds.md) の「速報オッズの扱い」を参照）。**確定値を速報値で上書きしてはならない**。上書きルールは [40-etl-overview.md](40-etl-overview.md) セクション 3「データ更新ルール」を参照する。
-- **race_entries との同期**: 必要に応じて `race_entries.dm_time` / `dm_error_plus` / `dm_error_minus` を本テーブルから冗長コピーする（同一レース・馬番・データ区分の最新を参照）
+- **race_entries との同期**: 必要に応じて `race_entries.post_dm_time` / `post_dm_error_plus` / `post_dm_error_minus` / `post_dm_rank` を本テーブルから冗長コピーする（同一レース・馬番・データ区分の最新を参照）。`race_entries` 側は確定値として `post_dm_*` プレフィックスを使用し、`dm_mining_predictions` は速報値として `dm_*` のまま保持する
 
 ---
 
@@ -415,7 +415,7 @@ JV-Data の **TM**（対戦型データマイニング予想、レコード種�
 CREATE TABLE tm_mining_predictions (
     race_id VARCHAR(12) NOT NULL REFERENCES races(race_id),
     horse_number SMALLINT NOT NULL,          -- 馬番（01～18）
-    record_type VARCHAR(1) NOT NULL,         -- データ区分（1:前日 2:当日 3:直前 7:成績 0:削除）
+    prediction_phase VARCHAR(1) NOT NULL,         -- データ区分（1:前日 2:当日 3:直前 7:成績 0:削除）
     
     -- 対戦型マイニング予想（JV TM_INFO 由来）
     tm_score VARCHAR(5),                     -- 予測スコア（000.0～100.0、右から1バイト目を小数点第1位）
@@ -427,7 +427,7 @@ CREATE TABLE tm_mining_predictions (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     
-    PRIMARY KEY (race_id, horse_number, record_type)
+    PRIMARY KEY (race_id, horse_number, prediction_phase)
 );
 ```
 
@@ -435,7 +435,7 @@ CREATE TABLE tm_mining_predictions (
 
 ### データ更新方針
 
-- **ETL**: TM レコード受信時に `(race_id, horse_number, record_type)` で UPSERT（INSERT ON CONFLICT UPDATE）。更新時は `updated_at` を自動更新する。
+- **ETL**: TM レコード受信時に `(race_id, horse_number, prediction_phase)` で UPSERT（INSERT ON CONFLICT UPDATE）。更新時は `updated_at` を自動更新する。
 - **速報マイニング（0B17）の扱い**: 速報系データ種別 0B17（速報対戦型データマイニング予想）で取得する場合も、本テーブルに速報値を逐次 UPSERT で上書きする。最終的に確定値で上書きされた結果が残る（オッズ・dm_mining_predictions と同様の運用）。**確定値を速報値で上書きしてはならない**。上書きルールは [40-etl-overview.md](40-etl-overview.md) セクション 3「データ更新ルール」を参照する。
 - **出馬表での利用**: TMスコアが必要な場合は本テーブルを `race_id`, `horse_number` で JOIN して取得する（同一レース・馬番・データ区分の最新を参照）
 
@@ -493,7 +493,7 @@ JSONB・配列を数値カラムに展開し、Pandas / LightGBM 等で直接読
 CREATE MATERIALIZED VIEW mv_ml_features AS
 SELECT
     r.race_id,
-    r.date,
+    r.race_date,
     r.course_cd,
     r.distance,
     r.track_cd,

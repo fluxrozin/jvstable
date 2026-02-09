@@ -27,28 +27,40 @@
 | training_records | training_date | DATE | (id, training_date) | (horse_cd, training_date, training_time, course_type, training_course_cd) | [13-tables-auxiliary.md](13-tables-auxiliary.md) |
 | race_events | happened_at | TIMESTAMPTZ | (id, happened_at) | — | [11-tables-races.md](11-tables-races.md) |
 | race_entry_snapshots | snapshot_time | TIMESTAMPTZ | (id, snapshot_time) | (race_id, horse_number, snapshot_timing, snapshot_time) | [11-tables-races.md](11-tables-races.md) |
+| payouts | race_date | DATE | (id, race_date) | (race_id, payout_type, horse_numbers, race_date) | [12-tables-odds.md](12-tables-odds.md) |
+
+### パーティションキーの型について
+
+7 テーブルのうち 5 テーブルは `DATE` 型、2 テーブル（`race_events`, `race_entry_snapshots`）は `TIMESTAMPTZ` 型をパーティションキーとして使用している。
+
+| キー型 | 対象テーブル | 理由 |
+|--------|------------|------|
+| DATE | race_entries, odds, odds_win_history, payouts, training_records | レース日付や調教日付は日単位の精度で十分。JV-Data のデータ構造に準拠 |
+| TIMESTAMPTZ | race_events, race_entry_snapshots | イベント発生時刻・スナップショット取得時刻を秒単位で記録する必要がある。同一レースで複数のイベント / スナップショットが同日中に発生するため、タイムスタンプが自然キーとなる |
+
+この型の違いは意図的な設計判断である。pg_partman の年単位パーティション（`p_interval => '1 year'`）は DATE 型・TIMESTAMPTZ 型の両方を同一パラメータで正しく処理するため、運用上の問題はない。
 
 ---
 
 ## pg_partman 共通パラメータ
 
-6テーブルすべてが同一パラメータで `partman.create_parent()` に登録されている。
+7テーブルすべてが同一パラメータで `partman.create_parent()` に登録されている。
 
 | パラメータ | 値 | 説明 |
 |-----------|-----|------|
 | p_interval | `'1 year'` | 年単位パーティション |
 | p_premake | `2` | 現在年＋2年先までパーティションを事前作成する |
-| p_start_partition | `'2020-01-01'` | 2020年からパーティションを作成する |
+| p_start_partition | `'1986-01-01'` | JV-Dataセットアップデータの提供開始年（1986年）からパーティションを作成する |
 | p_default_table | `true` | DEFAULT パーティションを作成する |
-| p_jobmon | `true` | pg_jobmon によるメンテナンス監視を有効にする |
+| p_jobmon | `false` | pg_jobmon は使用しない（dblink 経由で postgres ロールに再接続するため環境依存の問題がある。メンテナンスの成否は PostgreSQL のサーバーログで確認する） |
 
 ---
 
 ## 自動メンテナンス
 
 - **pg_cron**: `init.sql` でジョブ `partman-maintenance` を登録し、毎月1日 02:00（`0 2 1 * *`）に `CALL partman.run_maintenance_proc()` を実行する。年単位パーティションの管理には月1回で十分な余裕がある
-- **pg_jobmon**: `run_maintenance_proc()` の実行結果を `jobmon.job_log` / `jobmon.job_detail` に記録する。`cron.database_name` と一致する DB でのみインストールされ、テスト用 DB では省略される
 - **pg_cron の前提**: `shared_preload_libraries` に `pg_cron` を含め、`cron.database_name` でメイン DB を指定する必要がある（`docker-compose.yml` で設定済み）
+- **メンテナンス監視**: pg_jobmon は使用しない。メンテナンスの成否は PostgreSQL のサーバーログで確認する
 
 ---
 
@@ -59,7 +71,7 @@
   - pg_partman が年別パーティションと `*_default` を自動作成する
 - **テーブル定義（カラム・制約）**: 上表の「定義元」の各ドキュメントに、親テーブルの `PARTITION BY RANGE (...)` まで記載する。パーティション子テーブルの CREATE 文は記載しない
 - **pg_partman 設定の確認**: `SELECT * FROM partman.part_config;` で全パーティションセットの設定を確認可能
-- **拡張のインストール**: [Dockerfile.postgres](../../Dockerfile.postgres) で `postgresql-18-partman`, `postgresql-18-cron`, `pg_jobmon` をインストールしている
+- **拡張のインストール**: [Dockerfile.postgres](../../Dockerfile.postgres) で `postgresql-18-partman`, `postgresql-18-cron` をインストールしている
 
 ---
 

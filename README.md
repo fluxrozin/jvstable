@@ -145,7 +145,7 @@ jvstable/
 | [docs/app/operations/07-startup-automation.md](docs/app/operations/07-startup-automation.md) | 起動方式・自動化 |
 | [docs/app/spec/](docs/app/spec/) | プロダクト仕様・アーキテクチャ |
 | [docs/database/](docs/database/) | データベース設計・テーブル定義 |
-| [docs/infrastructure/postgresql-server.md](docs/infrastructure/postgresql-server.md) | PostgreSQL の構築 |
+| [docs/app/operations/09-postgresql-server.md](docs/app/operations/09-postgresql-server.md) | PostgreSQL の構築 |
 | [docs/app/extension/scraping/](docs/app/extension/scraping/) | スクレイピング設計 |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | トラブルシューティング |
 

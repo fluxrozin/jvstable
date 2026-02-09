@@ -16,13 +16,13 @@ def _dm_row_params(data: Dict[str, Any], idx: int) -> Dict[str, Any] | None:
     """1件分の dm_mining_predictions 用パラメータを組み立てる。"""
     race_id = data.get("race_id")
     horse_number = data.get("horse_number")
-    record_type = data.get("record_type")
-    if not race_id or horse_number is None or not record_type:
+    prediction_phase = data.get("prediction_phase")
+    if not race_id or horse_number is None or not prediction_phase:
         return None
     return {
         f"race_id_{idx}": race_id,
         f"horse_number_{idx}": horse_number,
-        f"record_type_{idx}": record_type,
+        f"prediction_phase_{idx}": prediction_phase,
         f"dm_time_{idx}": data.get("dm_time"),
         f"dm_error_plus_{idx}": data.get("dm_error_plus"),
         f"dm_error_minus_{idx}": data.get("dm_error_minus"),
@@ -35,13 +35,13 @@ def _tm_row_params(data: Dict[str, Any], idx: int) -> Dict[str, Any] | None:
     """1件分の tm_mining_predictions 用パラメータを組み立てる。"""
     race_id = data.get("race_id")
     horse_number = data.get("horse_number")
-    record_type = data.get("record_type")
-    if not race_id or horse_number is None or not record_type:
+    prediction_phase = data.get("prediction_phase")
+    if not race_id or horse_number is None or not prediction_phase:
         return None
     return {
         f"race_id_{idx}": race_id,
         f"horse_number_{idx}": horse_number,
-        f"record_type_{idx}": record_type,
+        f"prediction_phase_{idx}": prediction_phase,
         f"tm_score_{idx}": data.get("tm_score"),
         f"made_date_{idx}": data.get("made_date"),
         f"made_hm_{idx}": data.get("made_hm"),
@@ -50,7 +50,7 @@ def _tm_row_params(data: Dict[str, Any], idx: int) -> Dict[str, Any] | None:
 
 def _dedupe_mining_rows(
     rows: List[Dict[str, Any]],
-    key_fields: tuple[str, ...] = ("race_id", "horse_number", "record_type"),
+    key_fields: tuple[str, ...] = ("race_id", "horse_number", "prediction_phase"),
 ) -> List[Dict[str, Any]]:
     """同一キーは最後の行のみ残す。ON CONFLICT で同一コマンド内重複を防ぐ。"""
     seen: Dict[tuple, Dict[str, Any]] = {}
@@ -105,12 +105,12 @@ def upsert_dm_mining_predictions_batch(conn: Conn, rows: List[Dict[str, Any]]) -
     dm_mining_predictions を複数行で 1 回の INSERT ON CONFLICT で UPSERT する.
 
     HC/WC（調教）・CS（コース）と同様のバッチ方式。conn 必須。
-    同一 (race_id, horse_number, record_type) はバッチ内で最後の行のみ使う。
+    同一 (race_id, horse_number, prediction_phase) はバッチ内で最後の行のみ使う。
     存在しないrace_idのレコードはスキップし、エラーログに記録する（Fail-Soft設計）。
 
     Args:
         conn: DB 接続（トランザクション内）
-        rows: 1件ずつ race_id, horse_number, record_type, dm_time, dm_error_plus,
+        rows: 1件ずつ race_id, horse_number, prediction_phase, dm_time, dm_error_plus,
               dm_error_minus, made_date, made_hm を持つ辞書のリスト
     """
     input_count = len(rows)
@@ -199,25 +199,24 @@ def upsert_dm_mining_predictions_batch(conn: Conn, rows: List[Dict[str, Any]]) -
     for p in params_list:
         flat.update(p)
     placeholders = [
-        f"(:race_id_{i}, :horse_number_{i}, :record_type_{i},"
+        f"(:race_id_{i}, :horse_number_{i}, :prediction_phase_{i},"
         f" :dm_time_{i}, :dm_error_plus_{i}, :dm_error_minus_{i},"
         f" :made_date_{i}, :made_hm_{i})"
         for i in range(n)
     ]
     stmt = text(
         "INSERT INTO dm_mining_predictions ("
-        " race_id, horse_number, record_type,"
+        " race_id, horse_number, prediction_phase,"
         " dm_time, dm_error_plus, dm_error_minus, made_date, made_hm"
         ") VALUES "
         + ", ".join(placeholders)
         + """
-        ON CONFLICT (race_id, horse_number, record_type) DO UPDATE SET
+        ON CONFLICT (race_id, horse_number, prediction_phase) DO UPDATE SET
             dm_time = EXCLUDED.dm_time,
             dm_error_plus = EXCLUDED.dm_error_plus,
             dm_error_minus = EXCLUDED.dm_error_minus,
             made_date = EXCLUDED.made_date,
-            made_hm = EXCLUDED.made_hm,
-            updated_at = CURRENT_TIMESTAMP
+            made_hm = EXCLUDED.made_hm
         """
     )
     conn.execute(stmt, flat)
@@ -228,12 +227,12 @@ def upsert_tm_mining_predictions_batch(conn: Conn, rows: List[Dict[str, Any]]) -
     tm_mining_predictions を複数行で 1 回の INSERT ON CONFLICT で UPSERT する.
 
     HC/WC（調教）・CS（コース）と同様のバッチ方式。conn 必須。
-    同一 (race_id, horse_number, record_type) はバッチ内で最後の行のみ使う。
+    同一 (race_id, horse_number, prediction_phase) はバッチ内で最後の行のみ使う。
     存在しないrace_idのレコードはスキップし、エラーログに記録する（Fail-Soft設計）。
 
     Args:
         conn: DB 接続（トランザクション内）
-        rows: 1件ずつ race_id, horse_number, record_type, tm_score, made_date, made_hm を持つ辞書のリスト
+        rows: 1件ずつ race_id, horse_number, prediction_phase, tm_score, made_date, made_hm を持つ辞書のリスト
     """
     input_count = len(rows)
     rows = _dedupe_mining_rows(rows)
@@ -321,21 +320,20 @@ def upsert_tm_mining_predictions_batch(conn: Conn, rows: List[Dict[str, Any]]) -
     for p in params_list:
         flat.update(p)
     placeholders = [
-        f"(:race_id_{i}, :horse_number_{i}, :record_type_{i},"
+        f"(:race_id_{i}, :horse_number_{i}, :prediction_phase_{i},"
         f" :tm_score_{i}, :made_date_{i}, :made_hm_{i})"
         for i in range(n)
     ]
     stmt = text(
         "INSERT INTO tm_mining_predictions ("
-        " race_id, horse_number, record_type, tm_score, made_date, made_hm"
+        " race_id, horse_number, prediction_phase, tm_score, made_date, made_hm"
         ") VALUES "
         + ", ".join(placeholders)
         + """
-        ON CONFLICT (race_id, horse_number, record_type) DO UPDATE SET
+        ON CONFLICT (race_id, horse_number, prediction_phase) DO UPDATE SET
             tm_score = EXCLUDED.tm_score,
             made_date = EXCLUDED.made_date,
-            made_hm = EXCLUDED.made_hm,
-            updated_at = CURRENT_TIMESTAMP
+            made_hm = EXCLUDED.made_hm
         """
     )
     conn.execute(stmt, flat)

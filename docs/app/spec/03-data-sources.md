@@ -140,7 +140,7 @@ JV-Dataの30以上の構造体を、テーブル統合・分離の判断を経�
 | **JV_JC_INFO** | 騎手変更の情報 | `jockey_cd_before`, `jockey_name_before`, `apprentice_cd_before` | 事前情報 |
 | **JV_WH_BATAIJYU** | レース前の馬体重情報 | `body_weight`, `weight_diff_sign`, `weight_diff` | 事前情報 |
 | **JV_AV_INFO** | 出走取消や競走除外の情報 | `exception_cd`, `is_cancelled` | 事前情報 |
-| **JV_DM_INFO** | データマイニングによる予想情報 | `dm_type`, `dm_time`, `dm_error_plus`, `dm_error_minus`, `dm_rank`, `running_style_type` | 事前情報 |
+| **JV_DM_INFO** | データマイニングによる予想情報 | `post_dm_type`, `post_dm_time`, `post_dm_error_plus`, `post_dm_error_minus`, `post_dm_rank`, `running_style_type`（`race_entries` は確定値として `post_dm_*` を使用） | 事後情報（確定値） |
 
 ### 5.3 race_entries_extraテーブルに分離
 

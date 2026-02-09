@@ -223,7 +223,6 @@ def test_parse_ch_all_fields() -> None:
     )
     assert result.get("birth_date") == "1955-08-10"
     assert result.get("region_cd") == "1"
-    assert result.get("belonging_cd") == "1"  # TozaiCD 東西＝region_cd と同値
     assert result.get("issue_date") == "1990-04-01"
     assert result.get("deletion_type") == "0"
 
@@ -360,7 +359,7 @@ def test_parse_br_minimal() -> None:
     data = bytes(base)
     result = parse_br(data)
     assert result is not None
-    assert result.get("breeder_cd") == "12345"  # 先頭5文字
+    assert result.get("breeder_cd") == "12345678"  # 8文字
     assert "テスト" in (result.get("breeder_name") or "")
     assert result.get("breeder_name_co") is None  # 91バイト未満で name_co は取らない
     assert (
@@ -396,7 +395,7 @@ def test_parse_br_full() -> None:
     data = bytes(base)
     result = parse_br(data)
     assert result is not None
-    assert result.get("breeder_cd") == "87654"
+    assert result.get("breeder_cd") == "87654321"
     assert "テスト牧場" in (result.get("breeder_name") or "")
     assert "有限会社" in (result.get("breeder_name_co") or "")
     assert "テストボクジョウ" in (result.get("breeder_name_phonetic") or "")
@@ -424,7 +423,7 @@ def test_parse_br_full() -> None:
 
 
 def test_parse_rc_minimal() -> None:
-    """parse_rc: 最小限の RC で course_cd / track_cd / distance / record_type / record_time / set_race_id / set_date が取れる."""
+    """parse_rc: 最小限の RC で course_cd / track_cd / distance / record_category / record_time / set_race_id / set_date が取れる."""
     # JV_RC_RECORD 501バイト。最低 107 バイト（RecTime まで）必要
     base = bytearray(120)
     base[0:2] = b"RC"
@@ -447,14 +446,14 @@ def test_parse_rc_minimal() -> None:
     assert result.get("course_cd") == "05"
     assert result.get("track_cd") == "01"
     assert result.get("distance") == 1200
-    assert result.get("record_type") == "1"
+    assert result.get("record_category") == "1"
     assert result.get("record_time") == "1085"
     assert result.get("set_race_id") == "202405010111"
     assert result.get("set_date") == "2024-01-07"
 
 
-def test_parse_rc_record_type_2() -> None:
-    """parse_rc: RecKubun 2（コースレコード）で record_type が 2 になる."""
+def test_parse_rc_record_category_2() -> None:
+    """parse_rc: RecKubun 2（コースレコード）で record_category が 2 になる."""
     base = bytearray(120)
     base[0:2] = b"RC"
     base[2:3] = b"1"
@@ -469,7 +468,7 @@ def test_parse_rc_record_type_2() -> None:
     data = bytes(base)
     result = parse_rc(data)
     assert result is not None
-    assert result.get("record_type") == "2"
+    assert result.get("record_category") == "2"
     assert result.get("distance") == 1800
     assert result.get("record_time") == "1092"
 
@@ -518,7 +517,7 @@ def test_parse_record_routes_rc() -> None:
     assert result is not None
     assert result.get("record_spec") == "RC"
     assert result.get("course_cd") == "05"
-    assert result.get("record_type") == "1"
+    assert result.get("record_category") == "1"
 
 
 def test_parse_record_routes_um() -> None:

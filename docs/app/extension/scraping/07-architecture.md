@@ -372,16 +372,16 @@ HTML 構造（`#RaceTopRace` 内）:
 ```text
 1. DB 問い合わせ（対象範囲は --setup の有無で変わる）
    日次（デフォルト）:
-     SELECT DISTINCT date FROM races
+     SELECT DISTINCT race_date FROM races
      WHERE race_name_netkeiba IS NULL
-       AND date BETWEEN CURRENT_DATE - INTERVAL '3 days'
+       AND race_date BETWEEN CURRENT_DATE - INTERVAL '3 days'
                      AND CURRENT_DATE + INTERVAL '3 days'
-     ORDER BY date
+     ORDER BY race_date
 
    初回（--setup）:
-     SELECT DISTINCT date FROM races
+     SELECT DISTINCT race_date FROM races
      WHERE race_name_netkeiba IS NULL
-     ORDER BY date
+     ORDER BY race_date
 
 2. 日付ごとにスクレイピング
    GET race_list.html?kaisai_date=YYYYMMDD

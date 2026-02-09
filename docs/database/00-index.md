@@ -12,6 +12,8 @@
 |---------|------|
 | [01-design-principles.md](01-design-principles.md) | 設計原則・キー設計・正規化方針 |
 | [02-naming-conventions.md](02-naming-conventions.md) | 命名規則・データ型変換・文字コード |
+| [03-glossary.md](03-glossary.md) | データ辞書（用語集）・略語定義 |
+| [04-test-strategy.md](04-test-strategy.md) | テスト戦略・品質保証方針 |
 
 ### テーブル定義
 
@@ -66,15 +68,15 @@
 
 ## 関連資料
 
-### JV-Data仕様書（`materials/` ディレクトリ）
+### JV-Data仕様書（`docs/references/` ディレクトリ）
 
 | ファイル | 内容 |
 |---------|------|
-| `JVData_IF_Specifications.pdf` | JV-Link インターフェース仕様書 |
-| `JVData_Specifications_format.csv` | レコード形式仕様 |
-| `JVData_Specifications_class.csv` | データクラス仕様 |
-| `JVData_Specifications_code.csv` | コード値仕様 |
-| `JVData_Struct.cs` | C# 構造体定義 |
+| `docs/references/JVData_IF_Specifications.pdf` | JV-Link インターフェース仕様書 |
+| `docs/references/csv/JVData_Specifications_format.csv` | レコード形式仕様 |
+| `docs/references/csv/JVData_Specifications_class.csv` | データクラス仕様 |
+| `docs/references/csv/JVData_Specifications_code.csv` | コード値仕様 |
+| `docs/references/JVData_Struct.cs` | C# 構造体定義 |
 
 ### スキーマファイル（`schemas/` ディレクトリ）
 
@@ -98,7 +100,7 @@
 | パス | 内容 |
 |------|------|
 | [../app/](../app/) | アプリケーション設計（仕様・運用・拡張） |
-| [../infrastructure/](../infrastructure/) | インフラストラクチャ（PostgreSQL サーバー構築） |
+| [../app/operations/09-postgresql-server.md](../app/operations/09-postgresql-server.md) | PostgreSQL サーバー構築（docker-compose / NAS） |
 | [../../README.md](../../README.md) | プロジェクト README |
 | [../../TROUBLESHOOTING.md](../../TROUBLESHOOTING.md) | トラブルシューティング |
 
@@ -106,5 +108,6 @@
 
 | 日付 | 内容 |
 |------|------|
+| 2026-02-09 | レビュー指摘対応: テーブル数修正(24)、参照パス修正(docs/references/)、パーティション開始年変更(1986)、ビュー一覧追加、record_type分離、dm_*→post_dm_*リネーム等 |
 | 2026-02-03 | docs 全体再構成に伴うリンク更新 |
 | 2026-01-31 | ドキュメント体系化・リファクタリング |

@@ -396,6 +396,7 @@ class DataLoader:
                 while True:
                     rec = self.api.jv_gets(JV_GETS_BUFFER_SIZE)
                     ret, data, _ = rec
+                    del rec  # COM 由来タプルを即座に解放
                     if ret == 0:
                         break
                     if ret == -1:
@@ -405,6 +406,7 @@ class DataLoader:
                     if not data:
                         continue
                     parsed = parse_record(data)
+                    del data  # COM 由来バイト列を即座に解放
                     if parsed and parsed.get("record_spec") == record_spec:
                         if use_training_batch and training_buf is not None:
                             training_buf.add(parsed)
@@ -412,6 +414,7 @@ class DataLoader:
                         elif use_courses_batch and courses_buf is not None:
                             courses_buf.add(parsed)
                             count += 1
+                    del parsed
             finally:
                 if training_buf is not None:
                     try:

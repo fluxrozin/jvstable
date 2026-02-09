@@ -112,14 +112,14 @@ def parse_rc(data: bytes) -> Optional[dict[str, Any]]:
     rec_kubun = extract_string(data, 101, 1).strip()
     if rec_kubun not in ("1", "2"):
         return None
-    record_type = rec_kubun
+    record_category = rec_kubun
     rec_time = extract_string(data, 102, 4).strip() or None
     return {
         "record_spec": "RC",
         "course_cd": course_cd,
         "track_cd": track_cd or "",
         "distance": distance,
-        "record_type": record_type,
+        "record_category": record_category,
         "record_time": rec_time,
         "set_race_id": set_race_id,
         "set_date": set_date,

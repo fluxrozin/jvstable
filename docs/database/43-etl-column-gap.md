@@ -45,7 +45,7 @@
 | カラム | 状態 | 備考 |
 |--------|------|------|
 | race_id, date, course_cd, round_number, day_number, race_number | ✅ | upsert_races_batch / _upsert_race で投入 |
-| record_type, weekday_cd | ✅ | RA から投入 |
+| data_division, weekday_cd | ✅ | RA から投入 |
 | race_name, race_name_sub, race_name_bracket, race_name_eng, race_name_sub_eng, race_name_bracket_eng, race_name_short_10, race_name_short_6, race_name_short_3 | ✅ | RA の race_info 等から投入 |
 | race_name_netkeiba (VARCHAR(24)) | 🌐 スクレイピング | `scrape` CLI コマンドで netkeiba からスクレイピングして UPDATE。JV-Data に該当フィールドなし |
 | race_type | ✅ | RA から投入 |
@@ -66,7 +66,7 @@
 | post_prize_money_additional (JSONB), post_prize_money_additional_before (JSONB) | ✅ | 同上 |
 | post_corner_info (JSONB) | ✅ | RA 事後部分をパースし投入（corner 4 要素を JSONB 化） |
 | post_record_update_type | ✅ | RA から投入 |
-| post_record_type, post_record_time | ✅ | race フェーズで course_records を (course_cd, track_cd, distance, record_type='2') で参照して投入。そのコースの現在のコースレコードを参照用に保持 |
+| post_record_type, post_record_time | ✅ | race フェーズで course_records を (course_cd, track_cd, distance, record_category='2') で参照して投入。そのコースの現在のコースレコードを参照用に保持 |
 | post_ticket_pools (JSONB) | ✅ | H1/H6 の HyoTotal から券種別合計売上・返還を円に変換して JSONB マージで投入 |
 | jv_created_date (DATE) | ✅ | パーサで JV-Data ヘッダから取得し投入 |
 | created_at, updated_at | ✅ | DEFAULT / ON CONFLICT で更新 |
@@ -80,9 +80,9 @@
 | カラム | 状態 | 備考 |
 |--------|------|------|
 | id (BIGSERIAL) | ✅ | AUTO INCREMENT |
-| race_id, horse_cd, race_date, course_cd, record_type | ✅ | SE から投入 |
+| race_id, horse_cd, race_date, course_cd, data_division | ✅ | SE から投入 |
 | bracket_number, horse_number | ✅ | SE から投入 |
-| horse_name, horse_sex_cd, horse_age, breed_cd, coat_color_cd, horse_symbol_cd, belonging_cd | ✅ | SE から _build_race_entry_params で投入 |
+| horse_name, horse_sex_cd, horse_age, breed_cd, coat_color_cd, horse_symbol_cd, region_cd | ✅ | SE から _build_race_entry_params で投入 |
 | jockey_cd, jockey_name, jockey_short_name | ✅ | SE から投入。jockey_name は jockeys マスタから参照。JC（騎手変更）でも更新 |
 | apprentice_cd, apprentice_cd_before, jockey_cd_before, jockey_name_before | ✅ | SE から投入。JC でも更新 |
 | trainer_cd, trainer_name, trainer_short_name | ✅ | SE から投入。trainer_name は trainers マスタから参照 |
@@ -92,7 +92,7 @@
 | body_weight (INTEGER), weight_diff_sign, weight_diff | ✅ | SE から投入。WH（馬体重）でも更新。DB 制約 300〜700 で正規化 |
 | is_cancelled (BOOLEAN) | ✅ | exception_cd IN ('1','2','3') のとき TRUE。_build_race_entry_params で導出。AV でも更新 |
 | exception_cd | ✅ | SE から投入。AV でも更新 |
-| dm_type, dm_time, dm_rank, dm_error_plus, dm_error_minus, running_style_type | ✅ | SE から投入 |
+| post_dm_type, post_dm_time, post_dm_rank, post_dm_error_plus, post_dm_error_minus, running_style_type | ✅ | SE から投入（確定値として post_ プレフィックス付き） |
 | odds (DECIMAL), popularity | ✅ | SE から投入 |
 | odds_anomaly (VARCHAR(10)) | 🔄 リアルタイム | `realtime` コマンドの `_detect_and_save_anomalies` で odds_win_history から算出して UPDATE。通常 ETL では投入しない |
 | interval_days (INTEGER) | 📐 派生 | `refresh-derived` CLI → `update_interval_days()` で一括計算。前走からの日数 |
@@ -119,11 +119,11 @@
 
 | カラム | 状態 | 備考 |
 |--------|------|------|
-| course_cd (VARCHAR(2)), track_cd (VARCHAR(2)), distance (INTEGER), record_type (VARCHAR(1))（複合 PK） | ✅ | RC から parse_rc で取得し masters フェーズで upsert_course_records_batch で投入。JV_RC_RECORD |
+| course_cd (VARCHAR(2)), track_cd (VARCHAR(2)), distance (INTEGER), record_category (VARCHAR(1))（複合 PK） | ✅ | RC から parse_rc で取得し masters フェーズで upsert_course_records_batch で投入。JV_RC_RECORD |
 | record_time (VARCHAR(4)), record_time_sec (NUMERIC(5,2)), set_race_id (VARCHAR(12)), set_date (DATE) | ✅ | 同上。record_time（分・秒・1/10秒 4桁）を Python で秒数に変換して投入 |
 | created_at, updated_at | ✅ | DEFAULT / ON CONFLICT で更新 |
 
-**ETL**: データ種別 DIFF/DIFN（phase=masters）に含まれる RC（レコードマスタ）をパースし、`course_records` にバッチ UPSERT する。races の `post_record_type` / `post_record_time` は race フェーズで `course_records` を (course_cd, track_cd, distance, record_type='2') で参照して投入する。
+**ETL**: データ種別 DIFF/DIFN（phase=masters）に含まれる RC（レコードマスタ）をパースし、`course_records` にバッチ UPSERT する。races の `post_record_type` / `post_record_time` は race フェーズで `course_records` を (course_cd, track_cd, distance, record_category='2') で参照して投入する。
 
 ---
 
@@ -131,7 +131,7 @@
 
 | カラム | 状態 | 備考 |
 |--------|------|------|
-| breeder_cd (VARCHAR(5) PK), breeder_name, breeder_name_co, breeder_name_phonetic, breeder_name_eng, address | ✅ | upsert_breeders_batch で投入。JV_BR_BREEDER |
+| breeder_cd (VARCHAR(8) PK), breeder_name, breeder_name_co, breeder_name_phonetic, breeder_name_eng, address | ✅ | upsert_breeders_batch で投入。JV_BR_BREEDER |
 | current_season_record (JSONB), career_record (JSONB) | ✅ | 同上。SEI_RUIKEI_INFO 由来 |
 | is_stub, jv_created_date, created_at, updated_at | ✅ | DEFAULT / ON CONFLICT で更新 |
 
@@ -152,8 +152,8 @@
 | カラム | 状態 | 備考 |
 |--------|------|------|
 | jockey_cd (VARCHAR(5) PK), jockey_name, jockey_name_phonetic, jockey_name_eng, jockey_short_name | ✅ | upsert_jockeys_batch で投入。JV_KS_KISYU 騎手マスタ 4173 バイトフル対応 |
-| birth_date (DATE), gender_cd, license_cd, apprentice_cd, region_cd, belonging_cd | ✅ | 同上 |
-| invitation_area, trainer_cd, trainer_short_name, issue_date, deletion_date, deletion_type, record_type | ✅ | 同上 |
+| birth_date (DATE), gender_cd, license_cd, apprentice_cd, region_cd | ✅ | 同上 |
+| invitation_area, trainer_cd, trainer_short_name, issue_date, deletion_date, deletion_type, data_division | ✅ | 同上 |
 | license_history (JSONB), race_debut_history (JSONB), recent_results (JSONB), current_season_record (JSONB), prior_season_record (JSONB), career_record (JSONB) | ✅ | 同上 |
 | is_stub, jv_created_date, created_at, updated_at | ✅ | DEFAULT / ON CONFLICT |
 
@@ -164,7 +164,7 @@
 | カラム | 状態 | 備考 |
 |--------|------|------|
 | trainer_cd (VARCHAR(5) PK), trainer_name, trainer_name_phonetic, trainer_name_eng, trainer_short_name | ✅ | upsert_trainers_batch で投入。JV_CH_CHOKYOSI 調教師マスタ 3862 バイトフル対応 |
-| birth_date (DATE), gender_cd, region_cd, belonging_cd, invitation_area, issue_date, deletion_date, deletion_type, record_type | ✅ | 同上 |
+| birth_date (DATE), gender_cd, region_cd, invitation_area, issue_date, deletion_date, deletion_type, data_division | ✅ | 同上 |
 | recent_results (JSONB), current_season_record (JSONB), prior_season_record (JSONB), career_record (JSONB) | ✅ | 同上 |
 | is_stub, jv_created_date, created_at, updated_at | ✅ | DEFAULT / ON CONFLICT |
 
@@ -175,9 +175,9 @@
 | カラム | 状態 | 備考 |
 |--------|------|------|
 | horse_cd (VARCHAR(10) PK), horse_name, horse_name_phonetic, horse_name_eng | ✅ | upsert_horses_batch で投入。JV_UM_UMA 競走馬マスタ 1609 バイトフル対応 |
-| birth_date (DATE), horse_sex_cd, breed_cd, coat_color_cd, horse_symbol_cd, belonging_cd | ✅ | 同上 |
-| status (VARCHAR(10)) | ✅ | deletion_type が '1' のとき "retired"、それ以外 "active" で投入。CHECK: active/retired/deceased/deleted |
-| record_type, registration_date, deletion_date, jra_facility_flag, trainer_cd, trainer_short_name, invitation_area | ✅ | 同上 |
+| birth_date (DATE), horse_sex_cd, breed_cd, coat_color_cd, horse_symbol_cd, region_cd | ✅ | 同上 |
+| status (VARCHAR(10)) | ✅ | JV-Data `DelKubun` から変換: `'0'`→`'active'`、`'1'`→`'retired'`、空/NULL→`NULL`。他マスタの `deletion_type` に相当するが `horses` のみアプリ向けに変換。CHECK: active/retired/deceased/deleted |
+| data_division, registration_date, deletion_date, jra_facility_flag, trainer_cd, trainer_short_name, invitation_area | ✅ | 同上 |
 | breeder_cd, breeder_name, birthplace_name, owner_cd, owner_name | ✅ | 同上 |
 | total_flat_prize, total_steeple_prize, total_flat_added_prize, total_steeple_added_prize, total_flat_obtained_prize, total_steeple_obtained_prize (BIGINT) | ✅ | 同上 |
 | finish_total (JSONB), finish_jra (JSONB), finish_count_by_track (JSONB), finish_count_by_condition (JSONB), finish_count_by_distance (JSONB) | ✅ | 同上 |
@@ -233,13 +233,15 @@
 
 | カラム | 状態 | 備考 |
 |--------|------|------|
-| id (SERIAL), race_id (VARCHAR(12) FK) | ✅ | upsert_payout_batch で投入 |
+| id (SERIAL), race_id (VARCHAR(12) FK), race_date (DATE) | ✅ | upsert_payout_batch で投入。race_date はパーティションキー（races.race_date から冗長化） |
 | payout_type (VARCHAR(20)), horse_numbers (JSONB), payout_amount (BIGINT), popularity (INTEGER) | ✅ | JV_HR_PAY（払戻金は億円級のため BIGINT） |
 | jv_created_date, created_at, updated_at | ✅ | DEFAULT / ON CONFLICT |
 
 ---
 
 ## 13. training_records
+
+> **将来活用予定**: 調教データはML特徴量として重要であり、パーサ・ローダーは実装済みである。現時点ではオーケストレーション（日常バッチ）での投入をスキップしているが、将来的に有効化して活用する方針である。
 
 **突合**: `loaders/training.py` の `upsert_training_records_batch` および `parsers/training.py` の `parse_hc` / `parse_wc` と突合済み。
 
@@ -304,9 +306,9 @@
 
 | テーブル | カラム | 状態 | 備考 |
 |----------|--------|------|------|
-| dm_mining_predictions | race_id, horse_number (SMALLINT), record_type, dm_time, dm_error_plus, dm_error_minus, made_date, made_hm | ✅ | upsert_dm_mining_predictions_batch で投入。JV_DM_INFO 由来。存在しない race_id はスキップ（Fail-Soft） |
+| dm_mining_predictions | race_id, horse_number (SMALLINT), prediction_phase, dm_time, dm_error_plus, dm_error_minus, made_date, made_hm | ✅ | upsert_dm_mining_predictions_batch で投入。JV_DM_INFO 由来。存在しない race_id はスキップ（Fail-Soft） |
 | dm_mining_predictions | created_at, updated_at | ✅ | DEFAULT / ON CONFLICT |
-| tm_mining_predictions | race_id, horse_number, record_type, tm_score, made_date, made_hm | ✅ | upsert_tm_mining_predictions_batch で投入。JV_TM_INFO 由来 |
+| tm_mining_predictions | race_id, horse_number, prediction_phase, tm_score, made_date, made_hm | ✅ | upsert_tm_mining_predictions_batch で投入。JV_TM_INFO 由来 |
 | tm_mining_predictions | created_at, updated_at | ✅ | DEFAULT / ON CONFLICT |
 
 ---
@@ -337,11 +339,12 @@
 - UM の構造体から取得可能な全カラムを投入済み。未投入カラムなし
 - `broodmare_type`, `import_year` は JV_UM_UMA に該当フィールドがないため horses テーブルから削除し、`breeding_horses` テーブルで管理する設計に変更済み
 
-### 5. training_records
+### 5. training_records（将来活用予定）
 
 - HC / WC から取得可能な全カラムを投入済み（`track_condition` は WC の BabaAround から投入）
 - `evaluation_rank`, `training_comment` は JV_HC_HANRO / JV_WC_WOOD 構造体に該当フィールドなし。外部データで補完が必要
 - `race_id` はパーサでは NULL だが、`refresh_training_record_race_ids()` プロシージャで推定更新する
+- 現時点ではオーケストレーションでの投入をスキップしているが、将来的に有効化する方針である
 
 ### 6. breeding_horses
 
@@ -350,7 +353,7 @@
 ### 7. データマイニング
 
 - `dm_mining_predictions` / `tm_mining_predictions` は loaders/mining.py で投入済み
-- `race_entries` の dm_* / running_style_type は SE から投入済み。tm_score は tm_mining_predictions で管理（race_entries には持たない）
+- `race_entries` の post_dm_* / running_style_type は SE から投入済み（確定値として post_ プレフィックス付き）。tm_score は tm_mining_predictions で管理（race_entries には持たない）
 
 ### 8. リアルタイム投入テーブル
 
@@ -364,6 +367,15 @@
 ---
 
 ## 残タスク一覧
+
+以下はカラムギャップ分析の結果、現時点で未投入のカラムである。各タスクは本ドキュメントで一元管理し、状態を追跡する。実装済みのタスクはそのまま記録を残す。
+
+**優先度の目安**:
+- ⏱ 速報時のみ / 🔄 リアルタイム: 該当フローでのみ投入されるため、優先度は低い
+- 🌐 スクレイピング: 外部データ依存。スクレイピング基盤の構築後に対応する
+- 📄 設計のみ: Phase 2 以降で対応する
+- ⚠️ 未投入: JV-Data にデータがないため外部データで補完が必要。優先度は中
+- 📐 プロシージャ: 実装済み
 
 | # | テーブル | カラム | 状態 | 対応方針 |
 |---|---------|--------|------|----------|

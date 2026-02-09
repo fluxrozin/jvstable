@@ -2,7 +2,6 @@
 #
 # 別途インストールが必要な拡張:
 #   - pg_partman  : パーティション自動管理（apt）
-#   - pg_jobmon   : pg_partman のジョブ監視・ログ（dblink 依存、PGXN からソースビルド）
 #   - pg_cron     : DB 内ジョブスケジューラ（apt）
 #   - pgvector    : ベクトル類似度検索（apt）
 #
@@ -11,23 +10,18 @@
 #   - pg_trgm           : トライグラム類似度検索
 #   - btree_gin         : 標準型への GIN インデックス
 #   - pgstattuple       : テーブル膨張率の確認
-#   - dblink            : pg_jobmon の依存拡張
+#
+# 注: pg_jobmon（パーティションメンテナンス監視）は使用しない。
+#     dblink 経由で postgres ロールに再接続する仕様のため、
+#     POSTGRES_USER が postgres 以外の環境で動作しない。
+#     pg_partman は pg_jobmon なしで正常に動作する。
 
 FROM postgres:18.1
 
-# pg_jobmon は PostgreSQL 18 用パッケージが未提供のため PGXN からソースビルドする
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         postgresql-18-partman \
         postgresql-18-cron \
-        postgresql-18-pgvector \
-        pgxnclient \
-        build-essential \
-        postgresql-server-dev-18 && \
-    pgxn install pg_jobmon && \
-    apt-get purge -y --auto-remove \
-        pgxnclient \
-        build-essential \
-        postgresql-server-dev-18 && \
+        postgresql-18-pgvector && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*

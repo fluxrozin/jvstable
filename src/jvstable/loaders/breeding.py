@@ -73,8 +73,7 @@ def upsert_breeding_horse(
             birthplace_name = EXCLUDED.birthplace_name,
             sire_breeding_reg_no = EXCLUDED.sire_breeding_reg_no,
             dam_breeding_reg_no = EXCLUDED.dam_breeding_reg_no,
-            jv_created_date = EXCLUDED.jv_created_date,
-            updated_at = CURRENT_TIMESTAMP
+            jv_created_date = EXCLUDED.jv_created_date
     """)
     if conn is not None:
         conn.execute(stmt, params)
@@ -147,8 +146,7 @@ def upsert_breeding_horses_batch(conn: Conn, rows: List[Dict[str, Any]]) -> None
             birthplace_name = EXCLUDED.birthplace_name,
             sire_breeding_reg_no = EXCLUDED.sire_breeding_reg_no,
             dam_breeding_reg_no = EXCLUDED.dam_breeding_reg_no,
-            jv_created_date = EXCLUDED.jv_created_date,
-            updated_at = CURRENT_TIMESTAMP
+            jv_created_date = EXCLUDED.jv_created_date
         """
     )
     conn.execute(stmt, flat)

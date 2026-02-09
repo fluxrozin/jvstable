@@ -55,7 +55,7 @@
 - [4.1 course_cd](#41-course_cd競馬場コード) | [4.2 weekday_cd](#42-weekday_cd曜日コード) | [4.3 grade_cd](#43-grade_cdグレードコード)
 - [4.4 track_cd](#44-track_cdトラックコード) | [4.5 track_condition_cd](#45-track_condition_cd馬場状態コード) | [4.6 weather_cd](#46-weather_cd天候コード)
 - [4.7 exception_cd](#47-exception_cd異常区分コード) | [4.8 breed_cd](#48-breed_cd品種コード) | [4.9 horse_sex_cd](#49-horse_sex_cd性別コード)
-- [4.10 belonging_cd](#410-belonging_cd東西所属コード) | [4.11 apprentice_cd](#411-apprentice_cd騎手見習コード) | [4.12 weight_class_cd](#412-weight_class_cd重量種別コード)
+- [4.10 region_cd（馬・出馬表）](#410-region_cd東西所属コード) | [4.11 apprentice_cd](#411-apprentice_cd騎手見習コード) | [4.12 weight_class_cd](#412-weight_class_cd重量種別コード)
 - [4.13 coat_color_cd](#413-coat_color_cd毛色コード) | [4.14 horse_symbol_cd](#414-horse_symbol_cd馬記号コード) | [4.15 race_type_cd](#415-race_type_cd競走種別コード)
 - [4.16 qualification_cd](#416-qualification_cd競走記号コード) | [4.17 eligibility_cd](#417-eligibility_cd競走条件コード) | [4.18 course_type_cd](#418-course_type_cdコース区分コード) | [4.19 post_margin_cd](#419-post_margin_cd着差コード)
 - [4.20 license_cd](#420-license_cd騎乗資格コード) | [4.21 gender_cd](#421-gender_cd性別区分コード) | [4.22 region_cd](#422-region_cd東西所属コード騎手調教師) | [4.23 deletion_type](#423-deletion_type抹消区分コード) | [4.24 post_dead_heat_type](#424-post_dead_heat_type同着区分) | [4.25 post_record_update_type](#425-post_record_update_typeレコード更新区分) | [4.26 post_record_type](#426-post_record_typeレコード区分) | [4.27 training_center_type](#427-training_center_typeトレセン区分) | [4.28 running_style_type](#428-running_style_type脚質判定コード) | [4.29 blinker](#429-blinkerブリンカー使用区分)
@@ -380,11 +380,11 @@
 
 ---
 
-### 4.10 belonging_cd（東西所属コード）
+### 4.10 region_cd（東西所属コード）
 
 馬・騎手・調教師の所属を表すコード。
 
-**使用箇所**: `horses.belonging_cd`, `jockeys.belonging_cd`, `trainers.belonging_cd`, `race_entries.belonging_cd`
+**使用箇所**: `horses.region_cd`, `jockeys.region_cd`, `trainers.region_cd`, `race_entries.region_cd`
 
 | 値 | 内容（日本語） | 内容（英語） |
 |----|----------------|--------------|
@@ -710,9 +710,9 @@
 
 ### 4.22 region_cd（東西所属コード・騎手・調教師）
 
-騎手・調教師の東西所属を表すコード。belonging_cd と同義。JV-Data コード表 2301（東西所属コード）に準ずる。
+騎手・調教師の東西所属を表すコード。JV-Data コード表 2301（東西所属コード）に準ずる。4.10 と同一コード体系。
 
-**使用箇所**: `jockeys.region_cd`, `trainers.region_cd`
+**使用箇所**: `horses.region_cd`, `jockeys.region_cd`, `trainers.region_cd`, `race_entries.region_cd`
 
 | 値 | 内容（日本語） | 内容（英語） |
 |----|----------------|--------------|
@@ -768,7 +768,7 @@
 
 レース結果のレコード種別を表すコード。JV-Data の JV_RC_RECORD 等の構造体で定義される。事後情報のため `post_` プレフィックス付き。
 
-**使用箇所**: `races.post_record_type`, `course_records.record_type`
+**使用箇所**: `races.post_record_type`, `course_records.record_category`
 
 | 値 | 内容（日本語） | 内容（英語） |
 |----|----------------|--------------|

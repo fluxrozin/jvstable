@@ -518,19 +518,6 @@ ON CONFLICT (code_type, code_value) DO UPDATE SET
     display_order = EXCLUDED.display_order,
     updated_at = CURRENT_TIMESTAMP;
 
--- 東西所属コード（JV 2301）
-INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
-('belonging_cd', '0', '下記以外', 'Other', 99),
-('belonging_cd', '1', '関東', 'JRA East', 1),
-('belonging_cd', '2', '関西', 'JRA West', 2),
-('belonging_cd', '3', '地方招待', 'NAR Invitation', 3),
-('belonging_cd', '4', '外国招待', 'Overseas Invitation', 4)
-ON CONFLICT (code_type, code_value) DO UPDATE SET
-    code_name = EXCLUDED.code_name,
-    code_name_eng = EXCLUDED.code_name_eng,
-    display_order = EXCLUDED.display_order,
-    updated_at = CURRENT_TIMESTAMP;
-
 -- 騎乗資格コード（JV 2302）
 INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
 ('license_cd', '0', '資格なし', 'None', 99),
@@ -568,7 +555,7 @@ ON CONFLICT (code_type, code_value) DO UPDATE SET
     display_order = EXCLUDED.display_order,
     updated_at = CURRENT_TIMESTAMP;
 
--- 東西所属コード・騎手・調教師（4.22 region_cd、belonging_cd と同義）
+-- 東西所属コード・騎手・調教師（4.22 region_cd）
 INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
 ('region_cd', '0', '下記以外', 'Other', 99),
 ('region_cd', '1', '関東（美浦）', 'JRA East', 1),

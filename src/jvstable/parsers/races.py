@@ -64,7 +64,7 @@ def parse_race_record(data: bytes) -> Optional[dict[str, Any]]:
         if len(data) < 985:
             return {
                 "record_spec": header.record_spec,
-                "record_type": header.record_type,
+                "data_division": header.record_type,
                 "jv_created_date": _make_date_to_iso(header.make_date),
                 "race_id": {
                     "year": race_id.year,
@@ -209,7 +209,7 @@ def parse_race_record(data: bytes) -> Optional[dict[str, Any]]:
 
         return {
             "record_spec": header.record_spec,
-            "record_type": header.record_type,
+            "data_division": header.record_type,
             "jv_created_date": _make_date_to_iso(header.make_date),
             "race_id": {
                 "year": race_id.year,
@@ -293,7 +293,7 @@ def parse_se(data: bytes) -> Optional[dict[str, Any]]:
         return None
     try:
         race_id = RACE_ID.from_bytes(data, 11)
-        record_type = header.record_type.strip() or None
+        data_division = header.record_type.strip() or None
         year = race_id.year
         month_day = race_id.month_day
         jyo_cd = race_id.jyo_cd
@@ -312,7 +312,7 @@ def parse_se(data: bytes) -> Optional[dict[str, Any]]:
         breed_cd = extract_string(data, 79, 1).strip() or None
         coat_color_cd = extract_string(data, 80, 2).strip() or None
         horse_age_str = extract_string(data, 82, 2)
-        belonging_cd = extract_string(data, 84, 1).strip() or None
+        region_cd = extract_string(data, 84, 1).strip() or None
         trainer_cd = extract_string(data, 85, 5).strip() or None
         trainer_short_name = extract_string(data, 90, 8).strip() or None
         owner_cd = extract_string(data, 98, 6).strip() or None
@@ -369,11 +369,11 @@ def parse_se(data: bytes) -> Optional[dict[str, Any]]:
         post_winner_info = None
         post_time_diff_sec = None
         post_record_update_type = None
-        dm_type = None
-        dm_time = None
-        dm_error_plus = None
-        dm_error_minus = None
-        dm_rank = None
+        post_dm_type = None
+        post_dm_time = None
+        post_dm_error_plus = None
+        post_dm_error_minus = None
+        post_dm_rank = None
         running_style_type = None
         if len(data) >= 554:
             chakumuma_list: list[dict[str, Any]] = []
@@ -385,11 +385,11 @@ def parse_se(data: bytes) -> Optional[dict[str, Any]]:
             post_winner_info = chakumuma_list
             post_time_diff_sec_str = extract_string(data, 531, 4).strip()
             post_record_update_type = extract_string(data, 535, 1).strip() or None
-            dm_type = extract_string(data, 536, 1).strip() or None
-            dm_time = extract_string(data, 537, 5).strip() or None
-            dm_error_plus = extract_string(data, 542, 4).strip() or None
-            dm_error_minus = extract_string(data, 546, 4).strip() or None
-            dm_rank = _int(extract_string(data, 550, 2))
+            post_dm_type = extract_string(data, 536, 1).strip() or None
+            post_dm_time = extract_string(data, 537, 5).strip() or None
+            post_dm_error_plus = extract_string(data, 542, 4).strip() or None
+            post_dm_error_minus = extract_string(data, 546, 4).strip() or None
+            post_dm_rank = _int(extract_string(data, 550, 2))
             running_style_type = extract_string(data, 552, 1).strip() or None
             if post_time_diff_sec_str:
                 try:
@@ -407,7 +407,7 @@ def parse_se(data: bytes) -> Optional[dict[str, Any]]:
                 "nichiji": nichiji,
                 "race_num": race_num,
             },
-            "record_type": record_type,
+            "data_division": data_division,
             "horse_cd": horse_cd,
             "bracket_number": _int(bracket_number),
             "horse_number": _int(horse_number_str),
@@ -417,7 +417,7 @@ def parse_se(data: bytes) -> Optional[dict[str, Any]]:
             "breed_cd": breed_cd,
             "coat_color_cd": coat_color_cd,
             "horse_symbol_cd": horse_symbol_cd,
-            "belonging_cd": belonging_cd,
+            "region_cd": region_cd,
             "jockey_cd": jockey_cd,
             "jockey_short_name": jockey_short_name,
             "jockey_cd_before": jockey_cd_before,
@@ -464,11 +464,11 @@ def parse_se(data: bytes) -> Optional[dict[str, Any]]:
             ),
             "post_time_diff_sec": post_time_diff_sec,
             "post_record_update_type": post_record_update_type,
-            "dm_type": dm_type,
-            "dm_time": dm_time,
-            "dm_error_plus": dm_error_plus,
-            "dm_error_minus": dm_error_minus,
-            "dm_rank": dm_rank,
+            "post_dm_type": post_dm_type,
+            "post_dm_time": post_dm_time,
+            "post_dm_error_plus": post_dm_error_plus,
+            "post_dm_error_minus": post_dm_error_minus,
+            "post_dm_rank": post_dm_rank,
             "running_style_type": running_style_type,
             "jv_created_date": _make_date_to_iso(header.make_date),
         }
@@ -509,7 +509,7 @@ def parse_jg(data: bytes) -> Optional[dict[str, Any]]:
         )
         return {
             "record_spec": "JG",
-            "record_type": header.record_type.strip() or None,
+            "data_division": header.record_type.strip() or None,
             "make_date": make_date,
             "race_id": race_id,
             "horse_cd": horse_cd,

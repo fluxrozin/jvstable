@@ -208,7 +208,7 @@ def test_races_required_fields_not_null(db_engine) -> None:
     with db_engine.connect() as conn:
         result = conn.execute(
             text("""
-                SELECT race_id, date, course_cd, race_number
+                SELECT race_id, race_date, course_cd, race_number
                 FROM races
                 WHERE race_id = '202505010211'
             """)

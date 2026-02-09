@@ -17,7 +17,7 @@ JVStable を初めて使用する際の環境構築手順である。
 
 ## 2. PostgreSQL の準備
 
-詳細は [../../infrastructure/postgresql-server.md](../../infrastructure/postgresql-server.md) を参照する。
+詳細は [09-postgresql-server.md](09-postgresql-server.md) を参照する。
 
 ### 2.1 docker-compose で起動（推奨）
 

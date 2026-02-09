@@ -75,7 +75,7 @@ JV_OD_ODDS構造体に対応する。**単勝・複勝・枠連・馬連・ワ�
 CREATE TABLE odds (
     id SERIAL,
     race_id VARCHAR(12) NOT NULL REFERENCES races(race_id),
-    race_date DATE NOT NULL,             -- パーティションキー（races.date から冗長化）
+    race_date DATE NOT NULL,             -- パーティションキー（races.race_date から冗長化）
     odds_type VARCHAR(20) NOT NULL,     -- 単勝・複勝・枠連・馬連・ワイド・馬単の確定値: 'win','place','quinella_bracket'（O1）, 'quinella','wide','exacta'（O2〜O4）。trio/trifecta は投入しない
     
     -- 馬番または枠番（ハイブリッド方式）。枠連(quinella_bracket)のときは枠番、それ以外は馬番
@@ -130,7 +130,7 @@ CREATE TABLE odds (
 ```sql
 CREATE TABLE odds_win_history (
     id SERIAL,
-    race_id VARCHAR(12) NOT NULL,
+    race_id VARCHAR(12) NOT NULL REFERENCES races(race_id),
     horse_number INTEGER NOT NULL,               -- 馬番（単勝のみなので常に1要素）
     odds_value DECIMAL(12, 2) NOT NULL,
     popularity INTEGER,
@@ -159,8 +159,9 @@ JV_HR_PAY構造体に対応する。事後情報としてレース後の払戻�
 
 ```sql
 CREATE TABLE payouts (
-    id SERIAL PRIMARY KEY,
+    id SERIAL,
     race_id VARCHAR(12) NOT NULL REFERENCES races(race_id),
+    race_date DATE NOT NULL,             -- パーティションキー（races.race_date から冗長化）
     payout_type VARCHAR(20) NOT NULL,    -- 'win', 'place', 'quinella_bracket', 'quinella', 'wide', 'exacta', 'trio', 'trifecta'
     horse_numbers JSONB NOT NULL,
     payout_amount BIGINT,                 -- 3連単等で億円級になるため BIGINT（単位: 円）
@@ -170,8 +171,11 @@ CREATE TABLE payouts (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     
-    UNIQUE(race_id, payout_type, horse_numbers)
-);
+    PRIMARY KEY (id, race_date),
+    UNIQUE(race_id, payout_type, horse_numbers, race_date)
+) PARTITION BY RANGE (race_date);
+
+-- パーティション定義は [14-partitions.md](14-partitions.md) を参照。DDL は schemas/init.sql を正本とする。
 ```
 
 **インデックス定義**: `schemas/indexes.sql` を参照。

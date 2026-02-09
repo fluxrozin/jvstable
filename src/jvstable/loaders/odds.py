@@ -78,6 +78,7 @@ _payouts_table = Table(
     _metadata,
     Column("id", Integer, primary_key=True),
     Column("race_id", String(12), nullable=False),
+    Column("race_date", Date, nullable=False),
     Column("payout_type", String(20), nullable=False),
     Column("horse_numbers", JSONB, nullable=False),
     Column("payout_amount", Integer),  # BIGINT
@@ -302,8 +303,7 @@ def _upsert_odds_copy(
             odds_high = EXCLUDED.odds_high,
             popularity = EXCLUDED.popularity,
             announcement_time = EXCLUDED.announcement_time,
-            jv_created_date = EXCLUDED.jv_created_date,
-            updated_at = CURRENT_TIMESTAMP
+            jv_created_date = EXCLUDED.jv_created_date
     """)
     )
 
@@ -470,9 +470,22 @@ def _prepare_payout_rows(
         race_id = row.get("race_id")
         payout_type = row.get("payout_type")
         horse_numbers = row.get("horse_numbers")
+        race_date = row.get("race_date")
         if not race_id or not payout_type or not isinstance(horse_numbers, list):
             continue
+        if not race_date:
+            continue
         if race_id not in existing:
+            continue
+        # race_date を date 型に変換（文字列の場合）
+        if isinstance(race_date, str):
+            try:
+                race_date_val = datetime.strptime(race_date, "%Y-%m-%d").date()
+            except ValueError:
+                continue
+        elif isinstance(race_date, date_type):
+            race_date_val = race_date
+        else:
             continue
         # exacta, trifecta は順序を保持、それ以外はソート
         if payout_type in ("exacta", "trifecta"):
@@ -482,6 +495,7 @@ def _prepare_payout_rows(
         key = (race_id, payout_type, tuple(hn_sorted))
         dedup[key] = {
             "race_id": race_id,
+            "race_date": race_date_val,
             "payout_type": payout_type,
             "horse_numbers": hn_sorted,
             "payout_amount": row.get("payout_amount"),
@@ -505,7 +519,7 @@ def _upsert_payout_impl(
         return
     stmt = pg_insert(_payouts_table).values(valid_rows)
     stmt = stmt.on_conflict_do_update(
-        index_elements=["race_id", "payout_type", "horse_numbers"],
+        index_elements=["race_id", "payout_type", "horse_numbers", "race_date"],
         set_={
             "payout_amount": stmt.excluded.payout_amount,
             "popularity": stmt.excluded.popularity,
@@ -572,8 +586,7 @@ def update_race_ticket_pools(
     conn.execute(
         text("""
             UPDATE races
-            SET post_ticket_pools = COALESCE(post_ticket_pools, '{}'::jsonb) || :pools,
-                updated_at = CURRENT_TIMESTAMP
+            SET post_ticket_pools = COALESCE(post_ticket_pools, '{}'::jsonb) || :pools
             WHERE race_id = :race_id
         """),
         {"race_id": race_id, "pools": json.dumps(pools)},

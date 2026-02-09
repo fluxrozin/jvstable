@@ -28,16 +28,16 @@ DB 内部の一貫性と件数傾向から、データ品質の異常を検知�
 
 DB 内部の一貫性を保つために定期的に実行する。
 
-### 2.1 race_entries.race_date と races.date の一致
+### 2.1 race_entries.race_date と races.race_date の一致
 
 [32-query-patterns.md](../../database/32-query-patterns.md#52-race_entriesrace_dateとracesdateの整合性チェック) を参照。
 
 ```sql
-SELECT re.race_id, re.race_date AS entries_date, r.date AS races_date, COUNT(*) AS mismatch_count
+SELECT re.race_id, re.race_date AS entries_date, r.race_date AS races_date, COUNT(*) AS mismatch_count
 FROM race_entries re
 JOIN races r ON re.race_id = r.race_id
-WHERE re.race_date != r.date
-GROUP BY re.race_id, re.race_date, r.date;
+WHERE re.race_date != r.race_date
+GROUP BY re.race_id, re.race_date, r.race_date;
 ```
 
 期待: 0 行。
@@ -99,15 +99,15 @@ SELECT 'breeders', COUNT(*) FROM breeders
 
 ```sql
 SELECT
-    r.date,
+    r.race_date,
     COUNT(DISTINCT r.race_id) AS races_count,
     COUNT(re.race_id)         AS entries_count
 FROM races r
 LEFT JOIN race_entries re
-    ON re.race_id = r.race_id AND re.race_date = r.date
-WHERE r.date >= :start_date AND r.date <= :end_date
-GROUP BY r.date
-ORDER BY r.date;
+    ON re.race_id = r.race_id AND re.race_date = r.race_date
+WHERE r.race_date >= :start_date AND r.race_date <= :end_date
+GROUP BY r.race_date
+ORDER BY r.race_date;
 ```
 
 ---

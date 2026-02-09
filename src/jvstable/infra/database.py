@@ -380,8 +380,8 @@ def seed_code_masters(
 
 
 def get_max_race_date(conn: Connection) -> date | None:
-    """races テーブルの date の最大値を返す。1件もない場合は None。"""
-    row = conn.execute(text("SELECT MAX(date) FROM races")).fetchone()
+    """races テーブルの race_date の最大値を返す。1件もない場合は None。"""
+    row = conn.execute(text("SELECT MAX(race_date) FROM races")).fetchone()
     if row is None or row[0] is None:
         return None
     val = row[0]
@@ -408,11 +408,10 @@ def set_etl_watermark(
     conn.execute(
         text(
             """
-            INSERT INTO etl_watermarks (phase, last_fetched_at, updated_at)
-            VALUES (:phase, :last_fetched_at, CURRENT_TIMESTAMP)
+            INSERT INTO etl_watermarks (phase, last_fetched_at)
+            VALUES (:phase, :last_fetched_at)
             ON CONFLICT (phase) DO UPDATE SET
-                last_fetched_at = EXCLUDED.last_fetched_at,
-                updated_at = CURRENT_TIMESTAMP
+                last_fetched_at = EXCLUDED.last_fetched_at
             """
         ),
         {"phase": phase, "last_fetched_at": last_fetched_at},
@@ -733,8 +732,7 @@ def refresh_training_record_race_ids(engine: Engine) -> None:
     update_sql = text("""
         UPDATE training_records tr
         SET
-            race_id = match.race_id,
-            updated_at = CURRENT_TIMESTAMP
+            race_id = match.race_id
         FROM (
             SELECT DISTINCT ON (t.id) t.id AS tr_id, re.race_id
             FROM training_records t
