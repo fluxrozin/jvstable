@@ -131,7 +131,7 @@ JV-Dataの30以上の構造体を、テーブル統合・分離の判断を経�
 | **JV_TC_INFO** | 発走時刻の変更情報 | `start_time_before` | 事前情報 |
 | **JV_YS_SCHEDULE** | 開催スケジュール情報 | `weekday_cd`, `qualification_cd`, `weight_class_cd`, `graded_race_info`（JSONB） | 事前情報 |
 
-**注**: JV_YS_SCHEDULE のパーサーは未実装である。該当フィールドは JV_RA_RACE の解析時に取得している。
+**注**: JV_YS_SCHEDULE のパーサーは `parsers/schedule.py` に実装済みである。`weekday_cd` 等の該当フィールドは JV_RA_RACE の解析時にも取得している（両方から更新可能）。`data_division='9'`（開催中止）の場合は、該当日・場の全レースの `data_division` を `'9'` に更新する。
 
 ### 5.2 race_entriesテーブルに統合（4構造体）
 

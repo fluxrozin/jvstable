@@ -36,11 +36,11 @@ CREATE INDEX IF NOT EXISTS idx_horses_stub ON horses(is_stub) WHERE is_stub = TR
 CREATE INDEX IF NOT EXISTS idx_horses_horse_cd_norm ON horses ((LPAD(TRIM(LEADING '0' FROM COALESCE(horse_cd, '')), 10, '0')));
 
 -- 2. races
-CREATE INDEX IF NOT EXISTS idx_races_date ON races(date);
-CREATE INDEX IF NOT EXISTS idx_races_date_course ON races(date, course_cd);
+CREATE INDEX IF NOT EXISTS idx_races_date ON races(race_date);
+CREATE INDEX IF NOT EXISTS idx_races_date_course ON races(race_date, course_cd);
 CREATE INDEX IF NOT EXISTS idx_races_grade ON races(grade_cd);
-CREATE INDEX IF NOT EXISTS idx_races_grade_date ON races(grade_cd, date DESC);
-CREATE INDEX IF NOT EXISTS idx_races_grade_course_date ON races(grade_cd, course_cd, date DESC);
+CREATE INDEX IF NOT EXISTS idx_races_grade_date ON races(grade_cd, race_date DESC);
+CREATE INDEX IF NOT EXISTS idx_races_grade_course_date ON races(grade_cd, course_cd, race_date DESC);
 CREATE INDEX IF NOT EXISTS idx_races_graded_race_info ON races USING GIN (graded_race_info);
 
 -- 3. race_entries

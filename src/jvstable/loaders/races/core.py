@@ -408,7 +408,10 @@ def upsert_races_batch(conn: Conn, race_params_list: List[Dict[str, Any]]) -> No
                 AS t({unnest_cols})
             ) t
             ON CONFLICT (race_id) DO UPDATE SET
-                data_division = COALESCE(EXCLUDED.data_division, races.data_division),
+                data_division = CASE
+                    WHEN races.data_division IN ('9', '0') THEN races.data_division
+                    ELSE COALESCE(EXCLUDED.data_division, races.data_division)
+                END,
                 weekday_cd = COALESCE(EXCLUDED.weekday_cd, races.weekday_cd),
                 race_name = COALESCE(EXCLUDED.race_name, races.race_name),
                 race_name_sub = COALESCE(EXCLUDED.race_name_sub, races.race_name_sub),
@@ -587,7 +590,10 @@ def upsert_race(
                 :jv_created_date
             )
             ON CONFLICT (race_id) DO UPDATE SET
-                data_division = COALESCE(EXCLUDED.data_division, races.data_division),
+                data_division = CASE
+                    WHEN races.data_division IN ('9', '0') THEN races.data_division
+                    ELSE COALESCE(EXCLUDED.data_division, races.data_division)
+                END,
                 weekday_cd = COALESCE(EXCLUDED.weekday_cd, races.weekday_cd),
                 race_name = COALESCE(EXCLUDED.race_name, races.race_name),
                 race_name_sub = COALESCE(EXCLUDED.race_name_sub, races.race_name_sub),
@@ -842,7 +848,12 @@ def build_race_params(
 
 
 def upsert_race_from_ra(engine: Engine, race_data: Dict[str, Any]) -> None:
-    """RA パース結果で races を即時 UPSERT する。SE が先に来て minimal で races が作られた場合も、後から RA が来たときに full データに上書きされる。"""
+    """RA パース結果で races を即時 UPSERT する。
+
+    SE が先に来て minimal で races が作られた場合も、後から RA が来たときに
+    full データに上書きされる。upsert 後に race_entries の冗長フィールド
+    （track_cd, distance, track_condition_cd）を再同期する。
+    """
     ctx = build_race_context(race_data)
     if ctx is None:
         return
@@ -930,6 +941,8 @@ def upsert_race_from_ra(engine: Engine, race_data: Dict[str, Any]) -> None:
             post_record_time=post_record_time,
             jv_created_date=race_data.get("jv_created_date"),
         )
+        # P2: races 更新後に race_entries の冗長フィールドを再同期
+        sync_race_entries_redundant(conn, race_id)
 
 
 def flush_race_and_entries(

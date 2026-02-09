@@ -96,7 +96,7 @@ def test_load_masters_phase_with_diff_data_calls_read_and_save() -> None:
     # ReadAndSaveOptions が位置引数として渡される
     options = read_and_save.call_args[0][0]
     assert options.phase == "masters"
-    assert options.masters_format == "old"
+    assert options.masters_format is None
     assert options.current_dataspec == "DIFF"
 
 

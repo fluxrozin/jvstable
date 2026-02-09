@@ -106,6 +106,61 @@ def _existing_race_ids(conn: Any, race_ids: Set[str]) -> Set[str]:
     return {row[0] for row in result}
 
 
+class _MissingRaceIdTracker:
+    """races に存在しない race_id のスキップを蓄積し、サマリログを出力する.
+
+    バッチごとに大量の警告を出さず、flush_summary() で1回だけ出力する。
+    """
+
+    def __init__(self) -> None:
+        self._counts: Dict[str, int] = {}  # table_name → スキップ race_id 数
+        self._samples: Dict[str, Set[str]] = {}  # table_name → サンプル race_id
+
+    def track(
+        self,
+        rows: List[Dict[str, Any]],
+        existing: Set[str],
+        table_name: str,
+    ) -> None:
+        """バッチ内でスキップされた race_id を蓄積する。"""
+        all_race_ids = _collect_race_ids(rows)
+        missing = all_race_ids - existing
+        if not missing:
+            return
+        self._counts[table_name] = self._counts.get(table_name, 0) + len(missing)
+        if table_name not in self._samples:
+            self._samples[table_name] = set()
+        # サンプルは最大10件まで保持
+        if len(self._samples[table_name]) < 10:
+            self._samples[table_name].update(list(missing)[:10])
+
+    def flush_summary(self) -> None:
+        """蓄積したスキップ情報をサマリとして警告ログに出力し、カウンタをリセットする。"""
+        for table_name, count in self._counts.items():
+            sample = sorted(self._samples.get(table_name, set()))[:5]
+            logger.warning(
+                "%s: races テーブルに存在しない race_id を合計 %d 件スキップ "
+                "(例: %s)。races フェーズを先に実行しているか確認すること",
+                table_name,
+                count,
+                ", ".join(sample),
+            )
+        self._counts.clear()
+        self._samples.clear()
+
+
+# モジュールレベルのトラッカーインスタンス
+_missing_tracker = _MissingRaceIdTracker()
+
+
+def flush_missing_race_id_summary() -> None:
+    """スキップされた race_id のサマリログを出力する.
+
+    オッズフェーズ完了時に呼び出すこと。
+    """
+    _missing_tracker.flush_summary()
+
+
 def _existing_race_ids_via_cb(
     conn: Any, race_ids: Set[str], race_exists_cb: RaceExistsCb
 ) -> Set[str]:
@@ -318,6 +373,7 @@ def _upsert_odds_impl(
     if not rows:
         return
     existing = _get_existing_race_ids(conn, rows, race_exists_cb)
+    _missing_tracker.track(rows, existing, "odds")
     valid_rows = _prepare_odds_rows(rows, existing)
     if not valid_rows:
         return
@@ -416,6 +472,7 @@ def _upsert_odds_win_history_impl(
     if not rows:
         return
     existing = _get_existing_race_ids(conn, rows, race_exists_cb)
+    _missing_tracker.track(rows, existing, "odds_win_history")
     valid_rows = _prepare_odds_win_history_rows(rows, existing)
     if not valid_rows:
         return
@@ -514,6 +571,7 @@ def _upsert_payout_impl(
     if not rows:
         return
     existing = _get_existing_race_ids(conn, rows, race_exists_cb)
+    _missing_tracker.track(rows, existing, "payouts")
     valid_rows = _prepare_payout_rows(rows, existing)
     if not valid_rows:
         return

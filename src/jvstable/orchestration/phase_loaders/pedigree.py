@@ -95,7 +95,7 @@ def load_pedigree_phase(
                         "start_date": str(config.start_date),
                         "end_date": str(config.end_date),
                         "phase": "pedigree",
-                        "use_setup": False,
+                        "use_setup": config.use_setup,
                         "pedigree_stream": "BLDN",
                     },
                     progress_file_index_key="last_file_index",

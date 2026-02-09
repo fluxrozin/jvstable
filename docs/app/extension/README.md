@@ -9,8 +9,6 @@ JVStable の将来拡張に関する設計ドキュメントを格納する。�
 | パス | 内容 |
 |------|------|
 | [scraping/](scraping/) | スクレイピング設計（JV-Data 補完用） |
-| [backup-advanced.md](backup-advanced.md) | バックアップ高度化（PITR・リテンション・自動化） |
-| [monitoring-metrics.md](monitoring-metrics.md) | 監視・メトリクス外部送信 |
 | [admin-ui.md](admin-ui.md) | 管理 UI（Streamlit 等） |
 
 ---

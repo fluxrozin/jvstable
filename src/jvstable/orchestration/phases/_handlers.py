@@ -13,7 +13,7 @@ from typing import Any, Dict, Optional
 from jvstable.loaders import _common as loaders_common
 from jvstable.loaders import masters as loaders_masters
 from jvstable.loaders import races as loaders_races
-from jvstable.loaders import speed_report as loaders_speed_report
+from jvstable.loaders import schedule as loaders_schedule
 from jvstable.loaders.courses import upsert_course
 from jvstable.orchestration.phases._context import PhaseContext
 
@@ -378,10 +378,8 @@ def handle_mining_record(
     if record_spec not in ("DM", "TM"):
         return False
 
-    # 蓄積系: phase=races または phase=mining（MING ストリーム）。速報系: option=2 で RACE を開いたストリームに DM/TM が含まれるため phase=odds でも処理する。
-    if ctx.phase not in ("races", "mining") and not (
-        ctx.phase == "odds" and ctx.option == 2
-    ):
+    # phase=races または phase=mining（MING ストリーム）で処理する。
+    if ctx.phase not in ("races", "mining"):
         return False
 
     entries = parsed.get("entries") or []
@@ -401,33 +399,30 @@ def handle_mining_record(
     return True
 
 
-def handle_speed_report_record(
+def handle_schedule_record(
     ctx: PhaseContext,
     record_spec: str,
     parsed: Dict[str, Any],
 ) -> bool:
-    """速報レコード（WH/WE/AV/JC/TC/CC）を races / race_entries に反映する.
+    """開催スケジュールレコード（YS）を races に反映する.
 
-    option=2 で RACE ストリームを読んでいる場合にのみ呼ばれる。
+    YS レコードは開催日・場単位のスケジュール情報を含む。
+    data_division='9' の場合は開催中止として全レースを更新する。
+
+    Args:
+        ctx: フェーズコンテキスト
+        record_spec: レコード種別（YS）
+        parsed: パース済みレコード
+
+    Returns:
+        処理した場合 True、スキップした場合 False
     """
-    if record_spec not in ("WH", "WE", "AV", "JC", "TC", "CC"):
+    if record_spec != "YS":
         return False
 
     t_db_start = time.monotonic()
     with ctx.engine.begin() as conn:
-        if record_spec == "WH":
-            rows = parsed.get("rows") or []
-            loaders_speed_report.apply_wh_body_weight(conn, rows)
-        elif record_spec == "WE":
-            loaders_speed_report.apply_we_weather(conn, parsed)
-        elif record_spec == "AV":
-            loaders_speed_report.apply_av_exception(conn, parsed)
-        elif record_spec == "JC":
-            loaders_speed_report.apply_jc_jockey_change(conn, parsed)
-        elif record_spec == "TC":
-            loaders_speed_report.apply_tc_start_time(conn, parsed)
-        elif record_spec == "CC":
-            loaders_speed_report.apply_cc_course_change(conn, parsed)
+        loaders_schedule.apply_ys_schedule(conn, parsed)
     ctx.add_db_elapsed(time.monotonic() - t_db_start)
 
     ctx.increment_record_count(record_spec)

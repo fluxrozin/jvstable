@@ -14,6 +14,7 @@ from jvstable.loaders.races.entries import (
     fetch_jockey_trainer_names_with_cache,
     sync_race_entries_redundant,
     sync_race_entries_redundant_batch,
+    sync_race_entries_redundant_by_prefix,
     upsert_race_entries_batch,
     upsert_race_entry,
 )
@@ -28,6 +29,7 @@ __all__ = [
     "flush_race_and_entries",
     "sync_race_entries_redundant",
     "sync_race_entries_redundant_batch",
+    "sync_race_entries_redundant_by_prefix",
     "upsert_race_entry",
     "upsert_race_entries_batch",
     "clear_name_caches",

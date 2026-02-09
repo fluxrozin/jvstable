@@ -6,13 +6,33 @@ import time
 from datetime import date, datetime, timedelta
 from typing import Literal
 
+from sqlalchemy import text
+from sqlalchemy.engine import Engine
+
 from jvstable.cli._common import DAYS_10_YEARS, add_log_file_handler
 from jvstable.data_loader import DataLoader
 from jvstable.exceptions import DatabaseConnectionError
 from jvstable.orchestration.metrics import METRICS_PREFIX
-from jvstable.orchestration.progress import is_phase_completed
+from jvstable.orchestration.progress import (
+    clear_progress_run,
+    get_progress_key,
+    is_phase_completed,
+)
 
 logger = logging.getLogger(__name__)
+
+
+def _count_races_in_period(engine: Engine, start: date, end: date) -> int:
+    """指定期間に races テーブルにレースが何件あるか返す."""
+    with engine.connect() as conn:
+        count = conn.execute(
+            text(
+                "SELECT COUNT(*) FROM races"
+                " WHERE race_date >= :start AND race_date <= :end"
+            ),
+            {"start": start, "end": end},
+        ).scalar()
+    return count or 0
 
 
 def load_data(
@@ -87,13 +107,52 @@ def load_data(
                 phases_to_run = ("masters", "pedigree", "races", "odds", "mining")
             for ph in phases_to_run:
                 if not force and is_phase_completed(start, end, ph, setup):
-                    logger.info(
-                        "フェーズ %s は完了済みのためスキップ（期間: %s ～ %s）",
-                        ph,
-                        start,
-                        end,
-                    )
-                    continue
+                    # races フェーズが「完了済み」でも DB にレースが無い場合は
+                    # 進捗ファイルが陳腐化している（DB リセット等）ため再実行する
+                    if ph == "races":
+                        race_count = _count_races_in_period(loader.engine, start, end)
+                        if race_count == 0:
+                            prog_key = get_progress_key(start, end, ph, setup)
+                            logger.warning(
+                                "フェーズ %s は進捗上「完了済み」であるが、"
+                                "DB にレースが0件のため進捗をクリアして再実行する",
+                                ph,
+                            )
+                            clear_progress_run(prog_key)
+                            # continue せずに下の load_race_data へ落ちる
+                        else:
+                            logger.info(
+                                "フェーズ %s は完了済みのためスキップ"
+                                "（期間: %s ～ %s, DB内 %s 件）",
+                                ph,
+                                start,
+                                end,
+                                race_count,
+                            )
+                            continue
+                    else:
+                        logger.info(
+                            "フェーズ %s は完了済みのためスキップ（期間: %s ～ %s）",
+                            ph,
+                            start,
+                            end,
+                        )
+                        continue
+
+                # odds / mining は races が DB に存在しないと無駄になるため事前チェック
+                if ph in ("odds", "mining"):
+                    race_count = _count_races_in_period(loader.engine, start, end)
+                    if race_count == 0:
+                        logger.error(
+                            "フェーズ %s をスキップ: 依存先の races が"
+                            "指定期間(%s ～ %s)に0件である。"
+                            "先に --phase races を実行すること",
+                            ph,
+                            start,
+                            end,
+                        )
+                        continue
+
                 r = loader.load_race_data(
                     start,
                     end,

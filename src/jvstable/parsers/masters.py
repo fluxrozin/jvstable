@@ -65,11 +65,12 @@ def parse_um(data: bytes, *, use_old_format: bool = False) -> Optional[dict[str,
     """競走馬マスタ（UM）をパースし、horses 用辞書を返す.
 
     JVData_Specifications_format.csv １３．競走馬マスタ、JVData_Struct.cs に準拠。
-    DIFF（旧フォーマット）では生産者コードが5バイト。DIFN（2023年8月以降）では8バイトに拡張。
+    DIFN（8バイト生産者コード）のみ対応。DIFF の UM レコードは旧フォーマットのため
+    read_loop でスキップし、DIFN で処理する。
 
     Args:
         data: バイト配列（Shift-JIS）
-        use_old_format: True の場合、DIFF 用の旧フォーマット（生産者コード5バイト）でパースする。
+        use_old_format: 非推奨。DIFF の UM は read_loop でスキップされるため使用されない。
 
     Returns:
         horses テーブル用キー名の辞書。失敗時は None。
@@ -79,7 +80,9 @@ def parse_um(data: bytes, *, use_old_format: bool = False) -> Optional[dict[str,
     header = RECORD_ID.from_bytes(data, 0)
     if header.record_spec != "UM":
         return None
-    if len(data) < 1607:
+    # DIFF/DIFN 共通: 1609バイト（8バイト生産者コード）。use_old_format=True は非推奨。
+    min_len = 1604 if use_old_format else 1607
+    if len(data) < min_len:
         return None
     try:
         horse_cd = extract_string(data, 11, 10)
@@ -130,30 +133,35 @@ def parse_um(data: bytes, *, use_old_format: bool = False) -> Optional[dict[str,
         breeder_cd_len = 5 if use_old_format else 8
         breeder_cd_raw = extract_string(data, 882, breeder_cd_len)
         breeder_cd = breeder_cd_raw.strip() if breeder_cd_raw else ""
-        breeder_name = extract_string(data, 890, 72).strip() or None
-        birthplace_name = extract_string(data, 962, 20)
-        owner_cd = extract_string(data, 982, 6).strip() or None
-        owner_name = extract_string(data, 988, 64).strip() or None
-        total_flat_prize = parse_int(extract_string(data, 1052, 9))
-        total_steeple_prize = parse_int(extract_string(data, 1061, 9))
-        total_flat_added_prize = parse_int(extract_string(data, 1070, 9))
-        total_steeple_added_prize = parse_int(extract_string(data, 1079, 9))
-        total_flat_obtained_prize = parse_int(extract_string(data, 1088, 9))
-        total_steeple_obtained_prize = parse_int(extract_string(data, 1097, 9))
-        chaku_sogo = chakukaisu3_from_bytes(data, 1106)
-        chaku_chuo = chakukaisu3_from_bytes(data, 1124)
-        chaku_kaisu_ba = [chakukaisu3_from_bytes(data, 1142 + i * 18) for i in range(7)]
+        # 生産者コードは DIFF/DIFN ともに 8 バイト（JVData_Struct.cs 準拠）。
+        # use_old_format=True（5バイト）は非推奨。差分 d で後続オフセットを補正する。
+        d = breeder_cd_len - 8  # old: -3, new: 0
+        breeder_name = extract_string(data, 890 + d, 72).strip() or None
+        birthplace_name = extract_string(data, 962 + d, 20)
+        owner_cd = extract_string(data, 982 + d, 6).strip() or None
+        owner_name = extract_string(data, 988 + d, 64).strip() or None
+        total_flat_prize = parse_int(extract_string(data, 1052 + d, 9))
+        total_steeple_prize = parse_int(extract_string(data, 1061 + d, 9))
+        total_flat_added_prize = parse_int(extract_string(data, 1070 + d, 9))
+        total_steeple_added_prize = parse_int(extract_string(data, 1079 + d, 9))
+        total_flat_obtained_prize = parse_int(extract_string(data, 1088 + d, 9))
+        total_steeple_obtained_prize = parse_int(extract_string(data, 1097 + d, 9))
+        chaku_sogo = chakukaisu3_from_bytes(data, 1106 + d)
+        chaku_chuo = chakukaisu3_from_bytes(data, 1124 + d)
+        chaku_kaisu_ba = [
+            chakukaisu3_from_bytes(data, 1142 + d + i * 18) for i in range(7)
+        ]
         chaku_kaisu_jyotai = [
-            chakukaisu3_from_bytes(data, 1268 + i * 18) for i in range(12)
+            chakukaisu3_from_bytes(data, 1268 + d + i * 18) for i in range(12)
         ]
         chaku_kaisu_kyori = [
-            chakukaisu3_from_bytes(data, 1484 + i * 18) for i in range(6)
+            chakukaisu3_from_bytes(data, 1484 + d + i * 18) for i in range(6)
         ]
-        kyakusitu_nige = parse_int(extract_string(data, 1592, 3))
-        kyakusitu_senko = parse_int(extract_string(data, 1595, 3))
-        kyakusitu_sashi = parse_int(extract_string(data, 1598, 3))
-        kyakusitu_oikomi = parse_int(extract_string(data, 1601, 3))
-        race_count = parse_int(extract_string(data, 1604, 3))
+        kyakusitu_nige = parse_int(extract_string(data, 1592 + d, 3))
+        kyakusitu_senko = parse_int(extract_string(data, 1595 + d, 3))
+        kyakusitu_sashi = parse_int(extract_string(data, 1598 + d, 3))
+        kyakusitu_oikomi = parse_int(extract_string(data, 1601 + d, 3))
+        race_count = parse_int(extract_string(data, 1604 + d, 3))
         breeding_num = extract_string(data, 204, 10).strip() or None
         return {
             "horse_cd": horse_cd.strip(),
@@ -526,12 +534,13 @@ def parse_bn(data: bytes) -> Optional[dict[str, Any]]:
 def parse_br(data: bytes, *, use_old_format: bool = False) -> Optional[dict[str, Any]]:
     """生産者マスタ（BR）をパースし、breeders 用辞書を返す.
 
-    JV_BR_BREEDER 構造体に準拠。DIFF（旧フォーマット）では生産者コードが5バイト。
-    DIFN（2023年8月以降）では8バイトに拡張。
+    JV_BR_BREEDER 構造体に準拠（545バイト）。
+    DIFN（8バイト生産者コード）のみ対応。DIFF の BR レコードは旧フォーマットのため
+    read_loop でスキップし、DIFN で処理する。
 
     Args:
         data: バイト配列（Shift-JIS）
-        use_old_format: True の場合、DIFF 用の旧フォーマット（生産者コード5バイト）でパースする。
+        use_old_format: 非推奨。DIFF の BR は read_loop でスキップされるため使用されない。
 
     Returns:
         breeders テーブル用キー名の辞書。失敗時は None。
@@ -547,22 +556,27 @@ def parse_br(data: bytes, *, use_old_format: bool = False) -> Optional[dict[str,
         breeder_cd = breeder_cd_raw.strip() if breeder_cd_raw else ""
         if not breeder_cd:
             return None
+        # 生産者コードは DIFF/DIFN ともに 8 バイト（JVData_Struct.cs 準拠）。
+        # use_old_format=True（5バイト）は非推奨。差分 d で後続オフセットを補正する。
+        d = breeder_cd_len - 8  # old: -3, new: 0
         breeder_name_co = (
-            extract_string(data, 19, 72).strip() if len(data) >= 91 else ""
+            extract_string(data, 19 + d, 72).strip() if len(data) >= 91 + d else ""
         )
-        breeder_name = extract_string(data, 91, 72).strip() or breeder_cd
+        breeder_name = extract_string(data, 91 + d, 72).strip() or breeder_cd
         breeder_name_kana = (
-            extract_string(data, 163, 72).strip() if len(data) >= 235 else ""
+            extract_string(data, 163 + d, 72).strip() if len(data) >= 235 + d else ""
         )
         breeder_name_eng = (
-            extract_string(data, 235, 168).strip() if len(data) >= 403 else ""
+            extract_string(data, 235 + d, 168).strip() if len(data) >= 403 + d else ""
         )
-        address = extract_string(data, 403, 20).strip() if len(data) >= 423 else ""
+        address = (
+            extract_string(data, 403 + d, 20).strip() if len(data) >= 423 + d else ""
+        )
         hon_ruikei_obj: dict[str, Any] | None = None
         ruikei_obj: dict[str, Any] | None = None
-        if len(data) >= 544:
+        if len(data) >= 544 + d:
             for i in range(2):
-                off = 423 + 60 * i
+                off = 423 + d + 60 * i
                 chunk = data[off : off + 60]
                 parsed = _parse_sei_ruikei_info(chunk)
                 if i == 0:

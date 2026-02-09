@@ -57,6 +57,7 @@ from jvstable.parsers.odds import (
     parse_o6,
 )
 from jvstable.parsers.races import parse_jg, parse_race_record, parse_se
+from jvstable.parsers.schedule import parse_ys
 from jvstable.parsers.speed_report import (
     parse_av,
     parse_cc,
@@ -119,7 +120,9 @@ __all__ = [
     # Parsers - Mining
     "parse_dm",
     "parse_tm",
-    # Parsers - Speed report (option=2 RACE stream)
+    # Parsers - Schedule (YS)
+    "parse_ys",
+    # Parsers - Speed report (realtime / 0B11/0B14/0B20)
     "parse_wh",
     "parse_we",
     "parse_av",
@@ -138,12 +141,14 @@ def parse_record(
 
     RA/SE/UM/KS/CH/BN/BR/CS/RC/HC/WC/O1-O6/HR/H1/H6/DM/TM/JG を判別し、対応するパーサを実行する。
     未対応の record_spec の場合は None を返す。
-    masters_format が "old" のとき、UM/BR は DIFF 用の旧フォーマットでパースする。
+    masters_format が指定された場合、UM/BR のパース方法を切り替える。
+    DIFF の BR/UM は旧フォーマットのため read_loop でスキップし、DIFN のみ処理する。
+    そのため masters_format は通常 None で呼ばれる。
 
     Args:
         data: バイト配列（Shift-JIS）
-        masters_format: "old" のときマスタ（UM, BR）を旧フォーマット（DIFF）でパースする。
-                        None または "new" のときは拡張フォーマット（DIFN）。
+        masters_format: None で 8 バイト生産者コード（DIFN）でパースする。
+                        "old" は非推奨（旧フォーマット、DIFF の BR/UM は read_loop でスキップ）。
 
     Returns:
         パース結果の辞書。record_spec を含む。未対応時は None。
@@ -240,4 +245,6 @@ def parse_record(
         return out
     if record_spec == "HN":
         return parse_hn(data)
+    if record_spec == "YS":
+        return parse_ys(data)
     return None

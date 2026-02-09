@@ -43,7 +43,7 @@ def load_masters_phase(
     # watermark があれば差分取得、なければ 1986 年からの全件取得
     masters_fromtime = config.fromtime_masters or MASTERS_FROMTIME
 
-    # 第1段階: DIFF（旧フォーマット）で取得
+    # 第1段階: DIFF で取得（BR/UM は旧フォーマットのため read_loop でスキップ、KS/CH/BN/RC のみ処理）
     # JVOpen の戻り値: 0=正常, -1=該当データなし(正常), -2=キャンセル, それ以外=エラー
     # -1 と -2 はリトライ不要なので、-3 以下の場合のみリトライする
     return_code_diff, readcount_diff, downloadcount_diff, _ = with_retry(
@@ -84,7 +84,7 @@ def load_masters_phase(
                     readcount=readcount_diff,
                     courses=config.courses,
                     phase="masters",
-                    masters_format="old",
+                    masters_format=None,
                     current_dataspec="DIFF",
                     resume_from_file_index=resume_diff,
                     progress_key=progress_key_masters,

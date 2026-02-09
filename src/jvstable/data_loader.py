@@ -243,7 +243,6 @@ class DataLoader:
             )
         option_label = {
             4: "4(セットアップ)",
-            2: "2(速報)",
             1: "1(通常)",
         }.get(config.option, str(config.option))
         logger.info(
@@ -253,13 +252,14 @@ class DataLoader:
             phase,
             option_label,
         )
+        logger.info("推奨フェーズ実行順序: masters → pedigree → races → odds → mining")
         if phase in ("masters", "odds", "mining", "pedigree"):
             logger.info("取得対象: %s", target_desc)
         elif phase == "races":
             logger.info(
                 "取得対象: データ種別 RACE（RA/SE/CS/HC/WC）→ races/race_entries/courses/training_records"
             )
-            logger.info("  続けて COMM/SLOP/WOOD → courses/training_records")
+            logger.info("  続けて COMM/SLOP/WOOD/YSCH → courses/training_records/races")
 
         try:
             if phase == "masters":
@@ -456,18 +456,11 @@ class DataLoader:
         start_date: Optional[date] = None,
     ) -> None:
         """
-        COMM（CS＝コース）・SLOP（HC＝坂路調教）・WOOD（WC＝ウッドチップ調教）を開き、
-        courses および training_records に格納する。
+        COMM（CS＝コース）・SLOP（HC＝坂路調教）・WOOD（WC＝ウッドチップ調教）・YSCH（YS＝開催スケジュール）を開き、
+        courses, training_records, races に格納する。
 
         注意: HC/WC（調教データ）はデータ量が莫大なため、現状ではロードをスキップしている。
         """
-        # option=2（速報）では COMM/SLOP/WOOD は JVOpen に指定できない（指定可能なのは RACE, TOKU 等のみ）
-        if option == 2:
-            logger.debug(
-                "option=2(速報)のため COMM/SLOP/WOOD はスキップします(RACE ストリーム内の CS/HC/WC で取得済み)"
-            )
-            return
-
         # option 3 or 4: セットアップ＝コース情報全件／調教全件。単一点 fromtime を用いる。
         if option in (3, 4):
             fromtime_aux = (
@@ -483,6 +476,86 @@ class DataLoader:
         # HC/WC（調教データ）はデータ量が莫大なため、現状ではロードをスキップ
         # self._process_auxiliary_stream("SLOP", "HC", fromtime_aux, option)
         # self._process_auxiliary_stream("WOOD", "WC", fromtime_aux, option)
+
+        # YSCH (YS: 開催スケジュール) の取得
+        self._process_schedule_stream(fromtime_aux, option)
+
+    def _process_schedule_stream(
+        self,
+        fromtime_aux: str,
+        option: int,
+    ) -> int:
+        """YSCH（YS＝開催スケジュール）を開き、races に反映する.
+
+        Args:
+            fromtime_aux: fromtime 文字列
+            option: JV-Link オプション
+
+        Returns:
+            処理件数。エラー時やデータなし時は 0。
+        """
+        from jvstable.loaders.schedule import apply_ys_schedule
+
+        count = 0
+        try:
+            logger.info("取得開始: データ種別=YSCH, レコード種別=YS → 保存先=races")
+            return_code, readcount, downloadcount, _ = with_retry(
+                lambda f=fromtime_aux, o=option: self.api.jv_open(
+                    dataspec="YSCH", fromtime=f, option=o
+                ),
+                should_retry=lambda r: r[0] < -2 and r[1] != 0,
+                delays=(1.0, 2.0, 4.0),
+            )
+            if return_code != 0 or readcount == 0:
+                logger.info(
+                    "該当するデータがありません(データ種別=YSCH, return_code=%s)",
+                    return_code,
+                )
+                return 0
+            logger.info(
+                "読み込み・処理開始: データ種別=YSCH, ファイル数=%s (ダウンロード=%s)",
+                readcount,
+                downloadcount,
+            )
+            if downloadcount > 0:
+                self._wait_for_download(downloadcount)
+            try:
+                while True:
+                    rec = self.api.jv_gets(JV_GETS_BUFFER_SIZE)
+                    ret, data, _ = rec
+                    del rec
+                    if ret == 0:
+                        break
+                    if ret == -1:
+                        continue
+                    if ret < 0:
+                        raise RuntimeError(f"JVGetsエラー: {ret}")
+                    if not data:
+                        continue
+                    parsed = parse_record(data)
+                    del data
+                    if parsed and parsed.get("record_spec") == "YS":
+                        with self.engine.begin() as conn:
+                            apply_ys_schedule(conn, parsed)
+                        count += 1
+                    del parsed
+            finally:
+                pass
+            logger.info(
+                "保存完了: データ種別=YSCH, レコード種別=YS → races, %s件",
+                count,
+            )
+        except Exception as e:
+            logger.warning(
+                "取得・保存エラー: データ種別=YSCH, レコード種別=YS → races: %s",
+                e,
+            )
+        finally:
+            try:
+                self.api.jv_close()
+            except Exception:
+                pass
+        return count
 
     def _wait_for_download(self, downloadcount: int) -> None:
         """

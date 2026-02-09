@@ -600,7 +600,8 @@ def _update_exception(conn: Connection, parsed: dict[str, Any]) -> None:
         conn.execute(
             text("""
                 UPDATE race_entries
-                SET exception_cd = :exception_cd
+                SET exception_cd = :exception_cd,
+                    is_cancelled = :exception_cd IN ('1', '2', '3')
                 WHERE race_id = :race_id AND horse_number = :horse_number
             """),
             {
@@ -637,14 +638,22 @@ def _update_jockey_change(conn: Connection, parsed: dict[str, Any]) -> None:
             text("""
                 UPDATE race_entries
                 SET jockey_cd = COALESCE(:jockey_cd, jockey_cd),
-                    jockey_cd_before = COALESCE(:jockey_cd_before, jockey_cd_before)
+                    jockey_name = COALESCE(:jockey_name, jockey_name),
+                    apprentice_cd = COALESCE(:apprentice_cd, apprentice_cd),
+                    jockey_cd_before = COALESCE(:jockey_cd_before, jockey_cd_before),
+                    jockey_name_before = COALESCE(:jockey_name_before, jockey_name_before),
+                    apprentice_cd_before = COALESCE(:apprentice_cd_before, apprentice_cd_before)
                 WHERE race_id = :race_id AND horse_number = :horse_number
             """),
             {
                 "race_id": race_id,
                 "horse_number": horse_number,
                 "jockey_cd": jockey_cd,
+                "jockey_name": parsed.get("jockey_name"),
+                "apprentice_cd": parsed.get("apprentice_cd"),
                 "jockey_cd_before": jockey_cd_before,
+                "jockey_name_before": parsed.get("jockey_name_before"),
+                "apprentice_cd_before": parsed.get("apprentice_cd_before"),
             },
         )
         _insert_race_event(

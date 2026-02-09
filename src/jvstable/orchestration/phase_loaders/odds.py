@@ -9,6 +9,7 @@ from typing import Any, Dict, Optional
 from sqlalchemy import text
 
 from jvstable.core.models import ReadAndSaveOptions
+from jvstable.loaders.odds import flush_missing_race_id_summary
 from jvstable.orchestration.metrics import emit_phase_metrics, format_elapsed
 from jvstable.orchestration.phase_loaders._config import LoadConfig
 from jvstable.orchestration.progress import get_progress_key, load_progress
@@ -110,6 +111,9 @@ def load_odds_phase(
                 option=config.option,
             )
         )
+
+    # スキップされた race_id のサマリを出力
+    flush_missing_race_id_summary()
 
     elapsed = time.monotonic() - started_at
     logger.info(

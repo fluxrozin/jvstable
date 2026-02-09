@@ -11,7 +11,7 @@ import time
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
-from jvstable.orchestration.constants import JV_GETS_BUFFER_SIZE
+from jvstable.orchestration.constants import COM_GC_INTERVAL, JV_GETS_BUFFER_SIZE
 from jvstable.orchestration.derived_columns import (
     update_interval_days,
     update_post_pace_position_4c_ratio,
@@ -32,7 +32,7 @@ from jvstable.orchestration.phases._handlers import (
     handle_mining_record,
     handle_odds_record,
     handle_race_record,
-    handle_speed_report_record,
+    handle_schedule_record,
     handle_training_record,
 )
 from jvstable.orchestration.progress import (
@@ -47,6 +47,12 @@ if TYPE_CHECKING:
     from jvstable.core.models import ReadAndSaveOptions
 
 logger = logging.getLogger(__name__)
+
+# Windows 環境でのみ pythoncom をインポート（COM メッセージポンプ・ライブラリ解放用）
+try:
+    import pythoncom as _pythoncom
+except ImportError:
+    _pythoncom = None  # type: ignore[assignment]
 
 
 def log_file_progress(
@@ -394,7 +400,7 @@ def run_read_loop(
                         if record_spec == "HN":
                             handle_breeding_record(ctx, record_spec, parsed)
                         continue
-                    # phase "masters": DIFN の UM, KS, CH, BN, BR, RC を処理（RA, SE 等はスキップ）
+                    # phase "masters": UM, KS, CH, BN, BR, RC を処理（RA, SE 等はスキップ）
                     if phase == "masters" and record_spec not in (
                         "UM",
                         "KS",
@@ -402,6 +408,14 @@ def run_read_loop(
                         "BN",
                         "BR",
                         "RC",
+                    ):
+                        continue
+                    # DIFF ストリームの BR/UM は旧フォーマット（生産者コード非8バイト）で
+                    # 現行 JVData_Struct.cs と互換性がないためスキップし、DIFN のみ処理する
+                    if (
+                        phase == "masters"
+                        and current_dataspec == "DIFF"
+                        and record_spec in ("BR", "UM")
                     ):
                         continue
                     # ハンドラ関数でレコード種別ごとに処理
@@ -415,23 +429,20 @@ def run_read_loop(
                         handle_mining_record(ctx, record_spec, parsed)
                     elif record_spec in ("O1", "O2", "O3", "O4", "HR", "H1", "H6"):
                         handle_odds_record(ctx, record_spec, parsed)
-                    elif (
-                        phase == "odds"
-                        and option == 2
-                        and record_spec in ("WH", "WE", "AV", "JC", "TC", "CC")
-                    ):
-                        handle_speed_report_record(ctx, record_spec, parsed)
                     elif record_spec in ("RA", "SE"):
                         handle_race_record(ctx, record_spec, parsed, data)
                     elif record_spec == "JG":
                         handle_jg_record(ctx, record_spec, parsed)
+                    elif record_spec == "YS":
+                        handle_schedule_record(ctx, record_spec, parsed)
 
                     # 処理済みデータを即座に解放（COM メモリ圧迫防止）
                     del parsed
                 del data
 
-                # 1000 レコードごとに GC を強制実行し COM オブジェクトの残留を回収する
-                if raw_records_from_stream % 1000 == 0:
+                # COM_GC_INTERVAL レコードごとに GC を強制実行し
+                # COM VARIANT バッファの残留を回収する
+                if raw_records_from_stream % COM_GC_INTERVAL == 0:
                     gc.collect()
 
             elif return_code == -1:
@@ -478,6 +489,13 @@ def run_read_loop(
                 prev_record_count_for_log = ctx.record_count
                 last_file_at = time.monotonic()
                 jv_gets_elapsed_file = 0.0
+
+                # ファイル切替の節目で COM リソースを解放し、
+                # メッセージキューを排出して内部デッドロックを防止する
+                gc.collect()
+                if _pythoncom is not None:
+                    _pythoncom.PumpWaitingMessages()  # type: ignore[attr-defined]
+                    _pythoncom.CoFreeUnusedLibraries()  # type: ignore[attr-defined]
 
             elif return_code == 0:
                 # 全レコード読み込み終了（EOF）
@@ -568,7 +586,7 @@ def run_read_loop(
                     if raw_records_from_stream == 0:
                         logger.warning(
                             "ストリームからレコードが1件も返っていません(JV-Link が空のファイルを返した可能性)。"
-                            "指定期間: %s ～ %s。option=2 の場合は「今週」の定義(曜日区切り等)を JV-Link 仕様で確認してください。",
+                            "指定期間: %s ～ %s",
                             start_date,
                             end_date,
                         )

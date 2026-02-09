@@ -8,6 +8,9 @@ from typing import Any, Dict, Optional
 
 from jvstable.core.models import ReadAndSaveOptions
 from jvstable.core.retry import with_retry
+from jvstable.loaders.mining import (
+    flush_missing_race_id_summary as flush_mining_missing,
+)
 from jvstable.orchestration.metrics import emit_phase_metrics, format_elapsed
 from jvstable.orchestration.phase_loaders._config import LoadConfig
 from jvstable.orchestration.progress import get_progress_key, load_progress
@@ -100,6 +103,9 @@ def load_mining_phase(
         )
     else:
         logger.info("該当するデータがありません(phase=mining)")
+
+    # スキップされた race_id のサマリを出力
+    flush_mining_missing()
 
     try:
         config.api.jv_close()

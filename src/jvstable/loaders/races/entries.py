@@ -110,6 +110,35 @@ def sync_race_entries_redundant_batch(conn: Conn, race_ids: List[str]) -> None:
     )
 
 
+def sync_race_entries_redundant_by_prefix(conn: Conn, race_id_prefix: str) -> int:
+    """race_id プレフィックスに一致する race_entries の冗長フィールドを races から再同期する.
+
+    スケジュール更新（YS）など、races テーブルが race_entries 投入後に変更される
+    経路で使用する。
+
+    Args:
+        conn: SQLAlchemy 接続（トランザクション内）
+        race_id_prefix: race_id のプレフィックス（YYYYKKJJRR 10文字）
+
+    Returns:
+        更新された行数
+    """
+    if not race_id_prefix:
+        return 0
+    r = conn.execute(
+        text("""
+            UPDATE race_entries e SET
+                track_cd = r.track_cd,
+                distance = r.distance,
+                track_condition_cd = r.track_condition_cd
+            FROM races r
+            WHERE r.race_id = e.race_id AND e.race_id LIKE :prefix_pattern
+        """),
+        {"prefix_pattern": race_id_prefix + "%"},
+    )
+    return r.rowcount
+
+
 def _fetch_jockey_trainer_names_batch(
     conn: Conn,
     se_list: List[Dict[str, Any]],
@@ -471,9 +500,9 @@ def upsert_race_entry(
                     jockey_name = :jockey_name,
                     jockey_short_name = :jockey_short_name,
                     apprentice_cd = :apprentice_cd,
-                    apprentice_cd_before = :apprentice_cd_before,
-                    jockey_cd_before = :jockey_cd_before,
-                    jockey_name_before = :jockey_name_before,
+                    apprentice_cd_before = COALESCE(:apprentice_cd_before, race_entries.apprentice_cd_before),
+                    jockey_cd_before = COALESCE(:jockey_cd_before, race_entries.jockey_cd_before),
+                    jockey_name_before = COALESCE(:jockey_name_before, race_entries.jockey_name_before),
                     trainer_cd = :trainer_cd,
                     trainer_name = :trainer_name,
                     trainer_short_name = :trainer_short_name,
@@ -483,13 +512,13 @@ def upsert_race_entry(
                     blinker = :blinker,
                     impost_weight = :impost_weight,
                     impost_weight_before = :impost_weight_before,
-                    body_weight = :body_weight,
-                    weight_diff_sign = :weight_diff_sign,
-                    weight_diff = :weight_diff,
-                    odds = :odds,
+                    body_weight = COALESCE(:body_weight, race_entries.body_weight),
+                    weight_diff_sign = COALESCE(:weight_diff_sign, race_entries.weight_diff_sign),
+                    weight_diff = COALESCE(:weight_diff, race_entries.weight_diff),
+                    odds = COALESCE(:odds, race_entries.odds),
                     popularity = :popularity,
-                    exception_cd = :exception_cd,
-                    is_cancelled = :is_cancelled,
+                    exception_cd = CASE WHEN :exception_cd IN ('1', '2', '3') THEN :exception_cd ELSE race_entries.exception_cd END,
+                    is_cancelled = CASE WHEN :exception_cd IN ('1', '2', '3') THEN :is_cancelled ELSE race_entries.is_cancelled END,
                     post_finish_order = :post_finish_order,
                     post_final_position = :post_final_position,
                     post_is_dead_heat = :post_is_dead_heat,
@@ -583,9 +612,9 @@ def upsert_race_entry(
                     jockey_name = :jockey_name,
                     jockey_short_name = :jockey_short_name,
                     apprentice_cd = :apprentice_cd,
-                    apprentice_cd_before = :apprentice_cd_before,
-                    jockey_cd_before = :jockey_cd_before,
-                    jockey_name_before = :jockey_name_before,
+                    apprentice_cd_before = COALESCE(:apprentice_cd_before, race_entries.apprentice_cd_before),
+                    jockey_cd_before = COALESCE(:jockey_cd_before, race_entries.jockey_cd_before),
+                    jockey_name_before = COALESCE(:jockey_name_before, race_entries.jockey_name_before),
                     trainer_cd = :trainer_cd,
                     trainer_name = :trainer_name,
                     trainer_short_name = :trainer_short_name,
@@ -595,13 +624,13 @@ def upsert_race_entry(
                     blinker = :blinker,
                     impost_weight = :impost_weight,
                     impost_weight_before = :impost_weight_before,
-                    body_weight = :body_weight,
-                    weight_diff_sign = :weight_diff_sign,
-                    weight_diff = :weight_diff,
-                    odds = :odds,
+                    body_weight = COALESCE(:body_weight, race_entries.body_weight),
+                    weight_diff_sign = COALESCE(:weight_diff_sign, race_entries.weight_diff_sign),
+                    weight_diff = COALESCE(:weight_diff, race_entries.weight_diff),
+                    odds = COALESCE(:odds, race_entries.odds),
                     popularity = :popularity,
-                    exception_cd = :exception_cd,
-                    is_cancelled = :is_cancelled,
+                    exception_cd = CASE WHEN :exception_cd IN ('1', '2', '3') THEN :exception_cd ELSE race_entries.exception_cd END,
+                    is_cancelled = CASE WHEN :exception_cd IN ('1', '2', '3') THEN :is_cancelled ELSE race_entries.is_cancelled END,
                     post_finish_order = :post_finish_order,
                     post_final_position = :post_final_position,
                     post_is_dead_heat = :post_is_dead_heat,
@@ -687,9 +716,9 @@ def upsert_race_entry(
                     jockey_name = EXCLUDED.jockey_name,
                     jockey_short_name = EXCLUDED.jockey_short_name,
                     apprentice_cd = EXCLUDED.apprentice_cd,
-                    apprentice_cd_before = EXCLUDED.apprentice_cd_before,
-                    jockey_cd_before = EXCLUDED.jockey_cd_before,
-                    jockey_name_before = EXCLUDED.jockey_name_before,
+                    apprentice_cd_before = COALESCE(EXCLUDED.apprentice_cd_before, race_entries.apprentice_cd_before),
+                    jockey_cd_before = COALESCE(EXCLUDED.jockey_cd_before, race_entries.jockey_cd_before),
+                    jockey_name_before = COALESCE(EXCLUDED.jockey_name_before, race_entries.jockey_name_before),
                     trainer_cd = EXCLUDED.trainer_cd,
                     trainer_name = EXCLUDED.trainer_name,
                     trainer_short_name = EXCLUDED.trainer_short_name,
@@ -699,13 +728,13 @@ def upsert_race_entry(
                     blinker = EXCLUDED.blinker,
                     impost_weight = EXCLUDED.impost_weight,
                     impost_weight_before = EXCLUDED.impost_weight_before,
-                    body_weight = EXCLUDED.body_weight,
-                    weight_diff_sign = EXCLUDED.weight_diff_sign,
-                    weight_diff = EXCLUDED.weight_diff,
-                    odds = EXCLUDED.odds,
+                    body_weight = COALESCE(EXCLUDED.body_weight, race_entries.body_weight),
+                    weight_diff_sign = COALESCE(EXCLUDED.weight_diff_sign, race_entries.weight_diff_sign),
+                    weight_diff = COALESCE(EXCLUDED.weight_diff, race_entries.weight_diff),
+                    odds = COALESCE(EXCLUDED.odds, race_entries.odds),
                     popularity = EXCLUDED.popularity,
-                    exception_cd = EXCLUDED.exception_cd,
-                    is_cancelled = EXCLUDED.is_cancelled,
+                    exception_cd = CASE WHEN EXCLUDED.exception_cd IN ('1', '2', '3') THEN EXCLUDED.exception_cd ELSE race_entries.exception_cd END,
+                    is_cancelled = CASE WHEN EXCLUDED.exception_cd IN ('1', '2', '3') THEN EXCLUDED.is_cancelled ELSE race_entries.is_cancelled END,
                     post_finish_order = EXCLUDED.post_finish_order,
                     post_final_position = EXCLUDED.post_final_position,
                     post_is_dead_heat = EXCLUDED.post_is_dead_heat,
@@ -869,15 +898,47 @@ def upsert_race_entries_batch(
         )
         unnest_cols = ", ".join(_RACE_ENTRY_BULK_COLUMNS)
         set_parts = []
+        # realtime 速報データとの競合を防ぐ COALESCE 保護カラム
+        _coalesce_int = {"body_weight", "weight_diff"}
+        _coalesce_num = {"odds"}
+        _coalesce_str = {
+            "weight_diff_sign",
+            "jockey_cd_before",
+            "jockey_name_before",
+            "apprentice_cd_before",
+        }
         for col in _RACE_ENTRY_BULK_COLUMNS:
             if col == "race_id" or col == "horse_cd" or col == "race_date":
                 continue
-            if col in (
+            if col in _coalesce_int:
+                set_parts.append(
+                    f"{col} = COALESCE(NULLIF(TRIM(t.{col}), '')::integer, e.{col})"
+                )
+            elif col in _coalesce_num:
+                set_parts.append(
+                    f"{col} = COALESCE(NULLIF(TRIM(t.{col}), '')::numeric, e.{col})"
+                )
+            elif col in _coalesce_str:
+                set_parts.append(
+                    f"{col} = COALESCE(NULLIF(TRIM(t.{col}), ''), e.{col})"
+                )
+            elif col == "exception_cd":
+                set_parts.append(
+                    f"{col} = CASE WHEN NULLIF(TRIM(t.{col}), '') IN ('1', '2', '3')"
+                    f" THEN NULLIF(TRIM(t.{col}), '') ELSE e.{col} END"
+                )
+            elif col == "is_cancelled":
+                set_parts.append(
+                    f"{col} = CASE WHEN NULLIF(TRIM(t.exception_cd), '')"
+                    f" IN ('1', '2', '3') THEN"
+                    f" (NULLIF(TRIM(t.{col}), '') = 't'"
+                    f" OR NULLIF(TRIM(t.{col}), '') = 'true')"
+                    f" ELSE e.{col} END"
+                )
+            elif col in (
                 "bracket_number",
                 "horse_number",
                 "horse_age",
-                "body_weight",
-                "weight_diff",
                 "popularity",
                 "post_finish_order",
                 "post_final_position",
@@ -894,7 +955,6 @@ def upsert_race_entries_batch(
             elif col in (
                 "impost_weight",
                 "impost_weight_before",
-                "odds",
                 "post_last_3f_time",
                 "post_last_4f_time",
                 "post_time_sec",
@@ -902,7 +962,7 @@ def upsert_race_entries_batch(
                 "post_time_diff_sec",
             ):
                 set_parts.append(f"{col} = NULLIF(TRIM(t.{col}), '')::numeric")
-            elif col == "post_is_dead_heat" or col == "is_cancelled":
+            elif col == "post_is_dead_heat":
                 set_parts.append(
                     f"{col} = (NULLIF(TRIM(t.{col}), '') = 't' OR NULLIF(TRIM(t.{col}), '') = 'true')"
                 )
@@ -1022,9 +1082,9 @@ def upsert_race_entries_batch(
                 jockey_name = EXCLUDED.jockey_name,
                 jockey_short_name = EXCLUDED.jockey_short_name,
                 apprentice_cd = EXCLUDED.apprentice_cd,
-                apprentice_cd_before = EXCLUDED.apprentice_cd_before,
-                jockey_cd_before = EXCLUDED.jockey_cd_before,
-                jockey_name_before = EXCLUDED.jockey_name_before,
+                apprentice_cd_before = COALESCE(EXCLUDED.apprentice_cd_before, race_entries.apprentice_cd_before),
+                jockey_cd_before = COALESCE(EXCLUDED.jockey_cd_before, race_entries.jockey_cd_before),
+                jockey_name_before = COALESCE(EXCLUDED.jockey_name_before, race_entries.jockey_name_before),
                 trainer_cd = EXCLUDED.trainer_cd,
                 trainer_name = EXCLUDED.trainer_name,
                 trainer_short_name = EXCLUDED.trainer_short_name,
@@ -1034,13 +1094,13 @@ def upsert_race_entries_batch(
                 blinker = EXCLUDED.blinker,
                 impost_weight = EXCLUDED.impost_weight,
                 impost_weight_before = EXCLUDED.impost_weight_before,
-                body_weight = EXCLUDED.body_weight,
-                weight_diff_sign = EXCLUDED.weight_diff_sign,
-                weight_diff = EXCLUDED.weight_diff,
+                body_weight = COALESCE(EXCLUDED.body_weight, race_entries.body_weight),
+                weight_diff_sign = COALESCE(EXCLUDED.weight_diff_sign, race_entries.weight_diff_sign),
+                weight_diff = COALESCE(EXCLUDED.weight_diff, race_entries.weight_diff),
                 odds = EXCLUDED.odds,
                 popularity = EXCLUDED.popularity,
-                exception_cd = EXCLUDED.exception_cd,
-                is_cancelled = EXCLUDED.is_cancelled,
+                exception_cd = CASE WHEN EXCLUDED.exception_cd IN ('1', '2', '3') THEN EXCLUDED.exception_cd ELSE race_entries.exception_cd END,
+                is_cancelled = CASE WHEN EXCLUDED.exception_cd IN ('1', '2', '3') THEN EXCLUDED.is_cancelled ELSE race_entries.is_cancelled END,
                 post_finish_order = EXCLUDED.post_finish_order,
                 post_final_position = EXCLUDED.post_final_position,
                 post_is_dead_heat = EXCLUDED.post_is_dead_heat,

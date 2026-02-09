@@ -43,7 +43,7 @@ uv run python -m jvstable.cli load-data [オプション]
 |------------|------|
 | `--start-date` | 取得開始日（YYYY-MM-DD）。省略時は実行日の3日前 |
 | `--end-date` | 取得終了日（YYYY-MM-DD）。省略時は実行日の3日後 |
-| `--phase` | 取得対象（masters / races / odds / mining / **pedigree**）。省略時は一連実行（--setup でないときは masters → pedigree → races → odds → mining。--setup 時は races → odds → mining のみ）。**pedigree** は BLDN ストリームで繁殖馬マスタ（HN）を取得し breeding_horses に投入する（4・5 代閉包用）。 |
+| `--phase` | 取得対象（masters / races / odds / mining / **pedigree**）。省略時は一連実行（--setup でないときは masters → pedigree → races → odds → mining。--setup 時は races → odds → mining のみ）。**pedigree** は BLDN ストリームで繁殖馬マスタ（HN）を取得し breeding_horses に投入する（4・5 代閉包用）。**注意**: 個別指定時は `masters → pedigree → races → odds → mining` の順序を守ること。特に odds フェーズは races テーブルに存在する race_id のみを対象とするため、races フェーズの後に実行する必要がある。 |
 | `--setup` | option=4（セットアップ）で取得。初回構築時に使用 |
 | `--force` | 完了済みフェーズもスキップせず再実行する |
 | `--courses` | 競馬場コードをカンマ区切りで指定（例: `01,05`） |

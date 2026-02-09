@@ -4,7 +4,7 @@
 .DESCRIPTION
     以下の状態を一覧表示する:
     - admin-ui サービス（NSSM）
-    - タスクスケジューラのタスク（realtime / night）
+    - タスクスケジューラのタスク（realtime / morning / night / audit）
     - 各ログファイルの最終更新日時
     管理者権限は不要。
 #>
@@ -19,7 +19,9 @@ $ProjectRoot = (Resolve-Path "$PSScriptRoot\..").Path
 
 $ServiceName   = "jvstable-admin-ui"
 $TaskRealtime  = "JVStable-Realtime"
+$TaskMorning   = "JVStable-Morning"
 $TaskNight     = "JVStable-Night"
+$TaskAudit     = "JVStable-Audit"
 $LogDir        = Join-Path $ProjectRoot "logs"
 
 # ─────────────────────────────────────────────
@@ -69,7 +71,7 @@ if ($nssmCmd) {
 
 Write-Host "`n--- タスクスケジューラ ---" -ForegroundColor Yellow
 
-foreach ($taskName in @($TaskRealtime, $TaskNight)) {
+foreach ($taskName in @($TaskRealtime, $TaskMorning, $TaskNight, $TaskAudit)) {
     $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     if ($task) {
         $info = Get-ScheduledTaskInfo -TaskName $taskName -ErrorAction SilentlyContinue
@@ -122,7 +124,9 @@ $logFiles = @(
     @{ Name = "admin-ui (stdout)"; File = "admin-ui-out.log" },
     @{ Name = "admin-ui (stderr)"; File = "admin-ui-error.log" },
     @{ Name = "realtime";          File = "realtime.log" },
-    @{ Name = "night";             File = "night.log" }
+    @{ Name = "morning";           File = "morning.log" },
+    @{ Name = "night";             File = "night.log" },
+    @{ Name = "audit";             File = "audit.log" }
 )
 
 foreach ($log in $logFiles) {

@@ -41,7 +41,7 @@ def load_races_phase(
         downloadcount,
     )
     logger.info(
-        "  → レコード種別 RA/SE/CS/HC/WC → races/race_entries/courses/training_records"
+        "  → レコード種別 RA/SE/CS/HC/WC/YS → races/race_entries/courses/training_records"
     )
 
     if downloadcount > 0 and config.wait_for_download:
@@ -91,11 +91,11 @@ def load_races_phase(
     try:
         config.api.jv_close()
     except Exception as e:
-        logger.debug("JVClose(COMM/SLOP/WOOD 取得前): %s", e)
+        logger.debug("JVClose(補助ストリーム取得前): %s", e)
 
-    # 補助ストリーム（COMM/SLOP/WOOD）の取得
+    # 補助ストリーム（COMM/SLOP/WOOD/YSCH）の取得
     logger.info(
-        "取得・処理開始: データ種別=COMM/SLOP/WOOD (レコード種別 CS→courses, HC/WC→training_records)"
+        "取得・処理開始: データ種別=COMM/SLOP/WOOD/YSCH (CS→courses, HC/WC→training_records, YS→races)"
     )
     if config.load_auxiliary_streams:
         config.load_auxiliary_streams(

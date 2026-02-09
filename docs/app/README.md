@@ -41,8 +41,6 @@
 |------|------|
 | [extension/README.md](extension/README.md) | 拡張設計の入り口 |
 | [extension/scraping/](extension/scraping/) | スクレイピング設計（JV-Data 補完用） |
-| [extension/backup-advanced.md](extension/backup-advanced.md) | バックアップ高度化 |
-| [extension/monitoring-metrics.md](extension/monitoring-metrics.md) | 監視・メトリクス外部送信 |
 | [extension/admin-ui.md](extension/admin-ui.md) | 管理 UI（Streamlit 等） |
 
 ### その他

@@ -12,7 +12,9 @@ JVStable の起動方式と、**Windowsサービス + タスクスケジュー�
 |--------|---------|------|------|
 | admin-ui | Windows | NSSM（Windowsサービス） | 常駐プロセス。OS起動時に自動開始 |
 | realtime | Windows | タスクスケジューラ | 毎日8:00に起動、プロセス内でポーリング |
+| morning (load-data) | Windows | タスクスケジューラ | 毎日9:00に起動、蓄積系データ（DM/TM・調教等）を取得して終了 |
 | night (load-data) | Windows | タスクスケジューラ | 毎日20:25に起動、1回実行して終了 |
+| audit (check-integrity / check-stubs) | Windows | タスクスケジューラ | 毎日21:00に起動、整合性チェックと残留ゴースト検知を実行して終了 |
 | scraper（日次） | NAS | DSM タスクスケジューラ | 毎日21:00に起動、±3日の未取得分を補完して終了 |
 
 **注意**: scraper は Synology NAS 上の Docker コンテナで動作するため、Windows タスクスケジューラではなく DSM のタスクスケジューラで管理する。NAS タスクスケジューラで実行されるのは日次モード（デフォルト）であり、±3日間の未取得分のみを対象とする（`load-data` のデフォルト範囲と一致）。初回バックフィル（`SCRAPE_SETUP=1`）は手動で実行する。詳細は [スクレイピング運用](../extension/scraping/05-operations.md) を参照。
@@ -135,8 +137,13 @@ nssm set jvstable-admin-ui AppRestartDelay 5000
 | タスク名 | 実行時刻 | コマンド |
 |---------|---------|---------|
 | JVStable-Realtime | 毎日 8:00 | `uv run python -m jvstable.cli realtime` |
+| JVStable-Morning | 毎日 9:00 | `uv run python -m jvstable.cli load-data --log-file logs/morning.log` |
 | JVStable-Night | 毎日 20:25 | `uv run python -m jvstable.cli load-data --log-file logs/night.log` |
 | JVStable-Audit | 毎日 21:00 | `uv run python -m jvstable.cli check-integrity --log-file logs/audit.log && uv run python -m jvstable.cli check-stubs --log-file logs/audit.log` |
+
+**JVStable-Realtime** は異常終了時に 5 分間隔で最大 3 回再試行する設定を持つ。正常終了（非開催日の即終了・最終レース後の終了）では再試行は発生しない。
+
+**JVStable-Morning** は朝 9:00 に蓄積系データ（DM: マイニング予測、TM: 調教データ等）を取得する。realtime（8:00〜）でリアルタイム速報取得が開始された後に、前日夜〜当日朝に提供された蓄積データを補完する役割を持つ。UPSERT の `COALESCE` 保護により、realtime で取得済みのリアルタイムデータを上書きすることはない。
 
 **JVStable-Audit** は JVStable-Night（load-data）の完了後に整合性チェックと残留ゴースト検知を実行する。不整合やゴーストが検出された場合は `error_logs` テーブルに記録され、admin-ui ダッシュボードから確認できる。`check-integrity` は不整合時に終了コード 1 を返すため、後続の `check-stubs` はスキップされる（`&&` による連結）。
 
@@ -174,9 +181,47 @@ nssm set jvstable-admin-ui AppRestartDelay 5000
 | 項目 | 設定 |
 |------|------|
 | タスクを停止するまでの時間 | 12時間 |
+| タスクが失敗した場合の再起動の間隔 | 5分間 |
+| 再起動の試行の最大数 | 3回 |
 | 要求時に実行する | チェック |
 
-### 3.3 GUI での登録手順（JVStable-Night）
+### 3.3 GUI での登録手順（JVStable-Morning）
+
+1. `taskschd.msc` を開く（または「タスク スケジューラ」で検索）
+2. 「タスクの作成」を選択（「基本タスクの作成」ではなく）
+3. 以下の設定を行う
+
+#### 全般タブ
+
+| 項目 | 設定 |
+|------|------|
+| 名前 | `JVStable-Morning` |
+| セキュリティオプション | 「ユーザーがログオンしているかどうかにかかわらず実行する」 |
+| 最上位の特権で実行する | チェック |
+
+#### トリガータブ
+
+| 項目 | 設定 |
+|------|------|
+| 開始 | 毎日 |
+| 開始時刻 | 9:00:00 |
+
+#### 操作タブ
+
+| 項目 | 設定 |
+|------|------|
+| プログラム/スクリプト | `C:\Users\aoki\.local\bin\uv.exe` |
+| 引数の追加 | `run python -m jvstable.cli load-data --log-file logs/morning.log` |
+| 開始（オプション） | `C:\Users\aoki\Dropbox\Projects\jvstable` |
+
+#### 設定タブ
+
+| 項目 | 設定 |
+|------|------|
+| タスクを停止するまでの時間 | 1時間 |
+| 要求時に実行する | チェック |
+
+### 3.4 GUI での登録手順（JVStable-Night）
 
 1. `taskschd.msc` を開く（または「タスク スケジューラ」で検索）
 2. 「タスクの作成」を選択（「基本タスクの作成」ではなく）
@@ -212,10 +257,48 @@ nssm set jvstable-admin-ui AppRestartDelay 5000
 | タスクを停止するまでの時間 | 1時間 |
 | 要求時に実行する | チェック |
 
-### 3.4 PowerShell での登録
+### 3.5 GUI での登録手順（JVStable-Audit）
+
+1. `taskschd.msc` を開く（または「タスク スケジューラ」で検索）
+2. 「タスクの作成」を選択（「基本タスクの作成」ではなく）
+3. 以下の設定を行う
+
+#### 全般タブ
+
+| 項目 | 設定 |
+|------|------|
+| 名前 | `JVStable-Audit` |
+| セキュリティオプション | 「ユーザーがログオンしているかどうかにかかわらず実行する」 |
+| 最上位の特権で実行する | チェック |
+
+#### トリガータブ
+
+| 項目 | 設定 |
+|------|------|
+| 開始 | 毎日 |
+| 開始時刻 | 21:00:00 |
+
+#### 操作タブ
+
+| 項目 | 設定 |
+|------|------|
+| プログラム/スクリプト | `C:\Windows\System32\cmd.exe` |
+| 引数の追加 | `/c "C:\Users\aoki\.local\bin\uv.exe" run python -m jvstable.cli check-integrity --log-file logs/audit.log && "C:\Users\aoki\.local\bin\uv.exe" run python -m jvstable.cli check-stubs --log-file logs/audit.log` |
+| 開始（オプション） | `C:\Users\aoki\Dropbox\Projects\jvstable` |
+
+**注意**: `check-integrity` と `check-stubs` を `&&` で連結しているため、`cmd.exe` 経由で実行する。`check-integrity` が不整合を検出して終了コード 1 を返した場合、`check-stubs` はスキップされる。
+
+#### 設定タブ
+
+| 項目 | 設定 |
+|------|------|
+| タスクを停止するまでの時間 | 10分 |
+| 要求時に実行する | チェック |
+
+### 3.6 PowerShell での登録
 
 ```powershell
-# realtime タスク（毎日 8:00）
+# realtime タスク（毎日 8:00、異常終了時は5分間隔で最大3回再試行）
 $action = New-ScheduledTaskAction `
     -Execute "C:\Users\aoki\.local\bin\uv.exe" `
     -Argument "run python -m jvstable.cli realtime" `
@@ -226,7 +309,9 @@ $trigger = New-ScheduledTaskTrigger -Daily -At 8:00AM
 $settings = New-ScheduledTaskSettingsSet `
     -ExecutionTimeLimit (New-TimeSpan -Hours 12) `
     -AllowStartIfOnBatteries `
-    -DontStopIfGoingOnBatteries
+    -DontStopIfGoingOnBatteries `
+    -RestartCount 3 `
+    -RestartInterval (New-TimeSpan -Minutes 5)
 
 # S4U（Service for User）ログオンタイプ: パスワード保存不要・ウィンドウ非表示
 $principal = New-ScheduledTaskPrincipal `
@@ -236,6 +321,31 @@ $principal = New-ScheduledTaskPrincipal `
 
 Register-ScheduledTask `
     -TaskName "JVStable-Realtime" `
+    -Action $action `
+    -Trigger $trigger `
+    -Settings $settings `
+    -Principal $principal
+
+# morning タスク（毎日 9:00）
+$action = New-ScheduledTaskAction `
+    -Execute "C:\Users\aoki\.local\bin\uv.exe" `
+    -Argument "run python -m jvstable.cli load-data --log-file logs/morning.log" `
+    -WorkingDirectory "C:\Users\aoki\Dropbox\Projects\jvstable"
+
+$trigger = New-ScheduledTaskTrigger -Daily -At 9:00AM
+
+$settings = New-ScheduledTaskSettingsSet `
+    -ExecutionTimeLimit (New-TimeSpan -Hours 1) `
+    -AllowStartIfOnBatteries `
+    -DontStopIfGoingOnBatteries
+
+$principal = New-ScheduledTaskPrincipal `
+    -UserId $env:USERNAME `
+    -LogonType S4U `
+    -RunLevel Highest
+
+Register-ScheduledTask `
+    -TaskName "JVStable-Morning" `
     -Action $action `
     -Trigger $trigger `
     -Settings $settings `
@@ -294,9 +404,9 @@ Register-ScheduledTask `
 
 **ウィンドウ非表示の仕組み**: `LogonType S4U`（Service for User）を指定すると、タスクは「ユーザーがログオンしているかどうかにかかわらず実行する」モードで登録される。この場合、コンソールウィンドウは**表示されない**。`S4U` はパスワードの保存も不要であり、セキュリティ上も推奨される方式である。ただし、ネットワークリソースへのアクセスが必要な場合は `Password` ログオンタイプを使用する。
 
-**注意**: GUI で登録する場合は、「全般」タブで「ユーザーがログオンしているかどうかにかかわらず実行する」を選択すれば同等の動作となる（3.2節・3.3節参照）。
+**注意**: GUI で登録する場合は、「全般」タブで「ユーザーがログオンしているかどうかにかかわらず実行する」を選択すれば同等の動作となる（3.2節〜3.4節参照）。
 
-### 3.5 タスク管理コマンド
+### 3.7 タスク管理コマンド
 
 ```powershell
 # タスク一覧
@@ -445,9 +555,44 @@ def has_races_today(conn, target_date: date) -> bool:
 
 ---
 
-## 5. 日次更新（night）の詳細
+## 5. 朝取得（morning）の詳細
 
 ### 5.1 概要
+
+`load-data` コマンドで蓄積系データ（マイニング予測・調教データ等）を取り込む。realtime が 8:00 に起動しリアルタイム速報の取得を開始した後、9:00 に前日夜〜当日朝に JRA-VAN から提供された蓄積データを補完する。
+
+| 項目 | 内容 |
+|------|------|
+| 実行時刻 | 9:00（realtime 起動後） |
+| 所要時間 | 数分 |
+| 冪等性 | あり（UPSERT） |
+| ログ | `logs/morning.log` |
+
+### 5.2 主な取得データ
+
+| レコード種別 | 内容 | 提供タイミング |
+|------------|------|--------------|
+| DM | マイニング予測 | 前日夜〜当日朝に提供 |
+| TM | 調教データ | 前日〜当日に提供 |
+| SE | 出走表（枠順確定・馬体重等） | 木曜〜レース当日 |
+| RA | レース詳細（天候・馬場等） | 木曜〜レース当日 |
+
+### 5.3 realtime との競合防止
+
+UPSERT の `COALESCE` 保護により、morning（load-data）の実行時に realtime で取得済みのリアルタイムデータ（オッズ、馬体重、騎手変更、出走取消等）を NULL や古いデータで上書きすることはない。
+
+### 5.4 開催日判定
+
+**判定不要**。毎日実行しても問題ない。
+
+- 開催日: 蓄積データが取り込まれる
+- 非開催日: 取得対象なし → 数秒で終了
+
+---
+
+## 6. 日次更新（night）の詳細
+
+### 6.1 概要
 
 `load-data` コマンドで当日の確定データを取り込む。
 
@@ -457,7 +602,7 @@ def has_races_today(conn, target_date: date) -> bool:
 | 所要時間 | 数分〜10分 |
 | 冪等性 | あり（UPSERT） |
 
-### 5.2 開催日判定
+### 6.2 開催日判定
 
 **判定不要**。毎日実行しても問題ない。
 
@@ -466,17 +611,19 @@ def has_races_today(conn, target_date: date) -> bool:
 
 ---
 
-## 6. ログとモニタリング
+## 7. ログとモニタリング
 
-### 6.1 ログファイル
+### 7.1 ログファイル
 
 | アプリ | ログファイル |
 |--------|-------------|
 | admin-ui | `logs/admin-ui-out.log`, `logs/admin-ui-error.log` |
 | realtime | `logs/realtime.log`（アプリ内）、標準出力はタスク履歴 |
+| morning | `logs/morning.log` |
 | night | `logs/night.log` |
+| audit | `logs/audit.log` |
 
-### 6.2 タスク履歴の確認
+### 7.2 タスク履歴の確認
 
 タスクスケジューラの「履歴」タブで実行結果を確認できる。履歴が表示されない場合：
 
@@ -485,7 +632,7 @@ def has_races_today(conn, target_date: date) -> bool:
 wevtutil set-log Microsoft-Windows-TaskScheduler/Operational /enabled:true
 ```
 
-### 6.3 サービス状態の確認
+### 7.3 サービス状態の確認
 
 ```powershell
 # NSSMサービスの状態
@@ -497,9 +644,9 @@ services.msc
 
 ---
 
-## 7. トラブルシューティング
+## 8. トラブルシューティング
 
-### 7.1 タスクが実行されない
+### 8.1 タスクが実行されない
 
 1. **タスクスケジューラサービスの確認**
 
@@ -519,7 +666,7 @@ services.msc
    schtasks /run /tn "JVStable-Realtime"
    ```
 
-### 7.2 サービスが起動しない / SERVICE_PAUSED になる
+### 8.2 サービスが起動しない / SERVICE_PAUSED になる
 
 1. **エラーログの確認**
 
@@ -575,7 +722,7 @@ services.msc
    uv sync --link-mode=copy  # Dropbox 環境ではハードリンク問題を回避
    ```
 
-### 7.3 realtimeが途中で停止する
+### 8.3 realtimeが途中で停止する
 
 1. **ログファイルの確認**
 
@@ -587,13 +734,22 @@ services.msc
 
 3. **JV-Link接続エラーの場合**: JV-Linkサービスの再起動
 
+4. **クラッシュ時の自動再試行**: タスクスケジューラの設定で「異常終了時に 5 分間隔で最大 3 回再試行」が有効になっている。タスク履歴で再試行の記録を確認できる。3 回の再試行後も復旧しない場合は、手動で原因を調査する必要がある
+
+   ```powershell
+   # タスク履歴の確認
+   Get-WinEvent -LogName 'Microsoft-Windows-TaskScheduler/Operational' |
+       Where-Object { $_.Message -like '*JVStable-Realtime*' } |
+       Select-Object -First 20 | Format-Table TimeCreated, Message -Wrap
+   ```
+
 ---
 
-## 8. PM2からの移行手順
+## 9. PM2からの移行手順
 
 既存のPM2環境から移行する場合の手順。
 
-### 8.1 PM2の停止・削除
+### 9.1 PM2の停止・削除
 
 ```powershell
 # 全プロセス停止
@@ -609,23 +765,23 @@ pm2-startup uninstall
 npm uninstall -g pm2 pm2-windows-startup
 ```
 
-### 8.2 新方式の設定
+### 9.2 新方式の設定
 
 1. NSSMのインストール（2.1節）
 2. admin-uiサービスの登録（2.2節）
 3. タスクスケジューラへのタスク登録（3.2節または3.3節）
 
-### 8.3 ecosystem.config.js の扱い
+### 9.3 ecosystem.config.js の扱い
 
 `ecosystem.config.js` は不要になる。削除するか、参考用に残しておく。
 
 ---
 
-## 9. 完全アンインストール手順
+## 10. 完全アンインストール手順
 
 自動化をすべて解除し、元の手動実行に戻す手順を示す。管理者権限の PowerShell で実行する。
 
-### 9.1 一括アンインストールスクリプト
+### 10.1 一括アンインストールスクリプト
 
 `installer/uninstall.ps1` を管理者権限の PowerShell で実行する。
 
@@ -635,7 +791,7 @@ npm uninstall -g pm2 pm2-windows-startup
 
 対話形式でサービス・タスク・NSSM の削除を行う。詳細は [installer/README.md](../../../installer/README.md) を参照。
 
-### 9.2 個別削除（手動）
+### 10.2 個別削除（手動）
 
 一括スクリプトを使わず個別に削除する場合の手順：
 
@@ -646,6 +802,7 @@ nssm remove jvstable-admin-ui confirm
 
 # --- タスクスケジューラのタスク削除 ---
 schtasks /delete /tn "JVStable-Realtime" /f
+schtasks /delete /tn "JVStable-Morning" /f
 schtasks /delete /tn "JVStable-Night" /f
 schtasks /delete /tn "JVStable-Audit" /f
 
@@ -653,7 +810,7 @@ schtasks /delete /tn "JVStable-Audit" /f
 scoop uninstall nssm
 ```
 
-### 9.3 削除されるもの・残るもの
+### 10.3 削除されるもの・残るもの
 
 | 項目 | 削除される | 残る |
 |------|-----------|------|
@@ -668,10 +825,10 @@ scoop uninstall nssm
 **ログファイル**は自動削除しない。不要であれば手動で削除する：
 
 ```powershell
-Remove-Item logs/admin-ui-out.log, logs/admin-ui-error.log, logs/realtime.log, logs/night.log -ErrorAction SilentlyContinue
+Remove-Item logs/admin-ui-out.log, logs/admin-ui-error.log, logs/realtime.log, logs/morning.log, logs/night.log, logs/audit.log -ErrorAction SilentlyContinue
 ```
 
-### 9.4 アンインストール後の動作確認
+### 10.4 アンインストール後の動作確認
 
 ```powershell
 # サービスが存在しないことを確認
@@ -690,7 +847,7 @@ uv run python -m jvstable.admin_ui.app
 
 ---
 
-## 10. 関連ドキュメント
+## 11. 関連ドキュメント
 
 - 管理 UI: [admin-ui.md](../extension/admin-ui.md)
 - リアルタイム速報コマンド設計: [10-realtime-command.md](../spec/10-realtime-command.md)

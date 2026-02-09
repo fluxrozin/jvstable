@@ -5,11 +5,49 @@ from typing import Any, Dict, List, Set
 
 from sqlalchemy import text
 
-from jvstable.infra.error_logging import log_etl_error_batch
-
 logger = logging.getLogger(__name__)
 
 Conn = Any
+
+# ---------------------------------------------------------------------------
+# スキップされた race_id のサマリトラッカー
+# ---------------------------------------------------------------------------
+_missing_counts: Dict[str, int] = {}  # table_name → スキップ race_id 数
+_missing_samples: Dict[str, Set[str]] = {}  # table_name → サンプル race_id
+
+
+def _track_missing_race_ids(
+    table_name: str,
+    invalid_race_ids: Set[str],
+) -> None:
+    """スキップされた race_id を蓄積する（バッチごとの大量ログを防止）。"""
+    if not invalid_race_ids:
+        return
+    _missing_counts[table_name] = _missing_counts.get(table_name, 0) + len(
+        invalid_race_ids
+    )
+    if table_name not in _missing_samples:
+        _missing_samples[table_name] = set()
+    if len(_missing_samples[table_name]) < 10:
+        _missing_samples[table_name].update(list(invalid_race_ids)[:10])
+
+
+def flush_missing_race_id_summary() -> None:
+    """蓄積したスキップ情報をサマリとして警告ログに出力し、カウンタをリセットする.
+
+    マイニングフェーズ完了時に呼び出すこと。
+    """
+    for table_name, count in _missing_counts.items():
+        sample = sorted(_missing_samples.get(table_name, set()))[:5]
+        logger.warning(
+            "%s: races テーブルに存在しない race_id を合計 %d 件スキップ "
+            "(例: %s)。races フェーズを先に実行しているか確認すること",
+            table_name,
+            count,
+            ", ".join(sample),
+        )
+    _missing_counts.clear()
+    _missing_samples.clear()
 
 
 def _dm_row_params(data: Dict[str, Any], idx: int) -> Dict[str, Any] | None:
@@ -125,19 +163,7 @@ def upsert_dm_mining_predictions_batch(conn: Conn, rows: List[Dict[str, Any]]) -
     invalid_race_ids = race_ids - valid_race_ids
 
     if invalid_race_ids:
-        sorted_ids = sorted(invalid_race_ids)
-        logger.warning(
-            "dm_mining_predictions: racesテーブルに存在しないrace_idをスキップします: %s",
-            sorted_ids,
-        )
-        log_etl_error_batch(
-            conn,
-            process_name="upsert_dm_mining_predictions_batch",
-            error_type="MissingReference",
-            error_message=f"races テーブルに存在しない race_id をスキップ: {len(sorted_ids)} 件",
-            source_table="dm_mining_predictions",
-            record_ids=sorted_ids,
-        )
+        _track_missing_race_ids("dm_mining_predictions", invalid_race_ids)
 
     # 存在するrace_idのレコードのみを残す
     rows = [row for row in rows if row.get("race_id") in valid_race_ids]
@@ -246,19 +272,7 @@ def upsert_tm_mining_predictions_batch(conn: Conn, rows: List[Dict[str, Any]]) -
     invalid_race_ids = race_ids - valid_race_ids
 
     if invalid_race_ids:
-        sorted_ids = sorted(invalid_race_ids)
-        logger.warning(
-            "tm_mining_predictions: racesテーブルに存在しないrace_idをスキップします: %s",
-            sorted_ids,
-        )
-        log_etl_error_batch(
-            conn,
-            process_name="upsert_tm_mining_predictions_batch",
-            error_type="MissingReference",
-            error_message=f"races テーブルに存在しない race_id をスキップ: {len(sorted_ids)} 件",
-            source_table="tm_mining_predictions",
-            record_ids=sorted_ids,
-        )
+        _track_missing_race_ids("tm_mining_predictions", invalid_race_ids)
 
     # 存在するrace_idのレコードのみを残す
     rows = [row for row in rows if row.get("race_id") in valid_race_ids]

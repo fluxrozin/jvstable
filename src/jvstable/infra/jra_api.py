@@ -48,6 +48,15 @@ class JRAVanAPI:
                 f"現在のPythonアーキテクチャ: {arch}"
             )
 
+        # COM を明示的に STA（Single-Threaded Apartment）で初期化する。
+        # コンソールアプリでは暗黙初期化に頼ると意図しないアパートメントモデルになるリスクがある。
+        # 既に同じモデルで初期化済みの場合は S_FALSE が返るだけで安全である。
+        try:
+            pythoncom.CoInitializeEx(pythoncom.COINIT_APARTMENTTHREADED)  # type: ignore[attr-defined]
+        except Exception:
+            # 既に初期化済み（同一アパートメント）の場合は無視する
+            pass
+
         # 複数のProgIDを試行（公式コミュニティで確認済み: JVDTLab.JVLinkが正しいProgID）
         # 参考: https://developer.jra-van.jp/t/topic/107
         progids = ["JVDTLab.JVLink", "JVDTLabLib.JVLink", "JRAVAN.JRAVAN"]
@@ -205,6 +214,9 @@ class JRAVanAPI:
             - filename: 現在読み込み中のファイル名
         """
         try:
+            # STA COM のメッセージキューを排出し、内部デッドロックを防止する
+            pythoncom.PumpWaitingMessages()  # type: ignore[attr-defined]
+
             # win32com.client.dynamic.DumbDispatchを使用している場合、
             # VARIANTオブジェクトを正しく処理できる
             # pyright: ignore[reportAttributeAccessIssue]
@@ -249,6 +261,9 @@ class JRAVanAPI:
             - filename: 現在読み込み中のファイル名
         """
         try:
+            # STA COM のメッセージキューを排出し、内部デッドロックを防止する
+            pythoncom.PumpWaitingMessages()  # type: ignore[attr-defined]
+
             # win32com.client.dynamic.DumbDispatchを使用している場合、
             # VARIANTオブジェクトを正しく処理できる
             # バイト配列の場合は、VT_ARRAY | VT_UI1を使用

@@ -290,7 +290,7 @@ class PhaseContext:
         # phase=mining 時: マイニングのみフラッシュ
         elif self.phase == "mining":
             self.close_mining_stream()
-        # phase=odds かつ option=2: RACE ストリームに含まれた DM/TM 用にマイニングバッファをフラッシュ
+        # phase=odds: マイニングバッファが残っていればフラッシュ（安全策）
         elif self.phase == "odds" and self.mining_buf is not None:
             self.close_mining_stream()
 
