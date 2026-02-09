@@ -146,7 +146,7 @@ class MetricsCollector:
 def log_bottleneck_summary(
     phase: str,
     phase_elapsed: float,
-    jv_gets_total_phase: float,
+    jv_read_total_phase: float,
     *,
     parse_elapsed: float | None = None,
     db_elapsed: float | None = None,
@@ -156,19 +156,19 @@ def log_bottleneck_summary(
     Args:
         phase: フェーズ名（masters, races, odds, mining）
         phase_elapsed: フェーズ全体の経過時間（秒）
-        jv_gets_total_phase: JV-Link読取の合計時間（秒）
+        jv_read_total_phase: JV-Link読取の合計時間（秒）
         parse_elapsed: パース処理の合計時間（秒、オプション）
         db_elapsed: DB処理の合計時間（秒、オプション）
     """
-    parse_plus_db_total = max(0.0, phase_elapsed - jv_gets_total_phase)
+    parse_plus_db_total = max(0.0, phase_elapsed - jv_read_total_phase)
     if phase_elapsed <= 0:
         pct_jv = 0.0
         pct_parse_db = 0.0
     else:
-        pct_jv = 100.0 * jv_gets_total_phase / phase_elapsed
+        pct_jv = 100.0 * jv_read_total_phase / phase_elapsed
         pct_parse_db = 100.0 * parse_plus_db_total / phase_elapsed
     main_cause = (
-        "パース+DB" if parse_plus_db_total >= jv_gets_total_phase else "JV-Link読取"
+        "パース+DB" if parse_plus_db_total >= jv_read_total_phase else "JV-Link読取"
     )
     logger.debug(
         "【ボトルネック監査サマリ】phase=%s: 合計 %s",
@@ -177,7 +177,7 @@ def log_bottleneck_summary(
     )
     logger.debug(
         "  JV-Link読取 %s (%.1f%%), パース+DB %s (%.1f%%). 主因: %s",
-        format_elapsed(jv_gets_total_phase),
+        format_elapsed(jv_read_total_phase),
         pct_jv,
         format_elapsed(parse_plus_db_total),
         pct_parse_db,

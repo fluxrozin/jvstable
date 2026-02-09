@@ -15,7 +15,7 @@
 - _common: 共通 dataclass とユーティリティ
 """
 
-from typing import Any, Literal, Optional
+from typing import Any, Literal, Optional, Union
 
 from jvstable.parsers._common import (
     HMS,
@@ -133,7 +133,7 @@ __all__ = [
 
 
 def parse_record(
-    data: bytes,
+    data: Union[bytes, str],
     *,
     masters_format: Optional[Literal["old", "new"]] = None,
 ) -> Optional[dict[str, Any]]:
@@ -146,13 +146,18 @@ def parse_record(
     そのため masters_format は通常 None で呼ばれる。
 
     Args:
-        data: バイト配列（Shift-JIS）
+        data: レコードデータ。str（JVRead 由来の BSTR 文字列）または
+              bytes（Shift-JIS バイト列）を受け付ける。
+              str の場合は内部で cp932 エンコードして bytes に変換してからパースする。
         masters_format: None で 8 バイト生産者コード（DIFN）でパースする。
                         "old" は非推奨（旧フォーマット、DIFF の BR/UM は read_loop でスキップ）。
 
     Returns:
         パース結果の辞書。record_spec を含む。未対応時は None。
     """
+    # str（JVRead 由来の BSTR）→ bytes 変換
+    if isinstance(data, str):
+        data = data.encode("cp932", errors="replace")
     if len(data) < 3:
         return None
     record_spec = extract_string(data, 0, 2)

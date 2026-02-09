@@ -235,86 +235,41 @@ class JRAVanAPI:
 
             return_code = self.api.JVRead(buff, buffer_size, filename)
 
-            # Python ネイティブ値を抽出してから VARIANT を即座に解放する
-            # バッファは NUL パディングされているため strip("\x00") で除去する
-            data_raw = buff.value if hasattr(buff, "value") and buff.value else None
-            data = data_raw.strip("\x00") if data_raw else None
-            file_name_raw = (
-                filename.value
-                if hasattr(filename, "value") and filename.value
-                else None
-            )
-            file_name = file_name_raw.strip("\x00") if file_name_raw else None
+            # return_code に応じて必要なバッファだけ読み取る。
+            # バッファの中身が有効なのは以下のケースのみ:
+            #   > 0 : 正常読み込み → data + filename
+            #   -1  : ファイル切替 → filename のみ（data は不定）
+            #   -3  : ダウンロード/解凍待ち → どちらも不定
+            #   0   : EOF → どちらも不定
+            # 不定のバッファを読むとゴミデータでパース事故やハングの原因になるため触らない。
+            data: Optional[str] = None
+            file_name: Optional[str] = None
+
+            if return_code > 0:
+                # 正常読み込み: データとファイル名を取得する
+                if buff and hasattr(buff, "value") and buff.value:
+                    data = buff.value.strip("\x00") or None
+                file_name_raw = (
+                    filename.value
+                    if hasattr(filename, "value") and filename.value
+                    else None
+                )
+                file_name = file_name_raw.strip("\x00") if file_name_raw else None
+            elif return_code == -1:
+                # ファイル切替: ファイル名だけ取得する（読み終わったファイル名）
+                file_name_raw = (
+                    filename.value
+                    if hasattr(filename, "value") and filename.value
+                    else None
+                )
+                file_name = file_name_raw.strip("\x00") if file_name_raw else None
+            # -3（ダウンロード待ち）/ 0（EOF）/ その他負値: 何も取得しない
+
             del buff, filename
 
             return (return_code, data, file_name)
         except Exception as e:
             raise RuntimeError(f"JVReadエラー: {e}")
-
-    def jv_gets(
-        self, buffer_size: int = 60000
-    ) -> Tuple[int, Optional[bytes], Optional[str]]:
-        """
-        JV-Dataの読み込み（bytes 互換）.
-
-        内部では JVRead（BSTR バッファ版）を使用し、戻り値を bytes に変換する。
-        JVGets（バイト配列版）はダウンロード/解凍待ち時にブロックする場合があるが、
-        JVRead は return_code=-3 を即座に返すため、呼び出し側で適切に待機できる。
-
-        Args:
-            buffer_size: バッファサイズ
-
-        Returns:
-            (return_code, data, filename)のタプル
-            - return_code: >0=正常（読み込んだバイト数）、-1=ファイル切替、
-                          0=EOF、-3=ダウンロード/解凍待ち、その他負の値=エラー
-            - data: 読み込んだデータ（bytes、Shift-JISエンコーディング）
-            - filename: 現在読み込み中のファイル名
-        """
-        try:
-            # STA COM のメッセージキューを排出し、内部デッドロックを防止する
-            pythoncom.PumpWaitingMessages()  # type: ignore[attr-defined]
-
-            # JVRead の第1・第3引数は「書き込み用バッファ」であるため、
-            # DLL が書き込めるだけのサイズを事前に確保する必要がある。
-            # 空文字列を渡すとヒープ破壊→無言のフリーズが発生する。
-            # （C# SDK: new string('\0', bufferSize) / new string('\0', 256)）
-            # pyright: ignore[reportAttributeAccessIssue]
-            buff = win32com.client.VARIANT(
-                pythoncom.VT_BYREF | pythoncom.VT_BSTR,  # type: ignore[attr-defined]
-                "\x00" * buffer_size,
-            )
-            # pyright: ignore[reportAttributeAccessIssue]
-            filename = win32com.client.VARIANT(
-                pythoncom.VT_BYREF | pythoncom.VT_BSTR,  # type: ignore[attr-defined]
-                "\x00" * 256,
-            )
-
-            return_code = self.api.JVRead(buff, buffer_size, filename)
-
-            # Python ネイティブ値を抽出してから VARIANT を即座に解放する
-            # バッファは NUL パディングされているため strip("\x00") で除去する
-            data: Optional[bytes] = None
-            if return_code > 0 and buff and hasattr(buff, "value") and buff.value:
-                buff_val = buff.value
-                if isinstance(buff_val, str):
-                    # BSTR (str) → bytes: cp932 でエンコードして元の Shift-JIS バイト列に戻す
-                    data = buff_val.strip("\x00").encode("cp932", errors="replace")
-                elif isinstance(buff_val, (bytes, bytearray)):
-                    data = bytes(buff_val).rstrip(b"\x00")
-                del buff_val
-
-            file_name_raw = (
-                filename.value
-                if hasattr(filename, "value") and filename.value
-                else None
-            )
-            file_name = file_name_raw.strip("\x00") if file_name_raw else None
-            del buff, filename
-
-            return (return_code, data, file_name)
-        except Exception as e:
-            raise RuntimeError(f"JVGetsエラー: {e}")
 
     def jv_close(self) -> int:
         """
@@ -411,7 +366,7 @@ class JRAVanAPI:
         """
         raise NotImplementedError(
             "このメソッドは非推奨です。"
-            "JVOpen/JVReadまたはJVGetsを使用してデータを取得してください。"
+            "JVOpen/JVReadを使用してデータを取得してください。"
         )
 
     def get_race_result(
@@ -433,7 +388,7 @@ class JRAVanAPI:
         """
         raise NotImplementedError(
             "このメソッドは非推奨です。"
-            "JVOpen/JVReadまたはJVGetsを使用してデータを取得してください。"
+            "JVOpen/JVReadを使用してデータを取得してください。"
         )
 
     def get_odds(
@@ -455,7 +410,7 @@ class JRAVanAPI:
         """
         raise NotImplementedError(
             "このメソッドは非推奨です。"
-            "JVOpen/JVReadまたはJVGetsを使用してデータを取得してください。"
+            "JVOpen/JVReadを使用してデータを取得してください。"
         )
 
     def get_horse_info(self, horse_id: str) -> dict[str, Any]:
@@ -470,5 +425,5 @@ class JRAVanAPI:
         """
         raise NotImplementedError(
             "このメソッドは非推奨です。"
-            "JVOpen/JVReadまたはJVGetsを使用してデータを取得してください。"
+            "JVOpen/JVReadを使用してデータを取得してください。"
         )

@@ -20,7 +20,7 @@ from jvstable.orchestration.check_stubs import (
     run_check_stubs,
 )
 from jvstable.orchestration.constants import (
-    JV_GETS_BUFFER_SIZE,
+    JV_READ_BUFFER_SIZE,
     MASTER_BATCH_COMMIT_SIZE,
     MASTER_BATCH_UPSERT_SIZE,
     MINING_BATCH_UPSERT_SIZE,
@@ -130,7 +130,7 @@ __all__ = [
     "ODDS_COMMIT_EVERY_BATCHES",
     "ODDS_PARALLEL_THRESHOLD",
     "ODDS_PARALLEL_MAX_WORKERS",
-    "JV_GETS_BUFFER_SIZE",
+    "JV_READ_BUFFER_SIZE",
     "ODDS_BATCH_SIZE",
     "ODDS_USE_COPY_STRATEGY",
     "MINING_BATCH_UPSERT_SIZE",

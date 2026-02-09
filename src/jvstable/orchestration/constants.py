@@ -23,9 +23,9 @@ ODDS_PARALLEL_THRESHOLD = 5000
 # オッズフェーズ: 並列ワーカー数の上限
 ODDS_PARALLEL_MAX_WORKERS = 4
 
-# JVGets のバッファサイズ
+# JVRead のバッファサイズ
 # H6（3連単票数）が最大 102,890 バイトのため、余裕を持って 110,000 に設定
-JV_GETS_BUFFER_SIZE = 110000
+JV_READ_BUFFER_SIZE = 110000
 
 # COM GC 間隔: この件数ごとに gc.collect() を実行し COM VARIANT バッファの残留を回収する
 COM_GC_INTERVAL = 200

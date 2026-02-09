@@ -63,7 +63,7 @@ def _build_se_fixture(
 
 
 def _make_mock_api(ra_bytes: bytes, se_list: list[bytes]) -> MagicMock:
-    """jv_open / jv_gets / jv_close をモックした API を返す."""
+    """jv_open / jv_read / jv_close をモックした API を返す."""
     get_results: list[tuple[int, bytes | None, str]] = []
     for b in [ra_bytes] + se_list:
         get_results.append((len(b), b, ""))
@@ -79,7 +79,7 @@ def _make_mock_api(ra_bytes: bytes, se_list: list[bytes]) -> MagicMock:
 
     mock = MagicMock()
     mock.jv_open.side_effect = _jv_open
-    mock.jv_gets.side_effect = lambda size: next(get_iter)
+    mock.jv_read.side_effect = lambda size: next(get_iter)
     mock.jv_status.return_value = 0
     mock.jv_close.return_value = None
     return mock

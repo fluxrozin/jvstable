@@ -11,7 +11,7 @@ import time
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
-from jvstable.orchestration.constants import COM_GC_INTERVAL, JV_GETS_BUFFER_SIZE
+from jvstable.orchestration.constants import COM_GC_INTERVAL, JV_READ_BUFFER_SIZE
 from jvstable.orchestration.derived_columns import (
     update_interval_days,
     update_post_pace_position_4c_ratio,
@@ -61,7 +61,7 @@ def log_file_progress(
     readcount: int,
     record_count: int,
     elapsed_file: float,
-    jv_gets_elapsed_file: float,
+    jv_read_elapsed_file: float,
     phase_started_at: float,
     total_record_count: Optional[int] = None,
     filename: Optional[str] = None,
@@ -76,7 +76,7 @@ def log_file_progress(
         readcount: 予定ファイル数
         record_count: 処理済みレコード数
         elapsed_file: 当該ファイルの処理時間
-        jv_gets_elapsed_file: JVGets呼び出し時間
+        jv_read_elapsed_file: JVRead呼び出し時間
         phase_started_at: フェーズ開始時刻
         total_record_count: 全体レコード数（指定時のみ）
         filename: ファイル名（指定時のみ）
@@ -87,8 +87,8 @@ def log_file_progress(
     if is_final and elapsed_file < 0.01:
         return
 
-    parse_plus_db_elapsed = max(0.0, elapsed_file - jv_gets_elapsed_file)
-    pct_jv = 100.0 * jv_gets_elapsed_file / elapsed_file if elapsed_file > 0 else 0.0
+    parse_plus_db_elapsed = max(0.0, elapsed_file - jv_read_elapsed_file)
+    pct_jv = 100.0 * jv_read_elapsed_file / elapsed_file if elapsed_file > 0 else 0.0
     pct_parse_db = (
         100.0 * parse_plus_db_elapsed / elapsed_file if elapsed_file > 0 else 0.0
     )
@@ -102,7 +102,7 @@ def log_file_progress(
     )
     logger.debug(
         "  JV-Link読取 %s (%.1f%%), パース+DB %s (%.1f%%)",
-        format_elapsed(jv_gets_elapsed_file),
+        format_elapsed(jv_read_elapsed_file),
         pct_jv,
         format_elapsed(parse_plus_db_elapsed),
         pct_parse_db,
@@ -163,7 +163,7 @@ def skip_to_resume_point(
 
     reading_count = 0
     while reading_count < resume_from_file_index - 1:
-        rec = api.jv_gets(JV_GETS_BUFFER_SIZE)
+        rec = api.jv_read(JV_READ_BUFFER_SIZE)
         ret_skip, _, _ = rec
         if ret_skip == -1:
             reading_count += 1
@@ -220,8 +220,8 @@ def run_read_loop(
 
     phase_started_at = time.monotonic()
     last_file_at = phase_started_at
-    jv_gets_elapsed_file = 0.0
-    jv_gets_total_phase = 0.0
+    jv_read_elapsed_file = 0.0
+    jv_read_total_phase = 0.0
     dataspec_label = current_dataspec or "(不明)"
     logger.info(
         "読み込み・処理開始: データ種別=%s, phase=%s, 予定ファイル数=%s",
@@ -272,9 +272,9 @@ def run_read_loop(
                     for _h in logger.handlers:
                         _h.flush()
                 t_before_get = time.monotonic()
-                rec = api.jv_gets(JV_GETS_BUFFER_SIZE)
+                rec = api.jv_read(JV_READ_BUFFER_SIZE)
                 t_after_get = time.monotonic()
-                jv_gets_elapsed_file += t_after_get - t_before_get
+                jv_read_elapsed_file += t_after_get - t_before_get
             return_code, data, filename = rec
             del rec  # COM 由来タプルを即座に解放
             current_read_filename = filename
@@ -284,10 +284,11 @@ def run_read_loop(
                 if data:
                     raw_records_from_stream += 1
                     if len(data) >= 2:
-                        try:
-                            head_key = data[:2].decode("shift_jis", errors="replace")
-                        except Exception:
-                            head_key = data[:2].hex()
+                        head_key = (
+                            data[:2]
+                            if isinstance(data, str)
+                            else data[:2].decode("shift_jis", errors="replace")
+                        )
                         raw_record_count_by_head[head_key] = (
                             raw_record_count_by_head.get(head_key, 0) + 1
                         )
@@ -296,39 +297,43 @@ def run_read_loop(
                     # 次のファイルの先頭にポインタを進める
                     # （蓄積系データは1ファイルに1レコード種別のみ収容されているため有効）
                     if len(data) >= 2:
-                        head = data[:2]
+                        head = (
+                            data[:2]
+                            if isinstance(data, str)
+                            else data[:2].decode("shift_jis", errors="replace")
+                        )
                         # phase=races でスキップ対象のレコード種別
                         races_skip = (
-                            b"O1",
-                            b"O2",
-                            b"O3",
-                            b"O4",
-                            b"O5",
-                            b"O6",
-                            b"HR",
-                            b"H1",
-                            b"H6",
-                            b"WF",
+                            "O1",
+                            "O2",
+                            "O3",
+                            "O4",
+                            "O5",
+                            "O6",
+                            "HR",
+                            "H1",
+                            "H6",
+                            "WF",
                         )
                         # phase=odds でスキップ対象のレコード種別
                         odds_skip = (
-                            b"O5",
-                            b"O6",
-                            b"BR",
-                            b"BN",
-                            b"KS",
-                            b"CH",
-                            b"UM",
-                            b"CS",
-                            b"HC",
-                            b"WC",
-                            b"RA",
-                            b"SE",
-                            b"WF",
-                            b"JG",
+                            "O5",
+                            "O6",
+                            "BR",
+                            "BN",
+                            "KS",
+                            "CH",
+                            "UM",
+                            "CS",
+                            "HC",
+                            "WC",
+                            "RA",
+                            "SE",
+                            "WF",
+                            "JG",
                         )
                         if option != 2:
-                            odds_skip = odds_skip + (b"H6",)
+                            odds_skip = odds_skip + ("H6",)
 
                         should_skip = False
                         if phase == "races" and head in races_skip:
@@ -343,7 +348,7 @@ def run_read_loop(
                                 reading_count += 1
                                 logger.debug(
                                     "JVSkip: レコード種別 %s をファイル単位でスキップ（%s/%s）",
-                                    head.decode("shift_jis", errors="replace"),
+                                    head,
                                     reading_count,
                                     readcount,
                                 )
@@ -476,7 +481,7 @@ def run_read_loop(
                             "updated_at": datetime.now().isoformat(),
                         },
                     )
-                jv_gets_total_phase += jv_gets_elapsed_file
+                jv_read_total_phase += jv_read_elapsed_file
                 elapsed_file = time.monotonic() - last_file_at
                 log_file_progress(
                     phase=phase,
@@ -484,7 +489,7 @@ def run_read_loop(
                     readcount=readcount,
                     record_count=ctx.record_count,
                     elapsed_file=elapsed_file,
-                    jv_gets_elapsed_file=jv_gets_elapsed_file,
+                    jv_read_elapsed_file=jv_read_elapsed_file,
                     phase_started_at=phase_started_at,
                     total_record_count=total_record_count,
                     filename=filename,
@@ -493,7 +498,7 @@ def run_read_loop(
                 )
                 prev_record_count_for_log = ctx.record_count
                 last_file_at = time.monotonic()
-                jv_gets_elapsed_file = 0.0
+                jv_read_elapsed_file = 0.0
 
                 # ファイル切替の節目で COM リソースを解放し、
                 # メッセージキューを排出して内部デッドロックを防止する
@@ -517,7 +522,7 @@ def run_read_loop(
                             "レジューム用進捗をクリアしました(正常完了): %s",
                             progress_key,
                         )
-                jv_gets_total_phase += jv_gets_elapsed_file
+                jv_read_total_phase += jv_read_elapsed_file
                 elapsed_file = time.monotonic() - last_file_at
                 log_file_progress(
                     phase=phase,
@@ -525,7 +530,7 @@ def run_read_loop(
                     readcount=readcount,
                     record_count=ctx.record_count,
                     elapsed_file=elapsed_file,
-                    jv_gets_elapsed_file=jv_gets_elapsed_file,
+                    jv_read_elapsed_file=jv_read_elapsed_file,
                     phase_started_at=phase_started_at,
                     is_final=True,
                 )
@@ -572,7 +577,7 @@ def run_read_loop(
                 log_bottleneck_summary(
                     phase,
                     phase_elapsed,
-                    jv_gets_total_phase,
+                    jv_read_total_phase,
                     parse_elapsed=ctx.parse_elapsed_total
                     if phase in ("masters", "races")
                     else None,
@@ -641,7 +646,7 @@ def run_read_loop(
 
             else:
                 # エラー
-                raise RuntimeError(f"JVGetsエラー: {return_code}")
+                raise RuntimeError(f"JVReadエラー: {return_code}")
 
         except Exception as e:
             try:

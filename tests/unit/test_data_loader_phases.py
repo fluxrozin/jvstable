@@ -150,17 +150,17 @@ def test_resume_from_saved_progress(mock_engine) -> None:
         (0, 0, 0, ""),
     ]
     api.jv_close.return_value = None
-    get_calls: list[tuple[int, bytes | None, str]] = []
+    get_calls: list[tuple[int, str | None, str]] = []
     for _ in range(4):
         get_calls.append((-1, None, "file.dat"))
     get_calls.append((0, None, ""))  # EOF
 
-    def jv_gets(size):
+    def jv_read(size):
         if get_calls:
             return get_calls.pop(0)
         return (0, None, "")
 
-    api.jv_gets.side_effect = jv_gets
+    api.jv_read.side_effect = jv_read
 
     with patch(
         "jvstable.orchestration.phase_loaders.races.load_progress",
@@ -181,7 +181,7 @@ def test_resume_from_saved_progress(mock_engine) -> None:
                             phase="races",
                         )
     # レジューム時は 5 ファイル目から開始するため、スキップで -1 が 4 回消費され、続けて EOF で終了
-    assert api.jv_gets.called
+    assert api.jv_read.called
 
 
 def test_resume_from_saved_progress_with_real_file(mock_engine, tmp_path: Path) -> None:
@@ -205,17 +205,17 @@ def test_resume_from_saved_progress_with_real_file(mock_engine, tmp_path: Path) 
         (0, 0, 0, ""),
     ]
     api.jv_close.return_value = None
-    get_calls: list[tuple[int, bytes | None, str]] = []
+    get_calls: list[tuple[int, str | None, str]] = []
     for _ in range(4):
         get_calls.append((-1, None, "file.dat"))
     get_calls.append((0, None, ""))
 
-    def jv_gets(size):
+    def jv_read(size):
         if get_calls:
             return get_calls.pop(0)
         return (0, None, "")
 
-    api.jv_gets.side_effect = jv_gets
+    api.jv_read.side_effect = jv_read
 
     with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
         with patch("jvstable.orchestration.read_loop.save_progress_run"):
@@ -232,7 +232,7 @@ def test_resume_from_saved_progress_with_real_file(mock_engine, tmp_path: Path) 
                             end_date=date(2024, 1, 31),
                             phase="races",
                         )
-    assert api.jv_gets.called
+    assert api.jv_read.called
 
 
 def test_eof_processing_flushes_buffers(mock_engine) -> None:
@@ -245,7 +245,7 @@ def test_eof_processing_flushes_buffers(mock_engine) -> None:
         (0, 0, 0, ""),
     ]
     api.jv_close.return_value = None
-    api.jv_gets.side_effect = [(0, None, "")]  # 即 EOF
+    api.jv_read.side_effect = [(0, None, "")]  # 即 EOF
 
     with patch(
         "jvstable.orchestration.phase_loaders.races.load_progress", return_value={}
@@ -278,7 +278,7 @@ def test_eof_processing_updates_derived_columns(mock_engine) -> None:
         (0, 0, 0, ""),
     ]
     api.jv_close.return_value = None
-    api.jv_gets.side_effect = [(0, None, "")]
+    api.jv_read.side_effect = [(0, None, "")]
 
     with patch(
         "jvstable.orchestration.phase_loaders.races.load_progress", return_value={}
@@ -310,7 +310,7 @@ def test_eof_processing_odds_phase_closes_streams(mock_engine) -> None:
     api = MagicMock()
     api.jv_open.return_value = (0, 1, 0, "20240101000000")
     api.jv_close.return_value = None
-    api.jv_gets.side_effect = [(0, None, "")]
+    api.jv_read.side_effect = [(0, None, "")]
 
     with patch(
         "jvstable.orchestration.phase_loaders.odds.load_progress", return_value={}
@@ -330,7 +330,7 @@ def test_error_during_processing_closes_streams(mock_engine) -> None:
     """処理中にエラーが発生した場合、finally で jv_close が呼ばれる."""
     api = MagicMock()
     api.jv_open.return_value = (0, 1, 0, "20240101000000")
-    api.jv_gets.side_effect = RuntimeError("Simulated error")
+    api.jv_read.side_effect = RuntimeError("Simulated error")
     api.jv_close.return_value = None
 
     with patch(
@@ -350,7 +350,7 @@ def test_error_during_processing_odds_closes_streams(mock_engine) -> None:
     """処理中エラー（phase=odds）でも finally で jv_close が呼ばれる（3.2.4 拡充）."""
     api = MagicMock()
     api.jv_open.return_value = (0, 1, 0, "20240101000000")
-    api.jv_gets.side_effect = RuntimeError("Simulated error")
+    api.jv_read.side_effect = RuntimeError("Simulated error")
     api.jv_close.return_value = None
 
     with patch(
@@ -392,10 +392,10 @@ def test_invalid_record_in_stream_skipped_then_eof(mock_engine) -> None:
         (0, 0, 0, ""),
     ]
     api.jv_close.return_value = None
-    # 1件目: 不正バイト列（parse_record が None を返す想定）→ スキップ
+    # 1件目: 不正データ（parse_record が None を返す想定）→ スキップ
     # 2件目: EOF
-    api.jv_gets.side_effect = [
-        (1, b"X", "file.dat"),  # 不正・短すぎでパースされずスキップ
+    api.jv_read.side_effect = [
+        (1, "X", "file.dat"),  # 不正・短すぎでパースされずスキップ
         (0, None, ""),  # EOF
     ]
 
@@ -429,10 +429,10 @@ def test_process_auxiliary_stream_ret_minus1_continues_then_eof(mock_engine) -> 
     api.jv_open.return_value = (0, 2, 0, "20240101000000")
     api.jv_close.return_value = None
     # -1 が2回（ファイル切替）、1件有効レコード、0 で EOF
-    api.jv_gets.side_effect = [
+    api.jv_read.side_effect = [
         (-1, None, "f1.dat"),
         (-1, None, "f2.dat"),
-        (1, b"CS\x01", "f2.dat"),  # parse_record が CS を返す最小
+        (1, "CS\x01", "f2.dat"),  # parse_record が CS を返す最小
         (0, None, ""),
     ]
     loader = DataLoader(db_engine=mock_engine, jra_api=api)
@@ -440,7 +440,7 @@ def test_process_auxiliary_stream_ret_minus1_continues_then_eof(mock_engine) -> 
         m_parse.return_value = {"record_spec": "CS", "course_cd": "01"}
         count = loader._process_auxiliary_stream("COMM", "CS", "20240101000000", 4)
     assert count == 1
-    assert api.jv_gets.call_count == 4
+    assert api.jv_read.call_count == 4
     api.jv_close.assert_called_once()
 
 
@@ -452,5 +452,5 @@ def test_process_auxiliary_stream_jv_close_once_on_early_return(mock_engine) -> 
     loader = DataLoader(db_engine=mock_engine, jra_api=api)
     count = loader._process_auxiliary_stream("COMM", "CS", "20240101000000", 4)
     assert count == 0
-    api.jv_gets.assert_not_called()
+    api.jv_read.assert_not_called()
     api.jv_close.assert_called_once()

@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 import time
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Union
 
 from jvstable.loaders import _common as loaders_common
 from jvstable.loaders import masters as loaders_masters
@@ -105,7 +105,7 @@ def handle_race_record(
     ctx: PhaseContext,
     record_spec: str,
     parsed: Dict[str, Any],
-    data: bytes,
+    data: Union[bytes, str],
 ) -> bool:
     """レースレコード（RA/SE）を処理する.
 
@@ -113,7 +113,7 @@ def handle_race_record(
         ctx: フェーズコンテキスト
         record_spec: レコード種別（RA/SE）
         parsed: パース済みレコード
-        data: 生データ（バイト長チェック用）
+        data: 生データ（バイト長チェック用）。str（JVRead 由来）または bytes。
 
     Returns:
         処理した場合 True、スキップした場合 False
@@ -123,11 +123,17 @@ def handle_race_record(
 
     if record_spec == "RA":
         # RA バイト長の確認（985 未満だと distance, track_cd 等が null になる）
-        if len(data) < 985:
+        # str の場合はバイト長が文字長と異なるため cp932 でエンコードして検査する
+        data_byte_len = (
+            len(data.encode("cp932", errors="replace"))
+            if isinstance(data, str)
+            else len(data)
+        )
+        if data_byte_len < 985:
             logger.warning(
                 "RA record length %d < 985, extended fields "
                 "(distance, track_cd, weather_cd, etc.) will be null",
-                len(data),
+                data_byte_len,
             )
 
         # 競馬場フィルタ

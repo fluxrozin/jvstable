@@ -15,7 +15,7 @@ from jvstable.cli._common import add_log_file_handler
 from jvstable.exceptions import DatabaseConnectionError
 from jvstable.infra.database import create_engine_from_env
 from jvstable.infra.jra_api import JRAVanAPI
-from jvstable.orchestration.constants import JV_GETS_BUFFER_SIZE
+from jvstable.orchestration.constants import JV_READ_BUFFER_SIZE
 from jvstable.parsers import parse_record
 
 if TYPE_CHECKING:
@@ -154,7 +154,7 @@ def _race_exists_cb(conn: Connection, race_id: str) -> bool:
 
 def save_realtime_records(
     conn: Connection,
-    records: list[bytes],
+    records: list[str | bytes],
     fetch_type: str = "second",
 ) -> dict[str, int]:
     """リアルタイムレコードをパースしてDBに保存する.
@@ -164,7 +164,7 @@ def save_realtime_records(
 
     Args:
         conn: DBコネクション
-        records: 取得した生レコード（Shift-JISバイト列）
+        records: 取得した生レコード（JVRead 由来の str または Shift-JIS バイト列）
         fetch_type: 取得タイプ（"first" or "second"）
 
     Returns:
@@ -214,13 +214,8 @@ def save_realtime_records(
 
     for record in records:
         try:
-            # バイト列として処理（後方互換性のため文字列も受け付ける）
-            if isinstance(record, str):
-                data = record.encode("cp932", errors="replace")
-            else:
-                data = record
-
-            parsed = parse_record(data)
+            # parse_record は str / bytes どちらも受け付ける
+            parsed = parse_record(record)
             if parsed is None:
                 continue
 
@@ -956,7 +951,7 @@ def should_fetch(start_time: datetime, now: datetime) -> str | None:
 
 def fetch_realtime_data(
     api: JRAVanAPI, dataspec: str, key: str
-) -> tuple[int, list[bytes]]:
+) -> tuple[int, list[str]]:
     """リアルタイムデータを取得する.
 
     Args:
@@ -965,9 +960,9 @@ def fetch_realtime_data(
         key: 要求キー（YYYYMMDDJJRR または YYYYMMDD）
 
     Returns:
-        (return_code, records): 戻り値とレコードのリスト
+        (return_code, records): 戻り値とレコード（JVRead 由来の str）のリスト
     """
-    records = []
+    records: list[str] = []
 
     return_code = api.jv_rt_open(dataspec, key)
     if return_code < 0:
@@ -985,7 +980,7 @@ def fetch_realtime_data(
 
     try:
         while True:
-            ret, data, _filename = api.jv_gets(JV_GETS_BUFFER_SIZE)
+            ret, data, _filename = api.jv_read(JV_READ_BUFFER_SIZE)
             if ret == 0:
                 # EOF
                 break
@@ -997,7 +992,7 @@ def fetch_realtime_data(
                 time.sleep(0.5)
                 continue
             elif ret < 0:
-                logger.warning("JVGets失敗: code=%d", ret)
+                logger.warning("JVRead失敗: code=%d", ret)
                 break
             else:
                 if data:

@@ -22,7 +22,7 @@ from jvstable.orchestration.buffers import (
     CoursesBuffer,
     TrainingBuffer,
 )
-from jvstable.orchestration.constants import JV_GETS_BUFFER_SIZE
+from jvstable.orchestration.constants import JV_READ_BUFFER_SIZE
 from jvstable.orchestration.metrics import (
     emit_phase_metrics as _emit_phase_metrics,
 )
@@ -394,7 +394,7 @@ class DataLoader:
                 courses_buf = CoursesBuffer(self.engine)
             try:
                 while True:
-                    rec = self.api.jv_gets(JV_GETS_BUFFER_SIZE)
+                    rec = self.api.jv_read(JV_READ_BUFFER_SIZE)
                     ret, data, _ = rec
                     del rec  # COM 由来タプルを即座に解放
                     if ret == 0:
@@ -409,11 +409,11 @@ class DataLoader:
                         time.sleep(0.5)
                         continue
                     if ret < 0:
-                        raise RuntimeError(f"JVGetsエラー: {ret}")
+                        raise RuntimeError(f"JVReadエラー: {ret}")
                     if not data:
                         continue
                     parsed = parse_record(data)
-                    del data  # COM 由来バイト列を即座に解放
+                    del data  # COM 由来データを即座に解放
                     if parsed and parsed.get("record_spec") == record_spec:
                         if use_training_batch and training_buf is not None:
                             training_buf.add(parsed)
@@ -528,7 +528,7 @@ class DataLoader:
                 self._wait_for_download(downloadcount)
             try:
                 while True:
-                    rec = self.api.jv_gets(JV_GETS_BUFFER_SIZE)
+                    rec = self.api.jv_read(JV_READ_BUFFER_SIZE)
                     ret, data, _ = rec
                     del rec
                     if ret == 0:
@@ -543,7 +543,7 @@ class DataLoader:
                         time.sleep(0.5)
                         continue
                     if ret < 0:
-                        raise RuntimeError(f"JVGetsエラー: {ret}")
+                        raise RuntimeError(f"JVReadエラー: {ret}")
                     if not data:
                         continue
                     parsed = parse_record(data)
