@@ -167,6 +167,11 @@ def skip_to_resume_point(
         ret_skip, _, _ = rec
         if ret_skip == -1:
             reading_count += 1
+        elif ret_skip == -3:
+            # ダウンロード/解凍待ち: メッセージポンプを回してから待機
+            if _pythoncom is not None:
+                _pythoncom.PumpWaitingMessages()  # type: ignore[attr-defined]
+            time.sleep(0.5)
         elif ret_skip == 0:
             logger.warning(
                 "レジューム: EOF に達したためスキップを打ち切り(%s ファイルまで)",
@@ -625,6 +630,14 @@ def run_read_loop(
                         replace=True,
                     )
                 break
+
+            elif return_code == -3:
+                # ダウンロード/解凍待ち: メッセージポンプを回してから待機
+                # JV-Link がバックグラウンドで処理中のため、ビジーループを避けて
+                # 適切な間隔でリトライする
+                if _pythoncom is not None:
+                    _pythoncom.PumpWaitingMessages()  # type: ignore[attr-defined]
+                time.sleep(0.5)
 
             else:
                 # エラー

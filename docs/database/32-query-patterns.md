@@ -2,7 +2,7 @@
 
 レース予測・分析において頻繁に使用される参照クエリパターンを定義する。出馬表取得、前走データ取得、血統データ取得、オッズ・調教記録の取得パターンを網羅する。
 
-ETL（UPSERT/UPDATE）パターンは [40-etl-overview.md](40-etl-overview.md) §7、リアルタイム速報の実装 SQL は [10-realtime-command.md](../app/spec/10-realtime-command.md) §8.5、データ品質モニタリングは [08-data-quality-audit.md](../app/operations/08-data-quality-audit.md)、管理 UI 用クエリは [admin-ui.md](../app/extension/admin-ui.md) §12 を参照すること。
+ETL（UPSERT/UPDATE）パターンは [40-etl-overview.md](40-etl-overview.md) §7、リアルタイム速報の実装 SQL は [10-realtime-command.md](../app/spec/10-realtime-command.md) §8.5、データ品質モニタリングは [08-data-quality-audit.md](../app/operations/08-data-quality-audit.md)、管理 UI 用クエリは [05-admin-ui.md](../app/extension/05-admin-ui.md) §11 を参照すること。
 
 ---
 
@@ -632,4 +632,4 @@ ORDER BY re.post_final_position, winner_info->>'horse_cd';
 - [40-etl-overview.md](40-etl-overview.md): ETL データルール・SQL パターン（§7）
 - [../app/operations/08-data-quality-audit.md](../app/operations/08-data-quality-audit.md): データ品質モニタリング SQL
 - [../app/spec/10-realtime-command.md](../app/spec/10-realtime-command.md): リアルタイム速報 SQL（§8.5）
-- [../app/extension/admin-ui.md](../app/extension/admin-ui.md): 管理 UI クエリ（§12）
+- [../app/extension/05-admin-ui.md](../app/extension/05-admin-ui.md): 管理 UI クエリ（§11）

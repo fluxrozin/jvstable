@@ -205,7 +205,7 @@ JV-Dataの30以上の構造体を、テーブル統合・分離の判断を経�
 
 JV-Data に存在しない項目を補完するためのスクレイピングは、将来拡張として検討する。
 
-詳細は [../extension/scraping/](../extension/scraping/) を参照する。
+詳細は [../extension/01-scraping-overview.md](../extension/01-scraping-overview.md) を参照する。
 
 ### 6.1 対象候補
 

@@ -28,7 +28,7 @@ def _build_site_config(
     *,
     headless: bool,
     session_dir: str | None,
-) -> "BrowserConfig":
+) -> tuple["BrowserConfig", str | None]:
     """サイト別プロファイルを適用した BrowserConfig を構築する.
 
     Args:
@@ -37,7 +37,7 @@ def _build_site_config(
         session_dir: セッション保存先ディレクトリ
 
     Returns:
-        プロファイル適用済みの BrowserConfig
+        (プロファイル適用済みの BrowserConfig, サイト内遷移用 Referrer)
     """
     from jvstable.scraping.browser import BrowserConfig
     from jvstable.scraping.profiles import apply_profile_to_config, get_profile
@@ -50,7 +50,7 @@ def _build_site_config(
     profile = get_profile(site_name)
     apply_profile_to_config(profile, config)
 
-    return config
+    return config, profile.internal_referrer
 
 
 def _save_race_names_to_db(entries: list[RaceNameEntry]) -> int:
@@ -373,7 +373,7 @@ async def _run_scraping(
     try:
         # netkeiba（最優先 — PC サイト向けプロファイル）
         if source in ("all", "netkeiba"):
-            netkeiba_config = _build_site_config(
+            netkeiba_config, netkeiba_referrer = _build_site_config(
                 "netkeiba", headless=headless, session_dir=session_dir
             )
             logger.info("netkeibaスクレイピング開始")
@@ -381,6 +381,7 @@ async def _run_scraping(
                 netkeiba = NetkeibaScraper(
                     browser=browser,
                     rate_limit_sec=rate_limit_sec,
+                    internal_referrer=netkeiba_referrer,
                 )
                 async with netkeiba:
                     if netkeiba.is_logged_in():
@@ -401,7 +402,7 @@ async def _run_scraping(
 
         # 競馬ブック（スマホサイト向けプロファイル）
         if source in ("all", "keibabook"):
-            keibabook_config = _build_site_config(
+            keibabook_config, keibabook_referrer = _build_site_config(
                 "keibabook", headless=headless, session_dir=session_dir
             )
             logger.info("競馬ブックスクレイピング開始")
@@ -409,6 +410,7 @@ async def _run_scraping(
                 keibabook = KeibabookScraper(
                     browser=browser,
                     rate_limit_sec=rate_limit_sec,
+                    internal_referrer=keibabook_referrer,
                 )
                 async with keibabook:
                     if keibabook.is_logged_in():

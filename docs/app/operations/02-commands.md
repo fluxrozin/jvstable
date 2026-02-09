@@ -411,7 +411,7 @@ uv run playwright install chromium
 
 - **認証情報**: `.env` に `NETKEIBA_USERNAME`, `NETKEIBA_PASSWORD`, `KEIBABOOK_USERNAME`, `KEIBABOOK_PASSWORD` を設定する。
 
-詳細な運用手順は [../extension/scraping/05-operations.md](../extension/scraping/05-operations.md) を参照する。
+詳細な運用手順は [../extension/03-scraping-operations.md](../extension/03-scraping-operations.md) を参照する。
 
 ---
 

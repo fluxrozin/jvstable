@@ -90,6 +90,7 @@ class NetkeibaScraper:
         browser: BrowserManager,
         credentials: NetkeibaCredentials | None = None,
         rate_limit_sec: float = 2.0,
+        internal_referrer: str | None = None,
     ) -> None:
         """初期化.
 
@@ -97,10 +98,12 @@ class NetkeibaScraper:
             browser: ブラウザマネージャー
             credentials: 認証情報（省略時は環境変数から取得）
             rate_limit_sec: リクエスト間の待機秒数
+            internal_referrer: サイト内遷移用 Referrer（データ取得ページで使用）
         """
         self.browser = browser
         self.credentials = credentials or NetkeibaCredentials.from_env()
         self.rate_limit_sec = rate_limit_sec
+        self._internal_referrer = internal_referrer
         self._logged_in = False
         self._page: Page | None = None
 
@@ -337,7 +340,7 @@ class NetkeibaScraper:
         if self._page is None:
             self._page = await self.browser.new_page(stealth=True)
 
-        await self._page.goto(url, wait_until="load")
+        await self._page.goto(url, wait_until="load", referer=self._internal_referrer)
         await self._wait_rate_limit()
 
     async def get_page_content(self) -> str:
@@ -399,7 +402,9 @@ class NetkeibaScraper:
             self._page = await self.browser.new_page(stealth=True)
 
         logger.info("レース一覧を取得: %s", url)
-        response = await self._page.goto(url, wait_until="load")
+        response = await self._page.goto(
+            url, wait_until="load", referer=self._internal_referrer
+        )
         await self._wait_rate_limit()
 
         # HTTP ステータスチェック

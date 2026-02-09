@@ -209,7 +209,8 @@ class JRAVanAPI:
 
         Returns:
             (return_code, data, filename)のタプル
-            - return_code: >0=正常（読み込んだバイト数）、-1=ファイル切替、0=EOF、負の値=エラー
+            - return_code: >0=正常（読み込んだバイト数）、-1=ファイル切替、
+                          0=EOF、-3=ダウンロード/解凍待ち、その他負の値=エラー
             - data: 読み込んだデータ（文字列、Shift-JISエンコーディング）
             - filename: 現在読み込み中のファイル名
         """
@@ -217,28 +218,33 @@ class JRAVanAPI:
             # STA COM のメッセージキューを排出し、内部デッドロックを防止する
             pythoncom.PumpWaitingMessages()  # type: ignore[attr-defined]
 
-            # win32com.client.dynamic.DumbDispatchを使用している場合、
-            # VARIANTオブジェクトを正しく処理できる
+            # JVRead の第1・第3引数は「書き込み用バッファ」であるため、
+            # DLL が書き込めるだけのサイズを事前に確保する必要がある。
+            # 空文字列を渡すとヒープ破壊→無言のフリーズが発生する。
+            # （C# SDK: new string('\0', bufferSize) / new string('\0', 256)）
             # pyright: ignore[reportAttributeAccessIssue]
             buff = win32com.client.VARIANT(
                 pythoncom.VT_BYREF | pythoncom.VT_BSTR,  # type: ignore[attr-defined]
-                "",
+                "\x00" * buffer_size,
             )
             # pyright: ignore[reportAttributeAccessIssue]
             filename = win32com.client.VARIANT(
                 pythoncom.VT_BYREF | pythoncom.VT_BSTR,  # type: ignore[attr-defined]
-                "",
+                "\x00" * 256,
             )
 
             return_code = self.api.JVRead(buff, buffer_size, filename)
 
             # Python ネイティブ値を抽出してから VARIANT を即座に解放する
-            data = buff.value if hasattr(buff, "value") and buff.value else None
-            file_name = (
+            # バッファは NUL パディングされているため strip("\x00") で除去する
+            data_raw = buff.value if hasattr(buff, "value") and buff.value else None
+            data = data_raw.strip("\x00") if data_raw else None
+            file_name_raw = (
                 filename.value
                 if hasattr(filename, "value") and filename.value
                 else None
             )
+            file_name = file_name_raw.strip("\x00") if file_name_raw else None
             del buff, filename
 
             return (return_code, data, file_name)
@@ -249,53 +255,61 @@ class JRAVanAPI:
         self, buffer_size: int = 60000
     ) -> Tuple[int, Optional[bytes], Optional[str]]:
         """
-        JV-Dataの読み込み（バイト配列版）.
+        JV-Dataの読み込み（bytes 互換）.
+
+        内部では JVRead（BSTR バッファ版）を使用し、戻り値を bytes に変換する。
+        JVGets（バイト配列版）はダウンロード/解凍待ち時にブロックする場合があるが、
+        JVRead は return_code=-3 を即座に返すため、呼び出し側で適切に待機できる。
 
         Args:
             buffer_size: バッファサイズ
 
         Returns:
             (return_code, data, filename)のタプル
-            - return_code: >0=正常（読み込んだバイト数）、-1=ファイル切替、0=EOF、負の値=エラー
-            - data: 読み込んだデータ（バイト配列、Shift-JISエンコーディング）
+            - return_code: >0=正常（読み込んだバイト数）、-1=ファイル切替、
+                          0=EOF、-3=ダウンロード/解凍待ち、その他負の値=エラー
+            - data: 読み込んだデータ（bytes、Shift-JISエンコーディング）
             - filename: 現在読み込み中のファイル名
         """
         try:
             # STA COM のメッセージキューを排出し、内部デッドロックを防止する
             pythoncom.PumpWaitingMessages()  # type: ignore[attr-defined]
 
-            # win32com.client.dynamic.DumbDispatchを使用している場合、
-            # VARIANTオブジェクトを正しく処理できる
-            # バイト配列の場合は、VT_ARRAY | VT_UI1を使用
+            # JVRead の第1・第3引数は「書き込み用バッファ」であるため、
+            # DLL が書き込めるだけのサイズを事前に確保する必要がある。
+            # 空文字列を渡すとヒープ破壊→無言のフリーズが発生する。
+            # （C# SDK: new string('\0', bufferSize) / new string('\0', 256)）
             # pyright: ignore[reportAttributeAccessIssue]
             buff = win32com.client.VARIANT(
-                pythoncom.VT_BYREF | pythoncom.VT_ARRAY | pythoncom.VT_UI1,  # type: ignore[attr-defined]
-                None,
+                pythoncom.VT_BYREF | pythoncom.VT_BSTR,  # type: ignore[attr-defined]
+                "\x00" * buffer_size,
             )
             # pyright: ignore[reportAttributeAccessIssue]
             filename = win32com.client.VARIANT(
                 pythoncom.VT_BYREF | pythoncom.VT_BSTR,  # type: ignore[attr-defined]
-                "",
+                "\x00" * 256,
             )
 
-            return_code = self.api.JVGets(buff, buffer_size, filename)
+            return_code = self.api.JVRead(buff, buffer_size, filename)
 
-            # Python ネイティブ値を抽出してから VARIANT / COM バッファを即座に解放する
-            data = None
+            # Python ネイティブ値を抽出してから VARIANT を即座に解放する
+            # バッファは NUL パディングされているため strip("\x00") で除去する
+            data: Optional[bytes] = None
             if return_code > 0 and buff and hasattr(buff, "value") and buff.value:
                 buff_val = buff.value
-                if isinstance(buff_val, (bytes, bytearray)):
-                    data = bytes(buff_val)
-                elif hasattr(buff_val, "__iter__"):
-                    # 配列の場合は、bytesに変換
-                    data = bytes(buff_val)
+                if isinstance(buff_val, str):
+                    # BSTR (str) → bytes: cp932 でエンコードして元の Shift-JIS バイト列に戻す
+                    data = buff_val.strip("\x00").encode("cp932", errors="replace")
+                elif isinstance(buff_val, (bytes, bytearray)):
+                    data = bytes(buff_val).rstrip(b"\x00")
                 del buff_val
 
-            file_name = (
+            file_name_raw = (
                 filename.value
                 if hasattr(filename, "value") and filename.value
                 else None
             )
+            file_name = file_name_raw.strip("\x00") if file_name_raw else None
             del buff, filename
 
             return (return_code, data, file_name)

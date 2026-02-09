@@ -1,12 +1,14 @@
 """サイト別ブラウザプロファイル.
 
-スクレイピング対象サイトに応じた User-Agent ローテーションと
-ブラウザコンテキスト設定を提供する。
+スクレイピング対象サイトに応じた User-Agent ローテーション、
+ブラウザコンテキスト設定、および Referrer 偽装を提供する。
 
 - netkeiba: PC サイト（デスクトップ UA + デスクトップ viewport）
 - 競馬ブック: スマホサイト（モバイル UA + モバイル viewport）
 
 起動ごとにプールからランダムに 1 つ選択し、セッション中は固定する。
+Referrer はエントリーポイント用（検索エンジン）とサイト内遷移用の
+2 種を使い分ける。
 """
 
 from __future__ import annotations
@@ -49,7 +51,8 @@ class DeviceFingerprint:
 class SiteProfile:
     """サイト別ブラウザプロファイル.
 
-    同一サイトへのアクセスで使用する指紋プールと共通設定を保持する。
+    同一サイトへのアクセスで使用する指紋プール、Referrer プール、
+    および共通設定を保持する。
     """
 
     name: str
@@ -57,10 +60,35 @@ class SiteProfile:
     fingerprints: tuple[DeviceFingerprint, ...]
     locale: str = "ja-JP"
     timezone: str = "Asia/Tokyo"
+    entry_referrers: tuple[str, ...] = ()
+    """エントリーポイント用 Referrer プール（検索エンジン等）.
+
+    初回アクセス（ログインページ等）で使用する。
+    起動時にプールからランダムに 1 つ選択され、
+    ブラウザコンテキストの ``extra_http_headers["Referer"]`` に設定される。
+    空タプルの場合は Referrer を設定しない。
+    """
+    internal_referrer: str | None = None
+    """サイト内遷移用 Referrer.
+
+    データ取得ページへの遷移時に ``page.goto(referer=...)`` で使用する。
+    サイトのトップページや一覧ページからの遷移を模倣する。
+    ``None`` の場合はコンテキストのデフォルト（entry_referrer）が適用される。
+    """
 
     def select_fingerprint(self) -> DeviceFingerprint:
         """プールからランダムにデバイス指紋を 1 つ選択する."""
         return random.choice(self.fingerprints)
+
+    def select_entry_referrer(self) -> str | None:
+        """エントリーポイント用 Referrer をランダムに 1 つ選択する.
+
+        Returns:
+            選択された Referrer URL、またはプールが空の場合は ``None``
+        """
+        if not self.entry_referrers:
+            return None
+        return random.choice(self.entry_referrers)
 
 
 # ---------------------------------------------------------------------------
@@ -222,12 +250,24 @@ NETKEIBA_PROFILE = SiteProfile(
     name="netkeiba",
     device_type=DeviceType.DESKTOP,
     fingerprints=_DESKTOP_FINGERPRINTS,
+    entry_referrers=(
+        "https://www.google.com/",
+        "https://www.google.co.jp/",
+        "https://search.yahoo.co.jp/",
+    ),
+    internal_referrer="https://race.netkeiba.com/top/",
 )
 
 KEIBABOOK_PROFILE = SiteProfile(
     name="keibabook",
     device_type=DeviceType.MOBILE,
     fingerprints=_MOBILE_FINGERPRINTS,
+    entry_referrers=(
+        "https://www.google.com/",
+        "https://www.google.co.jp/",
+        "https://search.yahoo.co.jp/",
+    ),
+    internal_referrer="https://s.keibabook.co.jp/",
 )
 
 _PROFILES: dict[str, SiteProfile] = {
@@ -282,13 +322,21 @@ def apply_profile_to_config(
     config.timezone = profile.timezone
     config.session_name = profile.name
 
+    # エントリーポイント用 Referrer をコンテキストレベルで設定
+    # ログインページ等の初回アクセスで使用される
+    entry_referrer = profile.select_entry_referrer()
+    if entry_referrer is not None:
+        config.extra_http_headers["Referer"] = entry_referrer
+
     logger.info(
-        "ブラウザプロファイル適用: site=%s, device=%s, viewport=%dx%d, ua=%.60s…",
+        "ブラウザプロファイル適用: site=%s, device=%s, viewport=%dx%d,"
+        " ua=%.60s…, referrer=%s",
         profile.name,
         profile.device_type.value,
         fp.viewport_width,
         fp.viewport_height,
         fp.user_agent,
+        entry_referrer or "(なし)",
     )
 
     return fp

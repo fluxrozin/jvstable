@@ -1,4 +1,4 @@
-# 運用
+# スクレイピング運用
 
 スクレイピングの実行方法、セッション管理、ログ、監視を定義する。
 
@@ -27,7 +27,7 @@
 
 - スクレイピングは load-data とは**別プロセス**で実行する
 - メイン処理（JV-Link からの取得）に影響を与えない
-- **実行環境**: Dockerコンテナまたはローカル環境で実行可能（詳細は [07-architecture.md](07-architecture.md) 参照）
+- **実行環境**: Docker コンテナまたはローカル環境で実行可能（詳細は [02-scraping-architecture.md](02-scraping-architecture.md) 参照）
 
 ---
 
@@ -54,9 +54,9 @@ uv run jvstable scrape --source keibabook --skip-vpn --no-headless --session-dir
 uv run playwright install chromium
 ```
 
-### 2.2 Dockerコンテナでの実行（本番）
+### 2.2 Docker コンテナでの実行（本番）
 
-NordVPN 経由でスクレイピングを実行する。詳細は [07-architecture.md](07-architecture.md) 参照。
+NordVPN 経由でスクレイピングを実行する。詳細は [02-scraping-architecture.md](02-scraping-architecture.md) 参照。
 
 ```bash
 # 日次（デフォルト: ±3日の未取得分）
@@ -213,7 +213,7 @@ Playwright の `storage_state` 機能を使用し、Cookie/LocalStorage をフ�
 
 ---
 
-## 4. 対象サイトとURL
+## 4. 対象サイトと URL
 
 ### 4.1 netkeiba
 
@@ -267,7 +267,7 @@ INFO - セッション状態を保存: ./sessions/session.json
 ### 5.3 メトリクス
 
 ```
-SCRAPE_METRICS {"source": "jra_course", "fetched": 100, "errors": 2, "elapsed_sec": 45.3}
+SCRAPE_METRICS {"source": "netkeiba", "fetched": 100, "errors": 2, "elapsed_sec": 45.3}
 ```
 
 ---
@@ -282,10 +282,6 @@ SCRAPE_METRICS {"source": "jra_course", "fetched": 100, "errors": 2, "elapsed_se
 | 取得件数 | 期待値の 80% 未満でアラート |
 | 実行時間 | 閾値超過でアラート |
 
-### 6.2 ダッシュボード
-
-将来的に Grafana 等でダッシュボードを構築する（[../monitoring-metrics.md](../monitoring-metrics.md) 参照）。
-
 ---
 
 ## 7. 環境変数
@@ -295,9 +291,9 @@ SCRAPE_METRICS {"source": "jra_course", "fetched": 100, "errors": 2, "elapsed_se
 | `BROWSER_HEADLESS` | ヘッドレスモード（`true` / `false`） | `true` |
 | `BROWSER_SLOW_MO` | ブラウザ操作の遅延（ミリ秒、デバッグ用） | `0` |
 | `BROWSER_STORAGE_STATE_DIR` | セッション保存先ディレクトリ | なし |
-| `NETKEIBA_USERNAME` | netkeiba ログインID | （必須） |
+| `NETKEIBA_USERNAME` | netkeiba ログイン ID | （必須） |
 | `NETKEIBA_PASSWORD` | netkeiba パスワード | （必須） |
-| `KEIBABOOK_USERNAME` | 競馬ブック ログインID | （必須） |
+| `KEIBABOOK_USERNAME` | 競馬ブック ログイン ID | （必須） |
 | `KEIBABOOK_PASSWORD` | 競馬ブック パスワード | （必須） |
 | `SCRAPE_SOURCE` | 対象サイト（Docker 用） | `all` |
 | `SCRAPE_RATE_LIMIT_SEC` | レート制限秒数（Docker 用） | `2` |
@@ -307,8 +303,8 @@ SCRAPE_METRICS {"source": "jra_course", "fetched": 100, "errors": 2, "elapsed_se
 
 ## 8. 関連ドキュメント
 
-- レート制限・エラー: [03-rate-errors.md](03-rate-errors.md)
-- テスト: [06-testing.md](06-testing.md)
-- アーキテクチャ: [07-architecture.md](07-architecture.md)
-- NordVPN Docker統合: [08-nordvpn-docker.md](08-nordvpn-docker.md)
-- CLI コマンド一覧: [../../operations/02-commands.md](../../operations/02-commands.md)
+- 概要: [01-scraping-overview.md](01-scraping-overview.md)
+- アーキテクチャ: [02-scraping-architecture.md](02-scraping-architecture.md)
+- NordVPN Docker: [04-nordvpn-docker.md](04-nordvpn-docker.md)
+- CLI コマンド一覧: [../operations/02-commands.md](../operations/02-commands.md)
+- 起動方式・自動化: [../operations/07-startup-automation.md](../operations/07-startup-automation.md)

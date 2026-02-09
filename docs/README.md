@@ -63,7 +63,7 @@ PostgreSQL スキーマ・ETL・容量計画の正本。
 ### 拡張を検討する場合
 
 1. [app/extension/README.md](app/extension/README.md) — 拡張設計の入り口
-2. [app/extension/scraping/](app/extension/scraping/) — スクレイピング設計
+2. [app/extension/](app/extension/) — 拡張機能（スクレイピング・管理 UI）
 
 ---
 

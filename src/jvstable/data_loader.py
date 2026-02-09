@@ -401,6 +401,13 @@ class DataLoader:
                         break
                     if ret == -1:
                         continue
+                    if ret == -3:
+                        # ダウンロード/解凍待ち
+                        import pythoncom as _pc
+
+                        _pc.PumpWaitingMessages()
+                        time.sleep(0.5)
+                        continue
                     if ret < 0:
                         raise RuntimeError(f"JVGetsエラー: {ret}")
                     if not data:
@@ -527,6 +534,13 @@ class DataLoader:
                     if ret == 0:
                         break
                     if ret == -1:
+                        continue
+                    if ret == -3:
+                        # ダウンロード/解凍待ち
+                        import pythoncom as _pc
+
+                        _pc.PumpWaitingMessages()
+                        time.sleep(0.5)
                         continue
                     if ret < 0:
                         raise RuntimeError(f"JVGetsエラー: {ret}")

@@ -54,7 +54,7 @@ JVStable の設計・実装における重要な決定事項の要約である�
 | ID | 決定 | 詳細 |
 |----|------|------|
 | C19 | コース・調教は loaders に移行済み | `loaders.courses`（upsert_course）、`loaders.training`（upsert_training_record）として分離 |
-| C20 | スクレイピングは将来拡張 | [extension/scraping/](extension/scraping/) 参照 |
+| C20 | スクレイピングは拡張機能として実装済み | [extension/01-scraping-overview.md](extension/01-scraping-overview.md) 参照 |
 | C21 | リトライは 3 回・指数バックオフ | 1s / 2s / 4s |
 | C22 | 残留ゴースト検知は CLI サブコマンド | check-stubs で定期実行 |
 | C24 | 名称管理は「最新マスタ正」方針（Current Master Policy）とする | 名称変更履歴テーブルは作成しない。一意コード（`jockey_cd` 等）で管理し、マスタの最新名称のみを正とする。ETL では UPSERT で最新化する。理由: (1) 分析・予測では「誰か」の特定が重要であり名称ラベルの履歴は不要、(2) 現在の名称で統一する方がユーザーの認知負荷が低い、(3) 日付範囲 JOIN の強制はパフォーマンスを著しく低下させる（YAGNI） |

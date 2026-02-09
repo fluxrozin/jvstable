@@ -17,7 +17,7 @@ JVStable の起動方式と、**Windowsサービス + タスクスケジュー�
 | audit (check-integrity / check-stubs) | Windows | タスクスケジューラ | 毎日21:00に起動、整合性チェックと残留ゴースト検知を実行して終了 |
 | scraper（日次） | NAS | DSM タスクスケジューラ | 毎日21:00に起動、±3日の未取得分を補完して終了 |
 
-**注意**: scraper は Synology NAS 上の Docker コンテナで動作するため、Windows タスクスケジューラではなく DSM のタスクスケジューラで管理する。NAS タスクスケジューラで実行されるのは日次モード（デフォルト）であり、±3日間の未取得分のみを対象とする（`load-data` のデフォルト範囲と一致）。初回バックフィル（`SCRAPE_SETUP=1`）は手動で実行する。詳細は [スクレイピング運用](../extension/scraping/05-operations.md) を参照。
+**注意**: scraper は Synology NAS 上の Docker コンテナで動作するため、Windows タスクスケジューラではなく DSM のタスクスケジューラで管理する。NAS タスクスケジューラで実行されるのは日次モード（デフォルト）であり、±3日間の未取得分のみを対象とする（`load-data` のデフォルト範囲と一致）。初回バックフィル（`SCRAPE_SETUP=1`）は手動で実行する。詳細は [スクレイピング運用](../extension/03-scraping-operations.md) を参照。
 
 ### 1.2 特徴
 
@@ -849,7 +849,7 @@ uv run python -m jvstable.admin_ui.app
 
 ## 11. 関連ドキュメント
 
-- 管理 UI: [admin-ui.md](../extension/admin-ui.md)
+- 管理 UI: [05-admin-ui.md](../extension/05-admin-ui.md)
 - リアルタイム速報コマンド設計: [10-realtime-command.md](../spec/10-realtime-command.md)
 - 運用シナリオ（初回構築・日次・障害時）: [03-scenarios.md](03-scenarios.md)
 - コマンド一覧: [02-commands.md](02-commands.md)

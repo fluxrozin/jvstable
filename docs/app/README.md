@@ -40,8 +40,8 @@
 | パス | 内容 |
 |------|------|
 | [extension/README.md](extension/README.md) | 拡張設計の入り口 |
-| [extension/scraping/](extension/scraping/) | スクレイピング設計（JV-Data 補完用） |
-| [extension/admin-ui.md](extension/admin-ui.md) | 管理 UI（Streamlit 等） |
+| [extension/](extension/) | 拡張機能（スクレイピング・管理 UI） |
+| [extension/05-admin-ui.md](extension/05-admin-ui.md) | 管理 UI（FastAPI + HTMX + Alpine.js） |
 
 ### その他
 

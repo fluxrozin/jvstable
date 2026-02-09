@@ -1,4 +1,4 @@
-# アーキテクチャ設計
+# スクレイピング アーキテクチャ
 
 スクレイピング機能のアーキテクチャ設計を定義する。
 
@@ -8,26 +8,25 @@
 
 ### 1.1 基本方針
 
-**スクレイピング専用Dockerコンテナを分離し、JV-Link処理とは独立して実行する。**
+**スクレイピング専用 Docker コンテナを分離し、JV-Link 処理とは独立して実行する。**
 
 | 処理 | 実行環境 | Python | 理由 |
 |------|---------|--------|------|
-| JV-Link処理 | Windowsホスト | 32bit | JV-Linkは32bit専用COMオブジェクト |
-| スクレイピング | Dockerコンテナ | 64bit | Playwrightのパフォーマンス向上、NordVPN対応 |
+| JV-Link 処理 | Windows ホスト | 32bit | JV-Link は 32bit 専用 COM オブジェクト |
+| スクレイピング | Docker コンテナ | 64bit | Playwright のパフォーマンス向上、NordVPN 対応 |
 
 ### 1.2 分離の理由
 
 1. **アーキテクチャの制約**
-   - JV-Linkは32bit専用のWindows COMオブジェクト
-   - 64bit Pythonからは32bit COMオブジェクトにアクセスできない
-   - スクレイピングは64bit Pythonの方がパフォーマンスが良い（Playwright等）
+   - JV-Link は 32bit 専用の Windows COM オブジェクト
+   - 64bit Python からは 32bit COM オブジェクトにアクセスできない
+   - スクレイピングは 64bit Python の方がパフォーマンスが良い（Playwright 等）
 
 2. **責務の分離**
-   - JV-Link処理: Windowsホストで32bit Python（現状維持）
-   - スクレイピング: Dockerコンテナで64bit Python（新規）
-   - 互いに独立して実行可能
+   - JV-Link 処理: Windows ホストで 32bit Python（現状維持）
+   - スクレイピング: Docker コンテナで 64bit Python
 
-3. **Fail-Soft設計との整合**
+3. **Fail-Soft 設計との整合**
    - スクレイピングの失敗がメイン処理（load-data）に影響しない
    - コンテナ分離により、プロセスレベルでの独立性を確保
 
@@ -89,186 +88,134 @@
 
 ---
 
-## 3. Dockerコンテナ設計
+## 3. Docker コンテナ設計
 
 ### 3.1 コンテナ構成
 
 | 項目 | 内容 |
 |------|------|
-| ベースイメージ | `python:3.12-slim`（64bit） |
+| ベースイメージ | `ubuntu:24.04`（64bit） |
 | 主要パッケージ | Playwright, BeautifulSoup4, psycopg2, NordVPN CLI |
-| ボリューム | ログ出力用（`./logs:/app/logs`） |
-| ネットワーク | Dockerネットワーク経由でPostgreSQLに接続 |
+| ボリューム | ログ出力用（`./logs:/app/logs`）、セッション保存用 |
+| ネットワーク | Docker ネットワーク経由で PostgreSQL に接続 |
 
-**注**: プロジェクトコード（`src/jvstable/`配下のPythonソースコード、`pyproject.toml`等）は`Dockerfile.scraper`の`COPY`命令でイメージに含める。開発時は必要に応じてボリュームマウントでホストのコードをマウント可能。
+**注**: `ubuntu:24.04` を採用した理由は NordVPN CLI の公式 deb パッケージとの親和性が高いためである。詳細は [04-nordvpn-docker.md](04-nordvpn-docker.md) §5.3 を参照。
 
 **プロジェクトコードが必要な理由**:
 
-スクレイピング機能は以下のプロジェクトコードに依存しているため、コンテナ内に含める必要がある：
+スクレイピング機能は以下のプロジェクトコードに依存しているため、コンテナ内に含める必要がある:
 
 | 依存項目 | 用途 | モジュール |
 |---------|------|-----------|
-| **データベース接続** | PostgreSQLへの接続・クエリ実行 | `infra/database.py`（`create_engine_from_env`等） |
-| **SQLAlchemyモデル** | テーブル定義・ORM操作 | `core/models.py`（`courses`, `races`, `race_entries`等） |
-| **エラーログ記録** | スクレイピングエラーの記録 | `error_logs`テーブルへの書き込み |
-| **設定管理** | 環境変数の読み込み・設定 | `infra/database.py`（`.env`ファイルの読み込み） |
-| **CLIコマンド** | スクレイピング実行エントリーポイント | `cli/scrape.py`（`python -m jvstable.cli.scrape`） |
+| **データベース接続** | PostgreSQL への接続・クエリ実行 | `infra/database.py` |
+| **SQLAlchemy モデル** | テーブル定義・ORM 操作 | `core/models.py` |
+| **エラーログ記録** | スクレイピングエラーの記録 | `error_logs` テーブル |
+| **設定管理** | 環境変数の読み込み・設定 | `infra/database.py` |
+| **CLI コマンド** | スクレイピング実行エントリーポイント | `cli/scrape.py` |
 
-**代替案（非推奨）**:
+### 3.2 NordVPN 統合
 
-スタンドアロンスクリプトを作成してプロジェクトコードを除外することも可能だが、以下の理由で推奨しない：
+**目的**: IP アドレスの変更により、レート制限やブロックを回避する。
 
-- コードの重複（データベース接続ロジックの再実装が必要）
-- 保守性の低下（モデル定義の変更時に2箇所を修正する必要）
-- スキーマ変更への追従が困難（プロジェクトのスキーマ変更に自動的に対応できない）
+- **NordVPN は必須機能**: スクレイピング実行時に VPN 接続を確立して IP 変更を行う
+- **レート制限との併用**: 適切な待機時間（1-3 秒）を設定し、サーバー負荷に配慮する
+- **Fail-Soft 設計**: VPN 接続の失敗時もエラーログに記録して継続
+- **プロトコル**: OpenVPN (TCP)（Docker 環境では NordLynx が使用不可のため）
 
-したがって、プロジェクトコード全体を含める設計を採用する。
-
-### 3.2 NordVPN統合
-
-**目的**: IPアドレスの変更により、レート制限やブロックを回避する。
-
-**基本的な方針**:
-
-- **NordVPNは必須機能**: スクレイピング実行時にVPN接続を確立してIP変更を行う
-- **レート制限との併用**: 適切な待機時間（1-3秒）を設定し、サーバー負荷に配慮する（[03-rate-errors.md](03-rate-errors.md) 参照）
-- **Fail-Soft設計**: VPN接続の失敗時もエラーログに記録して継続（スクレイピング自体は継続）
-
-**実装方針**:
-
-- NordVPN CLIをコンテナ内にインストール（必須）
-- 環境変数でNordVPN認証情報を設定（必須）
-- スクレイピング実行前にVPN接続を確立
-- 実行後にVPN切断（オプション）
-
-**注意事項**:
-
-- NordVPNの利用規約を遵守すること
-- VPN接続の失敗時はエラーログに記録して継続（Fail-Soft）
-- IP変更の頻度は適切に制御（過度な変更は避ける）
-- 認証情報が未設定の場合はエラーとして扱う（必須機能のため）
+詳細な設定手順とトラブルシューティングは [04-nordvpn-docker.md](04-nordvpn-docker.md) を参照。
 
 ---
 
 ## 4. 実装詳細
 
-### 4.1 Dockerfile.scraper
+### 4.1 モジュール構成
+
+```
+src/jvstable/
+├── scraping/
+│   ├── __init__.py           # モジュールエクスポート
+│   ├── browser.py            # Playwright ブラウザ管理（Stealth, セッション永続化）
+│   ├── vpn.py                # NordVPN 接続管理
+│   ├── profiles.py           # サイト別ブラウザプロファイル（UA ローテーション）
+│   └── sites/
+│       ├── __init__.py
+│       ├── netkeiba.py       # netkeiba スクレイパー（レース名）
+│       └── keibabook.py      # 競馬ブック スクレイパー（談話）
+└── cli/
+    └── scrape.py             # CLI エントリーポイント
+```
+
+### 4.2 Dockerfile.scraper
 
 ```dockerfile
-FROM python:3.12-slim
+FROM ubuntu:24.04
 
-# システムパッケージのインストール
-RUN apt-get update && apt-get install -y \
-    curl \
-    wget \
-    gnupg \
-    && rm -rf /var/lib/apt/lists/*
-
-# NordVPN CLIのインストール（必須）
-RUN wget -qO - https://repo.nordvpn.com/gpg/nordvpn_public.asc | apt-key add - && \
-    echo "deb https://repo.nordvpn.com/deb/nordvpn/debian stable main" | tee /etc/apt/sources.list.d/nordvpn.list && \
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        wget curl apt-transport-https ca-certificates gnupg \
+        iptables iproute2 iputils-ping kmod dnsutils \
+        ... && \
+    # NordVPN CLI のインストール
+    wget -qO /etc/apt/trusted.gpg.d/nordvpn_public.asc \
+        https://repo.nordvpn.com/gpg/nordvpn_public.asc && \
+    echo "deb https://repo.nordvpn.com/deb/nordvpn/debian stable main" \
+        > /etc/apt/sources.list.d/nordvpn.list && \
     apt-get update && \
-    apt-get install -y nordvpn && \
-    rm -rf /var/lib/apt/lists/*
+    apt-get install -y --no-install-recommends nordvpn && \
+    apt-get clean && rm -rf /var/lib/apt/lists/* && \
+    # ★ 最重要: iptables を legacy モードに切り替え
+    update-alternatives --set iptables /usr/sbin/iptables-legacy && \
+    update-alternatives --set ip6tables /usr/sbin/ip6tables-legacy
 
-# Playwrightの依存関係
-RUN apt-get update && apt-get install -y \
-    libnss3 \
-    libnspr4 \
-    libatk1.0-0 \
-    libatk-bridge2.0-0 \
-    libcups2 \
-    libdrm2 \
-    libdbus-1-3 \
-    libxkbcommon0 \
-    libxcomposite1 \
-    libxdamage1 \
-    libxfixes3 \
-    libxrandr2 \
-    libgbm1 \
-    libasound2 \
-    && rm -rf /var/lib/apt/lists/*
-
-# 作業ディレクトリの設定
 WORKDIR /app
 
-# プロジェクトコードのコピー（読み取り専用）
 COPY pyproject.toml uv.lock ./
 COPY src/ ./src/
 
-# Python依存関係のインストール
 RUN pip install --no-cache-dir uv && \
     uv pip install --system -e .
 
-# Playwrightブラウザのインストール
 RUN playwright install chromium && \
     playwright install-deps chromium
 
-# ログディレクトリの作成
 RUN mkdir -p /app/logs
 
-# スクレイピングコマンドのエントリーポイント
 ENTRYPOINT ["python", "-m", "jvstable.cli.scrape"]
 ```
 
-### 4.2 docker-compose.yml への追加
+### 4.3 docker-compose.yml への追加
 
 ```yaml
 services:
-  # ... 既存の db, backups, pgadmin ...
-
   scraper:
     build: .
     container_name: jvstable-scraper
-    restart: "no"  # 手動実行またはタスクスケジューラで起動
+    hostname: jvstable-scraper
+    restart: "no"
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+      - SYS_MODULE
+    sysctls:
+      - net.ipv6.conf.all.disable_ipv6=0
+    devices:
+      - /dev/net/tun:/dev/net/tun
     environment:
-      # PostgreSQL接続情報
       DB_HOST: db
       DB_PORT: 5432
       DB_NAME: ${DB_NAME:-jvstable_db}
       DB_USER: ${DB_USER:-myuser}
       DB_PASSWORD: ${DB_PASSWORD:-mypassword}
-      # NordVPN認証情報（必須）
-      NORDVPN_USERNAME: ${NORDVPN_USERNAME}
-      NORDVPN_PASSWORD: ${NORDVPN_PASSWORD}
-      # スクレイピング設定
-      SCRAPE_SOURCE: ${SCRAPE_SOURCE:-all}  # all, jra_course, track_index, external_rating
+      NORDVPN_TOKEN: ${NORDVPN_TOKEN}
+      SCRAPE_SOURCE: ${SCRAPE_SOURCE:-all}
       SCRAPE_RATE_LIMIT_SEC: ${SCRAPE_RATE_LIMIT_SEC:-2}
     volumes:
-      - ./logs:/app/logs  # ログ出力用
-      # 開発時のみ: プロジェクトコードをマウント（ホットリロード用）
-      # - ./src:/app/src:ro
-      # - ./pyproject.toml:/app/pyproject.toml:ro
+      - ./logs:/app/logs
+      - ./sessions:/app/sessions
     depends_on:
       - db
     networks:
       - default
-```
-
-**注意**: 本番環境ではプロジェクトコードはイメージに含まれるため、ボリュームマウントは不要。開発時のみコメントアウトを解除してホストのコードをマウント可能。
-
-### 4.3 CLIコマンドの追加
-
-`src/jvstable/cli/scrape.py` を作成し、スクレイピング専用のCLIコマンドを実装する。
-
-```python
-"""スクレイピングCLIコマンド."""
-
-import sys
-from typing import Optional
-
-def main() -> int:
-    """スクレイピングを実行する."""
-    # 実装: スクレイピングロジック
-    # - NordVPN接続（必須）
-    # - PostgreSQLから対象データを取得
-    # - Webサイトからデータをスクレイピング
-    # - PostgreSQLに結果を書き込み
-    # - エラーログの記録
-    return 0
-
-if __name__ == "__main__":
-    sys.exit(main())
 ```
 
 ---
@@ -293,9 +240,9 @@ if __name__ == "__main__":
 **実装**: `src/jvstable/scraping/profiles.py`
 
 - `DeviceFingerprint` — User-Agent と viewport・デバイス属性をセットで保持
-- `SiteProfile` — サイトごとの指紋プールと共通設定（locale, timezone）
-- `NETKEIBA_PROFILE` — デスクトップ指紋 6 種
-- `KEIBABOOK_PROFILE` — モバイル指紋 6 種
+- `SiteProfile` — サイトごとの指紋プール、Referrer プール、共通設定（locale, timezone）
+- `NETKEIBA_PROFILE` — デスクトップ指紋 6 種 + Referrer プール
+- `KEIBABOOK_PROFILE` — モバイル指紋 6 種 + Referrer プール
 
 起動ごとにプールからランダムに 1 つ選択し、セッション中は固定する。
 
@@ -324,16 +271,30 @@ UA と viewport は整合性を保つ必要がある（例: iPhone の UA なら
 |----|------|------|
 | **ブラウザ** | Playwright Stealth（WebDriver 検出パッチ） | `playwright_stealth` |
 | **指紋** | サイト別 UA + viewport ローテーション | `profiles.py` |
+| **Referrer** | エントリー / サイト内遷移の Referrer 偽装 | `profiles.py` |
 | **タイミング** | ランダムジッター付きレート制限 | `_wait_rate_limit()` |
 | **ネットワーク** | NordVPN による IP ローテーション | `vpn.py` |
 | **セッション** | Cookie / LocalStorage 永続化（ログイン回数削減） | `browser.py` |
 
-### 5.5 採用しなかった対策
+### 5.5 Referrer 偽装
+
+Referrer ヘッダーを偽装し、自然なユーザー遷移パターンを再現する。
+
+| 種別 | 用途 | 設定値（プールからランダム選択） |
+|------|------|-------------------------------|
+| **エントリー Referrer** | 初回アクセス（ログインページ等） | `google.com`, `google.co.jp`, `search.yahoo.co.jp` |
+| **サイト内 Referrer** | データ取得ページへの遷移 | サイトのトップページ URL |
+
+**実装方式**:
+
+- エントリー Referrer は `SiteProfile.entry_referrers` プールから起動時にランダム選択し、ブラウザコンテキストの `extra_http_headers["Referer"]` に設定する。ログインページやサブリソース（CSS/JS/画像）にはこの値が適用される。
+- サイト内 Referrer は `SiteProfile.internal_referrer` に定義し、データ取得ページへの `page.goto(referer=...)` で明示的に設定する。コンテキストレベルのエントリー Referrer をオーバーライドする。
+
+### 5.6 採用しなかった対策
 
 | 対策 | 不採用の理由 |
 |------|-------------|
 | Canvas / WebGL 指紋ランダム化 | UA やデバイスとの不整合が生まれ、逆に検出されやすくなる |
-| Referrer 偽装 | 対象サイトが Referrer ベースの検知を実施していない |
 | プロキシプールローテーション | NordVPN で十分。プロキシプールは管理コストが高い |
 
 ---
@@ -376,12 +337,10 @@ HTML 構造（`#RaceTopRace` 内）:
      WHERE race_name_netkeiba IS NULL
        AND race_date BETWEEN CURRENT_DATE - INTERVAL '3 days'
                      AND CURRENT_DATE + INTERVAL '3 days'
-     ORDER BY race_date
 
    初回（--setup）:
      SELECT DISTINCT race_date FROM races
      WHERE race_name_netkeiba IS NULL
-     ORDER BY race_date
 
 2. 日付ごとにスクレイピング
    GET race_list.html?kaisai_date=YYYYMMDD
@@ -398,7 +357,7 @@ HTML 構造（`#RaceTopRace` 内）:
 ### 6.4 冪等性と耐障害性
 
 - **冪等**: 全レースの `race_name_netkeiba` が埋まっている日付はスクレイピング対象外
-- **部分補完**: 1 日 12 レース中 1 件でも NULL なら、その日を再スクレイピング（ページ単位で全レース取得するため効率的）
+- **部分補完**: 1 日 12 レース中 1 件でも NULL なら、その日を再スクレイピング
 - **耐障害性**: 1 日分の取得失敗でも全体を停止せず、ログに記録して次の日付へ進む
 - **重複排除**: ページ内の同一 `race_id` リンクは `seen_ids` で除外
 
@@ -501,7 +460,7 @@ HTML 構造（`<table class="default danwa">` 内）:
 ### 7.5 冪等性と耐障害性
 
 - **冪等**: UPSERT により同一 `(race_id, horse_number)` への再実行は上書き更新になる
-- **不完全検出**: `race_entries`（出走馬）の頭数と `race_entries_extra`（談話）の件数を比較し、件数が一致しないレースを対象とする。談話が 0 件のレースだけでなく、部分的にしか取得できていないレースも再取得される
+- **不完全検出**: `race_entries`（出走馬）の頭数と `race_entries_extra`（談話）の件数を比較し、件数が一致しないレースを対象とする
 - **耐障害性**: 1 レース分の取得失敗でも全体を停止せず、ログに記録して次のレースへ進む
 
 ### 7.6 保存先
@@ -515,111 +474,49 @@ HTML 構造（`<table class="default danwa">` 内）:
 
 ---
 
-## 8. 実行方法
+## 8. メリット・デメリット
 
-### 8.1 手動実行
-
-```powershell
-# Dockerコンテナのビルド
-docker-compose build scraper
-
-# スクレイピングの実行（1回実行して終了）
-docker-compose run --rm scraper
-
-# 特定のソースのみ実行
-docker-compose run --rm -e SCRAPE_SOURCE=netkeiba scraper
-```
-
-### 8.2 定期実行（NAS タスクスケジューラ）
-
-スクレイピングコンテナは Synology NAS 上で動作するため、**DSM のタスクスケジューラ**で定期実行する。設定手順は [05-operations.md](05-operations.md) の「2.3 NAS タスクスケジューラでの定期実行」を参照。
-
-```bash
-# NAS 上で実行されるスクリプト
-cd /volume1/docker/jvstable
-docker-compose run --rm scraper >> /volume1/docker/jvstable/logs/scraper-cron.log 2>&1
-```
-
-`load-data`（Windows 側、毎日 20:25）の完了後に動くよう、21:00 等に設定することを推奨する。
-
----
-
-## 9. メリット・デメリット
-
-### 9.1 メリット
+### 8.1 メリット
 
 | 項目 | 説明 |
 |------|------|
-| **64bit Python** | Playwright等のパフォーマンス向上 |
-| **NordVPN統合** | IP変更によるレート制限回避が容易 |
+| **64bit Python** | Playwright 等のパフォーマンス向上 |
+| **NordVPN 統合** | IP 変更によるレート制限回避が容易 |
 | **環境分離** | スクレイピング専用環境で依存関係を管理 |
-| **独立性** | JV-Link処理に影響を与えない |
-| **再現性** | Dockerイメージで環境を固定化 |
+| **独立性** | JV-Link 処理に影響を与えない |
+| **再現性** | Docker イメージで環境を固定化 |
 | **スケーラビリティ** | 必要に応じて複数コンテナで並列実行可能 |
 
-### 9.2 デメリット・注意事項
+### 8.2 デメリット・注意事項
 
 | 項目 | 説明 | 対策 |
 |------|------|------|
-| **NAS の Docker 環境が必要** | Synology NAS 上で Docker（Container Manager）が必要 | DSM から Container Manager をインストール |
+| **NAS の Docker 環境が必要** | Synology NAS 上で Docker が必要 | DSM から Container Manager をインストール |
 | **ネットワーク設定** | NAS 上の Docker ネットワーク経由で PostgreSQL に接続 | docker-compose.yml で設定 |
-| **NordVPN認証情報** | 環境変数で管理が必要（必須） | `.env`ファイルで管理（gitignoreに追加）、未設定時はエラー |
+| **NordVPN 認証情報** | 環境変数で管理が必要（必須） | `.env` ファイルで管理（gitignore に追加） |
 | **ログ管理** | コンテナとホストのログを統合 | ボリュームマウントで統合 |
 
 ---
 
-## 10. セキュリティ考慮事項
+## 9. セキュリティ考慮事項
 
-### 10.1 認証情報の管理
+### 9.1 認証情報の管理
 
-- NordVPN認証情報は環境変数で管理
-- `.env`ファイルをgitignoreに追加（既に設定済み）
-- `.env.example`にテンプレートを追加（実装時に実施）
+- NordVPN 認証情報は環境変数で管理
+- スクレイピング対象サイトの認証情報も環境変数で管理
+- `.env` ファイルを gitignore に追加（設定済み）
 
-**`.env.example`への追加例**:
+### 9.2 ネットワークセキュリティ
 
-```bash
-# NordVPN (スクレイピング用、必須)
-NORDVPN_USERNAME=your_username
-NORDVPN_PASSWORD=your_password
-
-# スクレイピング設定
-SCRAPE_SOURCE=all  # all, jra_course, track_index, external_rating
-SCRAPE_RATE_LIMIT_SEC=2
-```
-
-- 本番環境ではシークレット管理サービス（例: Docker Secrets）を使用
-
-### 10.2 ネットワークセキュリティ
-
-- スクレイピングコンテナはPostgreSQLにのみ接続可能
-- 外部への接続はNordVPN経由で保護
+- スクレイピングコンテナは PostgreSQL にのみ接続可能
+- 外部への接続は NordVPN 経由で保護
 - 不要なポートは公開しない
 
 ---
 
-## 11. 監視・ログ
+## 10. 関連ドキュメント
 
-### 11.1 ログ出力
-
-- コンテナの標準出力・標準エラー出力をログファイルにリダイレクト
-- `logs/scraper.log` に統合して管理
-- admin-uiでログを参照可能にする
-
-### 11.2 メトリクス
-
-- スクレイピング実行回数・成功/失敗件数
-- 実行時間・レート制限発生回数
-- PostgreSQLへの書き込み件数
-
----
-
-## 12. 関連ドキュメント
-
-- 目的・スコープ: [01-policy-scope.md](01-policy-scope.md)
-- 対象サイト・取得項目: [02-sources-fields.md](02-sources-fields.md)
-- レート制限・エラー: [03-rate-errors.md](03-rate-errors.md)
-- 保存先・スキーマ: [04-storage-schema.md](04-storage-schema.md)
-- 運用: [05-operations.md](05-operations.md)
-- テスト: [06-testing.md](06-testing.md)
-- 起動方式・自動化: [../../operations/07-startup-automation.md](../../operations/07-startup-automation.md)
+- 概要: [01-scraping-overview.md](01-scraping-overview.md)
+- 運用: [03-scraping-operations.md](03-scraping-operations.md)
+- NordVPN Docker: [04-nordvpn-docker.md](04-nordvpn-docker.md)
+- 起動方式・自動化: [../operations/07-startup-automation.md](../operations/07-startup-automation.md)
