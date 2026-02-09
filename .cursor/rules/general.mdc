@@ -1,0 +1,70 @@
+---
+description: プロジェクト全般のルール（言語・文体・技術スタック・コード規約）
+alwaysApply: true
+---
+
+# 一般ルール
+
+## 回答の言語・文体
+
+- **回答は日本語**で行うこと（コード中のコメント・docstring も日本語可）
+- **文体は「である調」（常体）**で統一すること（「です・ます調」は使用しない）
+- ドキュメント（`.md`, `.mdc`）の作成・修正時も同様に日本語・である調とすること
+
+## プロジェクト概要
+
+- **JRA-VAN JV-Data を PostgreSQL に格納する ETL アプリケーション**である
+- JV-Link COM API（32bit Windows 専用）経由でデータを取得し、パース・変換して DB に格納する
+- 競馬データの分析・機械学習を目的とした基盤システムである
+
+## 技術スタック
+
+| 区分 | 技術 |
+| --- | --- |
+| 言語 | Python 3.10〜3.12（32bit、JV-Link COM のため） |
+| パッケージ管理 | **uv**（`uv run` 経由でコマンド実行） |
+| DB | PostgreSQL 18（Docker） |
+| ORM/クエリ | SQLAlchemy 2.0+（Core ベース、ORM モデルは不使用） |
+| API | FastAPI（リアルタイムデータ）、Flask（管理 UI） |
+| テスト | pytest |
+| Lint/Format | ruff |
+| 型検査 | ty |
+| COM 連携 | pywin32（`win32com.client`） |
+| スクレイピング | Playwright + BeautifulSoup |
+| マイグレーション | Alembic |
+
+## OS・実行環境
+
+- **開発・実行環境は Windows**（JV-Link COM が 32bit Windows 専用のため）
+- PostgreSQL は **Docker**（`docker-compose.yml`）で稼働する
+- シェルコマンドは **PowerShell** を前提とすること（bash 構文は使用しない）
+
+## パッケージ管理・コマンド実行
+
+- パッケージの追加・削除は `uv add` / `uv remove` で行うこと
+- Python コマンドは **`uv run` 経由**で実行すること（`python` 直叩き禁止）
+- CLI エントリポイントは `jvstable` コマンド（`uv run jvstable <subcommand>`）
+
+## コード規約
+
+- **型ヒント（Type Hints）を必ず付けること**（関数の引数・戻り値、クラス属性）
+- 命名規則: **snake_case**（変数・関数・モジュール）、**PascalCase**（クラス）
+- インポートの順序は ruff の isort ルールに従うこと
+- `Any` 型の使用は最小限とし、可能な限り具体的な型を使用すること
+- 未使用のインポート・変数は残さないこと（ruff が検出する）
+
+## ファイル構成の原則
+
+- ソースコードは `src/jvstable/` 配下に配置する（src layout）
+- テストは `tests/unit/`（ユニットテスト）と `tests/integration/`（結合テスト）に分離する
+- スキーマ定義は `schemas/` に配置する（`init.sql` が正本）
+- ドキュメントは `docs/` に配置する（`docs/database/` = DB設計、`docs/app/` = アプリ設計）
+- 参照仕様書は `docs/references/` に配置する
+
+## 禁止事項
+
+- **英語での回答**（コード中の識別子・ライブラリ名を除く）
+- **`pip install` の使用**（`uv add` を使うこと）
+- **`python` 直叩き**（`uv run` を使うこと）
+- **ORM モデル（declarative_base 等）の導入**（SQLAlchemy Core を使用すること）
+- **不要なファイルの作成**（README.md 等のドキュメントを勝手に作成しないこと）

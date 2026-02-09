@@ -203,3 +203,145 @@ def test_progress_manager_key() -> None:
         use_setup=True,
     )
     assert pm.key == "odds_setup_2022-06-01_2022-06-30"
+
+
+# =============================================================================
+# DataLoader 追加テスト
+# =============================================================================
+
+
+def test_data_loader_race_exists() -> None:
+    """DataLoader._race_exists: DB 存在チェック."""
+    engine = MagicMock()
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.return_value = (1,)
+
+    loader = DataLoader(db_engine=engine)
+    assert loader._race_exists(conn, "202501010101") is True
+
+
+def test_data_loader_race_exists_miss() -> None:
+    """DataLoader._race_exists: 見つからないとき False."""
+    engine = MagicMock()
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.return_value = None
+
+    loader = DataLoader(db_engine=engine)
+    assert loader._race_exists(conn, "999999999999") is False
+
+
+def test_data_loader_check_db_connection_success() -> None:
+    """check_db_connection: 正常時は例外なし."""
+    engine = MagicMock()
+    conn = MagicMock()
+    engine.connect.return_value.__enter__ = MagicMock(return_value=conn)
+    engine.connect.return_value.__exit__ = MagicMock(return_value=False)
+
+    loader = DataLoader(db_engine=engine)
+    loader.check_db_connection()  # 例外なし
+
+
+def test_data_loader_check_db_connection_failure() -> None:
+    """check_db_connection: DB接続失敗時は DatabaseConnectionError."""
+    from sqlalchemy.exc import OperationalError
+
+    from jvstable.exceptions import DatabaseConnectionError
+
+    engine = MagicMock()
+    engine.connect.side_effect = OperationalError(
+        "", {}, Exception("connection refused")
+    )
+    engine.url = MagicMock()
+    engine.url.host = "localhost"
+    engine.url.port = 5432
+
+    loader = DataLoader(db_engine=engine)
+    import pytest
+
+    with pytest.raises(DatabaseConnectionError):
+        loader.check_db_connection()
+
+
+def test_data_loader_compute_fromtime_watermark_none() -> None:
+    """_compute_fromtime_watermark: watermark が None → 空文字."""
+    engine = MagicMock()
+    conn = MagicMock()
+    engine.connect.return_value.__enter__ = MagicMock(return_value=conn)
+    engine.connect.return_value.__exit__ = MagicMock(return_value=False)
+
+    with patch("jvstable.data_loader.get_etl_watermark", return_value=None):
+        loader = DataLoader(db_engine=engine)
+        result = loader._compute_fromtime_watermark("masters")
+        assert result == ""
+
+
+def test_data_loader_compute_fromtime_watermark_with_value() -> None:
+    """_compute_fromtime_watermark: watermark あり → JST 形式の日時文字列."""
+    from datetime import datetime, timezone
+
+    engine = MagicMock()
+    conn = MagicMock()
+    engine.connect.return_value.__enter__ = MagicMock(return_value=conn)
+    engine.connect.return_value.__exit__ = MagicMock(return_value=False)
+
+    # UTC 2025-06-15 00:00:00 → JST 2025-06-15 09:00:00
+    wm = datetime(2025, 6, 15, 0, 0, 0, tzinfo=timezone.utc)
+    with patch("jvstable.data_loader.get_etl_watermark", return_value=wm):
+        loader = DataLoader(db_engine=engine)
+        result = loader._compute_fromtime_watermark("masters")
+        assert result == "20250615090000"
+
+
+def test_data_loader_compute_fromtime_pedigree() -> None:
+    """_compute_fromtime_pedigree: pedigree フェーズ用."""
+    engine = MagicMock()
+    conn = MagicMock()
+    engine.connect.return_value.__enter__ = MagicMock(return_value=conn)
+    engine.connect.return_value.__exit__ = MagicMock(return_value=False)
+
+    with patch("jvstable.data_loader.get_etl_watermark", return_value=None):
+        loader = DataLoader(db_engine=engine)
+        result = loader._compute_fromtime_pedigree()
+        assert result == ""
+
+
+def test_data_loader_prepare_load_config() -> None:
+    """_prepare_load_config: LoadConfig を生成."""
+    engine = MagicMock()
+    conn = MagicMock()
+    engine.connect.return_value.__enter__ = MagicMock(return_value=conn)
+    engine.connect.return_value.__exit__ = MagicMock(return_value=False)
+
+    with patch("jvstable.data_loader.get_etl_watermark", return_value=None):
+        loader = DataLoader(db_engine=engine)
+        config = loader._prepare_load_config(
+            start_date=date(2025, 6, 1),
+            end_date=date(2025, 6, 30),
+            phase="races",
+            courses=None,
+            use_setup_for_race=False,
+        )
+        assert config.phase == "races"
+        assert config.option == 1
+        assert config.start_date == date(2025, 6, 1)
+        assert config.end_date == date(2025, 6, 30)
+
+
+def test_data_loader_prepare_load_config_setup() -> None:
+    """_prepare_load_config: setup=True → option=4."""
+    engine = MagicMock()
+    conn = MagicMock()
+    engine.connect.return_value.__enter__ = MagicMock(return_value=conn)
+    engine.connect.return_value.__exit__ = MagicMock(return_value=False)
+
+    with patch("jvstable.data_loader.get_etl_watermark", return_value=None):
+        loader = DataLoader(db_engine=engine)
+        config = loader._prepare_load_config(
+            start_date=date(2025, 1, 1),
+            end_date=date(2025, 12, 31),
+            phase="races",
+            courses=["06"],
+            use_setup_for_race=True,
+        )
+        assert config.option == 4
+        assert config.courses == ["06"]

@@ -1,136 +1,296 @@
-"""loaders.training の単体テスト."""
+"""loaders/training.py のユニットテスト.
+
+_training_row_params, _dedupe_rows_by_key, ensure_stub_horses_for_training_batch,
+upsert_training_records_batch, upsert_training_record をテストする。
+"""
 
 from __future__ import annotations
 
 from datetime import datetime
+from unittest.mock import MagicMock
 
-from jvstable.loaders.training import _dedupe_rows_by_key, _training_row_params
-
-# --- _training_row_params ---
-
-
-def test_training_row_params_valid() -> None:
-    """_training_row_params: 必須フィールドがあるときパラメータ辞書を返す."""
-    data = {
-        "horse_cd": "1234567890",
-        "training_date": "2025-01-15",
-        "training_time": "0630",
-        "course_type": "W",
-        "training_course_cd": "01",
-        "lap_times": [12.5, 13.0, 12.8],
-        "furlong_4_time": 52.3,
-    }
-    result = _training_row_params(data, 0)
-    assert result is not None
-    assert result["horse_cd_0"] == "1234567890"
-    assert result["training_date_0"] == "2025-01-15"
-    assert result["training_time_0"] == "0630"
-    assert result["course_type_0"] == "W"
-    # training_timestamp が組み立てられていること
-    assert result["training_timestamp_0"] is not None
-    assert isinstance(result["training_timestamp_0"], datetime)
+from jvstable.loaders.training import (
+    _dedupe_rows_by_key,
+    _training_row_params,
+    ensure_stub_horses_for_training_batch,
+    upsert_training_record,
+    upsert_training_records_batch,
+)
 
 
-def test_training_row_params_missing_horse_cd() -> None:
-    """_training_row_params: horse_cd がないと None を返す."""
-    data = {
-        "training_date": "2025-01-15",
-        "course_type": "W",
-    }
-    assert _training_row_params(data, 0) is None
+# =============================================================================
+# _training_row_params
+# =============================================================================
+class TestTrainingRowParams:
+    def test_missing_horse_cd(self) -> None:
+        data = {"training_date": "2025-06-15", "course_type": "HC"}
+        assert _training_row_params(data, 0) is None
+
+    def test_missing_training_date(self) -> None:
+        data = {"horse_cd": "H001", "course_type": "HC"}
+        assert _training_row_params(data, 0) is None
+
+    def test_missing_course_type(self) -> None:
+        data = {"horse_cd": "H001", "training_date": "2025-06-15"}
+        assert _training_row_params(data, 0) is None
+
+    def test_valid_minimal(self) -> None:
+        data = {
+            "horse_cd": "H001",
+            "training_date": "2025-06-15",
+            "course_type": "HC",
+        }
+        result = _training_row_params(data, 0)
+        assert result is not None
+        assert result["horse_cd_0"] == "H001"
+        assert result["training_date_0"] == "2025-06-15"
+        assert result["course_type_0"] == "HC"
+        assert result["training_timestamp_0"] is None
+        assert result["lap_times_0"] is None
+
+    def test_with_lap_times(self) -> None:
+        data = {
+            "horse_cd": "H001",
+            "training_date": "2025-06-15",
+            "course_type": "HC",
+            "lap_times": [12.5, 13.0, 12.8],
+        }
+        result = _training_row_params(data, 0)
+        assert result is not None
+        assert result["lap_times_0"] == "[12.5, 13.0, 12.8]"
+
+    def test_with_training_time(self) -> None:
+        data = {
+            "horse_cd": "H001",
+            "training_date": "2025-06-15",
+            "training_time": "0630",
+            "course_type": "HC",
+        }
+        result = _training_row_params(data, 0)
+        assert result is not None
+        assert result["training_timestamp_0"] == datetime(2025, 6, 15, 6, 30, 0)
+
+    def test_with_invalid_training_time(self) -> None:
+        data = {
+            "horse_cd": "H001",
+            "training_date": "2025-06-15",
+            "training_time": "2560",
+            "course_type": "HC",
+        }
+        result = _training_row_params(data, 0)
+        assert result is not None
+        assert result["training_timestamp_0"] is None
+
+    def test_with_short_training_time(self) -> None:
+        data = {
+            "horse_cd": "H001",
+            "training_date": "2025-06-15",
+            "training_time": "06",
+            "course_type": "HC",
+        }
+        result = _training_row_params(data, 0)
+        assert result is not None
+        assert result["training_timestamp_0"] is None
+
+    def test_index_param(self) -> None:
+        data = {
+            "horse_cd": "H001",
+            "training_date": "2025-06-15",
+            "course_type": "HC",
+        }
+        result = _training_row_params(data, 5)
+        assert result is not None
+        assert "horse_cd_5" in result
 
 
-def test_training_row_params_missing_training_date() -> None:
-    """_training_row_params: training_date がないと None を返す."""
-    data = {
-        "horse_cd": "1234567890",
-        "course_type": "W",
-    }
-    assert _training_row_params(data, 0) is None
+# =============================================================================
+# _dedupe_rows_by_key
+# =============================================================================
+class TestDedupeRowsByKey:
+    def test_empty(self) -> None:
+        assert _dedupe_rows_by_key([], ["a", "b"]) == []
+
+    def test_no_duplicates(self) -> None:
+        rows = [
+            {"a": 1, "b": 2, "val": "x"},
+            {"a": 1, "b": 3, "val": "y"},
+        ]
+        result = _dedupe_rows_by_key(rows, ["a", "b"])
+        assert len(result) == 2
+
+    def test_duplicate_last_wins(self) -> None:
+        rows = [
+            {"a": 1, "b": 2, "val": "old"},
+            {"a": 1, "b": 2, "val": "new"},
+        ]
+        result = _dedupe_rows_by_key(rows, ["a", "b"])
+        assert len(result) == 1
+        assert result[0]["val"] == "new"
 
 
-def test_training_row_params_missing_course_type() -> None:
-    """_training_row_params: course_type がないと None を返す."""
-    data = {
-        "horse_cd": "1234567890",
-        "training_date": "2025-01-15",
-    }
-    assert _training_row_params(data, 0) is None
+# =============================================================================
+# ensure_stub_horses_for_training_batch
+# =============================================================================
+class TestEnsureStubHorsesForTrainingBatch:
+    def test_empty(self) -> None:
+        conn = MagicMock()
+        ensure_stub_horses_for_training_batch(conn, [])
+        conn.execute.assert_not_called()
+
+    def test_all_none(self) -> None:
+        conn = MagicMock()
+        ensure_stub_horses_for_training_batch(conn, [None, None])
+        conn.execute.assert_not_called()
+
+    def test_all_existing(self) -> None:
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = [("H001",), ("H002",)]
+        ensure_stub_horses_for_training_batch(conn, ["H001", "H002"])
+        # SELECT のみ
+        assert conn.execute.call_count == 1
+
+    def test_missing_horse(self) -> None:
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = [("H001",)]
+        ensure_stub_horses_for_training_batch(conn, ["H001", "H002"])
+        # SELECT + INSERT for H002
+        assert conn.execute.call_count == 2
+
+    def test_dedup(self) -> None:
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = []
+        ensure_stub_horses_for_training_batch(conn, ["H001", "H001", "H001"])
+        # SELECT + INSERT (1 unique)
+        assert conn.execute.call_count == 2
 
 
-def test_training_row_params_invalid_time() -> None:
-    """_training_row_params: training_time が不正でも None にならない（timestamp は None）."""
-    data = {
-        "horse_cd": "1234567890",
-        "training_date": "2025-01-15",
-        "training_time": "invalid",
-        "course_type": "W",
-    }
-    result = _training_row_params(data, 0)
-    assert result is not None
-    assert result["training_timestamp_0"] is None
+# =============================================================================
+# upsert_training_records_batch
+# =============================================================================
+class TestUpsertTrainingRecordsBatch:
+    def test_empty(self) -> None:
+        conn = MagicMock()
+        upsert_training_records_batch(conn, [])
+        conn.execute.assert_not_called()
+
+    def test_missing_required(self) -> None:
+        """必須フィールド不足 → 全スキップ."""
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = []
+        rows = [{"horse_cd": "H001"}]  # training_date, course_type 不足
+        upsert_training_records_batch(conn, rows)
+        # ensure_stub は呼ばれるが、INSERT は呼ばれない
+        # (params_list が空で return)
+
+    def test_single_valid(self) -> None:
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = [("H001",)]
+        rows = [
+            {
+                "horse_cd": "H001",
+                "training_date": "2025-06-15",
+                "training_time": "0630",
+                "course_type": "HC",
+                "training_course_cd": "01",
+            }
+        ]
+        upsert_training_records_batch(conn, rows)
+        # SELECT (ensure_stub) + INSERT
+        assert conn.execute.call_count >= 2
+
+    def test_dedup_within_batch(self) -> None:
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = [("H001",)]
+        rows = [
+            {
+                "horse_cd": "H001",
+                "training_date": "2025-06-15",
+                "training_time": "0630",
+                "course_type": "HC",
+                "training_course_cd": "01",
+                "furlong_4_time": "50.0",
+            },
+            {
+                "horse_cd": "H001",
+                "training_date": "2025-06-15",
+                "training_time": "0630",
+                "course_type": "HC",
+                "training_course_cd": "01",
+                "furlong_4_time": "51.0",
+            },
+        ]
+        upsert_training_records_batch(conn, rows)
+        # 重複除外後 1 件
+        assert conn.execute.call_count >= 2
 
 
-def test_training_row_params_lap_times_json() -> None:
-    """_training_row_params: lap_times が JSON 文字列に変換される."""
-    data = {
-        "horse_cd": "1234567890",
-        "training_date": "2025-01-15",
-        "training_time": "0630",
-        "course_type": "W",
-        "lap_times": [12.5, 13.0],
-    }
-    result = _training_row_params(data, 0)
-    assert result is not None
-    assert result["lap_times_0"] == "[12.5, 13.0]"
+# =============================================================================
+# upsert_training_record（単件）
+# =============================================================================
+class TestUpsertTrainingRecord:
+    def test_missing_horse_cd(self) -> None:
+        engine = MagicMock()
+        upsert_training_record(
+            engine, {"training_date": "2025-06-15", "course_type": "HC"}
+        )
+        engine.begin.assert_not_called()
 
+    def test_missing_training_date(self) -> None:
+        engine = MagicMock()
+        upsert_training_record(engine, {"horse_cd": "H001", "course_type": "HC"})
+        engine.begin.assert_not_called()
 
-def test_training_row_params_no_lap_times() -> None:
-    """_training_row_params: lap_times がないときは None."""
-    data = {
-        "horse_cd": "1234567890",
-        "training_date": "2025-01-15",
-        "course_type": "W",
-    }
-    result = _training_row_params(data, 0)
-    assert result is not None
-    assert result["lap_times_0"] is None
+    def test_missing_course_type(self) -> None:
+        engine = MagicMock()
+        upsert_training_record(
+            engine, {"horse_cd": "H001", "training_date": "2025-06-15"}
+        )
+        engine.begin.assert_not_called()
 
+    def test_valid_horse_exists(self) -> None:
+        engine = MagicMock()
+        conn = MagicMock()
+        engine.begin.return_value.__enter__ = MagicMock(return_value=conn)
+        engine.begin.return_value.__exit__ = MagicMock(return_value=False)
+        # SELECT 1 FROM horses: 存在する
+        conn.execute.return_value.fetchone.return_value = (1,)
+        data = {
+            "horse_cd": "H001",
+            "training_date": "2025-06-15",
+            "training_time": "0630",
+            "course_type": "HC",
+        }
+        upsert_training_record(engine, data)
+        # SELECT horses + INSERT training_records
+        assert conn.execute.call_count == 2
 
-# --- _dedupe_rows_by_key ---
+    def test_valid_horse_not_exists(self) -> None:
+        engine = MagicMock()
+        conn = MagicMock()
+        engine.begin.return_value.__enter__ = MagicMock(return_value=conn)
+        engine.begin.return_value.__exit__ = MagicMock(return_value=False)
+        # SELECT 1 FROM horses: 存在しない
+        conn.execute.return_value.fetchone.return_value = None
+        data = {
+            "horse_cd": "H001",
+            "training_date": "2025-06-15",
+            "course_type": "HC",
+        }
+        upsert_training_record(engine, data)
+        # SELECT horses + INSERT stub + INSERT training_records
+        assert conn.execute.call_count == 3
 
-
-def test_dedupe_rows_by_key_unique() -> None:
-    """_dedupe_rows_by_key: 一意なキーのときはそのまま返す."""
-    rows = [
-        {"horse_cd": "AAA", "training_date": "2025-01-01", "course_type": "W"},
-        {"horse_cd": "BBB", "training_date": "2025-01-01", "course_type": "W"},
-    ]
-    result = _dedupe_rows_by_key(rows, ["horse_cd", "training_date", "course_type"])
-    assert len(result) == 2
-
-
-def test_dedupe_rows_by_key_duplicate() -> None:
-    """_dedupe_rows_by_key: 重複があるとき最後の行を採用する."""
-    rows = [
-        {
-            "horse_cd": "AAA",
-            "training_date": "2025-01-01",
-            "course_type": "W",
-            "note": "first",
-        },
-        {
-            "horse_cd": "AAA",
-            "training_date": "2025-01-01",
-            "course_type": "W",
-            "note": "second",
-        },
-    ]
-    result = _dedupe_rows_by_key(rows, ["horse_cd", "training_date", "course_type"])
-    assert len(result) == 1
-    assert result[0]["note"] == "second"
-
-
-def test_dedupe_rows_by_key_empty() -> None:
-    """_dedupe_rows_by_key: 空リストは空リストを返す."""
-    assert _dedupe_rows_by_key([], ["horse_cd"]) == []
+    def test_with_lap_times(self) -> None:
+        engine = MagicMock()
+        conn = MagicMock()
+        engine.begin.return_value.__enter__ = MagicMock(return_value=conn)
+        engine.begin.return_value.__exit__ = MagicMock(return_value=False)
+        conn.execute.return_value.fetchone.return_value = (1,)
+        data = {
+            "horse_cd": "H001",
+            "training_date": "2025-06-15",
+            "course_type": "HC",
+            "lap_times": [12.5, 13.0],
+        }
+        upsert_training_record(engine, data)
+        assert conn.execute.call_count == 2

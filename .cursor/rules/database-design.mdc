@@ -131,6 +131,7 @@ alwaysApply: true
 - **パーティショニング**: 年単位でパーティショニング（`race_entries`, `odds_win_history`等）
 - **マテリアライズドビュー**: 統計データの事前計算（`mv_horse_statistics`等）
 - **配列型**: `NUMERIC[]`型でラップタイム等を保持
+- **pgvector**: ベクトル類似度検索（ML エンベディング用）
 
 ### 7. インデックス戦略
 
@@ -153,14 +154,20 @@ alwaysApply: true
 
 **ゴーストレコード（スタブ）パターンによるデータロード順序依存の解消。**
 
-- マスタデータ（`jockeys`, `trainers`, `owners`, `horses`）が存在しない場合、自動的に`is_stub = TRUE`で作成
+- マスタデータ（`jockeys`, `trainers`, `owners`, `breeders`, `horses`）が存在しない場合、自動的に`is_stub = TRUE`で作成
 - 後続のマスタデータロードで正規データで上書き（`is_stub = FALSE`）
-- 残留ゴースト検知: 3日以上経過しても`is_stub = TRUE`のままのレコードを検知・アラート
+- 残留ゴースト検知: 7日以上経過しても`is_stub = TRUE`のままのレコードを検知・アラート
+
+**ゴーストレコードトリガー**:
+
+- `horses` INSERT/UPDATE 時: `ensure_horse_master_refs()` → 参照先の `trainers`, `breeders`, `owners` のスタブを自動作成
+- `jockeys` INSERT/UPDATE 時: `ensure_trainer_exists()` → 参照先の `trainers` のスタブを自動作成
+- `race_entries` INSERT 時: `ensure_jockey_exists()`, `ensure_trainer_exists()`, `ensure_owner_exists()`, `ensure_horse_exists()` → 参照先マスタのスタブを自動作成
 
 **外部キー制約**:
 
-- 必須の外部キー制約は設定する（`race_entries` → `races`, `horses`, `jockeys`, `trainers`, `owners`、`horses` → `trainers`, `breeders`, `owners`）
-- `horses` → `trainers`, `breeders`, `owners` はゴーストレコードトリガー（`ensure_horse_master_refs()`）で参照先マスタの存在を保証する
+- 必須の外部キー制約は設定する（`race_entries` → `races`, `horses`, `jockeys`, `trainers`, `owners`、`horses` → `trainers`, `breeders`, `owners`、`jockeys` → `trainers`）
+- 上記のゴーストレコードトリガーにより、FK 参照先マスタの存在を保証する
 - 自己参照（`horses.sire_cd` → `horses.horse_cd`）は外部キー制約を設定しない（初期ロード時の循環参照回避）
 - `race_events`, `race_entry_snapshots` はイベントログ・スナップショットの性質上、FK制約を設定しない（疎結合設計）
 
@@ -275,7 +282,7 @@ alwaysApply: true
 
 **システムの健全性を維持するため、定期的に実行すべき監査クエリ。**
 
-- 残留ゴースト検知: 3日以上経過しても`is_stub = TRUE`のままのレコードを検知
+- 残留ゴースト検知: 7日以上経過しても`is_stub = TRUE`のままのレコードを検知（`check-stubs` コマンド）
 - データ整合性チェック: `race_entries.race_date`と`races.race_date`の一致確認
 - レコード数整合性: 出走馬が0頭のレースがないか確認
 - マスタ参照整合性: 外部キー参照の整合性確認

@@ -7,50 +7,79 @@ alwaysApply: true
 
 ## 原則
 
-コードの作成・修正時は、**`docs/references`** 内の仕様を必ず参照し、記載された制約と注意事項に従うこと。
+コードの作成・修正時は、**`docs/references/`** 内の仕様を必ず参照し、記載された制約と注意事項に従うこと。
 
 ## 参照リソース
 
 | 種別 | パス |
-| ------ | ------ |
+| --- | --- |
 | JV-Data IF仕様書 | `docs/references/JVData_IF_Specifications.pdf` |
-| JV-Data仕様（CSV） | `docs/references/JVData_Specifications_*.csv`（class / code / format） |
+| JV-Data仕様（CSV） | `docs/references/csv/JVData_Specifications_class.csv`（データ種別・レコード種別） |
+|  | `docs/references/csv/JVData_Specifications_code.csv`（コード表） |
+|  | `docs/references/csv/JVData_Specifications_format.csv`（レコードフォーマット） |
+| JV-Data仕様（Excel） | `docs/references/JVData_Specifications.xlsx` |
 | JV-Data構造体（C#） | `docs/references/JVData_Struct.cs` |
 
 データベース設計・ETL・API連携はいずれも上記を参照先とすること。
 
 ## 実装時の原則
 
-### メソッド呼び出し
+### JV-Link COM API（`infra/jra_api.py`）
 
-- COMメソッドの呼び出しは `JVData_IF_Specifications.pdf` 等の仕様に基づくこと
+- JV-Link は **32bit 専用 COM** であり、32bit Python が必須である
+- COM 初期化は STA モード（`COINIT_APARTMENTTHREADED`）で行うこと
+- COMメソッドの呼び出しは `JVData_IF_Specifications.pdf` の仕様に基づくこと
 - パラメータの型・順序・出力（byref）の扱いを仕様どおりに実装すること
 - エラーは仕様に記載されたコード・メッセージに基づいて処理すること
+- `PumpWaitingMessages()` を `JVRead` / `JVGets` 前に呼び出してデッドロックを防ぐこと
+- バッファは事前確保すること（空文字列はヒープ破損を引き起こす）
+- VARIANT は値を即座に抽出し、オブジェクトを削除してメモリリークを防ぐこと
 
-### データ構造体のパース
+### データ構造体のパース（`parsers/`）
 
-- **データをパースする際は、構造体 `docs/references/JVData_Struct.cs` を必ず参照し、それに基づいて実装すること。** フィールド名・オフセット・バイト長・型は構造体定義に従うこと。
-- C# 構造体は **1-based バイト位置**（`MidB2S(ref bBuff, bSt, bLen)` の bSt）で定義されているため、Python の 0-based オフセットは **bSt - 1** で計算すること。
-- 構造体のパースは `JVData_Struct.cs` および JVData_Specifications_*.csv の定義に基づくこと
-- バイトオーダー（リトルエンディアン/ビッグエンディアン）を正確に扱うこと
-- 文字列は Shift-JIS、構造体のアライメント・パディングに注意すること
+- **データをパースする際は、構造体 `docs/references/JVData_Struct.cs` を必ず参照し、それに基づいて実装すること。** フィールド名・オフセット・バイト長・型は構造体定義に従うこと
+- C# 構造体は **1-based バイト位置**（`MidB2S(ref bBuff, bSt, bLen)` の bSt）で定義されているため、Python の 0-based オフセットは **bSt - 1** で計算すること
+- レコードフォーマットの詳細は `docs/references/csv/JVData_Specifications_format.csv` を参照すること
+- 文字列は **Shift-JIS** でデコードすること（`parsers/_common.py` の `extract_string()` を使用）
+- パーサー関数は `bytes` を受け取り `Optional[dict[str, Any]]` を返すこと
+- パースエラー時は `None` を返す Fail-Soft 設計とすること
+- レコード種別のディスパッチは `parsers/__init__.py` の `parse_record()` で行うこと
 
-### データ型・COM連携
+### データローダー（`loaders/`）
 
-- Python と COM（VARIANT、BSTR 等）の変換は仕様の定義に従うこと
-- `win32com.client` 利用時も上記仕様を満たすこと
+- SQLAlchemy Core の `pg_insert().on_conflict_do_update()` で Upsert を行うこと
+- バッチ処理には `insertmanyvalues`（SQLAlchemy 2.0+）を使用すること
+- マスタデータが未登録の場合はゴーストレコード（`is_stub=TRUE`）を自動作成すること（`loaders/masters/stubs.py`）
+- コード値の正規化は `loaders/_common.py` のユーティリティを使用すること
+
+### ETL パイプライン（`orchestration/`）
+
+- データロードは 5 フェーズで実行される: `masters`, `races`, `odds`, `mining`, `pedigree`
+- 読み取りループ（`run_read_loop()`）が JV-Link API からレコードを読み取り、パースし、ローダーに渡す
+- バッファ（`orchestration/buffers/`）でバッチ処理を行い、DB ラウンドトリップを削減する
+- 進捗追跡により中断からの再開が可能である
+- COM メモリ管理のため、200 レコードごとに GC を実行する
+
+### リアルタイム API（`api.py`）
+
+- FastAPI ベースのリアルタイムデータ取得 API である
+- エンドポイント: `/health`, `/realtime/race`, `/realtime/kaisai`, `/realtime/dataspecs`
+- netkeiba 形式（YYYYJJKKDDRR）と JVLink 形式（YYYYMMDDJJRR）の自動変換に対応する
 
 ## 実装手順
 
-1. **仕様確認**: 対象機能に関連する materials 内の PDF・CSV を確認する
-2. **構造確認**: データをパースする場合は **必ず `JVData_Struct.cs`** を参照し、JVData_Specifications_*.csv とあわせてデータ構造（フィールド・オフセット・長さ）を確認する
-3. **実装**: 上記に基づいて実装する
-4. **検証**: 仕様と一致していることを確認する
+1. **仕様確認**: 対象機能に関連する `docs/references/` 内の PDF・CSV・構造体を確認する
+2. **構造確認**: データをパースする場合は **必ず `JVData_Struct.cs`** を参照し、`JVData_Specifications_format.csv` とあわせてデータ構造（フィールド・オフセット・長さ）を確認する
+3. **既存実装確認**: `parsers/`, `loaders/`, `orchestration/` の既存パターンを確認し、一貫性を保つこと
+4. **実装**: 上記に基づいて実装する
+5. **検証**: 仕様と一致していることを確認する
 
 ## 禁止・制約
 
-- **推測禁止**: materials に記載のない挙動は実装しないこと
+- **推測禁止**: `docs/references/` に記載のない挙動は実装しないこと
 - **JV-Link**: 32bit 専用 COM であることを常に考慮すること
+- **パーサー直接呼び出し禁止**: レコードのディスパッチは `parse_record()` 経由で行うこと
+- **生 SQL 禁止**: ローダーでは SQLAlchemy Core の Table オブジェクトを使用すること（スキーマ定義は `schemas/init.sql`）
 
 ## 参考リンク
 
