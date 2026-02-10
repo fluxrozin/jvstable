@@ -5,9 +5,7 @@ apply_ys_schedule, _apply_graded_races をテストする。
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, call, patch
-
-import pytest
+from unittest.mock import MagicMock, patch
 
 from jvstable.loaders.schedule import _apply_graded_races, apply_ys_schedule
 
@@ -35,10 +33,13 @@ class TestApplyYsSchedule:
         mock_result_entries.rowcount = 15
         conn.execute.side_effect = [mock_result_races, mock_result_entries]
 
-        result = apply_ys_schedule(conn, {
-            "race_id_prefix": "2025060308",
-            "data_division": "9",
-        })
+        result = apply_ys_schedule(
+            conn,
+            {
+                "race_id_prefix": "2025060308",
+                "data_division": "9",
+            },
+        )
         assert result == 3
         assert conn.execute.call_count == 2
 
@@ -48,10 +49,13 @@ class TestApplyYsSchedule:
         mock_result = MagicMock()
         mock_result.rowcount = 0
         conn.execute.return_value = mock_result
-        result = apply_ys_schedule(conn, {
-            "race_id_prefix": "2025060308",
-            "data_division": "9",
-        })
+        result = apply_ys_schedule(
+            conn,
+            {
+                "race_id_prefix": "2025060308",
+                "data_division": "9",
+            },
+        )
         assert result == 0
         assert conn.execute.call_count == 1  # entries 更新は呼ばれない
 
@@ -63,10 +67,13 @@ class TestApplyYsSchedule:
         mock_result_entries = MagicMock()
         mock_result_entries.rowcount = 10
         conn.execute.side_effect = [mock_result_races, mock_result_entries]
-        result = apply_ys_schedule(conn, {
-            "race_id_prefix": "2025060308",
-            "data_division": "0",
-        })
+        result = apply_ys_schedule(
+            conn,
+            {
+                "race_id_prefix": "2025060308",
+                "data_division": "0",
+            },
+        )
         assert result == 2
         assert conn.execute.call_count == 2
 
@@ -76,10 +83,13 @@ class TestApplyYsSchedule:
         mock_result = MagicMock()
         mock_result.rowcount = 0
         conn.execute.return_value = mock_result
-        result = apply_ys_schedule(conn, {
-            "race_id_prefix": "2025060308",
-            "data_division": "0",
-        })
+        result = apply_ys_schedule(
+            conn,
+            {
+                "race_id_prefix": "2025060308",
+                "data_division": "0",
+            },
+        )
         assert result == 0
 
     @patch("jvstable.loaders.schedule.sync_race_entries_redundant_by_prefix")
@@ -89,11 +99,14 @@ class TestApplyYsSchedule:
         mock_result = MagicMock()
         mock_result.rowcount = 12
         conn.execute.return_value = mock_result
-        result = apply_ys_schedule(conn, {
-            "race_id_prefix": "2025060308",
-            "data_division": "1",
-            "weekday_cd": "6",
-        })
+        result = apply_ys_schedule(
+            conn,
+            {
+                "race_id_prefix": "2025060308",
+                "data_division": "1",
+                "weekday_cd": "6",
+            },
+        )
         assert result == 12
         mock_sync.assert_called_once_with(conn, "2025060308")
 
@@ -104,16 +117,21 @@ class TestApplyYsSchedule:
         mock_result = MagicMock()
         mock_result.rowcount = 0
         conn.execute.return_value = mock_result
-        result = apply_ys_schedule(conn, {
-            "race_id_prefix": "2025060308",
-            "data_division": "1",
-        })
+        result = apply_ys_schedule(
+            conn,
+            {
+                "race_id_prefix": "2025060308",
+                "data_division": "1",
+            },
+        )
         assert result == 0
         mock_sync.assert_called_once()
 
     @patch("jvstable.loaders.schedule._apply_graded_races")
     @patch("jvstable.loaders.schedule.sync_race_entries_redundant_by_prefix")
-    def test_with_graded_races(self, mock_sync: MagicMock, mock_graded: MagicMock) -> None:
+    def test_with_graded_races(
+        self, mock_sync: MagicMock, mock_graded: MagicMock
+    ) -> None:
         """重賞案内がある場合."""
         mock_graded.return_value = 2
         conn = MagicMock()
@@ -121,12 +139,15 @@ class TestApplyYsSchedule:
         mock_result.rowcount = 12
         conn.execute.return_value = mock_result
         graded = [{"toku_num": "1234", "nkai": "50", "grade_cd": "A"}]
-        result = apply_ys_schedule(conn, {
-            "race_id_prefix": "2025060308",
-            "data_division": "1",
-            "weekday_cd": "6",
-            "graded_races": graded,
-        })
+        result = apply_ys_schedule(
+            conn,
+            {
+                "race_id_prefix": "2025060308",
+                "data_division": "1",
+                "weekday_cd": "6",
+                "graded_races": graded,
+            },
+        )
         assert result == 14
         mock_graded.assert_called_once()
 
@@ -153,15 +174,19 @@ class TestApplyGradedRaces:
         mock_result = MagicMock()
         mock_result.rowcount = 1
         conn.execute.return_value = mock_result
-        result = _apply_graded_races(conn, "2025060308", [
-            {
-                "toku_num": "1234",
-                "nkai": "50",
-                "grade_cd": "A",
-                "weight_class_cd": "1",
-                "qualification_cd": "010",
-            },
-        ])
+        result = _apply_graded_races(
+            conn,
+            "2025060308",
+            [
+                {
+                    "toku_num": "1234",
+                    "nkai": "50",
+                    "grade_cd": "A",
+                    "weight_class_cd": "1",
+                    "qualification_cd": "010",
+                },
+            ],
+        )
         assert result == 1
         conn.execute.assert_called_once()
 
@@ -170,9 +195,13 @@ class TestApplyGradedRaces:
         mock_result = MagicMock()
         mock_result.rowcount = 1
         conn.execute.return_value = mock_result
-        result = _apply_graded_races(conn, "2025060308", [
-            {"toku_num": "1234", "nkai": "50"},
-            {"toku_num": "5678", "nkai": "10"},
-        ])
+        result = _apply_graded_races(
+            conn,
+            "2025060308",
+            [
+                {"toku_num": "1234", "nkai": "50"},
+                {"toku_num": "5678", "nkai": "10"},
+            ],
+        )
         assert result == 2
         assert conn.execute.call_count == 2

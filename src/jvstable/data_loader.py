@@ -1,9 +1,11 @@
 """データ取得・加工・保存のメインモジュール."""
 
 import logging
+import os
 import threading
 import time
 from datetime import date, timedelta, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
 from sqlalchemy import text
@@ -18,11 +20,16 @@ from jvstable.infra.database import (
     create_engine_from_env,
     get_etl_watermark,
 )
+from jvstable.infra.dump_reader import (
+    DumpFileIterator,
+    DumpResult,
+    is_dump_complete,
+    result_from_dump_file,
+)
 from jvstable.orchestration.buffers import (
     CoursesBuffer,
     TrainingBuffer,
 )
-from jvstable.orchestration.constants import JV_READ_BUFFER_SIZE
 from jvstable.orchestration.metrics import (
     emit_phase_metrics as _emit_phase_metrics,
 )
@@ -37,6 +44,11 @@ from jvstable.orchestration.phase_loaders import (
     load_odds_phase,
     load_pedigree_phase,
     load_races_phase,
+)
+from jvstable.orchestration.progress import (
+    get_progress_key,
+    load_progress,
+    save_progress_run,
 )
 from jvstable.parsers import parse_record
 
@@ -71,6 +83,7 @@ class DataLoader:
         # race_id 存在チェックのキャッシュ（パフォーマンス最適化・並列時は Lock で保護）
         self._race_id_cache: set[str] = set()
         self._race_id_cache_lock = threading.Lock()
+        self._phase_order_logged: bool = False
 
     def check_db_connection(self) -> None:
         """DB に接続可能か事前確認する.
@@ -252,7 +265,11 @@ class DataLoader:
             phase,
             option_label,
         )
-        logger.info("推奨フェーズ実行順序: masters → pedigree → races → odds → mining")
+        if not self._phase_order_logged:
+            logger.info(
+                "推奨フェーズ実行順序: masters → pedigree → races → odds → mining"
+            )
+            self._phase_order_logged = True
         if phase in ("masters", "odds", "mining", "pedigree"):
             logger.info("取得対象: %s", target_desc)
         elif phase == "races":
@@ -261,23 +278,30 @@ class DataLoader:
             )
             logger.info("  続けて COMM/SLOP/WOOD/YSCH → courses/training_records/races")
 
+        dump_path: Optional[str] = None
         try:
             if phase == "masters":
                 return load_masters_phase(config, started_at)
             if phase == "pedigree":
                 return load_pedigree_phase(config, started_at)
+            if phase == "mining":
+                return load_mining_phase(config, started_at)
 
-            # JVOpen の戻り値: 0=正常, -1=該当データなし(正常), -2=キャンセル, それ以外=エラー
-            # -1 と -2 はリトライ不要なので、-3 以下の場合のみリトライする
-            return_code, readcount, downloadcount, lastfiletimestamp = with_retry(
-                lambda: self.api.jv_open(
-                    dataspec="RACE",
-                    fromtime=config.race_fromtime,
-                    option=config.option,
-                ),
-                should_retry=lambda r: r[0] < -2,
-                delays=(1.0, 2.0, 4.0),
+            # races / odds: RACE データをダンプ（ダンプファイル再利用対応）
+            progress_key = get_progress_key(
+                config.start_date, config.end_date, phase, config.use_setup
             )
+            dump_path, dump_result = self._get_or_create_dump(
+                progress_key=progress_key,
+                dump_label=f"RACE_{phase}",
+                dataspec="RACE",
+                fromtime=config.race_fromtime,
+                option=config.option,
+            )
+
+            return_code = dump_result.return_code
+            readcount = dump_result.read_count
+            lastfiletimestamp = dump_result.timestamp
 
             if return_code != 0 or readcount == 0:
                 if return_code != 0:
@@ -289,8 +313,8 @@ class DataLoader:
                     )
                 else:
                     logger.info("該当するデータがありません(phase=%s)", phase)
+                self._cleanup_dump(dump_path)
                 elapsed = time.monotonic() - started_at
-                # データなしまたはエラーの場合は空の record_count_by_spec を返す
                 return _emit_phase_metrics(
                     phase,
                     elapsed,
@@ -299,37 +323,153 @@ class DataLoader:
                     {},
                 )
 
+            # dump_file を LoadConfig に保存（phase loaders が参照する）
+            config.dump_file = dump_path
+
             if phase == "races":
-                return load_races_phase(
-                    config, started_at, readcount, downloadcount, lastfiletimestamp
+                result = load_races_phase(
+                    config,
+                    started_at,
+                    readcount,
+                    dump_result.download_count,
+                    lastfiletimestamp,
                 )
-
-            if phase == "odds":
-                return load_odds_phase(
-                    config, started_at, readcount, downloadcount, lastfiletimestamp
+            elif phase == "odds":
+                result = load_odds_phase(
+                    config,
+                    started_at,
+                    readcount,
+                    dump_result.download_count,
+                    lastfiletimestamp,
                 )
+            else:
+                # 未知のフェーズ（到達しないはず）
+                elapsed = time.monotonic() - started_at
+                logger.info(
+                    "データ取得完了: 最終タイムスタンプ=%s (合計 %s)",
+                    lastfiletimestamp,
+                    _format_elapsed(elapsed),
+                )
+                result = None
 
-            if phase == "mining":
-                return load_mining_phase(config, started_at)
-
-            # 未知のフェーズ（到達しないはず）
-            elapsed = time.monotonic() - started_at
-            logger.info(
-                "データ取得完了: 最終タイムスタンプ=%s (合計 %s)",
-                lastfiletimestamp,
-                _format_elapsed(elapsed),
-            )
-            return None
+            # 成功 → ダンプファイルを削除
+            self._cleanup_dump(dump_path)
+            return result
 
         except Exception as e:
+            # エラー時はダンプファイルを保持（レジュームで再利用するため）
             logger.error(f"データ取得に失敗: {e}")
             raise
-        finally:
-            # JVCloseでリソースを解放
+
+    # ──────────────────────────────────────────────────
+    #  ダンプモード: ヘルパーメソッド
+    # ──────────────────────────────────────────────────
+
+    def _get_or_create_dump(
+        self,
+        *,
+        progress_key: str,
+        dump_label: str,
+        dataspec: str,
+        fromtime: str,
+        option: int,
+        dump_file_key: str = "dump_file",
+    ) -> tuple[str, DumpResult]:
+        """既存ダンプファイルの再利用を試み、なければ新規ダンプを作成する.
+
+        レジューム時にダンプ済みファイルが残っていれば再利用し、
+        JV-Link からの再ダンプをスキップする。
+
+        Args:
+            progress_key: 進捗キー
+            dump_label: ダンプファイルのラベル
+            dataspec: データ種別（RACE, DIFF, DIFN, MING, BLDN 等）
+            fromtime: 開始時刻
+            option: JV-Link オプション
+            dump_file_key: 進捗に保存するダンプファイルのキー名
+
+        Returns:
+            (dump_path, DumpResult) のタプル
+        """
+        progress_data = load_progress().get(progress_key, {})
+        existing_dump = progress_data.get(dump_file_key)
+
+        if existing_dump and is_dump_complete(existing_dump):
+            logger.info(
+                "前回のダンプファイルを再利用: %s (dataspec=%s)",
+                existing_dump,
+                dataspec,
+            )
+            return existing_dump, result_from_dump_file(existing_dump)
+
+        # 既存ファイルが不完全な場合は削除
+        if existing_dump:
+            self._cleanup_dump(existing_dump)
+
+        # 新規ダンプ
+        dump_path = self._make_dump_path(dump_label)
+        dump_result = self._dump_with_retry(
+            dataspec=dataspec,
+            fromtime=fromtime,
+            option=option,
+            output_path=dump_path,
+        )
+        # ダンプ成功 → パスを進捗に保存（レジュームで再利用可能にする）
+        save_progress_run(progress_key, {dump_file_key: dump_path})
+        return dump_path, dump_result
+
+    @staticmethod
+    def _make_dump_path(label: str) -> str:
+        """一時ダンプファイルのパスを生成する.
+
+        Args:
+            label: ファイル名に含めるラベル（例: "RACE_odds"）
+
+        Returns:
+            ダンプファイルの絶対パス
+        """
+        dump_dir = Path("data") / "dump"
+        dump_dir.mkdir(parents=True, exist_ok=True)
+        return str(dump_dir / f"{label}_{int(time.time())}.jsonl")
+
+    @staticmethod
+    def _cleanup_dump(dump_path: Optional[str]) -> None:
+        """ダンプファイルを削除する（存在する場合のみ）."""
+        if dump_path and os.path.exists(dump_path):
             try:
-                self.api.jv_close()
-            except Exception as e:
-                logger.warning(f"JVCloseエラー: {e}")
+                os.unlink(dump_path)
+                logger.debug("ダンプファイルを削除: %s", dump_path)
+            except OSError as e:
+                logger.debug("ダンプファイル削除失敗: %s (%s)", dump_path, e)
+
+    def _dump_with_retry(
+        self,
+        dataspec: str,
+        fromtime: str,
+        option: int,
+        output_path: str,
+    ) -> DumpResult:
+        """ダンプ実行（リトライ付き）.
+
+        Args:
+            dataspec: データ種別
+            fromtime: 開始時刻
+            option: JV-Link オプション
+            output_path: 出力パス
+
+        Returns:
+            DumpResult: ダンプ結果メタデータ
+        """
+        return with_retry(
+            lambda: self.api.dump_data(
+                dataspec=dataspec,
+                fromtime=fromtime,
+                option=option,
+                output_path=output_path,
+            ),
+            should_retry=lambda r: r.return_code < -2,
+            delays=(1.0, 2.0, 4.0),
+        )
 
     def _process_auxiliary_stream(
         self,
@@ -338,7 +478,7 @@ class DataLoader:
         fromtime_aux: str,
         option: int,
     ) -> int:
-        """1 つの補助ストリーム（COMM/SLOP/WOOD）を処理する.
+        """1 つの補助ストリーム（COMM/SLOP/WOOD）を処理する（ダンプモード）.
 
         Args:
             dataspec: データ種別（COMM, SLOP, WOOD）
@@ -353,6 +493,7 @@ class DataLoader:
         use_training_batch = record_spec in ("HC", "WC")
         use_courses_batch = record_spec == "CS"
         count = 0
+        dump_path: Optional[str] = None
 
         try:
             logger.info(
@@ -361,30 +502,30 @@ class DataLoader:
                 record_spec,
                 save_target,
             )
-            # JVOpen: 0=正常, -1=データなし, -2=キャンセル, それ以外=エラー
-            return_code, readcount, downloadcount, _ = with_retry(
-                lambda d=dataspec, f=fromtime_aux, o=option: self.api.jv_open(
-                    dataspec=d, fromtime=f, option=o
-                ),
-                should_retry=lambda r: r[0] < -2 and r[1] != 0,
-                delays=(1.0, 2.0, 4.0),
+
+            # ダンプモード: C# が一括で読み取り → JSONL
+            dump_path = self._make_dump_path(f"{dataspec}_{record_spec}")
+            dump_result = self._dump_with_retry(
+                dataspec=dataspec,
+                fromtime=fromtime_aux,
+                option=option,
+                output_path=dump_path,
             )
-            if return_code != 0 or readcount == 0:
-                # データなしは正常動作のためINFOレベル（return_code=-1はJV-Link仕様で「該当なし」を意味）
+
+            if dump_result.return_code != 0 or dump_result.read_count == 0:
                 logger.info(
                     "該当するデータがありません(データ種別=%s, return_code=%s)",
                     dataspec,
-                    return_code,
+                    dump_result.return_code,
                 )
                 return 0
+
             logger.info(
-                "読み込み・処理開始: データ種別=%s, ファイル数=%s (ダウンロード=%s)",
+                "読み込み・処理開始: データ種別=%s, ファイル数=%s",
                 dataspec,
-                readcount,
-                downloadcount,
+                dump_result.read_count,
             )
-            if downloadcount > 0:
-                self._wait_for_download(downloadcount)
+
             # バッファクラスを使用（TrainingBuffer / CoursesBuffer）
             training_buf: Optional[TrainingBuffer] = None
             courses_buf: Optional[CoursesBuffer] = None
@@ -393,35 +534,22 @@ class DataLoader:
             if use_courses_batch:
                 courses_buf = CoursesBuffer(self.engine)
             try:
-                while True:
-                    rec = self.api.jv_read(JV_READ_BUFFER_SIZE)
-                    ret, data, _ = rec
-                    del rec  # COM 由来タプルを即座に解放
-                    if ret == 0:
-                        break
-                    if ret == -1:
-                        continue
-                    if ret == -3:
-                        # ダウンロード/解凍待ち
-                        import pythoncom as _pc
-
-                        _pc.PumpWaitingMessages()
-                        time.sleep(0.5)
-                        continue
-                    if ret < 0:
-                        raise RuntimeError(f"JVReadエラー: {ret}")
-                    if not data:
-                        continue
-                    parsed = parse_record(data)
-                    del data  # COM 由来データを即座に解放
-                    if parsed and parsed.get("record_spec") == record_spec:
-                        if use_training_batch and training_buf is not None:
-                            training_buf.add(parsed)
-                            count += 1
-                        elif use_courses_batch and courses_buf is not None:
-                            courses_buf.add(parsed)
-                            count += 1
-                    del parsed
+                with DumpFileIterator(dump_path) as dump_iter:
+                    for ret, data, _ in dump_iter:
+                        if ret == 0:
+                            break
+                        if ret <= 0 or not data:
+                            continue
+                        parsed = parse_record(data)
+                        del data
+                        if parsed and parsed.get("record_spec") == record_spec:
+                            if use_training_batch and training_buf is not None:
+                                training_buf.add(parsed)
+                                count += 1
+                            elif use_courses_batch and courses_buf is not None:
+                                courses_buf.add(parsed)
+                                count += 1
+                        del parsed
             finally:
                 if training_buf is not None:
                     try:
@@ -449,10 +577,7 @@ class DataLoader:
                 e,
             )
         finally:
-            try:
-                self.api.jv_close()
-            except Exception:
-                pass
+            self._cleanup_dump(dump_path)
         return count
 
     def _load_auxiliary_streams(
@@ -492,7 +617,7 @@ class DataLoader:
         fromtime_aux: str,
         option: int,
     ) -> int:
-        """YSCH（YS＝開催スケジュール）を開き、races に反映する.
+        """YSCH（YS＝開催スケジュール）を開き、races に反映する（ダンプモード）.
 
         Args:
             fromtime_aux: fromtime 文字列
@@ -504,47 +629,35 @@ class DataLoader:
         from jvstable.loaders.schedule import apply_ys_schedule
 
         count = 0
+        dump_path: Optional[str] = None
         try:
             logger.info("取得開始: データ種別=YSCH, レコード種別=YS → 保存先=races")
-            return_code, readcount, downloadcount, _ = with_retry(
-                lambda f=fromtime_aux, o=option: self.api.jv_open(
-                    dataspec="YSCH", fromtime=f, option=o
-                ),
-                should_retry=lambda r: r[0] < -2 and r[1] != 0,
-                delays=(1.0, 2.0, 4.0),
+
+            dump_path = self._make_dump_path("YSCH_YS")
+            dump_result = self._dump_with_retry(
+                dataspec="YSCH",
+                fromtime=fromtime_aux,
+                option=option,
+                output_path=dump_path,
             )
-            if return_code != 0 or readcount == 0:
+
+            if dump_result.return_code != 0 or dump_result.read_count == 0:
                 logger.info(
                     "該当するデータがありません(データ種別=YSCH, return_code=%s)",
-                    return_code,
+                    dump_result.return_code,
                 )
                 return 0
+
             logger.info(
-                "読み込み・処理開始: データ種別=YSCH, ファイル数=%s (ダウンロード=%s)",
-                readcount,
-                downloadcount,
+                "読み込み・処理開始: データ種別=YSCH, ファイル数=%s",
+                dump_result.read_count,
             )
-            if downloadcount > 0:
-                self._wait_for_download(downloadcount)
-            try:
-                while True:
-                    rec = self.api.jv_read(JV_READ_BUFFER_SIZE)
-                    ret, data, _ = rec
-                    del rec
+
+            with DumpFileIterator(dump_path) as dump_iter:
+                for ret, data, _ in dump_iter:
                     if ret == 0:
                         break
-                    if ret == -1:
-                        continue
-                    if ret == -3:
-                        # ダウンロード/解凍待ち
-                        import pythoncom as _pc
-
-                        _pc.PumpWaitingMessages()
-                        time.sleep(0.5)
-                        continue
-                    if ret < 0:
-                        raise RuntimeError(f"JVReadエラー: {ret}")
-                    if not data:
+                    if ret <= 0 or not data:
                         continue
                     parsed = parse_record(data)
                     del data
@@ -553,8 +666,7 @@ class DataLoader:
                             apply_ys_schedule(conn, parsed)
                         count += 1
                     del parsed
-            finally:
-                pass
+
             logger.info(
                 "保存完了: データ種別=YSCH, レコード種別=YS → races, %s件",
                 count,
@@ -565,10 +677,7 @@ class DataLoader:
                 e,
             )
         finally:
-            try:
-                self.api.jv_close()
-            except Exception:
-                pass
+            self._cleanup_dump(dump_path)
         return count
 
     def _wait_for_download(self, downloadcount: int) -> None:
@@ -610,18 +719,31 @@ class DataLoader:
         """
         データを読み込んで保存.
 
+        dump_file が指定されている場合は DumpFileIterator を使用して
+        ダンプファイルから読み取る（ダンプモード）。
+        指定されていない場合は従来どおり api.jv_read() で読み取る（ブリッジモード）。
+
         Args:
             options: 読み込み・保存オプション（ReadAndSaveOptions dataclass）
         """
         from jvstable.orchestration.read_loop import run_read_loop
 
-        run_read_loop(
-            engine=self.engine,
-            api=self.api,
-            options=options,
-            race_exists_cached=self._race_exists_cached,
-            post_eof_callback=self._clear_race_id_cache,
-        )
+        iterator: Optional[DumpFileIterator] = None
+        if options.dump_file:
+            iterator = DumpFileIterator(options.dump_file)
+            options.record_iter = iterator
+
+        try:
+            run_read_loop(
+                engine=self.engine,
+                api=self.api,
+                options=options,
+                race_exists_cached=self._race_exists_cached,
+                post_eof_callback=self._clear_race_id_cache,
+            )
+        finally:
+            if iterator:
+                iterator.close()
 
     def _race_exists(self, conn: Any, race_id: str) -> bool:
         """races に race_id が存在するか."""

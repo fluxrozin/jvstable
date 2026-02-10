@@ -1,41 +1,34 @@
 [project]
 name = "jvstable"
 version = "0.1.0"
-description = "Add your description here"
+description = "ETL tool for Japanese horse racing: imports JRA-VAN data and web sources into PostgreSQL"
 readme = "README.md"
 authors = [
     { name = "fluxrozin", email = "fluxrozin@gmail.com" }
 ]
-requires-python = ">=3.10,<3.13"
+requires-python = ">=3.12,<3.14"
 dependencies = [
     "alembic>=1.18.3",
     "beautifulsoup4>=4.14.3",
     "fastapi>=0.115.0",
     "flask>=3.1.2",
     "lxml>=6.0.2",
+    "numpy>=2.4.2",
     "openpyxl>=3.1.5",
-    "pg8000>=1.31.5",
+    "pandas>=3.0.0",
     "playwright>=1.57.0",
     "playwright-stealth>=2.0.1",
     "psutil>=7.2.2",
+    "psycopg2-binary>=2.9.11",
     "pydantic>=2.12.5",
     "python-dotenv>=1.2.1",
     "python-multipart>=0.0.6",
-    "pywin32>=311; sys_platform == 'win32'",
     "schedule>=1.2.2",
     "sqlalchemy>=2.0.46",
+    "structlog>=25.5.0",
+    "typing-extensions>=4.15.0",
     "uvicorn>=0.30.0",
     "waitress>=3.0.2",
-]
-
-[project.optional-dependencies]
-datalab = [
-    "pandas<2",
-    "numpy<2",
-]
-scraper = [
-    "pandas>=2.1",
-    "numpy>=1.26",
 ]
 
 [project.scripts]
@@ -48,12 +41,23 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "commitizen>=4.12.1",
+    "deptry>=0.24.0",
+    "dirty-equals>=0.11",
+    "duplifinder>=11.0.1",
+    "httpx>=0.28.1",
     "icecream>=2.1.10",
     "ipdb>=0.13.13",
     "ipython>=8.38.0",
     "jinja2>=3.1.2",
     "jsonschema>=4.26.0",
+    "mkdocs>=1.6.1",
+    "mkdocs-material>=9.7.1",
+    "mkdocstrings[python]>=1.0.3",
+    "pip-audit>=2.10.0",
+    "polyfactory>=3.2.0",
     "pre-commit>=4.5.1",
+    "py-spy>=0.4.1",
+    "pydeps>=3.0.2",
     "pytest>=9.0.2",
     "pytest-cov>=7.0.0",
     "pytest-mock>=3.15.1",
@@ -65,19 +69,15 @@ dev = [
     "radon>=6.0.1",
     "rich>=14.3.1",
     "ruff>=0.14.14",
+    "sphinx>=9.1.0",
+    "taskipy>=1.2.1",
     "ty>=0.0.14",
 ]
 
 [tool.pytest.ini_options]
 markers = [
-    "integration: 結合テスト（PostgreSQL 接続が必要、DB 未設定時はスキップ）",
+    "integration",
 ]
 
 [tool.uv]
 link-mode = "copy"
-conflicts = [
-    [
-        { extra = "datalab" },
-        { extra = "scraper" },
-    ],
-]

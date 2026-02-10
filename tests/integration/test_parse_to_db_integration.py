@@ -180,6 +180,8 @@ def test_e2e_ra_se_upsert_idempotent(db_engine) -> None:
     # 2回目（同一データ）
     ra_parsed2 = parse_race_record(ra_bytes)
     se_parsed2 = parse_se(se_bytes)
+    assert ra_parsed2 is not None
+    assert se_parsed2 is not None
     flush_race_and_entries(
         db_engine, ra_parsed2, [se_parsed2], skip_redundant_sync=True
     )

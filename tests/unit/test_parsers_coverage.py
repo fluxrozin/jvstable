@@ -7,9 +7,46 @@ parsers/speed_report.py, parsers/training.py の未カバー分岐を網羅す�
 
 from __future__ import annotations
 
-from typing import Any, Optional
-
-import pytest
+from jvstable.parsers import parse_record
+from jvstable.parsers._common import (
+    HMS,
+    RACE_ID,
+    RACE_INFO,
+    YMD,
+    chakukaisu3_from_bytes,
+    chakukaisu6_from_bytes,
+    extract_bytes,
+    extract_string,
+    odds_jv_to_float,
+    parse_int,
+    parse_record_header,
+    race_date_from_data,
+    race_date_from_record_data,
+    race_id_from_data,
+    ymd_to_date,
+)
+from jvstable.parsers.breeding import _make_date_to_iso as hn_make_date_to_iso
+from jvstable.parsers.breeding import parse_hn
+from jvstable.parsers.courses import parse_cs, parse_rc
+from jvstable.parsers.mining import parse_dm, parse_tm
+from jvstable.parsers.races import (
+    parse_jg,
+    parse_race_record,
+    parse_se,
+)
+from jvstable.parsers.speed_report import (
+    _race_id2_from_data,
+    parse_av,
+    parse_cc,
+    parse_jc,
+    parse_tc,
+    parse_we,
+    parse_wh,
+)
+from jvstable.parsers.training import (
+    parse_hc,
+    parse_wc,
+)
 
 # ---------- helpers ----------------------------------------------------------
 
@@ -22,7 +59,9 @@ def _pad(length: int, char: str = " ") -> bytes:
     return _sjis(char * length)
 
 
-def _build_record_header(spec: str, data_kbn: str = "1", ymd: str = "20250101") -> bytes:
+def _build_record_header(
+    spec: str, data_kbn: str = "1", ymd: str = "20250101"
+) -> bytes:
     """11バイトのレコードヘッダを生成する."""
     return _sjis(spec) + _sjis(data_kbn) + _sjis(ymd)
 
@@ -37,29 +76,6 @@ def _build_race_id_bytes(
 ) -> bytes:
     """16バイトの RACE_ID を生成する."""
     return _sjis(year + monthday + jyo + kaiji + nichiji + race_num)
-
-
-# =============================================================================
-# parsers._common
-# =============================================================================
-from jvstable.parsers._common import (
-    HMS,
-    RACE_ID,
-    RACE_INFO,
-    RECORD_ID,
-    YMD,
-    chakukaisu3_from_bytes,
-    chakukaisu6_from_bytes,
-    extract_bytes,
-    extract_string,
-    odds_jv_to_float,
-    parse_int,
-    parse_record_header,
-    race_date_from_data,
-    race_date_from_record_data,
-    race_id_from_data,
-    ymd_to_date,
-)
 
 
 class TestExtractString:
@@ -328,7 +344,6 @@ class TestRACE_INFO:
 # =============================================================================
 # parsers/__init__.py - parse_record ディスパッチ
 # =============================================================================
-from jvstable.parsers import parse_record
 
 
 class TestParseRecordDispatch:
@@ -342,7 +357,14 @@ class TestParseRecordDispatch:
 
     def test_hc_dispatch(self) -> None:
         """HC が parse_hc にルーティングされる."""
-        data = _build_record_header("HC") + _sjis("1") + _sjis("20250615") + _sjis("0930") + _sjis("1234567890") + _pad(25)
+        data = (
+            _build_record_header("HC")
+            + _sjis("1")
+            + _sjis("20250615")
+            + _sjis("0930")
+            + _sjis("1234567890")
+            + _pad(25)
+        )
         result = parse_record(data)
         # HC パーサに到達したことを確認（成功でもNoneでも可、ルーティングされた証拠）
         # 短い場合は None
@@ -356,7 +378,16 @@ class TestParseRecordDispatch:
 
     def test_jg_dispatch(self) -> None:
         """JG が parse_jg にルーティングされる."""
-        data = _build_record_header("JG") + _build_race_id_bytes() + _sjis("1234567890") + "テスト馬名　　　　　　　　　　　　".encode("shift_jis") + _sjis("001") + _sjis("1") + _sjis("1") + _sjis("\r\n")
+        data = (
+            _build_record_header("JG")
+            + _build_race_id_bytes()
+            + _sjis("1234567890")
+            + "テスト馬名　　　　　　　　　　　　".encode("shift_jis")
+            + _sjis("001")
+            + _sjis("1")
+            + _sjis("1")
+            + _sjis("\r\n")
+        )
         result = parse_record(data)
         if result is not None:
             assert result["record_spec"] == "JG"
@@ -364,19 +395,19 @@ class TestParseRecordDispatch:
     def test_hn_dispatch(self) -> None:
         """HN が parse_hn にルーティングされる."""
         data = _build_record_header("HN") + _pad(250)
-        result = parse_record(data)
+        parse_record(data)
         # breeding_reg_no が空なのでNoneだがルーティングされた
 
     def test_ys_dispatch(self) -> None:
         """YS が parse_ys にルーティングされる."""
         data = _sjis("YS") + b"\x00" * 500
-        result = parse_record(data)
+        parse_record(data)
         # パースは失敗するがルーティングはされる
 
     def test_masters_format_old(self) -> None:
         """masters_format='old' が UM に伝わる."""
         data = _sjis("UM") + b"\x00" * 2000
-        result = parse_record(data, masters_format="old")
+        parse_record(data, masters_format="old")
         # UM パーサに到達するが、空データなのでNoneの可能性
 
     def test_cs_adds_record_spec(self) -> None:
@@ -389,7 +420,7 @@ class TestParseRecordDispatch:
     def test_se_adds_record_spec(self) -> None:
         """SE のルーティング確認."""
         data = _sjis("SE") + b"\x00" * 600
-        result = parse_record(data)
+        parse_record(data)
         # SE パーサに到達する
 
     def test_br_dispatch(self) -> None:
@@ -427,8 +458,6 @@ class TestParseRecordDispatch:
 # =============================================================================
 # parsers/breeding.py - parse_hn
 # =============================================================================
-from jvstable.parsers.breeding import _make_date_to_iso as hn_make_date_to_iso
-from jvstable.parsers.breeding import parse_hn
 
 
 class TestParseHn:
@@ -500,14 +529,14 @@ class TestHnMakeDateToIso:
         assert hn_make_date_to_iso(YMD(year="abcd", month="01", day="15")) is None
 
     def test_valid(self) -> None:
-        assert hn_make_date_to_iso(YMD(year="2025", month="06", day="15")) == "2025-06-15"
+        assert (
+            hn_make_date_to_iso(YMD(year="2025", month="06", day="15")) == "2025-06-15"
+        )
 
 
 # =============================================================================
 # parsers/courses.py - parse_cs, parse_rc
 # =============================================================================
-from jvstable.parsers.courses import _make_date_to_iso as cs_make_date_to_iso
-from jvstable.parsers.courses import parse_cs, parse_rc
 
 
 class TestParseCsExtended:
@@ -646,7 +675,6 @@ class TestParseRcExtended:
 # =============================================================================
 # parsers/mining.py - parse_dm, parse_tm
 # =============================================================================
-from jvstable.parsers.mining import parse_dm, parse_tm
 
 
 class TestParseDmExtended:
@@ -822,12 +850,6 @@ class TestParseTmExtended:
 # =============================================================================
 # parsers/races.py - parse_race_record, parse_se, parse_jg
 # =============================================================================
-from jvstable.parsers.races import (
-    _make_date_to_iso as ra_make_date_to_iso,
-    parse_jg,
-    parse_race_record,
-    parse_se,
-)
 
 
 class TestParseRaceRecordExtended:
@@ -1017,15 +1039,6 @@ class TestParseJgExtended:
 # =============================================================================
 # parsers/speed_report.py
 # =============================================================================
-from jvstable.parsers.speed_report import (
-    _race_id2_from_data,
-    parse_av,
-    parse_cc,
-    parse_jc,
-    parse_tc,
-    parse_we,
-    parse_wh,
-)
 
 
 class TestRaceId2FromData:
@@ -1316,11 +1329,6 @@ class TestParseCcExtended:
 # =============================================================================
 # parsers/training.py - parse_hc, parse_wc
 # =============================================================================
-from jvstable.parsers.training import (
-    _make_date_to_iso as tr_make_date_to_iso,
-    parse_hc,
-    parse_wc,
-)
 
 
 class TestParseHcExtended:

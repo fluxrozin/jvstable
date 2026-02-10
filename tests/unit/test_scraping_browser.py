@@ -1,0 +1,406 @@
+"""scraping.browser の単体テスト."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+# playwright が利用可能かチェック
+if importlib.util.find_spec("playwright") is None:
+    pytest.importorskip("playwright", reason="playwright not available")
+
+if TYPE_CHECKING:
+    pass
+
+from jvstable.scraping.browser import (
+    BrowserConfig,
+    BrowserManager,
+    take_screenshot,
+    wait_and_click,
+    wait_and_fill,
+)
+
+
+class TestBrowserConfig:
+    """BrowserConfig のテスト."""
+
+    def test_browser_config_default_values(self) -> None:
+        """BrowserConfig のデフォルト値をテストする."""
+        config = BrowserConfig()
+        assert config.headless is True
+        assert config.slow_mo == 0
+        assert config.viewport_width == 1920
+        assert config.viewport_height == 1080
+        assert config.user_agent is None
+        assert config.locale == "ja-JP"
+        assert config.timezone == "Asia/Tokyo"
+        assert config.extra_http_headers == {}
+        assert config.storage_state_dir is None
+        assert config.is_mobile is False
+        assert config.has_touch is False
+        assert config.device_scale_factor == 1.0
+        assert config.session_name == "default"
+
+    def test_browser_config_custom_values(self) -> None:
+        """BrowserConfig にカスタム値を設定する."""
+        config = BrowserConfig(
+            headless=False,
+            slow_mo=100,
+            viewport_width=1280,
+            viewport_height=720,
+            user_agent="test-agent",
+            locale="en-US",
+            timezone="UTC",
+            extra_http_headers={"X-Test": "value"},
+            storage_state_dir="/tmp/sessions",
+            is_mobile=True,
+            has_touch=True,
+            device_scale_factor=2.0,
+            session_name="test-session",
+        )
+        assert config.headless is False
+        assert config.slow_mo == 100
+        assert config.viewport_width == 1280
+        assert config.viewport_height == 720
+        assert config.user_agent == "test-agent"
+        assert config.locale == "en-US"
+        assert config.timezone == "UTC"
+        assert config.extra_http_headers == {"X-Test": "value"}
+        assert config.storage_state_dir == "/tmp/sessions"
+        assert config.is_mobile is True
+        assert config.has_touch is True
+        assert config.device_scale_factor == 2.0
+        assert config.session_name == "test-session"
+
+    def test_browser_config_from_env(self) -> None:
+        """BrowserConfig.from_env が環境変数から設定を読み込む."""
+        with patch.dict(
+            "os.environ",
+            {
+                "BROWSER_HEADLESS": "false",
+                "BROWSER_SLOW_MO": "200",
+                "BROWSER_STORAGE_STATE_DIR": "/tmp/test",
+            },
+        ):
+            config = BrowserConfig.from_env()
+            assert config.headless is False
+            assert config.slow_mo == 200
+            assert config.storage_state_dir == "/tmp/test"
+
+    def test_browser_config_from_env_defaults(self) -> None:
+        """BrowserConfig.from_env が環境変数がない場合のデフォルト値."""
+        with patch.dict("os.environ", {}, clear=True):
+            config = BrowserConfig.from_env()
+            assert config.headless is True
+            assert config.slow_mo == 0
+            assert config.storage_state_dir is None
+
+
+class TestBrowserManager:
+    """BrowserManager のテスト."""
+
+    def test_init_with_config(self) -> None:
+        """設定を指定して初期化する."""
+        config = BrowserConfig(headless=False)
+        manager = BrowserManager(config=config)
+        assert manager.config == config
+        assert manager._playwright is None
+        assert manager._browser is None
+        assert manager._context is None
+
+    def test_init_without_config(self) -> None:
+        """設定なしで初期化する（デフォルト設定を使用）."""
+        with patch("jvstable.scraping.browser.BrowserConfig.from_env") as mock_from_env:
+            mock_config = BrowserConfig()
+            mock_from_env.return_value = mock_config
+            manager = BrowserManager()
+            assert manager.config == mock_config
+
+    def test_storage_state_path_with_dir(self) -> None:
+        """_storage_state_path がディレクトリが設定されている場合のパスを返す."""
+        config = BrowserConfig(storage_state_dir="/tmp/sessions", session_name="test")
+        manager = BrowserManager(config=config)
+        path = manager._storage_state_path
+        assert path is not None
+        assert path == Path("/tmp/sessions/test.json")
+
+    def test_storage_state_path_without_dir(self) -> None:
+        """_storage_state_path がディレクトリが設定されていない場合 None を返す."""
+        config = BrowserConfig(storage_state_dir=None)
+        manager = BrowserManager(config=config)
+        path = manager._storage_state_path
+        assert path is None
+
+    def test_load_storage_state_existing_file(self, tmp_path: Path) -> None:
+        """_load_storage_state が既存ファイルを読み込む."""
+        session_dir = tmp_path / "sessions"
+        session_dir.mkdir()
+        session_file = session_dir / "test.json"
+        session_data = {"cookies": [], "origins": []}
+        session_file.write_text(json.dumps(session_data), encoding="utf-8")
+
+        config = BrowserConfig(
+            storage_state_dir=str(session_dir),
+            session_name="test",
+        )
+        manager = BrowserManager(config=config)
+        result = manager._load_storage_state()
+        assert result == str(session_file)
+
+    def test_load_storage_state_non_existing_file(self, tmp_path: Path) -> None:
+        """_load_storage_state が存在しないファイルの場合 None を返す."""
+        session_dir = tmp_path / "sessions"
+        session_dir.mkdir()
+
+        config = BrowserConfig(
+            storage_state_dir=str(session_dir),
+            session_name="nonexistent",
+        )
+        manager = BrowserManager(config=config)
+        result = manager._load_storage_state()
+        assert result is None
+
+    def test_load_storage_state_invalid_json(self, tmp_path: Path) -> None:
+        """_load_storage_state が不正なJSONファイルの場合 None を返す."""
+        session_dir = tmp_path / "sessions"
+        session_dir.mkdir()
+        session_file = session_dir / "test.json"
+        session_file.write_text("invalid json", encoding="utf-8")
+
+        config = BrowserConfig(
+            storage_state_dir=str(session_dir),
+            session_name="test",
+        )
+        manager = BrowserManager(config=config)
+        result = manager._load_storage_state()
+        assert result is None
+
+    def test_load_storage_state_invalid_format(self, tmp_path: Path) -> None:
+        """_load_storage_state が不正な形式（dict以外）の場合 None を返す."""
+        session_dir = tmp_path / "sessions"
+        session_dir.mkdir()
+        session_file = session_dir / "test.json"
+        session_file.write_text('["not", "a", "dict"]', encoding="utf-8")
+
+        config = BrowserConfig(
+            storage_state_dir=str(session_dir),
+            session_name="test",
+        )
+        manager = BrowserManager(config=config)
+        result = manager._load_storage_state()
+        assert result is None
+
+    @pytest.mark.anyio
+    async def test_save_storage_state_success(self, tmp_path: Path) -> None:
+        """save_storage_state が成功する場合."""
+        session_dir = tmp_path / "sessions"
+        config = BrowserConfig(
+            storage_state_dir=str(session_dir),
+            session_name="test",
+        )
+        manager = BrowserManager(config=config)
+        mock_context = AsyncMock()
+        manager._context = mock_context
+
+        await manager.save_storage_state()
+
+        mock_context.storage_state.assert_called_once_with(
+            path=str(session_dir / "test.json")
+        )
+        assert (
+            session_dir / "test.json"
+        ).exists() is False  # ディレクトリは作成されるがファイルは非同期で作成される
+
+    @pytest.mark.anyio
+    async def test_save_storage_state_no_dir(self) -> None:
+        """save_storage_state がディレクトリが設定されていない場合何もしない."""
+        config = BrowserConfig(storage_state_dir=None)
+        manager = BrowserManager(config=config)
+        await manager.save_storage_state()  # エラーが発生しないことを確認
+
+    @pytest.mark.anyio
+    async def test_save_storage_state_no_context(self) -> None:
+        """save_storage_state がコンテキストが存在しない場合何もしない."""
+        config = BrowserConfig(storage_state_dir="/tmp/sessions")
+        manager = BrowserManager(config=config)
+        manager._context = None
+        await manager.save_storage_state()  # エラーが発生しないことを確認
+
+    @pytest.mark.anyio
+    async def test_start_success(self) -> None:
+        """start が成功する場合."""
+        manager = BrowserManager()
+        mock_playwright = AsyncMock()
+        mock_browser = AsyncMock()
+        mock_context = AsyncMock()
+
+        mock_playwright_context = AsyncMock()
+        mock_playwright_context.start = AsyncMock(return_value=mock_playwright)
+
+        with patch(
+            "jvstable.scraping.browser.async_playwright",
+            return_value=mock_playwright_context,
+        ):
+            mock_playwright.chromium.launch = AsyncMock(return_value=mock_browser)
+            mock_browser.new_context = AsyncMock(return_value=mock_context)
+            with patch.object(manager, "_load_storage_state", return_value=None):
+                await manager.start()
+
+                assert manager._playwright == mock_playwright
+                assert manager._browser == mock_browser
+                assert manager._context == mock_context
+                mock_playwright.chromium.launch.assert_called_once()
+                mock_browser.new_context.assert_called_once()
+
+    @pytest.mark.anyio
+    async def test_start_already_started(self) -> None:
+        """start が既に起動済みの場合何もしない."""
+        manager = BrowserManager()
+        mock_browser = MagicMock()
+        manager._browser = mock_browser
+
+        await manager.start()
+
+        # 既存のブラウザがそのまま残る
+        assert manager._browser == mock_browser
+
+    @pytest.mark.anyio
+    async def test_stop_success(self) -> None:
+        """stop が成功する場合."""
+        manager = BrowserManager()
+        mock_playwright = AsyncMock()
+        mock_browser = AsyncMock()
+        mock_context = AsyncMock()
+
+        manager._playwright = mock_playwright
+        manager._browser = mock_browser
+        manager._context = mock_context
+
+        with patch.object(manager, "save_storage_state", return_value=None):
+            await manager.stop()
+
+            mock_context.close.assert_called_once()
+            mock_browser.close.assert_called_once()
+            mock_playwright.stop.assert_called_once()
+            assert manager._context is None
+            assert manager._browser is None
+            assert manager._playwright is None
+
+    @pytest.mark.anyio
+    async def test_new_page_success(self) -> None:
+        """new_page が成功する場合."""
+        manager = BrowserManager()
+        mock_context = AsyncMock()
+        mock_page = AsyncMock()
+        mock_context.new_page = AsyncMock(return_value=mock_page)
+
+        manager._context = mock_context
+
+        with patch("jvstable.scraping.browser.Stealth") as mock_stealth:
+            mock_stealth_instance = AsyncMock()
+            mock_stealth.return_value = mock_stealth_instance
+            result = await manager.new_page(stealth=True)
+
+            assert result == mock_page
+            mock_context.new_page.assert_called_once()
+            mock_stealth_instance.apply_stealth_async.assert_called_once_with(mock_page)
+
+    @pytest.mark.anyio
+    async def test_new_page_without_stealth(self) -> None:
+        """new_page が stealth=False の場合 Stealth を適用しない."""
+        manager = BrowserManager()
+        mock_context = AsyncMock()
+        mock_page = AsyncMock()
+        mock_context.new_page = AsyncMock(return_value=mock_page)
+
+        manager._context = mock_context
+
+        with patch("jvstable.scraping.browser.Stealth") as mock_stealth:
+            result = await manager.new_page(stealth=False)
+
+            assert result == mock_page
+            mock_context.new_page.assert_called_once()
+            mock_stealth_instance = mock_stealth.return_value
+            mock_stealth_instance.apply_stealth_async.assert_not_called()
+
+    @pytest.mark.anyio
+    async def test_new_page_auto_start(self) -> None:
+        """new_page がコンテキストが存在しない場合自動的に start を呼ぶ."""
+        manager = BrowserManager()
+        mock_context = AsyncMock()
+        mock_page = AsyncMock()
+        mock_context.new_page = AsyncMock(return_value=mock_page)
+
+        async def mock_start() -> None:
+            manager._context = mock_context
+
+        mock_stealth_instance = AsyncMock()
+        mock_stealth_instance.apply_stealth_async = AsyncMock()
+
+        with patch.object(manager, "start", side_effect=mock_start) as mock_start_patch:
+            manager._context = None
+            with patch(
+                "jvstable.scraping.browser.Stealth", return_value=mock_stealth_instance
+            ):
+                await manager.new_page()
+
+                mock_start_patch.assert_called_once()
+                assert manager._context == mock_context
+
+    @pytest.mark.anyio
+    async def test_page_context_manager(self) -> None:
+        """page コンテキストマネージャーが正しく動作する."""
+        manager = BrowserManager()
+        mock_page = AsyncMock()
+
+        with patch.object(manager, "new_page", return_value=mock_page) as mock_new_page:
+            async with manager.page() as page:
+                assert page == mock_page
+                mock_new_page.assert_called_once_with(stealth=True)
+
+            mock_page.close.assert_called_once()
+
+    @pytest.mark.anyio
+    async def test_context_manager(self) -> None:
+        """コンテキストマネージャーとして使用する場合."""
+        manager = BrowserManager()
+
+        with patch.object(manager, "start", return_value=None) as mock_start:
+            with patch.object(manager, "stop", return_value=None) as mock_stop:
+                async with manager:
+                    pass
+
+                mock_start.assert_called_once()
+                mock_stop.assert_called_once()
+
+
+class TestUtilityFunctions:
+    """ユーティリティ関数のテスト."""
+
+    @pytest.mark.anyio
+    async def test_take_screenshot(self) -> None:
+        """take_screenshot が正しく動作する."""
+        mock_page = AsyncMock()
+        await take_screenshot(mock_page, "/tmp/screenshot.png")
+        mock_page.screenshot.assert_called_once_with(path="/tmp/screenshot.png")
+
+    @pytest.mark.anyio
+    async def test_wait_and_click(self) -> None:
+        """wait_and_click が正しく動作する."""
+        mock_page = AsyncMock()
+        await wait_and_click(mock_page, "#button", timeout=5000)
+        mock_page.wait_for_selector.assert_called_once_with("#button", timeout=5000)
+        mock_page.click.assert_called_once_with("#button")
+
+    @pytest.mark.anyio
+    async def test_wait_and_fill(self) -> None:
+        """wait_and_fill が正しく動作する."""
+        mock_page = AsyncMock()
+        await wait_and_fill(mock_page, "#input", "test value", timeout=5000)
+        mock_page.wait_for_selector.assert_called_once_with("#input", timeout=5000)
+        mock_page.fill.assert_called_once_with("#input", "test value")

@@ -12,14 +12,14 @@ FastAPI + HTMX + Alpine.js による管理 UI の設計と実装を定義する�
 |------|------|------|
 | バックエンド | FastAPI | 型安全性、自動ドキュメント、既に依存関係に含まれている |
 | インタラクティブ UI | HTMX + Alpine.js | HTMXの軽量さを維持しつつ、Alpine.jsでより柔軟なUI |
-| スタイル | Tailwind CSS + DaisyUI | CDN対応、32bit Python環境でも問題なし |
+| スタイル | Tailwind CSS + DaisyUI | CDN 対応、追加ビルド不要 |
 | テンプレート | Jinja2 | FastAPIでも使用可能 |
 | 本番サーバー | uvicorn | FastAPI標準、既に依存関係に含まれている |
 | レイアウト | サイドナビゲーション | 固定サイドバー + メインコンテンツ |
 
-### 1.2 32bit Python 対応
+### 1.2 技術選定の背景
 
-JV-Link COM は 32bit 専用のため、Streamlit（pyarrow 依存）は使用できない。FastAPI + HTMX + Alpine.js は依存が軽く、32bit Python で問題なく動作する。
+Streamlit は pyarrow 依存が重く環境構築が煩雑になるため採用しなかった。FastAPI + HTMX + Alpine.js は依存が軽量で、どの Python 環境でも問題なく動作する。
 
 ---
 
@@ -63,6 +63,16 @@ JV-Link COM は 32bit 専用のため、Streamlit（pyarrow 依存）は使用�
 | load_progress.json | 進捗ファイルの JSON 表示 |
 | jvstable.log | 最新 100 行を表示、レベルフィルタ可能、10 秒ごとに自動更新 |
 
+### 2.4 エラーログ（/error-logs）
+
+| 機能 | 説明 |
+|------|------|
+| エラーログ一覧 | error_logs テーブルの未解決・解決済み・全件をフィルタ表示 |
+| 重要度フィルタ | ERROR / WARNING 等でフィルタ可能 |
+| 解決操作 | 個別のエラーログを「解決済み」に更新 |
+| サマリ | 未解決エラーの重要度別件数 |
+| ナビバッジ | 未解決エラー件数をナビゲーションにバッジ表示 |
+
 ---
 
 ## 3. API エンドポイント
@@ -98,6 +108,15 @@ HTMX による部分更新用の内部 API。
 | `/api/log-stats` | GET | ログ統計 |
 | `/api/progress-json` | GET | 進捗 JSON |
 
+### 3.4 エラーログ
+
+| エンドポイント | メソッド | 説明 |
+|---------------|---------|------|
+| `/api/error-logs` | GET | エラーログ一覧（`resolved` / `severity` パラメータでフィルタ可能） |
+| `/api/error-logs-summary` | GET | 未解決エラーの重要度別サマリ |
+| `/api/error-logs-nav-badge` | GET | ナビゲーション用の未解決エラー件数バッジ |
+| `/api/error-logs/{id}/resolve` | POST | 指定エラーログを解決済みに更新 |
+
 ---
 
 ## 4. ディレクトリ構成
@@ -106,9 +125,11 @@ HTMX による部分更新用の内部 API。
 src/jvstable/admin_ui/
 ├── __init__.py
 ├── app.py                  # FastAPI アプリケーション
+├── templates_config.py     # Jinja2 テンプレート設定
 ├── routes/
 │   ├── __init__.py
 │   ├── dashboard.py        # ダッシュボード
+│   ├── error_logs.py       # エラーログ表示・解決
 │   ├── logs.py             # ログ表示
 │   └── operations.py       # データ運用
 ├── services/
@@ -119,12 +140,15 @@ src/jvstable/admin_ui/
 └── templates/
     ├── base.html           # ベーステンプレート
     ├── dashboard.html
+    ├── error_logs.html
     ├── logs.html
     ├── operations.html
     └── partials/           # HTMX 部分更新用
         ├── command_result.html
         ├── db_health.html
         ├── db_metrics.html
+        ├── error_log_entries.html
+        ├── error_log_summary.html
         ├── ghost_stats.html
         ├── load_progress.html
         ├── log_entries.html

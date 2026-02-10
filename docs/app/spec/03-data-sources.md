@@ -10,7 +10,7 @@ JV-Link を正本としたデータソースの仕様、option/phase の使い�
 
 | 種別 | データソース | 位置付け |
 |------|-------------|---------|
-| **正本（Primary Source）** | JV-Link (JV-Data) | すべてのデータの第一ソース。JRA-VAN Data Lab. SDK を通じて取得 |
+| **正本（Primary Source）** | JV-Link (JV-Data) | すべてのデータの第一ソース。C# ブリッジ（`jvlink-bridge/`）経由で JV-Link COM API を呼び出し取得する |
 | **副本（Secondary Source）** | Web スクレイピング | JV-Data に存在しない項目の補完用。将来拡張として検討 |
 
 ### 1.2 設計原則
@@ -23,7 +23,9 @@ JV-Link を正本としたデータソースの仕様、option/phase の使い�
 
 ## 2. JV-Link の option 引数
 
-JV-Link の `JVOpen` メソッドの `option` 引数を使い分け、取得対象を制御する。**option ごとに指定可能な dataspec は JV-Data 仕様書で定義されている**（`docs/references/JVData_Specifications_class.csv` の下部「■JV-Link JVOpenメソッドで指定可能なoptionとdataspec」を参照）。
+JV-Link の `JVOpen` メソッドの `option` 引数を使い分け、取得対象を制御する。JVOpen/JVRead 等の COM API 呼び出しは C# ブリッジ（`jvlink-bridge/`）が担当し、Python 側（`infra/jra_api.py`）は JSON Lines プロトコルでブリッジプロセスと通信する。詳細は [02-architecture.md](02-architecture.md) の「C# ブリッジ」セクションを参照。
+
+**option ごとに指定可能な dataspec は JV-Data 仕様書で定義されている**（`docs/references/JVData_Specifications_class.csv` の下部「■JV-Link JVOpenメソッドで指定可能なoptionとdataspec」を参照）。
 
 | option | 名称 | 用途 | CLI オプション |
 |--------|------|------|----------------|
@@ -86,7 +88,7 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 | SE | 馬毎レース情報 | JV_SE_RACE_UMA | 木曜〜 | ✅ |
 | HR | 払戻 | JV_HR_PAY | レース後 | ✅ |
 | H1 | 票数1 | JV_H1_HYOSU_ZENKAKE | 確定後 | ✅ |
-| H6 | 票数6 | JV_H6_HYOSU_SANRENTAN | 確定後 | ❌（投入しない） |
+| H6 | 票数6 | JV_H6_HYOSU_SANRENTAN | 確定後 | ✅（3連単合計・返還を races.post_ticket_pools に JSONB マージ） |
 | O1 | オッズ1（単複枠） | JV_O1_ODDS_TANFUKUWAKU | 発売中 | ✅ |
 | O2 | オッズ2（馬連） | JV_O2_ODDS_UMAREN | 発売中 | ✅ |
 | O3 | オッズ3（ワイド） | JV_O3_ODDS_WIDE | 発売中 | ✅ |
@@ -201,27 +203,31 @@ JV-Dataの30以上の構造体を、テーブル統合・分離の判断を経�
 
 ---
 
-## 7. 将来拡張：スクレイピング
+## 6. スクレイピング（副本データソース）
 
-JV-Data に存在しない項目を補完するためのスクレイピングは、将来拡張として検討する。
+JV-Data に存在しない項目を補完するためのスクレイピング機能を実装している。
 
-詳細は [../extension/01-scraping-overview.md](../extension/01-scraping-overview.md) を参照する。
+| ソース | 取得内容 | 保存先 |
+|--------|---------|--------|
+| netkeiba | レース名 | `races.race_name_netkeiba` |
+| 競馬ブック | 厩舎の話（談話） | `race_entries_extra`（`discourse_evaluation`, `stable_comment_source`, `stable_comment`） |
 
-### 6.1 対象候補
-
-- 馬場指数・他社指数
-- コース物理特性（直線距離・高低差等）
-- 厩舎コメント詳細
-
-### 6.2 設計原則
+### 6.1 設計原則
 
 - JV-Data を正本、スクレイピングは副本
 - 取得失敗時もメイン処理を止めない（Fail-Soft）
 - レート制限（Sleep）を実装し、サーバー負荷に配慮
 
+### 6.2 将来拡張候補
+
+- 馬場指数・他社指数
+- コース物理特性（直線距離・高低差等）
+
+詳細は [../extension/01-scraping-overview.md](../extension/01-scraping-overview.md) を参照する。
+
 ---
 
-## 8. 関連ドキュメント
+## 7. 関連ドキュメント
 
 - プロダクト仕様: [01-product.md](01-product.md)
 - アーキテクチャ: [02-architecture.md](02-architecture.md)

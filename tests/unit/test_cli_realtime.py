@@ -1,0 +1,386 @@
+"""cli.realtime の単体テスト."""
+
+from __future__ import annotations
+
+import json
+from datetime import date, datetime, time
+from unittest.mock import MagicMock, patch
+
+
+from jvstable.cli.realtime import (
+    _insert_race_event,
+    _race_exists_cb,
+    _save_snapshot,
+    detect_anomaly,
+    get_races_for_date,
+    get_today_courses,
+    netkeiba_to_jvlink_key,
+    should_fetch,
+)
+
+
+class TestInsertRaceEvent:
+    """_insert_race_event のテスト."""
+
+    def test_insert_success(self) -> None:
+        """正常にイベントを挿入できる."""
+        conn = MagicMock()
+        race_id = "202405010211"
+        event_type = "WEATHER"
+        payload = {"weather_cd": "01", "track_condition_cd": "01"}
+
+        _insert_race_event(conn, race_id, event_type, payload)
+
+        conn.execute.assert_called_once()
+        call_args = conn.execute.call_args
+        assert call_args[0][1]["race_id"] == race_id
+        assert call_args[0][1]["event_type"] == event_type
+        assert call_args[0][1]["payload"] == json.dumps(payload, ensure_ascii=False)
+
+    def test_insert_exception_handled(self) -> None:
+        """例外発生時は警告ログを出力して継続する."""
+        conn = MagicMock()
+        conn.execute.side_effect = Exception("DB error")
+        race_id = "202405010211"
+        event_type = "JOCKEY_CHANGE"
+        payload = {"horse_no": 1, "old": "12345", "new": "67890"}
+
+        with patch("jvstable.cli.realtime.logger") as mock_logger:
+            _insert_race_event(conn, race_id, event_type, payload)
+            mock_logger.warning.assert_called_once()
+
+
+class TestSaveSnapshot:
+    """_save_snapshot のテスト."""
+
+    def test_save_snapshot_success(self) -> None:
+        """正常にスナップショットを保存できる."""
+        conn = MagicMock()
+        result = MagicMock()
+        result.rowcount = 5
+        conn.execute.return_value = result
+
+        race_id = "202405010211"
+        snapshot_timing = "pre_race"
+
+        rowcount = _save_snapshot(conn, race_id, snapshot_timing)
+
+        assert rowcount == 5
+        conn.execute.assert_called_once()
+        call_args = conn.execute.call_args
+        assert call_args[0][1]["race_id"] == race_id
+        assert call_args[0][1]["snapshot_timing"] == snapshot_timing
+
+    def test_save_snapshot_zero_rows(self) -> None:
+        """行数が0の場合は0を返す."""
+        conn = MagicMock()
+        result = MagicMock()
+        result.rowcount = 0
+        conn.execute.return_value = result
+
+        race_id = "202405010211"
+        snapshot_timing = "post_race"
+
+        rowcount = _save_snapshot(conn, race_id, snapshot_timing)
+
+        assert rowcount == 0
+
+    def test_save_snapshot_exception_handled(self) -> None:
+        """例外発生時は警告ログを出力して0を返す."""
+        conn = MagicMock()
+        conn.execute.side_effect = Exception("DB error")
+        race_id = "202405010211"
+        snapshot_timing = "pre_race"
+
+        with patch("jvstable.cli.realtime.logger") as mock_logger:
+            rowcount = _save_snapshot(conn, race_id, snapshot_timing)
+            assert rowcount == 0
+            mock_logger.warning.assert_called_once()
+
+
+class TestDetectAnomaly:
+    """detect_anomaly のテスト."""
+
+    def test_detect_anomaly_drop(self) -> None:
+        """急落を検知する."""
+        odds_old = 10.0
+        odds_new = 4.0  # 60%下落
+        result = detect_anomaly(odds_old, odds_new)
+        assert result == "drop"
+
+    def test_detect_anomaly_surge(self) -> None:
+        """急騰を検知する."""
+        odds_old = 5.0
+        odds_new = 12.0  # 140%上昇
+        result = detect_anomaly(odds_old, odds_new)
+        assert result == "surge"
+
+    def test_detect_anomaly_normal(self) -> None:
+        """正常範囲の変動は検知しない."""
+        odds_old = 10.0
+        odds_new = 9.0  # 10%下落（閾値未満）
+        result = detect_anomaly(odds_old, odds_new)
+        assert result is None
+
+    def test_detect_anomaly_threshold_drop(self) -> None:
+        """閾値ちょうどの急落を検知する."""
+        odds_old = 10.0
+        odds_new = 5.0  # 50%下落（閾値ちょうど）
+        result = detect_anomaly(odds_old, odds_new)
+        assert result == "drop"
+
+    def test_detect_anomaly_threshold_surge(self) -> None:
+        """閾値ちょうどの急騰を検知する."""
+        odds_old = 10.0
+        odds_new = 20.0  # 100%上昇（閾値ちょうど）
+        result = detect_anomaly(odds_old, odds_new)
+        assert result == "surge"
+
+    def test_detect_anomaly_zero_old(self) -> None:
+        """旧オッズが0以下の場合は検知しない."""
+        odds_old = 0.0
+        odds_new = 10.0
+        result = detect_anomaly(odds_old, odds_new)
+        assert result is None
+
+    def test_detect_anomaly_negative_old(self) -> None:
+        """旧オッズが負の場合は検知しない."""
+        odds_old = -1.0
+        odds_new = 10.0
+        result = detect_anomaly(odds_old, odds_new)
+        assert result is None
+
+
+class TestShouldFetch:
+    """should_fetch のテスト."""
+
+    def test_should_fetch_first(self) -> None:
+        """60分前±10分の範囲でfirstを返す."""
+        now = datetime(2024, 5, 1, 10, 0, 0)
+        start_time = datetime(2024, 5, 1, 11, 0, 0)  # 60分後
+
+        result = should_fetch(start_time, now)
+        assert result == "first"
+
+    def test_should_fetch_first_boundary_upper(self) -> None:
+        """60分前+10分（70分前）の境界は範囲外なのでNoneを返す."""
+        now = datetime(2024, 5, 1, 10, 0, 0)
+        start_time = datetime(2024, 5, 1, 11, 10, 0)  # 70分後（範囲外）
+
+        result = should_fetch(start_time, now)
+        assert result is None
+
+    def test_should_fetch_first_boundary_lower(self) -> None:
+        """60分前-10分（50分前）の境界でfirstを返す."""
+        now = datetime(2024, 5, 1, 10, 0, 0)
+        start_time = datetime(2024, 5, 1, 10, 50, 0)  # 50分後
+
+        result = should_fetch(start_time, now)
+        assert result == "first"
+
+    def test_should_fetch_second(self) -> None:
+        """30分前±10分の範囲でsecondを返す."""
+        now = datetime(2024, 5, 1, 10, 0, 0)
+        start_time = datetime(2024, 5, 1, 10, 30, 0)  # 30分後
+
+        result = should_fetch(start_time, now)
+        assert result == "second"
+
+    def test_should_fetch_second_boundary_upper(self) -> None:
+        """30分前+10分（40分前）の境界は範囲外なのでNoneを返す."""
+        now = datetime(2024, 5, 1, 10, 0, 0)
+        start_time = datetime(2024, 5, 1, 10, 40, 0)  # 40分後（範囲外）
+
+        result = should_fetch(start_time, now)
+        assert result is None
+
+    def test_should_fetch_second_boundary_lower(self) -> None:
+        """30分前-10分（20分前）の境界でsecondを返す."""
+        now = datetime(2024, 5, 1, 10, 0, 0)
+        start_time = datetime(2024, 5, 1, 10, 20, 0)  # 20分後
+
+        result = should_fetch(start_time, now)
+        assert result == "second"
+
+    def test_should_fetch_none_out_of_range(self) -> None:
+        """範囲外の場合はNoneを返す."""
+        now = datetime(2024, 5, 1, 10, 0, 0)
+        start_time = datetime(2024, 5, 1, 10, 15, 0)  # 15分後（範囲外）
+
+        result = should_fetch(start_time, now)
+        assert result is None
+
+    def test_should_fetch_none_too_early(self) -> None:
+        """70分以上前の場合はNoneを返す."""
+        now = datetime(2024, 5, 1, 10, 0, 0)
+        start_time = datetime(2024, 5, 1, 11, 11, 0)  # 71分後
+
+        result = should_fetch(start_time, now)
+        assert result is None
+
+    def test_should_fetch_none_too_late(self) -> None:
+        """20分未満前の場合はNoneを返す."""
+        now = datetime(2024, 5, 1, 10, 0, 0)
+        start_time = datetime(2024, 5, 1, 10, 19, 0)  # 19分後
+
+        result = should_fetch(start_time, now)
+        assert result is None
+
+    def test_should_fetch_time_type(self) -> None:
+        """time型のstart_timeをdatetimeに変換して処理する."""
+        now = datetime(2024, 5, 1, 10, 0, 0)
+        start_time = time(11, 0, 0)  # time型
+
+        result = should_fetch(start_time, now)  # type: ignore[arg-type]
+        assert result == "first"
+
+    def test_should_fetch_none_start_time_none(self) -> None:
+        """start_timeがNoneの場合はNoneを返す."""
+        now = datetime(2024, 5, 1, 10, 0, 0)
+
+        result = should_fetch(None, now)  # type: ignore[arg-type]
+        assert result is None
+
+
+class TestNetkeibaToJvlinkKey:
+    """netkeiba_to_jvlink_key のテスト."""
+
+    def test_netkeiba_to_jvlink_key_success(self) -> None:
+        """正常に変換できる."""
+        conn = MagicMock()
+        # MagicMockではなく実際のタプルを使用
+        row = (date(2024, 5, 1), "05", 11)
+        result = MagicMock()
+        result.fetchone.return_value = row
+        conn.execute.return_value = result
+
+        netkeiba_id = "202405010211"
+        jvlink_key = netkeiba_to_jvlink_key(conn, netkeiba_id)
+
+        assert jvlink_key == "202405010511"
+        conn.execute.assert_called_once()
+
+    def test_netkeiba_to_jvlink_key_not_found(self) -> None:
+        """レースが見つからない場合はNoneを返す."""
+        conn = MagicMock()
+        result = MagicMock()
+        result.fetchone.return_value = None
+        conn.execute.return_value = result
+
+        netkeiba_id = "202405010211"
+        jvlink_key = netkeiba_to_jvlink_key(conn, netkeiba_id)
+
+        assert jvlink_key is None
+
+
+class TestGetTodayCourses:
+    """get_today_courses のテスト."""
+
+    def test_get_today_courses_success(self) -> None:
+        """正常に開催場コードを取得できる."""
+        conn = MagicMock()
+        rows = [("05",), ("06",), ("09",)]
+        result = MagicMock()
+        result.fetchall.return_value = rows
+        conn.execute.return_value = result
+
+        target_date = date(2024, 5, 1)
+        courses = get_today_courses(conn, target_date)
+
+        assert courses == ["05", "06", "09"]
+        conn.execute.assert_called_once()
+
+    def test_get_today_courses_empty(self) -> None:
+        """データがない場合は空リストを返す."""
+        conn = MagicMock()
+        result = MagicMock()
+        result.fetchall.return_value = []
+        conn.execute.return_value = result
+
+        target_date = date(2024, 5, 1)
+        courses = get_today_courses(conn, target_date)
+
+        assert courses == []
+
+
+class TestGetRacesForDate:
+    """get_races_for_date のテスト."""
+
+    def test_get_races_for_date_success(self) -> None:
+        """正常にレース一覧を取得できる."""
+        conn = MagicMock()
+        rows = [
+            ("202405010211", "05", 11, time(11, 0, 0), date(2024, 5, 1)),
+            ("202405010212", "05", 12, time(12, 0, 0), date(2024, 5, 1)),
+        ]
+        result = MagicMock()
+        result.fetchall.return_value = rows
+        conn.execute.return_value = result
+
+        target_date = date(2024, 5, 1)
+        races = get_races_for_date(conn, target_date)
+
+        assert len(races) == 2
+        assert races[0]["race_id"] == "202405010211"
+        assert races[0]["course_cd"] == "05"
+        assert races[0]["race_number"] == 11
+        assert races[0]["start_time"] == time(11, 0, 0)
+        assert races[0]["race_date"] == date(2024, 5, 1)
+
+    def test_get_races_for_date_with_courses(self) -> None:
+        """競馬場コード指定でフィルタできる."""
+        conn = MagicMock()
+        rows = [("202405010211", "05", 11, time(11, 0, 0), date(2024, 5, 1))]
+        result = MagicMock()
+        result.fetchall.return_value = rows
+        conn.execute.return_value = result
+
+        target_date = date(2024, 5, 1)
+        courses = ["05", "06"]
+        races = get_races_for_date(conn, target_date, courses)
+
+        assert len(races) == 1
+        call_args = conn.execute.call_args
+        assert "ANY(:courses)" in str(call_args[0][0])
+        assert call_args[0][1]["courses"] == courses
+
+    def test_get_races_for_date_empty(self) -> None:
+        """データがない場合は空リストを返す."""
+        conn = MagicMock()
+        result = MagicMock()
+        result.fetchall.return_value = []
+        conn.execute.return_value = result
+
+        target_date = date(2024, 5, 1)
+        races = get_races_for_date(conn, target_date)
+
+        assert races == []
+
+
+class TestRaceExistsCb:
+    """_race_exists_cb のテスト."""
+
+    def test_race_exists_cb_true(self) -> None:
+        """レースが存在する場合はTrueを返す."""
+        conn = MagicMock()
+        result = MagicMock()
+        result.fetchone.return_value = (1,)
+        conn.execute.return_value = result
+
+        race_id = "202405010211"
+        exists = _race_exists_cb(conn, race_id)
+
+        assert exists is True
+        conn.execute.assert_called_once()
+
+    def test_race_exists_cb_false(self) -> None:
+        """レースが存在しない場合はFalseを返す."""
+        conn = MagicMock()
+        result = MagicMock()
+        result.fetchone.return_value = None
+        conn.execute.return_value = result
+
+        race_id = "202405010211"
+        exists = _race_exists_cb(conn, race_id)
+
+        assert exists is False

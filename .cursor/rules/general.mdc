@@ -14,14 +14,14 @@ alwaysApply: true
 ## プロジェクト概要
 
 - **JRA-VAN JV-Data を PostgreSQL に格納する ETL アプリケーション**である
-- JV-Link COM API（32bit Windows 専用）経由でデータを取得し、パース・変換して DB に格納する
+- C# ブリッジ（`jvlink-bridge/`）経由で JV-Link COM API からデータを取得し、パース・変換して DB に格納する
 - 競馬データの分析・機械学習を目的とした基盤システムである
 
 ## 技術スタック
 
 | 区分 | 技術 |
 | --- | --- |
-| 言語 | Python 3.10〜3.12（32bit、JV-Link COM のため） |
+| 言語 | Python 3.13（64bit）。JV-Link COM は C# ブリッジ（32bit）が処理する |
 | パッケージ管理 | **uv**（`uv run` 経由でコマンド実行） |
 | DB | PostgreSQL 18（Docker） |
 | ORM/クエリ | SQLAlchemy 2.0+（Core ベース、ORM モデルは不使用） |
@@ -35,7 +35,7 @@ alwaysApply: true
 
 ## OS・実行環境
 
-- **開発・実行環境は Windows**（JV-Link COM が 32bit Windows 専用のため）
+- **開発・実行環境は Windows**（JV-Link COM が Windows 専用のため。COM 呼び出しは C# ブリッジが担当）
 - PostgreSQL は **Docker**（`docker-compose.yml`）で稼働する
 - シェルコマンドは **PowerShell** を前提とすること（bash 構文は使用しない）
 

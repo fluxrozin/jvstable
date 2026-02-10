@@ -15,18 +15,14 @@ from jvstable.core.types import MastersFormatLiteral, PhaseLiteral
 
 @dataclass
 class ReadAndSaveOptions:
-    """_read_and_save_data の引数をまとめる dataclass.
-
-    Phase 2 で data_loader._read_and_save_data のシグネチャを
-    (self, options: ReadAndSaveOptions) に変更する際に使用する。
-    """
+    """_read_and_save_data の引数をまとめる dataclass."""
 
     readcount: int
     courses: Optional[List[str]] = None
     phase: PhaseLiteral = "races"
     masters_format: Optional[MastersFormatLiteral] = None
     current_dataspec: Optional[str] = None
-    record_iter: Optional[Iterator[Tuple[int, Optional[bytes], Optional[str]]]] = None
+    record_iter: Optional[Iterator[Tuple[int, Any, Optional[str]]]] = None
     total_record_count: Optional[int] = None
     start_date: Optional[date] = None
     end_date: Optional[date] = None
@@ -35,6 +31,7 @@ class ReadAndSaveOptions:
     progress_run_info: Optional[Dict[str, Any]] = None
     progress_file_index_key: Optional[str] = None
     option: Optional[int] = None
+    dump_file: Optional[str] = None
 
 
 __all__ = [

@@ -40,8 +40,9 @@ def flush_missing_race_id_summary() -> None:
     for table_name, count in _missing_counts.items():
         sample = sorted(_missing_samples.get(table_name, set()))[:5]
         logger.warning(
-            "%s: races テーブルに存在しない race_id を合計 %d 件スキップ "
-            "(例: %s)。races フェーズを先に実行しているか確認すること",
+            "%s: races テーブルに存在しない race_id を合計 %d 件スキップ\n"
+            "  例: %s\n"
+            "  races フェーズを先に実行しているか確認すること",
             table_name,
             count,
             ", ".join(sample),

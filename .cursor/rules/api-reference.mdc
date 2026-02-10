@@ -24,16 +24,54 @@ alwaysApply: true
 
 ## 実装時の原則
 
-### JV-Link COM API（`infra/jra_api.py`）
+### JV-Link COM API（C# バッチダンプ方式）
 
-- JV-Link は **32bit 専用 COM** であり、32bit Python が必須である
-- COM 初期化は STA モード（`COINIT_APARTMENTTHREADED`）で行うこと
+JV-Link COM の呼び出しは **C# アプリケーション（`jvlink-bridge/`）** を経由して行う。
+2つのモードがある:
+
+1. **ダンプモード（推奨）**: `jvlink-bridge.exe dump` で JVOpen → JVRead ループ → JSONL 書き出しを一括実行する。蓄積系データ（load-data）はすべてこのモードを使用する。
+2. **ブリッジモード**: stdin/stdout の JSON Lines プロトコルで対話的に操作する。リアルタイム取得用に残されている。
+
+#### アーキテクチャ
+
+- **C# アプリケーション**: `jvlink-bridge.exe`（32bit Windows Forms アプリケーション）
+- **蓄積系データ**: ダンプモード（C# が JSONL ファイルに一括書き出し → Python が読み取り）
+- **リアルタイム**: ブリッジモード（stdin/stdout の JSON Lines プロトコル）
+- **理由**: Python の COM ライブラリ（win32com, comtypes）では STA デッドロックや BSTR マーシャリング問題が発生するため。また、レコード単位の IPC は JV-Link 内部のメッセージループを妨げハングの原因となるため、C# 内で一括読み取りを完結させる
+
+#### ダンプモードの仕組み
+
+- Python が `jvlink-bridge.exe dump <app_id> <dataspec> <fromtime> <option> <output_path>` を起動
+- C# が JVInit → JVOpen → ダウンロード待機 → JVRead ループ → JSONL 書き出し → JVClose を一括実行
+- Python は `DumpFileIterator`（`infra/dump_reader.py`）で JSONL を読み取り、`run_read_loop` の `record_iter` として使用する
+- ダンプファイルは `data/dump/` に一時作成され、処理後に自動削除される
+
+#### JSONL フォーマット
+
+```
+{"type":"meta","return_code":0,"read_count":99,"download_count":0,"timestamp":"..."}
+{"rc":1,"d":"<base64>","f":"filename.jvd"}
+{"rc":-1,"f":"next_filename.jvd"}
+{"rc":0}
+```
+
+#### データ読み取り API
+
+- **JVRead を使用する（JVGets は使用しない）**
+  - JVGets は VARIANT (SAFEARRAY) を返すため、メモリ管理が複雑である
+  - JVRead は BSTR に直接書き込むため、C# での扱いがシンプルである
+  - このプロジェクトでは JVRead を標準とする
+
+#### C# 実装の原則
+
+- JV-Link は **32bit 専用 COM** であり、`win-x86` ターゲットでビルドすること
+- **AxHost** を使って ActiveX コントロールとしてホストすること（OLE コンテナが必要）
+- **Application.Run()** で正規の Windows Forms メッセージループを使用すること
+- ダンプモードでは **BeginInvoke** で JVRead を1件ずつスケジュールし、メッセージキュー経由で処理すること（JV-Link 内部のメッセージングが正しく動作するため）
+- JVRead の引数は `ref string buff, ref int size, ref string fname` で定義すること（VC++ サンプルの `VTS_PBSTR VTS_PI4 VTS_PBSTR` に対応）
+- バッファは事前確保すること（`new string('\0', bufferSize)`）
 - COMメソッドの呼び出しは `JVData_IF_Specifications.pdf` の仕様に基づくこと
-- パラメータの型・順序・出力（byref）の扱いを仕様どおりに実装すること
 - エラーは仕様に記載されたコード・メッセージに基づいて処理すること
-- `PumpWaitingMessages()` を `JVRead` / `JVGets` 前に呼び出してデッドロックを防ぐこと
-- バッファは事前確保すること（空文字列はヒープ破損を引き起こす）
-- VARIANT は値を即座に抽出し、オブジェクトを削除してメモリリークを防ぐこと
 
 ### データ構造体のパース（`parsers/`）
 
@@ -55,10 +93,10 @@ alwaysApply: true
 ### ETL パイプライン（`orchestration/`）
 
 - データロードは 5 フェーズで実行される: `masters`, `races`, `odds`, `mining`, `pedigree`
-- 読み取りループ（`run_read_loop()`）が JV-Link API からレコードを読み取り、パースし、ローダーに渡す
+- **バッチダンプ方式**: 各フェーズは `JRAVanAPI.dump_data()` で JSONL ファイルを生成し、`DumpFileIterator` を `run_read_loop()` の `record_iter` に渡して読み取り・パース・ロードを実行する
 - バッファ（`orchestration/buffers/`）でバッチ処理を行い、DB ラウンドトリップを削減する
 - 進捗追跡により中断からの再開が可能である
-- COM メモリ管理のため、200 レコードごとに GC を実行する
+- ダウンロード待機は C# ダンプモード側で完結するため、Python 側で待機処理は不要である
 
 ### リアルタイム API（`api.py`）
 

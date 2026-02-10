@@ -8,9 +8,9 @@ CI/CD、監視、ログ、セキュリティに関する運用方針を説明す
 
 | 環境 | 用途 | 実行環境 | DB |
 |------|------|---------|-----|
-| **開発（Local）** | 開発・単体・結合テスト | Windows（JV-Link 利用時は 32bit Python） | ローカル PostgreSQL または Docker |
+| **開発（Local）** | 開発・単体・結合テスト | Windows（JV-Link 利用時は C# ブリッジが必要） | ローカル PostgreSQL または Docker |
 | **CI** | 単体・結合テスト、Lint・型チェック | GitHub Actions 等 | テスト用 PostgreSQL |
-| **本番** | 定期データ取得・保存 | Windows（32bit Python） | NAS 上の PostgreSQL 等 |
+| **本番** | 定期データ取得・保存 | Windows（Python + C# ブリッジ） | NAS 上の PostgreSQL 等 |
 
 ---
 

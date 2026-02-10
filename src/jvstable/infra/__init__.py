@@ -14,7 +14,7 @@ __all__ = [
     "JRAVanAPI",
 ]
 
-# JRAVanAPIはWindows環境でのみインポート可能（32bit COM依存）
+# JRAVanAPI は Windows 環境でのみインポート可能（C# ブリッジ経由で JV-Link COM を操作）
 if platform.system() == "Windows":
     from jvstable.infra.jra_api import JRAVanAPI
 else:

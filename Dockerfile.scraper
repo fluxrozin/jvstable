@@ -64,7 +64,7 @@ COPY src/ ./src/
 
 # Python依存関係のインストール（uv.lock で再現性を確保）
 # uv sync が /app/.venv を自動作成する
-RUN uv sync --extra scraper --no-dev
+RUN uv sync --no-dev
 ENV PATH="/app/.venv/bin:$PATH"
 
 # Playwrightブラウザのインストール

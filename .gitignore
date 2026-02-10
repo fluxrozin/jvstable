@@ -21,9 +21,12 @@ logs/
 # 開発用ストリームキャッシュ（load-data --use-cache）
 .cache/
 
+# ダンプモード中間ファイル（jvlink-bridge dump の出力、処理後に自動削除）
+data/dump/
+
 # テスト・Lint・型チェックのキャッシュ・レポート
 .pytest_cache/
-.coverage
+.coverage*
 htmlcov/
 .ruff_cache/
 .mypy_cache/
@@ -38,9 +41,17 @@ sessions/
 # テーブルデータ（CSV等の作業用データ）
 table_data/
 
+# C# jvlink-bridge ビルド成果物
+jvlink-bridge/bin/
+jvlink-bridge/obj/
+jvlink-bridge/publish/
+
 # OS 生成ファイル
 .DS_Store
 Thumbs.db
+
+# 参照仕様書（PDF・Excel・CSV 等の大容量バイナリ）
+docs/references/
 
 # Crossnote（ノートアプリ）のローカル設定・キャッシュ
 .crossnote/

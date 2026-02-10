@@ -137,9 +137,10 @@ class TestEnsureStubHorsesForTrainingBatch:
         ensure_stub_horses_for_training_batch(conn, [])
         conn.execute.assert_not_called()
 
-    def test_all_none(self) -> None:
+    def test_all_empty(self) -> None:
+        """空文字のみのリストは全てフィルタされ、execute は呼ばれない."""
         conn = MagicMock()
-        ensure_stub_horses_for_training_batch(conn, [None, None])
+        ensure_stub_horses_for_training_batch(conn, ["", ""])
         conn.execute.assert_not_called()
 
     def test_all_existing(self) -> None:

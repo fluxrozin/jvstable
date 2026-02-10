@@ -139,8 +139,9 @@ class _MissingRaceIdTracker:
         for table_name, count in self._counts.items():
             sample = sorted(self._samples.get(table_name, set()))[:5]
             logger.warning(
-                "%s: races テーブルに存在しない race_id を合計 %d 件スキップ "
-                "(例: %s)。races フェーズを先に実行しているか確認すること",
+                "%s: races テーブルに存在しない race_id を合計 %d 件スキップ\n"
+                "  例: %s\n"
+                "  races フェーズを先に実行しているか確認すること",
                 table_name,
                 count,
                 ", ".join(sample),
@@ -319,8 +320,7 @@ def _upsert_odds_copy(
         buf.write(line + "\n")
     buf.seek(0)
 
-    # pg8000 の場合は COPY FROM STDIN が使えないため、通常の INSERT を使用
-    # psycopg2 の場合は copy_expert を使用可能
+    # psycopg2 は copy_expert で COPY FROM STDIN を使用可能
     raw_conn = conn.connection.dbapi_connection
     if hasattr(raw_conn, "cursor") and hasattr(
         getattr(raw_conn, "cursor", lambda: None)(), "copy_expert"
@@ -332,7 +332,7 @@ def _upsert_odds_copy(
                 buf,
             )
     else:
-        # pg8000 などは COPY 非対応のため insertmanyvalues にフォールバック
+        # COPY 非対応ドライバの場合は insertmanyvalues にフォールバック
         logger.debug("COPY 非対応ドライバのため insertmanyvalues にフォールバック")
         _upsert_odds_insertmanyvalues(conn, valid_rows)
         return

@@ -61,26 +61,51 @@ def _build_se_fixture(horse_number: int, horse_cd: str = "1234567890") -> bytes:
 
 
 def _make_mock_api(ra_bytes: bytes, se_list: list[bytes]) -> MagicMock:
-    """jv_open / jv_read / jv_close をモックした API を返す。phase=races 用（RACE のみデータあり、MING は 0 件）。"""
-    get_results: list[tuple[int, bytes | None, str]] = []
-    for b in [ra_bytes] + se_list:
-        get_results.append((len(b), b, ""))
-    get_results.append((0, None, ""))  # RACE の EOF
-    get_iter = iter(get_results)
+    """dump_data をモックした API を返す（ダンプモード対応）."""
+    import base64
+    import json
+    import os
 
-    def _jv_open(
-        dataspec: str, fromtime: str, option: int
-    ) -> tuple[int, int, int, str]:
-        if dataspec == "RACE":
-            return (0, 1 + len(se_list), 0, "20250101000000")
-        # MING は本テストではデータなし（jv_read を消費しない）
-        return (0, 0, 0, "")
+    from jvstable.infra.dump_reader import DumpResult
+
+    all_records = [ra_bytes] + se_list
+
+    def _dump_data(
+        dataspec: str,
+        fromtime: str,
+        option: int,
+        output_path: str,
+        buffer_size: int = 110000,
+    ) -> DumpResult:
+        records = all_records if dataspec == "RACE" else []
+        os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
+        with open(output_path, "w", encoding="utf-8") as f:
+            meta = {
+                "type": "meta",
+                "return_code": 0,
+                "read_count": len(records),
+                "download_count": 0,
+                "timestamp": "20250101000000",
+            }
+            f.write(json.dumps(meta) + "\n")
+            for rec in records:
+                line = {
+                    "rc": len(rec),
+                    "d": base64.b64encode(rec).decode("ascii"),
+                    "f": "test.jvd",
+                }
+                f.write(json.dumps(line) + "\n")
+            f.write(json.dumps({"rc": 0}) + "\n")
+        return DumpResult(
+            return_code=0,
+            read_count=len(records),
+            download_count=0,
+            timestamp="20250101000000",
+            output_path=output_path,
+        )
 
     mock = MagicMock()
-    mock.jv_open.side_effect = _jv_open
-    mock.jv_read.side_effect = lambda size: next(get_iter)
-    mock.jv_status.return_value = 0
-    mock.jv_close.return_value = None
+    mock.dump_data.side_effect = _dump_data
     return mock
 
 

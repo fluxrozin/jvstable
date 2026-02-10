@@ -5,10 +5,13 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 import pytest
+from sqlalchemy.exc import OperationalError
 
 # _base の logger / Conn をカバーするため import
-import jvstable.orchestration.buffers._base as _  # noqa: F401
+import jvstable.orchestration.buffers._base as _base_mod  # noqa: F401
+from jvstable.exceptions import DatabaseConnectionError
 from jvstable.orchestration.buffers import (
+    BreedingBuffer,
     CoursesBuffer,
     MasterBuffer,
     MiningBuffer,
@@ -822,3 +825,627 @@ class TestCoursesBufferExtended:
         assert mock_upsert.call_count == 0
         buf.close()
         assert mock_upsert.call_count == 1
+
+
+# ===================================================================
+# DB 接続失敗・エラーハンドリングのテスト（全バッファ共通パターン）
+# ===================================================================
+
+
+def _make_failing_engine() -> MagicMock:
+    """connect() で SQLAlchemyError を送出するモックエンジンを生成する."""
+    engine = MagicMock()
+    engine.connect.side_effect = OperationalError("connection refused", {}, Exception())
+    engine.url = MagicMock()
+    engine.url.host = "localhost"
+    engine.url.port = 5432
+    return engine
+
+
+def _make_working_engine() -> tuple[MagicMock, MagicMock, MagicMock]:
+    """正常接続するモックエンジンを生成する.
+
+    Returns:
+        (engine, conn, trans) のタプル
+    """
+    engine = MagicMock()
+    mock_conn = MagicMock()
+    mock_trans = MagicMock()
+    mock_conn.begin.return_value = mock_trans
+    engine.connect.return_value = mock_conn
+    return engine, mock_conn, mock_trans
+
+
+# --- BreedingBuffer ---
+
+
+class TestBreedingBuffer:
+    """BreedingBuffer のテスト."""
+
+    def test_init(self) -> None:
+        """初期化時はバッファが空."""
+        engine = MagicMock()
+        buf = BreedingBuffer(engine)
+        assert buf.total_count == 0
+
+    @patch("jvstable.orchestration.buffers.breeding.upsert_breeding_horses_batch")
+    def test_add_triggers_flush_at_threshold(self, mock_upsert: MagicMock) -> None:
+        """閾値に達すると flush される."""
+        engine, _, _ = _make_working_engine()
+        buf = BreedingBuffer(engine, batch_upsert_size=2)
+        buf.add({"horse_cd": "1"})
+        assert mock_upsert.call_count == 0
+        buf.add({"horse_cd": "2"})
+        assert mock_upsert.call_count == 1
+        assert buf.total_count == 2
+
+    @patch("jvstable.orchestration.buffers.breeding.upsert_breeding_horses_batch")
+    def test_close_flushes_remaining(self, mock_upsert: MagicMock) -> None:
+        """close が残りバッファをフラッシュする."""
+        engine, mock_conn, mock_trans = _make_working_engine()
+        buf = BreedingBuffer(engine, batch_upsert_size=10)
+        buf.add({"horse_cd": "1"})
+        assert mock_upsert.call_count == 0
+        buf.close()
+        assert mock_upsert.call_count == 1
+        mock_trans.commit.assert_called()
+        mock_conn.close.assert_called()
+
+    @patch("jvstable.orchestration.buffers.breeding.upsert_breeding_horses_batch")
+    def test_commit_cycle(self, mock_upsert: MagicMock) -> None:
+        """コミットサイクルが正しく動作する."""
+        engine, _, mock_trans = _make_working_engine()
+        buf = BreedingBuffer(engine, batch_upsert_size=2, batch_commit_size=4)
+        for i in range(4):
+            buf.add({"horse_cd": str(i)})
+        assert mock_upsert.call_count == 2
+        assert mock_trans.commit.call_count == 1
+
+
+class TestBreedingBufferConnFailure:
+    """BreedingBuffer の接続失敗テスト."""
+
+    def test_ensure_conn_raises_on_connect_failure(self) -> None:
+        """接続失敗時に DatabaseConnectionError を送出する."""
+        engine = _make_failing_engine()
+        buf = BreedingBuffer(engine, batch_upsert_size=1)
+        with pytest.raises(DatabaseConnectionError):
+            buf.add({"horse_cd": "1"})
+        assert buf._conn_failed is True
+
+    def test_ensure_conn_raises_on_repeated_call_after_failure(self) -> None:
+        """接続失敗後の再試行で即座に DatabaseConnectionError を送出する."""
+        engine = _make_failing_engine()
+        buf = BreedingBuffer(engine, batch_upsert_size=1)
+        with pytest.raises(DatabaseConnectionError):
+            buf.add({"horse_cd": "1"})
+        # 2回目は connect() を呼ばず即座にエラー
+        engine.connect.reset_mock()
+        with pytest.raises(DatabaseConnectionError, match="再試行しない"):
+            buf.add({"horse_cd": "2"})
+        engine.connect.assert_not_called()
+
+    @patch("jvstable.orchestration.buffers.breeding.log_etl_error")
+    def test_close_when_conn_failed_logs_and_cleans_up(
+        self, mock_log_etl: MagicMock
+    ) -> None:
+        """接続失敗済みで close すると警告ログを出してクリーンアップする."""
+        engine = MagicMock()
+        buf = BreedingBuffer(engine)
+        buf._conn_failed = True
+        buf._buffer = [{"horse_cd": "1"}]
+        buf.close()
+        mock_log_etl.assert_called_once()
+        assert buf._conn is None
+        assert buf._trans is None
+
+    def test_close_rollback_on_commit_failure(self) -> None:
+        """close 時のコミット失敗でロールバックと例外再送出を行う."""
+        engine, _, mock_trans = _make_working_engine()
+        mock_trans.commit.side_effect = RuntimeError("commit failed")
+        buf = BreedingBuffer(engine)
+        buf._conn = engine.connect()
+        buf._trans = mock_trans
+        buf._buffer = []
+        with pytest.raises(RuntimeError, match="commit failed"):
+            buf.close()
+        mock_trans.rollback.assert_called_once()
+
+    def test_close_without_connection(self) -> None:
+        """接続を作成していない状態で close しても安全."""
+        engine = MagicMock()
+        buf = BreedingBuffer(engine)
+        buf.close()  # 例外が発生しないこと
+
+
+# --- CoursesBuffer 接続失敗 ---
+
+
+class TestCoursesBufferConnFailure:
+    """CoursesBuffer の接続失敗テスト."""
+
+    def test_ensure_conn_raises_on_connect_failure(self) -> None:
+        """接続失敗時に DatabaseConnectionError を送出する."""
+        engine = _make_failing_engine()
+        buf = CoursesBuffer(engine, batch_upsert_size=1)
+        with pytest.raises(DatabaseConnectionError):
+            buf.add({"course_cd": "01"})
+
+    def test_ensure_conn_raises_on_repeated_call(self) -> None:
+        """接続失敗後の再試行で即座にエラー."""
+        engine = _make_failing_engine()
+        buf = CoursesBuffer(engine, batch_upsert_size=1)
+        with pytest.raises(DatabaseConnectionError):
+            buf.add({"course_cd": "01"})
+        engine.connect.reset_mock()
+        with pytest.raises(DatabaseConnectionError, match="再試行しない"):
+            buf.add({"course_cd": "02"})
+        engine.connect.assert_not_called()
+
+    @patch("jvstable.orchestration.buffers.courses.log_etl_error")
+    def test_close_when_conn_failed(self, mock_log_etl: MagicMock) -> None:
+        """接続失敗済みで close するとクリーンアップする."""
+        engine = MagicMock()
+        buf = CoursesBuffer(engine)
+        buf._conn_failed = True
+        buf.close()
+        mock_log_etl.assert_called_once()
+        assert buf._conn is None
+
+    def test_close_rollback_on_commit_failure(self) -> None:
+        """close 時のコミット失敗でロールバックする."""
+        engine, _, mock_trans = _make_working_engine()
+        mock_trans.commit.side_effect = RuntimeError("commit failed")
+        buf = CoursesBuffer(engine)
+        buf._conn = engine.connect()
+        buf._trans = mock_trans
+        buf._buffer = []
+        with pytest.raises(RuntimeError, match="commit failed"):
+            buf.close()
+        mock_trans.rollback.assert_called_once()
+
+    @patch(
+        "jvstable.orchestration.buffers.courses.loaders_courses.upsert_courses_batch"
+    )
+    def test_commit_at_threshold(self, mock_upsert: MagicMock) -> None:
+        """コミット閾値に達するとコミットされる."""
+        engine, _, mock_trans = _make_working_engine()
+        buf = CoursesBuffer(engine, batch_upsert_size=2, batch_commit_size=2)
+        buf.add({"course_cd": "01"})
+        buf.add({"course_cd": "02"})
+        assert mock_trans.commit.call_count == 1
+
+
+# --- MasterBuffer 接続失敗 ---
+
+
+class TestMasterBufferConnFailure:
+    """MasterBuffer の接続失敗テスト."""
+
+    def test_ensure_conn_raises_on_connect_failure(self) -> None:
+        """接続失敗時に DatabaseConnectionError を送出する."""
+        engine = _make_failing_engine()
+        buf = MasterBuffer(engine, batch_upsert_size=1)
+        with pytest.raises(DatabaseConnectionError):
+            buf.add("UM", {"horse_cd": "1"})
+
+    def test_ensure_conn_raises_on_repeated_call(self) -> None:
+        """接続失敗後の再試行で即座にエラー."""
+        engine = _make_failing_engine()
+        buf = MasterBuffer(engine, batch_upsert_size=1)
+        with pytest.raises(DatabaseConnectionError):
+            buf.add("UM", {"horse_cd": "1"})
+        engine.connect.reset_mock()
+        with pytest.raises(DatabaseConnectionError, match="再試行しない"):
+            buf.add("UM", {"horse_cd": "2"})
+
+    @patch("jvstable.orchestration.buffers.master.log_etl_error")
+    def test_close_when_conn_failed(self, mock_log_etl: MagicMock) -> None:
+        """接続失敗済みで close するとクリーンアップする."""
+        engine = MagicMock()
+        buf = MasterBuffer(engine)
+        buf._conn_failed = True
+        buf.close()
+        mock_log_etl.assert_called_once()
+        assert buf._conn is None
+
+    def test_close_rollback_on_commit_failure(self) -> None:
+        """close 時のコミット失敗でロールバックする."""
+        engine, _, mock_trans = _make_working_engine()
+        mock_trans.commit.side_effect = RuntimeError("commit failed")
+        buf = MasterBuffer(engine)
+        buf._conn = engine.connect()
+        buf._trans = mock_trans
+        with pytest.raises(RuntimeError, match="commit failed"):
+            buf.close()
+        mock_trans.rollback.assert_called_once()
+
+    @patch("jvstable.orchestration.buffers.master.loaders_masters.upsert_horses_batch")
+    def test_maybe_commit_at_threshold(self, mock_upsert: MagicMock) -> None:
+        """コミット閾値に達するとコミットされる."""
+        engine, _, mock_trans = _make_working_engine()
+        buf = MasterBuffer(engine, batch_upsert_size=2, batch_commit_size=2)
+        buf.add("UM", {"horse_cd": "1"})
+        buf.add("UM", {"horse_cd": "2"})
+        assert mock_trans.commit.call_count == 1
+
+    @patch("jvstable.orchestration.buffers.master.loaders_masters.upsert_horses_batch")
+    def test_commit_with_none_trans(self, mock_upsert: MagicMock) -> None:
+        """_trans が None のとき _commit は何もしない."""
+        engine, _, _ = _make_working_engine()
+        buf = MasterBuffer(engine, batch_upsert_size=10)
+        buf._trans = None
+        buf._conn = None
+        buf._commit()  # 例外が発生しないこと
+
+
+# --- MiningBuffer 接続失敗 ---
+
+
+class TestMiningBufferConnFailure:
+    """MiningBuffer の接続失敗テスト."""
+
+    def test_ensure_conn_raises_on_connect_failure(self) -> None:
+        """接続失敗時に DatabaseConnectionError を送出する."""
+        engine = _make_failing_engine()
+        buf = MiningBuffer(engine, batch_upsert_size=1)
+        with pytest.raises(DatabaseConnectionError):
+            buf.add_dm({"race_id": "1"})
+
+    def test_ensure_conn_raises_on_repeated_call(self) -> None:
+        """接続失敗後の再試行で即座にエラー."""
+        engine = _make_failing_engine()
+        buf = MiningBuffer(engine, batch_upsert_size=1)
+        with pytest.raises(DatabaseConnectionError):
+            buf.add_dm({"race_id": "1"})
+        engine.connect.reset_mock()
+        with pytest.raises(DatabaseConnectionError, match="再試行しない"):
+            buf.add_dm({"race_id": "2"})
+
+    @patch("jvstable.orchestration.buffers.mining.log_etl_error")
+    def test_close_when_conn_failed(self, mock_log_etl: MagicMock) -> None:
+        """接続失敗済みで close するとクリーンアップする."""
+        engine = MagicMock()
+        buf = MiningBuffer(engine)
+        buf._conn_failed = True
+        buf.close()
+        mock_log_etl.assert_called_once()
+        assert buf._conn is None
+
+    def test_close_rollback_on_commit_failure(self) -> None:
+        """close 時のコミット失敗でロールバックする."""
+        engine, _, mock_trans = _make_working_engine()
+        mock_trans.commit.side_effect = RuntimeError("commit failed")
+        buf = MiningBuffer(engine)
+        buf._conn = engine.connect()
+        buf._trans = mock_trans
+        with pytest.raises(RuntimeError, match="commit failed"):
+            buf.close()
+        mock_trans.rollback.assert_called_once()
+
+    @patch(
+        "jvstable.orchestration.buffers.mining.loaders_mining.upsert_dm_mining_predictions_batch"
+    )
+    def test_flush_dm_empty_buffer(self, mock_upsert: MagicMock) -> None:
+        """空バッファの flush_dm は何もしない."""
+        engine = MagicMock()
+        buf = MiningBuffer(engine)
+        buf._flush_dm()
+        mock_upsert.assert_not_called()
+
+    @patch(
+        "jvstable.orchestration.buffers.mining.loaders_mining.upsert_tm_mining_predictions_batch"
+    )
+    def test_flush_tm_empty_buffer(self, mock_upsert: MagicMock) -> None:
+        """空バッファの flush_tm は何もしない."""
+        engine = MagicMock()
+        buf = MiningBuffer(engine)
+        buf._flush_tm()
+        mock_upsert.assert_not_called()
+
+    @patch(
+        "jvstable.orchestration.buffers.mining.loaders_mining.upsert_dm_mining_predictions_batch"
+    )
+    def test_commit_cycle(self, mock_upsert: MagicMock) -> None:
+        """コミットサイクルが正しく動作する."""
+        engine, _, mock_trans = _make_working_engine()
+        buf = MiningBuffer(engine, batch_upsert_size=2, batch_commit_size=4)
+        for i in range(4):
+            buf.add_dm({"race_id": str(i)})
+        assert mock_upsert.call_count == 2
+        assert mock_trans.commit.call_count == 1
+
+
+# --- TrainingBuffer 接続失敗 ---
+
+
+class TestTrainingBufferConnFailure:
+    """TrainingBuffer の接続失敗テスト."""
+
+    def test_ensure_conn_raises_on_connect_failure(self) -> None:
+        """接続失敗時に DatabaseConnectionError を送出する."""
+        engine = _make_failing_engine()
+        buf = TrainingBuffer(engine, batch_upsert_size=1)
+        with pytest.raises(DatabaseConnectionError):
+            buf.add({"training_date": "2024-01-01"})
+
+    def test_ensure_conn_raises_on_repeated_call(self) -> None:
+        """接続失敗後の再試行で即座にエラー."""
+        engine = _make_failing_engine()
+        buf = TrainingBuffer(engine, batch_upsert_size=1)
+        with pytest.raises(DatabaseConnectionError):
+            buf.add({"training_date": "2024-01-01"})
+        engine.connect.reset_mock()
+        with pytest.raises(DatabaseConnectionError, match="再試行しない"):
+            buf.add({"training_date": "2024-01-02"})
+
+    @patch("jvstable.orchestration.buffers.training.log_etl_error")
+    def test_close_when_conn_failed(self, mock_log_etl: MagicMock) -> None:
+        """接続失敗済みで close するとクリーンアップする."""
+        engine = MagicMock()
+        buf = TrainingBuffer(engine)
+        buf._conn_failed = True
+        buf.close()
+        mock_log_etl.assert_called_once()
+        assert buf._conn is None
+
+    def test_close_rollback_on_commit_failure(self) -> None:
+        """close 時のコミット失敗でロールバックする."""
+        engine, _, mock_trans = _make_working_engine()
+        mock_trans.commit.side_effect = RuntimeError("commit failed")
+        buf = TrainingBuffer(engine)
+        buf._conn = engine.connect()
+        buf._trans = mock_trans
+        buf._buffer = []
+        with pytest.raises(RuntimeError, match="commit failed"):
+            buf.close()
+        mock_trans.rollback.assert_called_once()
+
+
+# --- RaceBuffer 接続失敗 ---
+
+
+class TestRaceBufferConnFailure:
+    """RaceBuffer の接続失敗テスト."""
+
+    def test_flush_raises_on_connect_failure(self) -> None:
+        """接続失敗時に DatabaseConnectionError を送出する."""
+        engine = _make_failing_engine()
+        buf = RaceBuffer(engine)
+        buf._race_data = {
+            "race_id": {
+                "year": "2024",
+                "jyo_cd": "05",
+                "kaiji": "1",
+                "nichiji": "1",
+                "race_num": "1",
+            }
+        }
+        with pytest.raises(DatabaseConnectionError):
+            buf.flush()
+        assert buf._conn_failed is True
+
+    def test_flush_raises_on_repeated_call_after_failure(self) -> None:
+        """接続失敗後の再試行で即座にエラー."""
+        engine = _make_failing_engine()
+        buf = RaceBuffer(engine)
+        buf._race_data = {"race_id": {}}
+        with pytest.raises(DatabaseConnectionError):
+            buf.flush()
+        buf._race_data = {"race_id": {}}
+        engine.connect.reset_mock()
+        with pytest.raises(DatabaseConnectionError, match="再試行しない"):
+            buf.flush()
+
+    @patch("jvstable.orchestration.buffers.race.log_etl_error")
+    def test_close_when_conn_failed(self, mock_log_etl: MagicMock) -> None:
+        """接続失敗済みで close するとクリーンアップする."""
+        engine = MagicMock()
+        buf = RaceBuffer(engine)
+        buf._conn_failed = True
+        buf._pending_race_ids = ["R1"]
+        buf._pending_race_params = [{}]
+        buf._pending_se_lists = [[]]
+        buf.close()
+        mock_log_etl.assert_called_once()
+        assert buf._conn is None
+        assert buf._pending_race_ids == []
+
+    def test_close_rollback_on_commit_failure(self) -> None:
+        """close 時のコミット失敗でロールバックする."""
+        engine, _, mock_trans = _make_working_engine()
+        mock_trans.commit.side_effect = RuntimeError("commit failed")
+        buf = RaceBuffer(engine)
+        buf._conn = engine.connect()
+        buf._trans = mock_trans
+        with pytest.raises(RuntimeError, match="commit failed"):
+            buf.close()
+        mock_trans.rollback.assert_called_once()
+
+    def test_total_flush_count_property(self) -> None:
+        """total_flush_count プロパティが正しい値を返す."""
+        engine = MagicMock()
+        buf = RaceBuffer(engine)
+        assert buf.total_flush_count == 0
+        buf._total_flush_count = 5
+        assert buf.total_flush_count == 5
+
+    def test_clear_buffer(self) -> None:
+        """clear_buffer でバッファがクリアされる."""
+        engine = MagicMock()
+        buf = RaceBuffer(engine)
+        buf._race_data = {"race_id": {}}
+        buf._se_list = [{"horse_cd": "1"}]
+        buf.clear_buffer()
+        assert buf._race_data is None
+        assert buf._se_list == []
+
+    @patch("jvstable.orchestration.buffers.race.loaders_races.flush_race_and_entries")
+    def test_flush_non_batch_mode(self, mock_flush: MagicMock) -> None:
+        """use_batch_transaction=False で非バッチモードの flush が動作する."""
+        engine = MagicMock()
+        buf = RaceBuffer(engine, use_batch_transaction=False)
+        buf._race_data = {"race_id": {}}
+        buf._se_list = [{"horse_cd": "1"}]
+        result = buf.flush()
+        assert result is True
+        mock_flush.assert_called_once()
+        assert buf.total_flush_count == 1
+
+    def test_commit_no_pending(self) -> None:
+        """_commit はペンディングがなければ何もしない."""
+        engine, mock_conn, mock_trans = _make_working_engine()
+        buf = RaceBuffer(engine)
+        buf._conn = mock_conn
+        buf._trans = mock_trans
+        buf._pending_race_ids = []
+        buf._commit()  # 例外が発生しないこと
+        mock_trans.commit.assert_not_called()
+
+    def test_commit_no_trans(self) -> None:
+        """_commit は _trans が None のとき何もしない."""
+        engine = MagicMock()
+        buf = RaceBuffer(engine)
+        buf._trans = None
+        buf._conn = None
+        buf._commit()  # 例外が発生しないこと
+
+
+# --- OddsBuffer 接続失敗 ---
+
+
+class TestOddsBufferConnFailure:
+    """OddsBuffer の接続失敗テスト."""
+
+    def test_get_conn_raises_on_connect_failure(self) -> None:
+        """接続失敗時に DatabaseConnectionError を送出する."""
+        engine = _make_failing_engine()
+        race_exists_fn = MagicMock(return_value=True)
+        buf = OddsBuffer(engine, race_exists_fn)
+        with pytest.raises(DatabaseConnectionError):
+            buf._get_conn(0)
+
+    def test_get_conn_raises_on_repeated_call(self) -> None:
+        """接続失敗後の再試行で即座にエラー."""
+        engine = _make_failing_engine()
+        race_exists_fn = MagicMock(return_value=True)
+        buf = OddsBuffer(engine, race_exists_fn)
+        with pytest.raises(DatabaseConnectionError):
+            buf._get_conn(0)
+        engine.connect.reset_mock()
+        with pytest.raises(DatabaseConnectionError, match="再試行しない"):
+            buf._get_conn(0)
+        engine.connect.assert_not_called()
+
+    @patch("jvstable.orchestration.buffers.odds.log_etl_error")
+    def test_close_when_conn_failed(self, mock_log_etl: MagicMock) -> None:
+        """接続失敗済みで close するとクリーンアップする."""
+        engine = MagicMock()
+        race_exists_fn = MagicMock()
+        buf = OddsBuffer(engine, race_exists_fn)
+        buf._conn_failed = True
+        mock_conn = MagicMock()
+        mock_trans = MagicMock()
+        buf._connections = [(mock_conn, mock_trans)]
+        buf.close()
+        mock_log_etl.assert_called_once()
+        mock_conn.close.assert_called_once()
+        assert buf._connections == []
+
+    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch")
+    def test_close_flush_all_failure_triggers_rollback(
+        self, mock_upsert: MagicMock
+    ) -> None:
+        """close 中の flush_all 失敗でロールバックが実行される."""
+        engine, mock_conn, mock_trans = _make_working_engine()
+        race_exists_fn = MagicMock(return_value=True)
+        buf = OddsBuffer(engine, race_exists_fn, batch_size=10)
+        buf.add_odds({"odds_type": "win"})
+        mock_upsert.side_effect = RuntimeError("upsert failed")
+        with pytest.raises(RuntimeError, match="upsert failed"):
+            buf.close()
+        mock_trans.rollback.assert_called()
+
+    def test_after_batch_empty_connections(self) -> None:
+        """_after_batch は接続がなければ何もしない."""
+        engine = MagicMock()
+        race_exists_fn = MagicMock()
+        buf = OddsBuffer(engine, race_exists_fn)
+        buf._connections = []
+        buf._after_batch()  # 例外が発生しないこと
+
+    def test_rollback_and_rebegin_marks_conn_failed(self) -> None:
+        """_rollback_and_rebegin でロールバック後の再開が失敗すると conn_failed になる."""
+        engine = MagicMock()
+        race_exists_fn = MagicMock()
+        buf = OddsBuffer(engine, race_exists_fn)
+        mock_conn = MagicMock()
+        mock_trans = MagicMock()
+        mock_conn.begin.side_effect = RuntimeError("begin failed")
+        buf._connections = [(mock_conn, mock_trans)]
+        buf._rollback_and_rebegin()
+        assert buf._conn_failed is True
+
+    def test_rollback_and_rebegin_success(self) -> None:
+        """_rollback_and_rebegin が正常にロールバック・再開する."""
+        engine = MagicMock()
+        race_exists_fn = MagicMock()
+        buf = OddsBuffer(engine, race_exists_fn)
+        mock_conn = MagicMock()
+        mock_trans = MagicMock()
+        new_trans = MagicMock()
+        mock_conn.begin.return_value = new_trans
+        buf._connections = [(mock_conn, mock_trans)]
+        buf._batches_since_commit = 5
+        buf._rollback_and_rebegin()
+        mock_trans.rollback.assert_called_once()
+        assert buf._connections[0][1] is new_trans
+        assert buf._batches_since_commit == 0
+
+    def test_update_ticket_pools_empty_totals(self) -> None:
+        """update_ticket_pools は totals が空なら何もしない."""
+        engine = MagicMock()
+        race_exists_fn = MagicMock()
+        buf = OddsBuffer(engine, race_exists_fn)
+        buf.update_ticket_pools("R1", {}, {})  # 例外が発生しないこと
+
+    @patch("jvstable.orchestration.buffers.odds.loaders_odds.update_race_ticket_pools")
+    def test_update_ticket_pools_exception_logged(self, mock_update: MagicMock) -> None:
+        """update_ticket_pools で例外が発生するとログ出力される."""
+        engine, _, _ = _make_working_engine()
+        race_exists_fn = MagicMock()
+        buf = OddsBuffer(engine, race_exists_fn)
+        mock_update.side_effect = RuntimeError("update failed")
+        # DatabaseConnectionError 以外なら例外はログに記録されて握りつぶされる
+        buf.update_ticket_pools("R1", {"win": 100}, {})
+
+    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch")
+    def test_flush_parallel_with_multiple_workers(self, mock_upsert: MagicMock) -> None:
+        """並列フラッシュが複数ワーカーで動作する."""
+        engine, _, _ = _make_working_engine()
+        race_exists_fn = MagicMock()
+        # parallel_threshold=2 で4行追加すると2ワーカーに分割
+        buf = OddsBuffer(
+            engine,
+            race_exists_fn,
+            batch_size=4,
+            parallel_threshold=2,
+            parallel_max_workers=2,
+        )
+        for i in range(4):
+            buf.add_odds({"odds_type": str(i)})
+        # 並列実行されるため call_count >= 2
+        assert mock_upsert.call_count >= 2
+
+    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch")
+    def test_flush_parallel_exception_triggers_rollback(
+        self, mock_upsert: MagicMock
+    ) -> None:
+        """並列フラッシュ中の例外でロールバックが実行される."""
+        engine, _, _ = _make_working_engine()
+        race_exists_fn = MagicMock()
+        buf = OddsBuffer(engine, race_exists_fn, batch_size=2)
+        buf.add_odds({"odds_type": "1"})
+        mock_upsert.side_effect = RuntimeError("upsert error")
+        with pytest.raises(RuntimeError, match="upsert error"):
+            buf.add_odds({"odds_type": "2"})

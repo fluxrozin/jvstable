@@ -8,10 +8,11 @@ JVStable を初めて使用する際の環境構築手順である。
 
 | 項目 | 要件 |
 |------|------|
-| **Python** | 3.10 以上（JV-Link でデータ取得する場合は **32bit Python** 必須） |
+| **Python** | 3.13（64bit）。JV-Link COM は C# ブリッジ（32bit）が処理するため、Python は 64bit で動作する |
 | **uv** | パッケージ管理・実行（`uv run` でコマンド実行） |
-| **PostgreSQL** | 18 推奨（Docker またはローカル） |
+| **PostgreSQL** | 18（Docker で稼働） |
 | **JV-Link** | データ取得時のみ必要（JRA-VAN Data Lab. SDK に含まれる） |
+| **.NET SDK** | 10.0 以上（C# ブリッジのビルドに必要。データ取得時のみ） |
 
 ---
 
@@ -53,11 +54,55 @@ docker-compose up -d
 uv sync
 ```
 
-JV-Link を使用する場合は 32bit Python で venv を作成すること。
+JV-Link の COM 呼び出しは C# ブリッジ（32bit）が担当するため、Python は 64bit でも動作する。
 
 ---
 
-## 4. スキーマの初期化
+## 4. C# ブリッジのビルド（JV-Link 利用時のみ）
+
+JV-Link からデータを取得する場合、C# ブリッジ（`jvlink-bridge/`）のビルドが必要である。
+
+### 4.1 前提
+
+- .NET SDK 10.0 以上がインストールされていること
+- JV-Link（JRA-VAN Data Lab. SDK）がインストールされていること
+
+### 4.2 ビルドコマンド
+
+```powershell
+# Debug 版と Release/publish 版を一括ビルド
+dotnet build jvlink-bridge -c Debug && dotnet publish jvlink-bridge -c Release
+```
+
+| 構成 | 出力先 | 用途 |
+|------|--------|------|
+| Debug | `jvlink-bridge/bin/Debug/net10.0-windows/win-x86/` | 開発・デバッグ |
+| Release (publish) | `jvlink-bridge/bin/Release/net10.0-windows/win-x86/publish/` | 本番実行（self-contained 単一ファイル） |
+
+**重要**: `load-data` コマンドは Release/publish 版の `jvlink-bridge.exe` を優先して使用する。ソースを変更した場合は `dotnet publish jvlink-bridge -c Release` を忘れずに実行すること。
+
+### 4.3 実行ファイルの探索順序
+
+Python 側（`infra/jra_api.py`）は以下の優先順位で `jvlink-bridge.exe` を探索する:
+
+1. 環境変数 `JVLINK_BRIDGE_PATH`（明示指定）
+2. `jvlink-bridge/bin/` 配下（逆順ソートのため Release が優先される）
+3. `jvlink-bridge/publish/` 配下
+4. PATH 上の `jvlink-bridge.exe`
+
+### 4.4 動作確認
+
+ビルド後、以下のコマンドで JV-Link への接続を確認できる:
+
+```powershell
+uv run python -m jvstable.cli load-data --phase masters --setup --start-date 1986-01-01 --end-date 1986-01-01
+```
+
+ログに `JV-Link 初期化完了 (via C# bridge)` と表示されればビルドおよび接続は正常である。
+
+---
+
+## 5. スキーマの初期化
 
 ```bash
 uv run python -m jvstable.cli init-db
@@ -75,7 +120,7 @@ uv run python -m jvstable.cli init-db --no-seed-code-masters
 
 ---
 
-## 5. 接続確認
+## 6. 接続確認
 
 psql や DBeaver 等のクライアントで接続できることを確認する。
 
@@ -87,7 +132,7 @@ psql -h localhost -p 5432 -U myuser -d jvstable_db
 
 ---
 
-## 6. 次のステップ
+## 7. 次のステップ
 
 - コマンド一覧: [02-commands.md](02-commands.md)
 - 運用シナリオ: [03-scenarios.md](03-scenarios.md)

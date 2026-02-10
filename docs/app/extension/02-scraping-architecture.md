@@ -18,13 +18,12 @@
 ### 1.2 分離の理由
 
 1. **アーキテクチャの制約**
-   - JV-Link は 32bit 専用の Windows COM オブジェクト
-   - 64bit Python からは 32bit COM オブジェクトにアクセスできない
-   - スクレイピングは 64bit Python の方がパフォーマンスが良い（Playwright 等）
+   - JV-Link は 32bit 専用の Windows COM オブジェクトだが、C# ブリッジ（32bit）が COM を処理するため Python は 64bit でも動作する
+   - スクレイピングは Docker コンテナで独立して実行する設計
 
 2. **責務の分離**
-   - JV-Link 処理: Windows ホストで 32bit Python（現状維持）
-   - スクレイピング: Docker コンテナで 64bit Python
+   - JV-Link 処理: Windows ホスト上の Python（C# ブリッジ経由）
+   - スクレイピング: Docker コンテナで Python
 
 3. **Fail-Soft 設計との整合**
    - スクレイピングの失敗がメイン処理（load-data）に影響しない
@@ -41,7 +40,7 @@
 │  Windows Host                                           │
 │                                                         │
 │  ┌──────────────────────────────────────────────────┐  │
-│  │ JV-Link処理 (32bit Python)                       │  │
+│  │ JV-Link処理 (Python + C#ブリッジ)                 │  │
 │  │ - load-data (ETL)                                │  │
 │  │ - realtime (リアルタイム取得)                    │  │
 │  │ - admin-ui (管理UI)                              │  │

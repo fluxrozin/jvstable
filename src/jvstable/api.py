@@ -1,7 +1,7 @@
 """JV-Link リアルタイムデータ API サーバー.
 
-32bit Python 環境で動作し、64bit Streamlit アプリケーションから
-HTTP 経由でリアルタイムデータを取得するためのブリッジサーバー。
+C# ブリッジ経由で JV-Link COM からリアルタイムデータを取得し、
+HTTP API として提供するサーバー。
 
 使用方法:
     uv run python -m jvstable.api  # 開発サーバー起動
@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="JV-Link Realtime API",
-    description="32bit JV-Link COM コンポーネントへのブリッジ API",
+    description="JV-Link COM リアルタイムデータ API（C# ブリッジ経由）",
     version="0.1.0",
 )
 
@@ -159,7 +159,7 @@ def fetch_race_realtime(request: RealtimeRequest) -> RealtimeResponse:
             dataspecs.append(DATASPEC_BODY_WEIGHT)
 
     # データ取得
-    all_records: list[bytes] = []
+    all_records: list[str] = []
     for dataspec in dataspecs:
         return_code, records = fetch_realtime_data(api, dataspec, jvlink_key)
         if return_code >= 0:

@@ -21,7 +21,9 @@ ODDS_COMMIT_EVERY_BATCHES = 10
 ODDS_PARALLEL_THRESHOLD = 5000
 
 # オッズフェーズ: 並列ワーカー数の上限
-ODDS_PARALLEL_MAX_WORKERS = 4
+# 並列ワーカーは同一テーブルへの INSERT ON CONFLICT でトランザクションロック競合（デッドロック）を
+# 引き起こすため、1 に設定する。COPY 戦略と併用すれば単一接続でも十分高速である。
+ODDS_PARALLEL_MAX_WORKERS = 1
 
 # JVRead のバッファサイズ
 # H6（3連単票数）が最大 102,890 バイトのため、余裕を持って 110,000 に設定
@@ -34,7 +36,9 @@ COM_GC_INTERVAL = 200
 ODDS_BATCH_SIZE = 10000
 
 # オッズフェーズ: COPY戦略を使用するかどうか（True: COPY, False: insertmanyvalues）
-ODDS_USE_COPY_STRATEGY = False
+# COPY FROM STDIN → ステージングテーブル → INSERT ON CONFLICT の方式。
+# psycopg2 の copy_expert を使用し、insertmanyvalues より 3〜10 倍高速。
+ODDS_USE_COPY_STRATEGY = True
 
 # マイニングフェーズ: バッチ UPSERT の1回あたり件数
 MINING_BATCH_UPSERT_SIZE = 200

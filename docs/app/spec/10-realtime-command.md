@@ -23,7 +23,7 @@ JVRTOpen を使用したリアルタイム速報データ取得コマンド（`r
 ### 1.3 制約
 
 - **レース単位での取得が必須**: 開催日一括では取得できない
-- **32bit Python 環境が必要**: JV-Link は 32bit COM オブジェクト
+- **Windows 環境が必要**: JV-Link COM の呼び出しは C# ブリッジ（32bit）経由で行う
 - 3 場開催時は最大 36 レース（各場 12 レース × 3 場）を個別に取得する必要がある
 
 ---
@@ -443,7 +443,7 @@ def has_races_today(conn, target_date: date) -> bool:
        │
        │ HTTP POST /api/realtime/refresh
        ▼
-[FastAPI (32bit Python)]  ← JV-Link COM操作
+[FastAPI (Python)]  ← C#ブリッジ経由でJV-Link COM操作
        │
        │ UPSERT
        ▼
@@ -465,7 +465,7 @@ def has_races_today(conn, target_date: date) -> bool:
 #### 32bit APIサーバーの実行
 
 ```bash
-# 32bit Python環境で実行
+# Windows環境で実行（C#ブリッジがJV-Link COMを処理）
 uv run python -m jvstable.api --port 8032
 ```
 

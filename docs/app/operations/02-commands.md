@@ -60,6 +60,8 @@ uv run python -m jvstable.cli load-data
 
 **option について**: `--setup` を指定すると option=4（セットアップ）、省略時は option=1（通常データ）で取得する。詳細は [03-data-sources.md](../spec/03-data-sources.md) を参照。
 
+**JVInit ダイアログについて**: C# ブリッジは multi-dump モードで動作し、JVInit は起動時に **1 回だけ** 呼ばれる。option=4 でも初回の 1 回のみダイアログが表示され、以降のフェーズ切り替え時には表示されない。
+
 **start と end に同一日を指定した場合**: 有効である。その1日分を取得対象とする。内部では「開始日の前日 00:00:00 ～ 終了日 23:59:59」を JV-Link の fromtime 範囲として渡しており、同一日指定でもその日は含まれる。それでもレコードが 0 件になる主な要因は次のとおりである。
 
 - **その日に開催・データがない**: 指定日にレースがなかった、または配信にまだ含まれていない。
@@ -354,7 +356,7 @@ uv run jvstable scrape [オプション]
 | `--session-dir DIR` | セッション保存先ディレクトリ。指定すると Cookie を保存し、次回はログインをスキップ。省略時は環境変数 `BROWSER_STORAGE_STATE_DIR` を参照 |
 | `--date YYYY-MM-DD` | 指定日のデータを取得する。省略時は DB の未取得分を自動検出 |
 | `--race-id RACE_ID` | 指定レース（12桁）の談話を取得する。`--source keibabook` と併用推奨 |
-| `--setup` | DB 内の全未取得分を対象とする（初回バックフィル用）。省略時は ±3 日間のみ対象 |
+| `--setup` | DB 内の全未取得分を対象とする（初回バックフィル用）。省略時は直近 7 日間のみ対象 |
 | `--log-file PATH` | ログ出力先ファイル |
 
 **取得対象の優先順位**: `--race-id` > `--date` > 自動検出（`--setup` の有無で対象範囲が変わる）。
@@ -363,7 +365,7 @@ uv run jvstable scrape [オプション]
 
 | モード | 対象範囲 | 用途 |
 |--------|---------|------|
-| デフォルト | ±3 日間の未取得分 | 日次更新（NAS タスクスケジューラ） |
+| デフォルト | 直近 7 日間の未取得分 | 日次更新（NAS タスクスケジューラ） |
 | `--setup` | 全期間の未取得分 | 初回バックフィル（手動実行） |
 
 ### 13.2 取得データ
@@ -437,7 +439,56 @@ uv run alembic history
 
 ---
 
-## 15. 共通オプション
+## 15. jvlink-bridge のビルド
+
+C# ブリッジ（`jvlink-bridge/`）のビルドコマンドである。JV-Link からデータを取得する場合に必要となる。
+
+### 15.1 一括ビルド（推奨）
+
+```powershell
+dotnet build jvlink-bridge -c Debug && dotnet publish jvlink-bridge -c Release
+```
+
+Debug 版（開発用）と Release/publish 版（本番用・self-contained 単一ファイル）を順にビルドする。
+
+### 15.2 個別ビルド
+
+```powershell
+# Debug 版のみ
+dotnet build jvlink-bridge -c Debug
+
+# Release/publish 版のみ
+dotnet publish jvlink-bridge -c Release
+```
+
+### 15.3 出力先
+
+| 構成 | 出力先 |
+|------|--------|
+| Debug | `jvlink-bridge/bin/Debug/net10.0-windows/win-x86/` |
+| Release (publish) | `jvlink-bridge/bin/Release/net10.0-windows/win-x86/publish/` |
+
+### 15.4 動作モード
+
+jvlink-bridge.exe は 2 つのモードを使用する。
+
+| モード | 起動方法 | 用途 |
+|--------|---------|------|
+| **multi-dump** | `jvlink-bridge.exe multi-dump <app_id>` | `load-data` が使用する。JVInit を **1 回だけ** 呼び、stdin/stdout で複数のダンプリクエストを逐次処理する。フェーズごとのプロセス再起動が不要のため高速かつダイアログ表示が最小（初回の 1 回のみ） |
+| **bridge（対話）** | `jvlink-bridge.exe`（引数なし） | `realtime` コマンドが使用する。stdin/stdout の JSON Lines プロトコルで JVRTOpen 等を対話的に操作する |
+
+いずれも `load-data` / `realtime` コマンドが内部的に起動するため、ユーザーが直接指定する必要はない。
+
+### 15.5 注意事項
+
+- `load-data` コマンドは **Release/publish 版を優先して使用する**。ソースを変更した場合は `dotnet publish jvlink-bridge -c Release` を必ず実行すること（`dotnet build -c Debug` だけでは本番実行に反映されない）
+- ビルド時に `jvlink-bridge.exe` がロックされてエラーになる場合は、実行中の jvlink-bridge プロセスを終了してからリビルドする
+- .NET SDK 10.0 以降では `--project` フラグは廃止されている。プロジェクトパスは引数として直接渡すこと
+- 前提条件: .NET SDK 10.0 以上、JV-Link（JRA-VAN Data Lab. SDK）
+
+---
+
+## 16. 共通オプション
 
 すべてのコマンドで使用できるオプション。
 
@@ -445,7 +496,7 @@ uv run alembic history
 |------------|------|
 | `--log-file PATH` | ログ出力先ファイル（既定: `logs/jvstable.log`） |
 
-### 15.1 ログレベル
+### 16.1 ログレベル
 
 環境変数 `LOG_LEVEL` でログレベルを切り替える。
 
@@ -462,7 +513,7 @@ LOG_LEVEL=DEBUG uv run python -m jvstable.cli load-data ...
 
 ---
 
-## 16. 関連ドキュメント
+## 17. 関連ドキュメント
 
 - 初回セットアップ: [01-setup.md](01-setup.md)
 - 運用シナリオ: [03-scenarios.md](03-scenarios.md)

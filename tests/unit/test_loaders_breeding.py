@@ -7,8 +7,6 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-import pytest
-
 from jvstable.loaders.breeding import (
     _normalize_row,
     upsert_breeding_horse,
@@ -132,9 +130,7 @@ class TestUpsertBreedingHorsesBatch:
 
     def test_single_valid_row(self) -> None:
         conn = MagicMock()
-        upsert_breeding_horses_batch(
-            conn, [{"breeding_reg_no": "1234567890"}]
-        )
+        upsert_breeding_horses_batch(conn, [{"breeding_reg_no": "1234567890"}])
         conn.execute.assert_called_once()
 
     def test_duplicate_breeding_reg_no_last_wins(self) -> None:

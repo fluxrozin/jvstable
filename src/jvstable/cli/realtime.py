@@ -19,6 +19,8 @@ from jvstable.orchestration.constants import JV_READ_BUFFER_SIZE
 from jvstable.parsers import parse_record
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from sqlalchemy.engine import Connection, Engine
 
 logger = logging.getLogger(__name__)
@@ -154,7 +156,7 @@ def _race_exists_cb(conn: Connection, race_id: str) -> bool:
 
 def save_realtime_records(
     conn: Connection,
-    records: list[str | bytes],
+    records: Sequence[str | bytes],
     fetch_type: str = "second",
 ) -> dict[str, int]:
     """リアルタイムレコードをパースしてDBに保存する.

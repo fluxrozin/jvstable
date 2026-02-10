@@ -8,8 +8,6 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-import pytest
-
 from jvstable.loaders.speed_report import (
     apply_av_exception,
     apply_cc_course_change,
@@ -33,7 +31,10 @@ class TestApplyWhBodyWeight:
 
     def test_missing_race_id(self) -> None:
         conn = MagicMock()
-        assert apply_wh_body_weight(conn, [{"horse_number": 1, "race_date": "2025-06-15"}]) == 0
+        assert (
+            apply_wh_body_weight(conn, [{"horse_number": 1, "race_date": "2025-06-15"}])
+            == 0
+        )
 
     def test_missing_race_date(self) -> None:
         conn = MagicMock()
@@ -41,7 +42,10 @@ class TestApplyWhBodyWeight:
 
     def test_missing_horse_number(self) -> None:
         conn = MagicMock()
-        assert apply_wh_body_weight(conn, [{"race_id": "R1", "race_date": "2025-06-15"}]) == 0
+        assert (
+            apply_wh_body_weight(conn, [{"race_id": "R1", "race_date": "2025-06-15"}])
+            == 0
+        )
 
     def test_body_weight_zero_becomes_none(self) -> None:
         """body_weight == 0 は None に変換."""
@@ -125,8 +129,22 @@ class TestApplyWhBodyWeight:
         mock_result.rowcount = 1
         conn.execute.return_value = mock_result
         rows = [
-            {"race_id": "R1", "race_date": "2025-06-15", "horse_number": 1, "body_weight": 480, "weight_diff_sign": None, "weight_diff": None},
-            {"race_id": "R1", "race_date": "2025-06-15", "horse_number": 2, "body_weight": 460, "weight_diff_sign": None, "weight_diff": None},
+            {
+                "race_id": "R1",
+                "race_date": "2025-06-15",
+                "horse_number": 1,
+                "body_weight": 480,
+                "weight_diff_sign": None,
+                "weight_diff": None,
+            },
+            {
+                "race_id": "R1",
+                "race_date": "2025-06-15",
+                "horse_number": 2,
+                "body_weight": 460,
+                "weight_diff_sign": None,
+                "weight_diff": None,
+            },
         ]
         result = apply_wh_body_weight(conn, rows)
         assert result == 2
@@ -172,7 +190,10 @@ class TestApplyAvException:
 
     def test_missing_race_id(self) -> None:
         conn = MagicMock()
-        assert apply_av_exception(conn, {"race_date": "2025-06-15", "horse_number": 1}) == 0
+        assert (
+            apply_av_exception(conn, {"race_date": "2025-06-15", "horse_number": 1})
+            == 0
+        )
 
     def test_missing_race_date(self) -> None:
         conn = MagicMock()
@@ -180,7 +201,9 @@ class TestApplyAvException:
 
     def test_missing_horse_number(self) -> None:
         conn = MagicMock()
-        assert apply_av_exception(conn, {"race_id": "R1", "race_date": "2025-06-15"}) == 0
+        assert (
+            apply_av_exception(conn, {"race_id": "R1", "race_date": "2025-06-15"}) == 0
+        )
 
     def test_default_exception_cd(self) -> None:
         """exception_cd がない場合デフォルト '1'."""
@@ -221,11 +244,17 @@ class TestApplyJcJockeyChange:
 
     def test_missing_race_id(self) -> None:
         conn = MagicMock()
-        assert apply_jc_jockey_change(conn, {"race_date": "2025-06-15", "horse_number": 1}) == 0
+        assert (
+            apply_jc_jockey_change(conn, {"race_date": "2025-06-15", "horse_number": 1})
+            == 0
+        )
 
     def test_missing_horse_number(self) -> None:
         conn = MagicMock()
-        assert apply_jc_jockey_change(conn, {"race_id": "R1", "race_date": "2025-06-15"}) == 0
+        assert (
+            apply_jc_jockey_change(conn, {"race_id": "R1", "race_date": "2025-06-15"})
+            == 0
+        )
 
     def test_valid(self) -> None:
         conn = MagicMock()

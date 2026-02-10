@@ -18,7 +18,7 @@ from jvstable.infra.database import (
 
 
 def test_get_db_connection_string() -> None:
-    """get_db_connection_string: pg8000 用の接続文字列を返す."""
+    """get_db_connection_string: psycopg2 用の接続文字列を返す."""
     s = get_db_connection_string(
         host="db.example.com",
         port=5433,
@@ -26,7 +26,7 @@ def test_get_db_connection_string() -> None:
         user="myuser",
         password="mypass",
     )
-    assert "postgresql+pg8000://" in s
+    assert "postgresql+psycopg2://" in s
     assert "myuser:mypass@db.example.com:5433/mydb" in s
 
 

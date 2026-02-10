@@ -33,8 +33,8 @@ def test_get_db_connection_string_format() -> None:
         user="myuser",
         password="mypass",
     )
-    # postgresql+pg8000://user:pass@host:port/db 形式であること
-    assert conn_str == "postgresql+pg8000://myuser:mypass@localhost:5432/mydb"
+    # postgresql+psycopg2://user:pass@host:port/db 形式であること
+    assert conn_str == "postgresql+psycopg2://myuser:mypass@localhost:5432/mydb"
 
 
 def test_create_engine_invalid_connection_raises() -> None:
@@ -42,8 +42,8 @@ def test_create_engine_invalid_connection_raises() -> None:
     from sqlalchemy import create_engine, text
     from sqlalchemy.exc import OperationalError
 
-    # 存在しないホストへの接続を試みる（pg8000 ドライバーを使用）
-    invalid_conn_str = "postgresql+pg8000://invalid_user:invalid_pass@invalid_host_12345:5432/invalid_db"
+    # 存在しないホストへの接続を試みる（psycopg2 ドライバーを使用）
+    invalid_conn_str = "postgresql+psycopg2://invalid_user:invalid_pass@invalid_host_12345:5432/invalid_db"
     engine = create_engine(invalid_conn_str, pool_pre_ping=True)
 
     with pytest.raises((OperationalError, Exception)) as excinfo:

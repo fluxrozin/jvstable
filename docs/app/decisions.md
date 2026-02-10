@@ -19,7 +19,7 @@ JVStable の設計・実装における重要な決定事項の要約である�
 | ID | 決定 | 詳細 |
 |----|------|------|
 | C05 | スキーマ DDL は単一 SQL ファイルで管理 | `schemas/init.sql`、init-db で読み込んで実行 |
-| C06 | パーサは `parsers` パッケージでサブモジュール化済み | `races`, `masters`, `training`, `courses`, `odds`, `mining` に分割。`jv_data_parser` は `parse_record` ディスパッチャのみ |
+| C06 | パーサは `parsers` パッケージでサブモジュール化済み | `races`, `masters`, `training`, `courses`, `odds`, `mining`, `breeding`, `schedule`, `speed_report` に分割。`parsers.__init__` の `parse_record` がディスパッチャ |
 | C07 | 並列取得は不可 | JV-Link（COM）が並列非対応のため |
 | C08 | スキーマは新規作成のみ | データ移行は行わず、初回フルロードで取り直す |
 | C09 | グラフ構造は VIEW で提供する | GNN・Embedding（Node2Vec等）向けのエッジリストは分析用 VIEW（`v_graph_*_edges`）で定義し、専用テーブルは作成しない。出力は NetworkX・PyG で読み込みやすい `source_cd`, `target_cd`, `relation_type`, `weight` 形式とする |
@@ -70,7 +70,7 @@ JVStable の設計・実装における重要な決定事項の要約である�
 |------|----------|
 | C02 | [acceptance-checklist.md](acceptance-checklist.md) |
 | C05 | `schemas/init.sql`, `database.init_database_schema` |
-| C06 | `parsers` パッケージ（`races`, `masters`, `training`, `courses`, `odds`, `mining`）、`jv_data_parser.parse_record` |
+| C06 | `parsers` パッケージ（`races`, `masters`, `training`, `courses`, `odds`, `mining`, `breeding`, `schedule`, `speed_report`）、`parsers.parse_record` |
 | C09 | `schemas/views.sql`（`v_graph_*_edges`）、[../../database/31-views-graph.md](../../database/31-views-graph.md) |
 | C11 | `tests/integration/test_data_loader_integration.py` |
 | C12 | `tests/conftest.py`（create_test_database / drop_test_database） |

@@ -1,28 +1,98 @@
-"""JRA-VAN Data Lab. SDK JV-Linkラッパーモジュール（Windows COM経由）.
+"""JRA-VAN Data Lab. SDK JV-Linkラッパーモジュール（C# ブリッジ経由）.
 
 このモジュールは外部システム（JV-Link COM）との接続を担当するため、
 infra/ パッケージに配置される。
+
+COM の呼び出しは C# プロセス (jvlink-bridge.exe) に委譲し、
+stdin/stdout の JSON Lines プロトコルで通信する。
+これにより Python 側の COM/STA 問題（デッドロック、BSTR マーシャリング）を回避する。
 """
 
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import os
 import platform
-from typing import Any, Optional, Tuple
+import shutil
+import subprocess
+import threading
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Optional, Tuple
+
+if TYPE_CHECKING:
+    from jvstable.infra.dump_reader import DumpResult
 
 if platform.system() != "Windows":
     raise RuntimeError("JV-LinkはWindows環境でのみ動作します")
 
 
-try:
-    import pythoncom
-    import win32com.client
-except ImportError:
-    raise ImportError(
-        "win32com.clientのインポートに失敗しました。"
-        "pywin32がインストールされているか確認してください。"
+logger = logging.getLogger(__name__)
+
+
+def _find_bridge_exe() -> str:
+    """jvlink-bridge.exe のパスを解決する.
+
+    探索順序:
+    1. 環境変数 JVLINK_BRIDGE_PATH
+    2. プロジェクトルートの jvlink-bridge/bin 配下（開発時）
+    3. プロジェクトルートの jvlink-bridge/publish 配下（publish 済み）
+    4. PATH 上の jvlink-bridge.exe
+
+    Raises:
+        FileNotFoundError: jvlink-bridge.exe が見つからない場合
+    """
+    # 1. 環境変数
+    env_path = os.environ.get("JVLINK_BRIDGE_PATH")
+    if env_path and Path(env_path).is_file():
+        return env_path
+
+    # プロジェクトルート（src/jvstable/infra/jra_api.py → 4 階層上）
+    project_root = Path(__file__).resolve().parents[3]
+
+    # 2. 開発ビルド: jvlink-bridge/bin/Debug|Release/net*/win-x86/jvlink-bridge.exe
+    bin_dir = project_root / "jvlink-bridge" / "bin"
+    if bin_dir.is_dir():
+        for exe in sorted(bin_dir.rglob("jvlink-bridge.exe"), reverse=True):
+            return str(exe)
+
+    # 3. publish 済み
+    publish_dir = project_root / "jvlink-bridge" / "publish"
+    if publish_dir.is_dir():
+        exe = publish_dir / "jvlink-bridge.exe"
+        if exe.is_file():
+            return str(exe)
+
+    # 4. PATH 上
+    found = shutil.which("jvlink-bridge")
+    if found:
+        return found
+
+    raise FileNotFoundError(
+        "jvlink-bridge.exe が見つかりません。\n"
+        "以下のいずれかを実行してください:\n"
+        "1. jvlink-bridge をビルドする:\n"
+        "   cd jvlink-bridge && dotnet build\n"
+        "2. 環境変数 JVLINK_BRIDGE_PATH に exe のパスを設定する\n"
+        "3. jvlink-bridge.exe を PATH の通ったディレクトリに配置する"
     )
 
 
 class JRAVanAPI:
-    """JV-Linkラッパークラス."""
+    """JV-Linkラッパークラス（C# ブリッジ経由）.
+
+    2つのモードをサポートする:
+
+    1. **ダンプモード（推奨）**: ``dump_data()`` で jvlink-bridge.exe dump を起動し、
+       JVOpen → JVRead ループ → JSONL 書き出しを一括で行う。
+       Python 側は完了を待つだけで、JV-Link COM との対話は C# 内で完結する。
+       蓄積系データ（load-data）はすべてこのモードを使用する。
+
+    2. **ブリッジモード**: stdin/stdout の JSON Lines プロトコルで対話的に操作する。
+       リアルタイム取得など、対話的な操作に使用する。
+       ブリッジプロセスは最初の対話的メソッド呼び出し時に遅延初期化される。
+    """
 
     def __init__(self, app_id: str = "UNKNOWN") -> None:
         """
@@ -31,97 +101,403 @@ class JRAVanAPI:
         Args:
             app_id: アプリケーションID（最大64バイト、半角のみ）
         """
-        # Pythonのアーキテクチャをチェック（JV-Linkは32bit専用の可能性が高い）
-        arch = platform.architecture()[0]
-        if arch == "64bit":
+        self._app_id = app_id
+        self._bridge_exe = _find_bridge_exe()
+        # ブリッジプロセスは遅延初期化（対話的操作の初回呼び出し時に起動）
+        self._process: Optional[subprocess.Popen[str]] = None
+        self._stderr_thread: Optional[threading.Thread] = None
+        # マルチダンプ用の persistent プロセス（遅延初期化）
+        self._dump_process: Optional[subprocess.Popen[str]] = None
+        self._dump_stderr_thread: Optional[threading.Thread] = None
+        logger.info("JRAVanAPI 初期化: bridge_exe=%s", self._bridge_exe)
+
+    def _ensure_bridge(self) -> None:
+        """ブリッジプロセスを起動する（未起動の場合のみ）.
+
+        対話的操作（jv_open, jv_read 等）の前に呼び出す。
+        ダンプモード（dump_data）では不要。
+
+        Raises:
+            RuntimeError: ブリッジプロセスが予期せず終了した場合
+        """
+        if self._process is not None:
+            if self._process.poll() is None:
+                return  # 起動中
+            # 以前起動したプロセスが終了している
             raise RuntimeError(
-                "JV-Linkは32bit専用のCOMオブジェクトです。\n"
-                "64bit Pythonからは32bit COMオブジェクトにアクセスできません。\n\n"
-                "対処方法:\n"
-                "1. 32bit Pythonをインストールしてください\n"
-                "   → Python公式サイトから32bit版をダウンロード: https://www.python.org/downloads/\n"
-                "   → または、`py -3.11-32` などで32bit Pythonを指定して実行\n"
-                "2. 32bit Pythonで仮想環境を作成し直してください\n"
-                "   → `py -3.11-32 -m venv .venv32`\n"
-                "   → `.venv32\\Scripts\\activate`\n"
-                "   → `uv pip install -e .`\n\n"
-                f"現在のPythonアーキテクチャ: {arch}"
+                f"jvlink-bridge プロセスが予期せず終了しました "
+                f"(exit_code={self._process.returncode})"
             )
 
-        # COM を明示的に STA（Single-Threaded Apartment）で初期化する。
-        # コンソールアプリでは暗黙初期化に頼ると意図しないアパートメントモデルになるリスクがある。
-        # 既に同じモデルで初期化済みの場合は S_FALSE が返るだけで安全である。
-        try:
-            pythoncom.CoInitializeEx(pythoncom.COINIT_APARTMENTTHREADED)  # type: ignore[attr-defined]
-        except Exception:
-            # 既に初期化済み（同一アパートメント）の場合は無視する
-            pass
-
-        # 複数のProgIDを試行（公式コミュニティで確認済み: JVDTLab.JVLinkが正しいProgID）
-        # 参考: https://developer.jra-van.jp/t/topic/107
-        progids = ["JVDTLab.JVLink", "JVDTLabLib.JVLink", "JRAVAN.JRAVAN"]
-        last_error = None
-
-        for progid in progids:
-            try:
-                # win32com.client.dynamic.DumbDispatchを使用して、
-                # 出力パラメータを正しく処理できるようにする
-                import win32com.client.dynamic
-
-                self.api = win32com.client.dynamic.DumbDispatch(progid)
-                # JVInitを呼び出して初期化
-                return_code = self.api.JVInit(app_id)
-                if return_code != 0:
-                    raise RuntimeError(f"JVInitエラー: {return_code}")
-                # 成功した場合はループを抜ける
-                return
-            except Exception as e:
-                last_error = e
-                error_code = (
-                    getattr(e, "args", [None])[0] if hasattr(e, "args") else None
-                )
-                # 以下のエラーコードは「COMオブジェクトが見つからない/登録されていない」なので、次のProgIDを試す
-                # -2147221005: クラス文字列が無効です
-                # -2147221164: クラスが登録されていません
-                if error_code in (-2147221005, -2147221164):
-                    continue
-                # その他のエラーは即座に再スロー
-                raise RuntimeError(
-                    f"JV-Linkの初期化に失敗しました (ProgID: {progid}): {e}"
-                )
-
-        # すべてのProgIDで失敗した場合
-        error_code = (
-            getattr(last_error, "args", [None])[0]
-            if hasattr(last_error, "args")
-            else None
+        logger.info("jvlink-bridge ブリッジプロセスを起動: %s", self._bridge_exe)
+        self._process = subprocess.Popen(
+            [self._bridge_exe],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            bufsize=1,  # 行バッファ
         )
-        # COMオブジェクトが見つからない/登録されていないエラーの場合
-        if error_code in (-2147221005, -2147221164):
-            error_msg_map = {
-                -2147221005: "クラス文字列が無効です",
-                -2147221164: "クラスが登録されていません",
-            }
-            error_msg = error_msg_map.get(error_code, "COMオブジェクトが見つかりません")
+
+        # stderr バックグラウンドリーダーを起動
+        self._stderr_thread = threading.Thread(
+            target=self._read_stderr_loop,
+            daemon=True,
+            name="jvlink-bridge-stderr",
+        )
+        self._stderr_thread.start()
+
+        # init コマンドを送信
+        resp = self._send_command({"cmd": "init", "app_id": self._app_id})
+        if not resp.get("ok"):
+            rc = resp.get("return_code", -1)
+            err = resp.get("error", "不明なエラー")
+            self._cleanup()
             raise RuntimeError(
-                f"JV-Linkの初期化に失敗しました ({error_msg})。\n"
+                f"JVInitエラー: return_code={rc}, error={err}\n"
                 "考えられる原因:\n"
                 "1. JV-Linkがインストールされていない\n"
-                "   → JRA-VAN Data Lab. SDKから `ＪＶ－Ｌｉｎｋ.exe` を実行してインストールしてください\n"
+                "   → JRA-VAN Data Lab. SDKからインストールしてください\n"
                 "   → URL: https://jra-van.jp/dlb/sdv/sdk.html\n"
                 "2. JV-LinkのCOMオブジェクトが正しく登録されていない\n"
-                "   → 管理者権限でJV-Linkを再インストールしてください\n"
-                "   → インストール後、PCを再起動することを推奨します\n"
-                "3. Pythonのアーキテクチャが64bitの場合\n"
-                "   → JV-Linkは32bit専用のため、32bit Pythonが必要です\n"
-                "   → 現在のPythonアーキテクチャを確認してください\n"
-                "4. レジストリの確認方法:\n"
-                "   → レジストリエディタで `HKEY_CLASSES_ROOT\\JVDTLab.JVLink` が存在するか確認してください\n"
-                "   → 参考: https://developer.jra-van.jp/t/topic/107\n\n"
-                f"試行したProgID: {', '.join(progids)}\n"
-                f"詳細: {last_error}"
+                "   → 管理者権限でJV-Linkを再インストールしてください"
             )
-        raise RuntimeError(f"JV-Linkの初期化に失敗しました: {last_error}")
+        logger.info("JV-Link ブリッジ初期化完了")
+
+    def _ensure_dump_process(self) -> None:
+        """マルチダンプ用の persistent プロセスを起動する（未起動の場合のみ）.
+
+        jvlink-bridge.exe multi-dump <app_id> を起動し、JVInit を1回だけ実行する。
+        以降は stdin/stdout で複数のダンプリクエストを処理する。
+
+        Raises:
+            RuntimeError: プロセスの起動または JVInit に失敗した場合
+        """
+        if self._dump_process is not None:
+            if self._dump_process.poll() is None:
+                return  # 起動中
+            # 以前のプロセスが終了している → 再起動
+            logger.warning(
+                "multi-dump プロセスが終了していました (exit_code=%s)、再起動します",
+                self._dump_process.returncode,
+            )
+            self._dump_process = None
+
+        logger.info("multi-dump プロセスを起動: %s", self._bridge_exe)
+        self._dump_process = subprocess.Popen(
+            [self._bridge_exe, "multi-dump", self._app_id],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            bufsize=1,  # 行バッファ
+        )
+
+        # stderr バックグラウンドリーダーを起動
+        self._dump_stderr_thread = threading.Thread(
+            target=self._read_dump_stderr_loop,
+            daemon=True,
+            name="jvlink-multi-dump-stderr",
+        )
+        self._dump_stderr_thread.start()
+
+        # init レスポンスを読み取り
+        assert self._dump_process.stdout is not None
+        resp_line = self._dump_process.stdout.readline()
+        if not resp_line:
+            self._dump_process = None
+            raise RuntimeError(
+                "multi-dump プロセスからの初期化レスポンスが空です。"
+                "プロセスがクラッシュした可能性があります。"
+            )
+
+        try:
+            resp = json.loads(resp_line)
+        except json.JSONDecodeError as e:
+            self._cleanup_dump_process()
+            raise RuntimeError(
+                f"multi-dump 初期化レスポンスのパースに失敗: {resp_line!r}"
+            ) from e
+
+        if not resp.get("ok"):
+            rc = resp.get("return_code", -1)
+            err = resp.get("error", "不明なエラー")
+            self._cleanup_dump_process()
+            raise RuntimeError(
+                f"JVInit エラー (multi-dump): return_code={rc}, error={err}\n"
+                "考えられる原因:\n"
+                "1. JV-Linkがインストールされていない\n"
+                "   → JRA-VAN Data Lab. SDKからインストールしてください\n"
+                "   → URL: https://jra-van.jp/dlb/sdv/sdk.html\n"
+                "2. JV-LinkのCOMオブジェクトが正しく登録されていない\n"
+                "   → 管理者権限でJV-Linkを再インストールしてください"
+            )
+        logger.info("multi-dump プロセス初期化完了（JVInit 1回のみ）")
+
+    # C# bridge stderr → Python ログレベルの振り分けキーワード
+    _BRIDGE_DEBUG_KEYWORDS: tuple[str, ...] = (
+        "Read[",  # ファイル切替（大量出力）
+        "Init:",  # 初期化詳細ステップ
+        "Close:",  # JVClose 詳細
+        "ダンプ応答送信完了",  # 応答完了（Python 側で既に記録）
+    )
+
+    def _read_dump_stderr_loop(self) -> None:
+        """multi-dump の stderr を継続的に読み取り、ログに転記する.
+
+        C# bridge からの stderr 行を内容に応じて INFO / DEBUG に振り分ける。
+        - ファイル切替（Read[xxx]）、初期化詳細、Close 詳細 → DEBUG
+        - それ以外（Open 結果、進捗、完了、エラー等）→ INFO
+        """
+        if self._dump_process is None or self._dump_process.stderr is None:
+            return
+        try:
+            for line in self._dump_process.stderr:
+                if line:
+                    msg = line.rstrip()
+                    if any(kw in msg for kw in self._BRIDGE_DEBUG_KEYWORDS):
+                        logger.debug("jvlink-bridge: %s", msg)
+                    else:
+                        logger.info("jvlink-bridge: %s", msg)
+        except (ValueError, OSError):
+            pass
+
+    def _cleanup_dump_process(self) -> None:
+        """multi-dump プロセスを安全に終了する."""
+        if self._dump_process is None:
+            return
+        if self._dump_process.poll() is not None:
+            self._dump_process = None
+            return
+        try:
+            assert self._dump_process.stdin is not None
+            self._dump_process.stdin.write(json.dumps({"cmd": "quit"}) + "\n")
+            self._dump_process.stdin.flush()
+            self._dump_process.wait(timeout=10)
+        except Exception:
+            try:
+                self._dump_process.kill()
+                self._dump_process.wait(timeout=3)
+            except Exception:
+                pass
+        self._dump_process = None
+
+    def dump_data(
+        self,
+        dataspec: str,
+        fromtime: str,
+        option: int,
+        output_path: str,
+        buffer_size: int = 110000,
+    ) -> "DumpResult":
+        """JV-Link データをダンプファイルに一括書き出す.
+
+        persistent な multi-dump プロセスにダンプリクエストを送信する。
+        JVInit は初回起動時に1回だけ呼ばれ、以降のリクエストでは
+        JVOpen → JVRead ループ → JSONL 書き出し → JVClose のみ実行する。
+
+        Args:
+            dataspec: データ種別ID（RACE, DIFF, DIFN, MING, BLDN, COMM 等）
+            fromtime: 読み出し開始ポイント時刻（YYYYMMDDhhmmss 形式）
+            option: JV-Link オプション（1=通常, 2=今週, 3=セットアップ, 4=ダイアログ無しセットアップ）
+            output_path: 出力 JSONL ファイルのパス
+            buffer_size: JVRead バッファサイズ（デフォルト: 110000）
+
+        Returns:
+            DumpResult: ダンプ結果のメタデータ
+
+        Raises:
+            RuntimeError: ダンプ処理が失敗した場合
+        """
+        from jvstable.infra.dump_reader import DumpResult
+
+        self._ensure_dump_process()
+
+        request = {
+            "cmd": "dump",
+            "dataspec": dataspec,
+            "fromtime": fromtime,
+            "option": option,
+            "output_path": output_path,
+            "buffer_size": buffer_size,
+        }
+
+        logger.info(
+            "multi-dump リクエスト送信: dataspec=%s, fromtime=%s, option=%s",
+            dataspec,
+            fromtime,
+            option,
+        )
+
+        assert self._dump_process is not None
+        assert self._dump_process.stdin is not None
+        assert self._dump_process.stdout is not None
+
+        line = json.dumps(request, ensure_ascii=False) + "\n"
+        try:
+            self._dump_process.stdin.write(line)
+            self._dump_process.stdin.flush()
+        except (BrokenPipeError, OSError) as e:
+            self._dump_process = None
+            raise RuntimeError(f"multi-dump プロセスへの書き込みに失敗: {e}") from e
+
+        # 完了レスポンスを待機
+        resp_line = self._dump_process.stdout.readline()
+        if not resp_line:
+            self._dump_process = None
+            raise RuntimeError(
+                "multi-dump プロセスが予期せず終了しました。"
+                "プロセスがクラッシュした可能性があります。"
+            )
+
+        try:
+            resp = json.loads(resp_line)
+        except json.JSONDecodeError as e:
+            raise RuntimeError(
+                f"multi-dump レスポンスのパースに失敗: {resp_line!r}"
+            ) from e
+
+        if not resp.get("ok"):
+            error = resp.get("error", "不明なエラー")
+            raise RuntimeError(f"multi-dump ダンプエラー: {error}")
+
+        result = DumpResult(
+            return_code=resp.get("return_code", -1),
+            read_count=resp.get("read_count", 0),
+            download_count=resp.get("download_count", 0),
+            timestamp=resp.get("timestamp", ""),
+            output_path=output_path,
+        )
+        logger.info(
+            "multi-dump 完了: dataspec=%s, return_code=%s, read_count=%s",
+            dataspec,
+            result.return_code,
+            result.read_count,
+        )
+        return result
+
+    def _send_command(self, cmd: dict[str, Any]) -> dict[str, Any]:
+        """C# ブリッジにコマンドを送信し、レスポンスを受け取る.
+
+        Args:
+            cmd: コマンド辞書（"cmd" キー必須）
+
+        Returns:
+            レスポンス辞書
+
+        Raises:
+            RuntimeError: プロセスが終了済み、または通信エラー
+        """
+        assert self._process is not None, "_ensure_bridge() を先に呼び出すこと"
+        if self._process.poll() is not None:
+            raise RuntimeError(
+                f"jvlink-bridge プロセスが予期せず終了しました "
+                f"(exit_code={self._process.returncode})"
+            )
+
+        line = json.dumps(cmd, ensure_ascii=False) + "\n"
+        try:
+            assert self._process.stdin is not None
+            self._process.stdin.write(line)
+            self._process.stdin.flush()
+        except (BrokenPipeError, OSError) as e:
+            # stderr から追加情報を取得
+            stderr_out = ""
+            if self._process.stderr:
+                try:
+                    # ノンブロッキングで読み取り
+                    import selectors
+
+                    sel = selectors.DefaultSelector()
+                    sel.register(self._process.stderr, selectors.EVENT_READ)
+                    ready = sel.select(timeout=1.0)
+                    if ready:
+                        stderr_out = self._process.stderr.read(4096) or ""
+                    sel.close()
+                except Exception:
+                    pass
+            raise RuntimeError(
+                f"jvlink-bridge への書き込みに失敗: {e}"
+                + (f"\nstderr: {stderr_out}" if stderr_out else "")
+            ) from e
+
+        # レスポンスを1行読み取り
+        assert self._process.stdout is not None
+        resp_line = self._process.stdout.readline()
+        if not resp_line:
+            stderr_out = ""
+            if self._process.stderr:
+                try:
+                    stderr_out = self._process.stderr.read() or ""
+                except Exception:
+                    pass
+            raise RuntimeError(
+                "jvlink-bridge からのレスポンスが空です。プロセスがクラッシュした可能性があります。"
+                + (f"\nstderr: {stderr_out}" if stderr_out else "")
+            )
+
+        try:
+            resp = json.loads(resp_line)
+        except json.JSONDecodeError as e:
+            raise RuntimeError(
+                f"jvlink-bridge のレスポンスをパースできません: {resp_line!r}"
+            ) from e
+
+        # エラーレスポンスの検出
+        if resp.get("ok") is False and "error" in resp:
+            err_msg = resp.get("error", "不明なエラー")
+            err_type = resp.get("error_type", "")
+            logger.error(
+                "jvlink-bridge エラー: [%s] %s (cmd=%s)",
+                err_type,
+                err_msg,
+                cmd.get("cmd"),
+            )
+
+        return resp
+
+    def _read_stderr_loop(self) -> None:
+        """stderr を継続的に読み取り、ログに転記する（バックグラウンドスレッド）.
+
+        C# ブリッジの stderr パイプバッファが満杯にならないよう、
+        継続的に読み取る。daemon スレッドのため、メインスレッド終了時に自動停止する。
+        """
+        if self._process is None or self._process.stderr is None:
+            return
+        try:
+            for line in self._process.stderr:
+                if line:
+                    logger.debug("jvlink-bridge: %s", line.rstrip())
+        except (ValueError, OSError):
+            # パイプ閉鎖 or プロセス終了
+            pass
+
+    def _cleanup(self) -> None:
+        """子プロセス（ブリッジ + multi-dump）を安全に終了する."""
+        # ブリッジモードのプロセス
+        if self._process is not None and self._process.poll() is None:
+            try:
+                assert self._process.stdin is not None
+                self._process.stdin.write(json.dumps({"cmd": "quit"}) + "\n")
+                self._process.stdin.flush()
+                self._process.wait(timeout=5)
+            except Exception:
+                try:
+                    self._process.kill()
+                    self._process.wait(timeout=3)
+                except Exception:
+                    pass
+        # multi-dump プロセス
+        self._cleanup_dump_process()
+
+    def __del__(self) -> None:
+        """デストラクタ: 子プロセスを終了する."""
+        try:
+            self._cleanup()
+        except Exception:
+            pass
 
     def jv_open(
         self,
@@ -130,7 +506,10 @@ class JRAVanAPI:
         option: int,
     ) -> Tuple[int, int, int, str]:
         """
-        蓄積系データの取得要求.
+        蓄積系データの取得要求（ブリッジモード）.
+
+        注意: 蓄積系データの一括取得には dump_data() を推奨する。
+        このメソッドはリアルタイム取得や後方互換のために残されている。
 
         Args:
             dataspec: データ種別ID（4桁固定、複数指定可能）
@@ -145,46 +524,21 @@ class JRAVanAPI:
             - downloadcount: ダウンロードが必要なファイル数
             - lastfiletimestamp: 最も新しいファイルのタイムスタンプ（YYYYMMDDhhmmss形式）
         """
-        try:
-            # win32com.client.dynamic.DumbDispatchを使用している場合、
-            # VARIANTオブジェクトを正しく処理できる
-            # pyright: ignore[reportAttributeAccessIssue]
-            readcount = win32com.client.VARIANT(
-                pythoncom.VT_BYREF | pythoncom.VT_I4,  # type: ignore[attr-defined]
-                0,
-            )
-            # pyright: ignore[reportAttributeAccessIssue]
-            downloadcount = win32com.client.VARIANT(
-                pythoncom.VT_BYREF | pythoncom.VT_I4,  # type: ignore[attr-defined]
-                0,
-            )
-            # pyright: ignore[reportAttributeAccessIssue]
-            lastfiletimestamp = win32com.client.VARIANT(
-                pythoncom.VT_BYREF | pythoncom.VT_BSTR,  # type: ignore[attr-defined]
-                "",
-            )
-
-            return_code = self.api.JVOpen(
-                dataspec,
-                fromtime,
-                option,
-                readcount,
-                downloadcount,
-                lastfiletimestamp,
-            )
-
-            # Python ネイティブ値を抽出してから VARIANT を即座に解放する
-            rc_val = return_code
-            read_val = readcount.value if hasattr(readcount, "value") else 0
-            dl_val = downloadcount.value if hasattr(downloadcount, "value") else 0
-            ts_val = (
-                lastfiletimestamp.value if hasattr(lastfiletimestamp, "value") else ""
-            )
-            del readcount, downloadcount, lastfiletimestamp
-
-            return (rc_val, read_val, dl_val, ts_val)
-        except Exception as e:
-            raise RuntimeError(f"JVOpenエラー: {e}")
+        self._ensure_bridge()
+        resp = self._send_command(
+            {
+                "cmd": "open",
+                "dataspec": dataspec,
+                "fromtime": fromtime,
+                "option": option,
+            }
+        )
+        return (
+            resp.get("return_code", -1),
+            resp.get("readcount", 0),
+            resp.get("downloadcount", 0),
+            resp.get("timestamp", ""),
+        )
 
     def jv_status(self) -> int:
         """
@@ -193,16 +547,17 @@ class JRAVanAPI:
         Returns:
             ダウンロード完了ファイル数（負の値の場合はエラーコード）
         """
-        try:
-            return self.api.JVStatus()
-        except Exception as e:
-            raise RuntimeError(f"JVStatusエラー: {e}")
+        self._ensure_bridge()
+        resp = self._send_command({"cmd": "status"})
+        return resp.get("status", -1)
 
     def jv_read(
         self, buffer_size: int = 60000
     ) -> Tuple[int, Optional[str], Optional[str]]:
         """
-        JV-Dataの読み込み（文字列バッファ版）.
+        JV-Dataの読み込み（ブリッジモード）.
+
+        注意: 蓄積系データの一括取得には dump_data() を推奨する。
 
         Args:
             buffer_size: バッファサイズ
@@ -214,74 +569,52 @@ class JRAVanAPI:
             - data: 読み込んだデータ（文字列、Shift-JISエンコーディング）
             - filename: 現在読み込み中のファイル名
         """
-        try:
-            # STA COM のメッセージキューを排出し、内部デッドロックを防止する
-            pythoncom.PumpWaitingMessages()  # type: ignore[attr-defined]
+        self._ensure_bridge()
+        resp = self._send_command(
+            {
+                "cmd": "read",
+                "buffer_size": buffer_size,
+            }
+        )
+        return_code = resp.get("return_code", 0)
 
-            # JVRead の第1・第3引数は「書き込み用バッファ」であるため、
-            # DLL が書き込めるだけのサイズを事前に確保する必要がある。
-            # 空文字列を渡すとヒープ破壊→無言のフリーズが発生する。
-            # （C# SDK: new string('\0', bufferSize) / new string('\0', 256)）
-            # pyright: ignore[reportAttributeAccessIssue]
-            buff = win32com.client.VARIANT(
-                pythoncom.VT_BYREF | pythoncom.VT_BSTR,  # type: ignore[attr-defined]
-                "\x00" * buffer_size,
-            )
-            # pyright: ignore[reportAttributeAccessIssue]
-            filename = win32com.client.VARIANT(
-                pythoncom.VT_BYREF | pythoncom.VT_BSTR,  # type: ignore[attr-defined]
-                "\x00" * 256,
-            )
+        data: Optional[str] = None
+        filename: Optional[str] = resp.get("filename")
 
-            return_code = self.api.JVRead(buff, buffer_size, filename)
+        if return_code > 0 and resp.get("data"):
+            # Base64 デコード → cp932 バイト列 → str
+            raw_bytes = base64.b64decode(resp["data"])
+            try:
+                data = raw_bytes.decode("cp932")
+            except UnicodeDecodeError:
+                data = raw_bytes.decode("cp932", errors="replace")
 
-            # return_code に応じて必要なバッファだけ読み取る。
-            # バッファの中身が有効なのは以下のケースのみ:
-            #   > 0 : 正常読み込み → data + filename
-            #   -1  : ファイル切替 → filename のみ（data は不定）
-            #   -3  : ダウンロード/解凍待ち → どちらも不定
-            #   0   : EOF → どちらも不定
-            # 不定のバッファを読むとゴミデータでパース事故やハングの原因になるため触らない。
-            data: Optional[str] = None
-            file_name: Optional[str] = None
-
-            if return_code > 0:
-                # 正常読み込み: データとファイル名を取得する
-                if buff and hasattr(buff, "value") and buff.value:
-                    data = buff.value.strip("\x00") or None
-                file_name_raw = (
-                    filename.value
-                    if hasattr(filename, "value") and filename.value
-                    else None
-                )
-                file_name = file_name_raw.strip("\x00") if file_name_raw else None
-            elif return_code == -1:
-                # ファイル切替: ファイル名だけ取得する（読み終わったファイル名）
-                file_name_raw = (
-                    filename.value
-                    if hasattr(filename, "value") and filename.value
-                    else None
-                )
-                file_name = file_name_raw.strip("\x00") if file_name_raw else None
-            # -3（ダウンロード待ち）/ 0（EOF）/ その他負値: 何も取得しない
-
-            del buff, filename
-
-            return (return_code, data, file_name)
-        except Exception as e:
-            raise RuntimeError(f"JVReadエラー: {e}")
+        return (return_code, data, filename)
 
     def jv_close(self) -> int:
         """
-        JV-Data読み込み処理の終了.
+        JV-Data読み込み処理の終了（ブリッジモード）.
 
         Returns:
             0=正常、負の値=エラーコード
         """
-        try:
-            return self.api.JVClose()
-        except Exception as e:
-            raise RuntimeError(f"JVCloseエラー: {e}")
+        self._ensure_bridge()
+        resp = self._send_command({"cmd": "close"})
+        return resp.get("return_code", -1)
+
+    def jv_skip(self) -> None:
+        """
+        JV-Dataの読みとばし（ブリッジモード）.
+
+        現在読み込み中のファイルにレコードが残っていても
+        次のファイルの先頭までファイルポインタを進める。
+
+        蓄積系データは1つのファイルにレコード種別は1種類しか収容されていないため、
+        不要なレコード種別を検出した場合にJVSkipを呼び出すことで
+        そのファイル内の残りのレコードを効率的にスキップできる。
+        """
+        self._ensure_bridge()
+        self._send_command({"cmd": "skip"})
 
     def jv_rt_open(self, dataspec: str, key: str) -> int:
         """
@@ -306,45 +639,39 @@ class JRAVanAPI:
                 -401〜-431: サーバーエラー
                 -504: サーバーメンテナンス中
         """
-        try:
-            return self.api.JVRTOpen(dataspec, key)
-        except Exception as e:
-            raise RuntimeError(f"JVRTOpenエラー: {e}")
-
-    def jv_skip(self) -> None:
-        """
-        JV-Dataの読みとばし.
-
-        現在読み込み中のファイルにレコードが残っていても
-        次のファイルの先頭までファイルポインタを進める。
-
-        蓄積系データは1つのファイルにレコード種別は1種類しか収容されていないため、
-        不要なレコード種別を検出した場合にJVSkipを呼び出すことで
-        そのファイル内の残りのレコードを効率的にスキップできる。
-        """
-        try:
-            self.api.JVSkip()
-        except Exception as e:
-            raise RuntimeError(f"JVSkipエラー: {e}")
+        self._ensure_bridge()
+        resp = self._send_command(
+            {
+                "cmd": "rt_open",
+                "dataspec": dataspec,
+                "key": key,
+            }
+        )
+        return resp.get("return_code", -1)
 
     def jv_cancel(self) -> None:
         """ダウンロードスレッドの停止."""
         try:
-            self.api.JVCancel()
-        except Exception as e:
-            raise RuntimeError(f"JVCancelエラー: {e}")
+            self._ensure_bridge()
+            self._send_command({"cmd": "cancel"})
+        except Exception:
+            # プロセスが既に終了している場合は無視
+            pass
 
     def jv_set_ui_properties(self) -> int:
         """
         JV-Linkの設定変更（ダイアログ版）.
 
+        注意: C# ブリッジ経由では GUI ダイアログは表示されない。
+        直接 JV-Link の設定を変更する場合は JV-Link の管理ツールを使用すること。
+
         Returns:
             0=正常、-100=エラー
         """
-        try:
-            return self.api.JVSetUIProperties()
-        except Exception as e:
-            raise RuntimeError(f"JVSetUIPropertiesエラー: {e}")
+        raise NotImplementedError(
+            "JVSetUIProperties は C# ブリッジ経由では利用できません。"
+            "JV-Link の設定変更は JV-Link の管理ツールから直接行ってください。"
+        )
 
     # 後方互換性のためのメソッド（非推奨）
     def get_race_list(

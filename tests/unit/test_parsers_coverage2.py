@@ -6,9 +6,29 @@
 
 from __future__ import annotations
 
-from typing import Any, Optional
-
 import pytest
+
+from jvstable.parsers import parse_record
+from jvstable.parsers._common import YMD
+from jvstable.parsers.courses import _make_date_to_iso as cs_make_date
+from jvstable.parsers.courses import parse_cs
+from jvstable.parsers.mining import parse_dm, parse_tm
+from jvstable.parsers.odds import (
+    _make_date_to_iso as odds_make_date,
+    parse_h1,
+    parse_h6,
+    parse_hr,
+    parse_o1,
+    parse_o2,
+    parse_o3,
+    parse_o4,
+    parse_o5,
+    parse_o6,
+)
+from jvstable.parsers.races import _make_date_to_iso as ra_make_date
+from jvstable.parsers.races import parse_se
+from jvstable.parsers.training import _make_date_to_iso as tr_make_date
+from jvstable.parsers.training import parse_hc, parse_wc
 
 # ---------- helpers ----------------------------------------------------------
 
@@ -21,7 +41,9 @@ def _pad(length: int, char: str = " ") -> bytes:
     return _sjis(char * length)
 
 
-def _build_record_header(spec: str, data_kbn: str = "1", ymd: str = "20250101") -> bytes:
+def _build_record_header(
+    spec: str, data_kbn: str = "1", ymd: str = "20250101"
+) -> bytes:
     return _sjis(spec) + _sjis(data_kbn) + _sjis(ymd)
 
 
@@ -36,17 +58,9 @@ def _build_race_id_bytes(
     return _sjis(year + monthday + jyo + kaiji + nichiji + race_num)
 
 
-# =============================================================================
-# 各モジュールの _make_date_to_iso（重複関数のカバレッジ）
-# =============================================================================
-from jvstable.parsers._common import YMD
-from jvstable.parsers.courses import _make_date_to_iso as cs_make_date
-from jvstable.parsers.odds import _make_date_to_iso as odds_make_date
-from jvstable.parsers.races import _make_date_to_iso as ra_make_date
-from jvstable.parsers.training import _make_date_to_iso as tr_make_date
-
-
-@pytest.mark.parametrize("make_date", [cs_make_date, odds_make_date, ra_make_date, tr_make_date])
+@pytest.mark.parametrize(
+    "make_date", [cs_make_date, odds_make_date, ra_make_date, tr_make_date]
+)
 class TestMakeDateToIsoAllModules:
     """全モジュールの _make_date_to_iso 共通エッジケース."""
 
@@ -84,8 +98,6 @@ class TestMakeDateToIsoAllModules:
 # =============================================================================
 # parsers/__init__.py - parse_record ディスパッチの追加カバー
 # =============================================================================
-from jvstable.parsers import parse_record
-from jvstable.parsers.masters import parse_bn, parse_ch
 
 
 class TestParseRecordDispatchFull:
@@ -96,7 +108,7 @@ class TestParseRecordDispatchFull:
         # CH: RECORD_ID(11) + TrainerCD(5) + ...
         buf = bytearray(1000)
         header = _build_record_header("CH")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         buf[11:16] = _sjis("00123")  # trainer_cd
         name = "テスト調教師".encode("shift_jis").ljust(34)
         buf[16:50] = name[:34]  # trainer_name
@@ -106,7 +118,7 @@ class TestParseRecordDispatchFull:
         """BN（馬主マスタ）の有効なレコードを構築."""
         buf = bytearray(1000)
         header = _build_record_header("BN")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         buf[11:17] = _sjis("123456")  # owner_cd
         name = "テスト馬主".encode("shift_jis").ljust(64)
         buf[17:81] = name[:64]  # owner_name
@@ -175,17 +187,6 @@ class TestParseRecordDispatchFull:
 # =============================================================================
 # parsers/odds.py - O1 パーサー拡充
 # =============================================================================
-from jvstable.parsers.odds import (
-    parse_h1,
-    parse_h6,
-    parse_hr,
-    parse_o1,
-    parse_o2,
-    parse_o3,
-    parse_o4,
-    parse_o5,
-    parse_o6,
-)
 
 
 class TestParseO1Extended:
@@ -194,7 +195,7 @@ class TestParseO1Extended:
     def _build_o1(self) -> bytearray:
         buf = bytearray(962)
         header = _build_record_header("O1")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         buf[11:27] = _build_race_id_bytes()
         buf[27:35] = _sjis("06151430")  # happyo
         return buf
@@ -205,22 +206,22 @@ class TestParseO1Extended:
     def test_wrong_spec(self) -> None:
         buf = bytearray(962)
         header = _build_record_header("O2")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         assert parse_o1(bytes(buf)) is None
 
     def test_no_race_id(self) -> None:
         buf = bytearray(962)
         header = _build_record_header("O1")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         assert parse_o1(bytes(buf)) is None
 
     def test_valid_with_tansho(self) -> None:
         """単勝オッズのパース."""
         buf = self._build_o1()
         base = 43
-        buf[base:base+2] = _sjis("01")  # umaban
-        buf[base+2:base+6] = _sjis("0150")  # odds (15.0倍)
-        buf[base+6:base+8] = _sjis("01")  # popularity
+        buf[base : base + 2] = _sjis("01")  # umaban
+        buf[base + 2 : base + 6] = _sjis("0150")  # odds (15.0倍)
+        buf[base + 6 : base + 8] = _sjis("01")  # popularity
         result = parse_o1(bytes(buf))
         assert result is not None
         assert result["record_spec"] == "O1"
@@ -232,9 +233,9 @@ class TestParseO1Extended:
         """複勝オッズのパース."""
         buf = self._build_o1()
         base = 267
-        buf[base:base+2] = _sjis("01")  # umaban
-        buf[base+2:base+6] = _sjis("0030")  # odds_lo (3.0倍)
-        buf[base+6:base+10] = _sjis("0050")  # odds_hi (5.0倍)
+        buf[base : base + 2] = _sjis("01")  # umaban
+        buf[base + 2 : base + 6] = _sjis("0030")  # odds_lo (3.0倍)
+        buf[base + 6 : base + 10] = _sjis("0050")  # odds_hi (5.0倍)
         result = parse_o1(bytes(buf))
         assert result is not None
         place_rows = [r for r in result["rows"] if r["odds_type"] == "place"]
@@ -244,11 +245,13 @@ class TestParseO1Extended:
         """枠連オッズのパース."""
         buf = self._build_o1()
         base = 603
-        buf[base:base+2] = _sjis("12")  # kumi (1-2)
-        buf[base+2:base+7] = _sjis("01000")  # odds (100.0倍)
+        buf[base : base + 2] = _sjis("12")  # kumi (1-2)
+        buf[base + 2 : base + 7] = _sjis("01000")  # odds (100.0倍)
         result = parse_o1(bytes(buf))
         assert result is not None
-        bracket_rows = [r for r in result["rows"] if r["odds_type"] == "quinella_bracket"]
+        bracket_rows = [
+            r for r in result["rows"] if r["odds_type"] == "quinella_bracket"
+        ]
         assert len(bracket_rows) >= 1
 
     def test_empty_umaban_skipped(self) -> None:
@@ -264,7 +267,7 @@ class TestParseO2Extended:
     def _build_o2(self) -> bytearray:
         buf = bytearray(2042)
         header = _build_record_header("O2")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         buf[11:27] = _build_race_id_bytes()
         buf[27:35] = _sjis("06151430")
         return buf
@@ -275,20 +278,20 @@ class TestParseO2Extended:
     def test_wrong_spec(self) -> None:
         buf = bytearray(2042)
         header = _build_record_header("O1")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         assert parse_o2(bytes(buf)) is None
 
     def test_no_race_id(self) -> None:
         buf = bytearray(2042)
         header = _build_record_header("O2")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         assert parse_o2(bytes(buf)) is None
 
     def test_valid_with_entry(self) -> None:
         buf = self._build_o2()
         base = 40
-        buf[base:base+4] = _sjis("0102")  # kumi 01-02
-        buf[base+4:base+10] = _sjis("001500")  # odds
+        buf[base : base + 4] = _sjis("0102")  # kumi 01-02
+        buf[base + 4 : base + 10] = _sjis("001500")  # odds
         result = parse_o2(bytes(buf))
         assert result is not None
         assert result["record_spec"] == "O2"
@@ -304,7 +307,7 @@ class TestParseO3Extended:
     def test_wrong_spec(self) -> None:
         buf = bytearray(2654)
         header = _build_record_header("O1")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         assert parse_o3(bytes(buf)) is None
 
 
@@ -317,7 +320,7 @@ class TestParseO4Extended:
     def test_wrong_spec(self) -> None:
         buf = bytearray(4031)
         header = _build_record_header("O1")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         assert parse_o4(bytes(buf)) is None
 
 
@@ -330,7 +333,7 @@ class TestParseO5Extended:
     def test_wrong_spec(self) -> None:
         buf = bytearray(12293)
         header = _build_record_header("O1")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         assert parse_o5(bytes(buf)) is None
 
 
@@ -343,7 +346,7 @@ class TestParseO6Extended:
     def test_wrong_spec(self) -> None:
         buf = bytearray(83285)
         header = _build_record_header("O1")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         assert parse_o6(bytes(buf)) is None
 
 
@@ -353,7 +356,7 @@ class TestParseHrExtended:
     def _build_hr(self) -> bytearray:
         buf = bytearray(720)
         header = _build_record_header("HR")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         buf[11:27] = _build_race_id_bytes()
         return buf
 
@@ -363,20 +366,20 @@ class TestParseHrExtended:
     def test_wrong_spec(self) -> None:
         buf = bytearray(720)
         header = _build_record_header("O1")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         assert parse_hr(bytes(buf)) is None
 
     def test_no_race_id(self) -> None:
         buf = bytearray(720)
         header = _build_record_header("HR")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         assert parse_hr(bytes(buf)) is None
 
     def test_valid_with_tansho(self) -> None:
         buf = self._build_hr()
         base = 102
-        buf[base:base+2] = _sjis("05")  # umaban
-        buf[base+2:base+11] = _sjis("000001500")  # pay (1500円)
+        buf[base : base + 2] = _sjis("05")  # umaban
+        buf[base + 2 : base + 11] = _sjis("000001500")  # pay (1500円)
         result = parse_hr(bytes(buf))
         assert result is not None
         assert result["record_spec"] == "HR"
@@ -398,25 +401,25 @@ class TestParseH1Extended:
     def test_wrong_spec(self) -> None:
         buf = bytearray(924)
         header = _build_record_header("H6")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         assert parse_h1(bytes(buf)) is None
 
     def test_no_race_id(self) -> None:
         buf = bytearray(924)
         header = _build_record_header("H1")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         assert parse_h1(bytes(buf)) is None
 
     def test_valid(self) -> None:
         # H1は非常に大きなレコード(28800+バイト)。短いデータでも基本構造はパースされる
         buf = bytearray(29000)
         header = _build_record_header("H1")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         buf[11:27] = _build_race_id_bytes()
         # HyoTotal at 28799
         for i in range(14):
-            val = f"{1000+i:011d}"
-            buf[28799 + i*11:28799 + (i+1)*11] = _sjis(val)
+            val = f"{1000 + i:011d}"
+            buf[28799 + i * 11 : 28799 + (i + 1) * 11] = _sjis(val)
         result = parse_h1(bytes(buf))
         assert result is not None
         assert result["record_spec"] == "H1"
@@ -432,20 +435,20 @@ class TestParseH6Extended:
     def test_wrong_spec(self) -> None:
         buf = bytearray(71)
         header = _build_record_header("H1")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         assert parse_h6(bytes(buf)) is None
 
     def test_no_race_id(self) -> None:
         buf = bytearray(71)
         header = _build_record_header("H6")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         assert parse_h6(bytes(buf)) is None
 
     def test_valid_minimal(self) -> None:
         """最小限のH6レコード."""
         buf = bytearray(103000)
         header = _build_record_header("H6")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         buf[11:27] = _build_race_id_bytes()
         # HyoTotal at 102866
         buf[102866:102877] = _sjis("00000100000")
@@ -460,7 +463,6 @@ class TestParseH6Extended:
 # =============================================================================
 # parsers/courses.py - parse_cs の例外分岐
 # =============================================================================
-from jvstable.parsers.courses import parse_cs
 
 
 class TestParseCsExceptionPath:
@@ -470,7 +472,7 @@ class TestParseCsExceptionPath:
         """modification_date がパースされる."""
         buf = bytearray(30)
         header = _build_record_header("CS")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         buf[11:13] = _sjis("06")
         buf[13:17] = _sjis("2000")
         buf[17:19] = _sjis("10")
@@ -483,7 +485,7 @@ class TestParseCsExceptionPath:
         """modification_date が空の場合 None."""
         buf = bytearray(30)
         header = _build_record_header("CS")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         buf[11:13] = _sjis("06")
         buf[13:17] = _sjis("2000")
         buf[17:19] = _sjis("10")
@@ -495,7 +497,6 @@ class TestParseCsExceptionPath:
 # =============================================================================
 # parsers/mining.py - parse_dm/tm の追加分岐
 # =============================================================================
-from jvstable.parsers.mining import parse_dm, parse_tm
 
 
 class TestParseDmByteFallback:
@@ -504,7 +505,7 @@ class TestParseDmByteFallback:
     def _build_dm_header(self) -> bytearray:
         buf = bytearray(303)
         header = _build_record_header("DM")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         buf[11:27] = _build_race_id_bytes()
         buf[27:31] = _sjis("1430")
         return buf
@@ -516,7 +517,7 @@ class TestParseDmByteFallback:
         # \x00\x05 → little=1280, big=5 → big-endian fallback
         buf[off] = 0
         buf[off + 1] = 5
-        buf[off + 2:off + 7] = _sjis("12345")
+        buf[off + 2 : off + 7] = _sjis("12345")
         result = parse_dm(bytes(buf))
         assert result is not None
         assert any(e["horse_number"] == 5 for e in result["entries"])
@@ -527,8 +528,8 @@ class TestParseDmByteFallback:
         off = 31
         # ASCII "50" → int("50")=50 (範囲外)
         # bytes: 0x35 0x30 → LE=12341, BE=13616 → 両方範囲外 → skip
-        buf[off:off + 2] = _sjis("50")
-        buf[off + 2:off + 7] = _sjis("12345")
+        buf[off : off + 2] = _sjis("50")
+        buf[off + 2 : off + 7] = _sjis("12345")
         result = parse_dm(bytes(buf))
         assert result is not None
         # 50 は範囲外なのでスキップされるはず
@@ -540,7 +541,7 @@ class TestParseTmByteFallback:
     def _build_tm_header(self) -> bytearray:
         buf = bytearray(141)
         header = _build_record_header("TM")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         buf[11:27] = _build_race_id_bytes()
         buf[27:31] = _sjis("1430")
         return buf
@@ -550,7 +551,7 @@ class TestParseTmByteFallback:
         off = 31
         buf[off] = 0
         buf[off + 1] = 10
-        buf[off + 2:off + 6] = _sjis("5678")
+        buf[off + 2 : off + 6] = _sjis("5678")
         result = parse_tm(bytes(buf))
         assert result is not None
         assert any(e["horse_number"] == 10 for e in result["entries"])
@@ -562,7 +563,7 @@ class TestParseTmByteFallback:
         # horse_number を binary で 7 に設定（LE）
         buf[off] = 7
         buf[off + 1] = 0
-        buf[off + 2:off + 6] = _sjis("5678")
+        buf[off + 2 : off + 6] = _sjis("5678")
         result = parse_tm(bytes(buf))
         assert result is not None
         assert any(e["horse_number"] == 7 for e in result["entries"])
@@ -571,7 +572,6 @@ class TestParseTmByteFallback:
 # =============================================================================
 # parsers/races.py - parse_se 追加分岐
 # =============================================================================
-from jvstable.parsers.races import parse_se
 
 
 class TestParseSeFieldCoverage:
@@ -580,7 +580,7 @@ class TestParseSeFieldCoverage:
     def _build_se(self, length: int = 560) -> bytearray:
         buf = bytearray(length)
         header = _build_record_header("SE")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         buf[11:27] = _build_race_id_bytes()
         buf[27:28] = _sjis("1")
         buf[28:30] = _sjis("05")
@@ -633,7 +633,6 @@ class TestParseSeFieldCoverage:
 # =============================================================================
 # parsers/training.py - parse_hc/wc except 分岐
 # =============================================================================
-from jvstable.parsers.training import parse_hc, parse_wc
 
 
 class TestParseHcWcCoverage:
@@ -643,7 +642,7 @@ class TestParseHcWcCoverage:
         """全4つのラップタイムが設定されている場合."""
         buf = bytearray(60)
         header = _build_record_header("HC")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         buf[11:12] = _sjis("1")
         buf[12:20] = _sjis("20250615")
         buf[20:24] = _sjis("0930")
@@ -665,7 +664,7 @@ class TestParseHcWcCoverage:
         """WC のラップタイムが部分的に設定されている場合."""
         buf = bytearray(110)
         header = _build_record_header("WC")
-        buf[:len(header)] = header
+        buf[: len(header)] = header
         buf[11:12] = _sjis("2")
         buf[12:20] = _sjis("20250615")
         buf[20:24] = _sjis("1030")

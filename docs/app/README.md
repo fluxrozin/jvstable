@@ -14,8 +14,9 @@
 |----------|------|
 | [spec/01-product.md](spec/01-product.md) | ビジョン・スコープ・機能一覧・非機能要件・受け入れ条件 |
 | [spec/02-architecture.md](spec/02-architecture.md) | レイヤー・モジュール・ETL 設計（5フェーズ処理・オーケストレーション・進捗管理・派生カラム） |
-| [spec/03-data-sources.md](spec/03-data-sources.md) | データソース（JV-Link 正本・option/phase・増分） |
+| [spec/03-data-sources.md](spec/03-data-sources.md) | データソース（JV-Link 正本・option/phase・増分・スクレイピング） |
 | [spec/04-quality-testing.md](spec/04-quality-testing.md) | 品質目標・テスト戦略・検証項目・ミニマムデータセット |
+| [spec/10-realtime-command.md](spec/10-realtime-command.md) | リアルタイム速報データ取得コマンドの設計 |
 
 ### operations/（運用）
 
@@ -24,7 +25,7 @@
 | ファイル | 内容 |
 |----------|------|
 | [operations/01-setup.md](operations/01-setup.md) | 初回セットアップ（環境・依存・.env） |
-| [operations/02-commands.md](operations/02-commands.md) | コマンド一覧（init-db, load-data, check-stubs 等） |
+| [operations/02-commands.md](operations/02-commands.md) | コマンド一覧（init-db, load-data, realtime, scrape, check-stubs, apply-views/indexes, refresh-* 等） |
 | [operations/03-scenarios.md](operations/03-scenarios.md) | 運用シナリオ（初回構築・日次更新・障害時） |
 | [operations/04-migration.md](operations/04-migration.md) | マイグレーション（Alembic・init.sql との役割分担） |
 | [operations/05-backup-recovery.md](operations/05-backup-recovery.md) | バックアップ・リカバリ |
@@ -33,14 +34,17 @@
 | [operations/08-data-quality-audit.md](operations/08-data-quality-audit.md) | データ品質監査 |
 | [operations/09-postgresql-server.md](operations/09-postgresql-server.md) | PostgreSQL サーバー構築（docker-compose / NAS） |
 
-### extension/（拡張）
+### extension/（拡張機能）
 
-将来拡張の設計を定義する（実装は未定）。
+JV-Data ETL を補完する拡張機能の設計・実装を定義する。
 
 | パス | 内容 |
 |------|------|
-| [extension/README.md](extension/README.md) | 拡張設計の入り口 |
-| [extension/](extension/) | 拡張機能（スクレイピング・管理 UI） |
+| [extension/README.md](extension/README.md) | 拡張機能の概要 |
+| [extension/01-scraping-overview.md](extension/01-scraping-overview.md) | スクレイピング概要・スコープ |
+| [extension/02-scraping-architecture.md](extension/02-scraping-architecture.md) | スクレイピングアーキテクチャ |
+| [extension/03-scraping-operations.md](extension/03-scraping-operations.md) | スクレイピング運用手順 |
+| [extension/04-nordvpn-docker.md](extension/04-nordvpn-docker.md) | NordVPN Docker 統合ガイド |
 | [extension/05-admin-ui.md](extension/05-admin-ui.md) | 管理 UI（FastAPI + HTMX + Alpine.js） |
 
 ### その他

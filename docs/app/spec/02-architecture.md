@@ -36,8 +36,14 @@
 ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────────────────────┐
 │  JV-Link 層     │  │  Parser 層      │  │  PhaseHandler + Buffer            │
 │  jra_api        │  │  jv_data_parser  │  │  orchestration/phases/            │
-│  (COM ラッパー)  │  │  JV-Data → 辞書  │  │  orchestration/buffers/           │
-└─────────────────┘  └─────────────────┘  └─────────────────────────────────┘
+│  (C# ブリッジ)  │  │  JV-Data → 辞書  │  │  orchestration/buffers/           │
+└────────┬────────┘  └─────────────────┘  └─────────────────────────────────┘
+         │ JSON Lines
+┌────────▼────────┐
+│  jvlink-bridge  │
+│  (C# / 32bit)   │
+│  COM → Base64    │
+└─────────────────┘
                                                    │
                                                    ▼
                             ┌─────────────────────────────────────────────┐
@@ -66,11 +72,13 @@
 
 | モジュール | 責務 |
 |------------|------|
-| `cli/` | コマンド解析パッケージ。init-db / load-data / seed-code-masters / check-stubs / check-integrity / realtime の振り分け、日付・オプション検証、ログファイル設定 |
-| `infra/` | 基盤モジュールパッケージ。`database`（環境変数からの接続、エンジン作成、スキーマ初期化、watermark 管理）、`error_logging`（エラーログ記録） |
-| `core/` | `jra_api`（JV-Link COM ラッパー）、`retry`（リトライ付き実行） |
+| `cli/` | コマンド解析パッケージ。init-db / load-data / seed-code-masters / check-stubs / check-integrity / realtime / scrape / apply-views / apply-indexes / refresh-pedigree / refresh-training-race-ids / refresh-statistics / refresh-derived の振り分け、日付・オプション検証、ログファイル設定。load-data / realtime は Windows 専用（JV-Link COM 依存） |
+| `infra/` | 基盤モジュールパッケージ。`jra_api`（C# ブリッジ経由の JV-Link ラッパー）、`database`（環境変数からの接続、エンジン作成、スキーマ初期化、watermark 管理）、`dump_reader`（JSONL ダンプファイル読み取り）、`error_logging`（error_logs テーブルへのエラー記録） |
+| `core/` | `retry`（リトライ付き実行）、`models`（データモデル）、`types`（型定義） |
 | `data_loader` | 期間・競馬場・phase に基づく取得オーケストレーション、fromtime/watermark 計算、レース存在キャッシュ |
-| `parsers/` | JV-Data パーサパッケージ。`parse_record` ディスパッチャを提供。種別ごとにサブモジュール: `races`, `masters`, `training`, `courses`, `odds`, `mining` |
+| `parsers/` | JV-Data パーサパッケージ。`parse_record` ディスパッチャを提供。種別ごとにサブモジュール: `races`, `masters`, `training`, `courses`, `odds`, `mining`, `breeding`, `schedule`, `speed_report` |
+| `admin_ui/` | FastAPI + HTMX + Alpine.js による管理 UI。ダッシュボード・データ運用・ログ閲覧・エラーログ管理。詳細は [../extension/05-admin-ui.md](../extension/05-admin-ui.md) 参照 |
+| `scraping/` | Web スクレイピングモジュール。Playwright + BeautifulSoup による netkeiba / 競馬ブックの取得。詳細は [../extension/01-scraping-overview.md](../extension/01-scraping-overview.md) 参照 |
 
 ### 2.2 Orchestration（オーケストレーション層）
 
@@ -78,7 +86,7 @@ DataLoader から抽出された責務別モジュール群。
 
 | モジュール | 責務 |
 |------------|------|
-| `orchestration.phase_loaders/` | フェーズ別ストリーム管理。サブモジュール: `masters`（DIFF/DIFN）、`races`（RACE+補助ストリーム）、`odds`（RACE再オープン）、`mining`（MING）、`pedigree`（BLDN） |
+| `orchestration.phase_loaders/` | フェーズ別ストリーム管理。サブモジュール: `masters`（DIFF/DIFN）、`pedigree`（BLDN/HN）、`races`（RACE+補助ストリーム）、`odds`（RACE再オープン）、`mining`（MING） |
 | `orchestration.read_loop` | JV-Link ストリームの読み取りループ。リターンコード処理、レコードスキップ、レジューム |
 | `orchestration.phases/` | `PhaseContext`（バッファ・統計管理）と `handle_*_record`（レコード種別ごとの処理）を提供 |
 | `orchestration.buffers/` | バッファ管理パッケージ。一覧は 2.2.1 参照 |
@@ -118,21 +126,150 @@ DataLoader から抽出された責務別モジュール群。
 
 ---
 
-## 3. 技術選定
+## 3. C# ブリッジ（jvlink-bridge）
+
+### 3.1 概要
+
+JV-Link COM API の呼び出しは、C# で実装されたブリッジプロセス（`jvlink-bridge/`）を経由して行う。Python 側（`infra/jra_api.py`）は JSON Lines プロトコルで C# プロセスと通信する。
+
+```text
+┌──────────────────┐   JSON Lines (stdin/stdout)   ┌──────────────────────┐
+│  Python           │ ◄────────────────────────────► │  jvlink-bridge.exe    │
+│  infra/jra_api.py │                                │  (C# / 32bit WinForms)│
+└──────────────────┘                                └──────────┬───────────┘
+                                                                │ COM (IDispatch)
+                                                    ┌──────────▼───────────┐
+                                                    │  JV-Link ActiveX     │
+                                                    │  (32bit COM)         │
+                                                    └──────────────────────┘
+```
+
+### 3.2 C# ブリッジを導入した理由
+
+Python の COM ライブラリ（win32com, comtypes）では以下の問題が発生するため、C# による外部プロセスに委譲する設計とした。
+
+| 問題 | 詳細 |
+|------|------|
+| STA デッドロック | JV-Link は COM STA オブジェクトであり、Python の GIL と組み合わせるとメッセージポンプが正しく動作せず JVRead がハングする |
+| BSTR マーシャリング | JVRead が返す BSTR の扱いが Python COM ライブラリでは不安定であり、メモリリークやクラッシュが発生する |
+| メッセージループ | JV-Link は内部で PostMessage/SendMessage を使用するため、正規の Windows Forms メッセージループ（`Application.Run()`）が必要である |
+
+### 3.3 アーキテクチャ
+
+| 項目 | 詳細 |
+|------|------|
+| 実行ファイル | `jvlink-bridge.exe`（32bit Windows Forms アプリケーション） |
+| ターゲット | .NET 10, `win-x86`（JV-Link が 32bit 専用 COM のため） |
+| ホスティング | `AxHost` で JV-Link ActiveX コントロールを不可視フォームにホスト |
+| メッセージループ | `Application.Run(new BridgeForm())` で正規のメッセージループを維持 |
+| COM インターフェース | `InterfaceIsIDispatch` で IDispatch 経由の Late Binding |
+| 通信プロトコル | stdin/stdout の JSON Lines（1 コマンド = 1 行） |
+| ログ | stderr に出力（Python 側がバックグラウンドスレッドで読み取り） |
+
+### 3.4 動作モード
+
+jvlink-bridge.exe は 2 つのモードを使用する。
+
+| モード | 起動方法 | 用途 |
+|--------|---------|------|
+| **multi-dump** | `jvlink-bridge.exe multi-dump <app_id>` | `load-data` が使用する。JVInit を **1 回だけ** 呼び、stdin/stdout で複数のダンプリクエストを逐次処理する。フェーズごとのプロセス再起動が不要のため高速かつダイアログ表示が最小（初回の 1 回のみ） |
+| **bridge（対話）** | `jvlink-bridge.exe`（引数なし） | `realtime` コマンドが使用する。stdin/stdout の JSON Lines プロトコルで JVRTOpen 等を対話的に操作する |
+
+いずれも `load-data` / `realtime` コマンドが内部的に起動するため、ユーザーが直接指定する必要はない。
+
+**注**: C# 側には単発 dump モード（`jvlink-bridge.exe dump ...`）も残っているが、multi-dump に置き換わったため現在は使用していない。
+
+### 3.5 JSON Lines プロトコル（bridge モード）
+
+Python → C# のコマンド例:
+
+```json
+{"cmd": "init", "app_id": "MYAPP"}
+{"cmd": "open", "dataspec": "RACE", "fromtime": "20250101000000", "option": 1}
+{"cmd": "read", "buffer_size": 110000}
+{"cmd": "close"}
+{"cmd": "quit"}
+```
+
+C# → Python のレスポンス例:
+
+```json
+{"ok": true, "return_code": 0}
+{"return_code": 1234, "data": "<Base64>", "filename": "RAXM2025...jvd"}
+```
+
+### 3.6 エンコーディング
+
+JVRead が返す BSTR には、Shift-JIS のバイト列が 1 バイト = 1 文字（ゼロ拡張）として格納されている。C# ブリッジでは ISO 8859-1（Latin-1）エンコーディングでバイト列を復元し、Base64 エンコードして Python に転送する。
+
+```text
+JV-Link COM (BSTR)
+  → 各文字の下位バイトが Shift-JIS のバイト値（U+0000〜U+00FF）
+  → ISO 8859-1 で GetBytes(): 元の Shift-JIS バイト列を復元
+  → Base64 エンコード → JSON Lines で転送
+  → Python: Base64 デコード → cp932 デコード → str
+```
+
+**注意**: `Encoding.GetEncoding(932)`（CP932）で変換すると、U+0081 等の制御文字が `?` に置換され文字化けが発生する。必ず ISO 8859-1（コードページ 28591）を使用すること。
+
+### 3.7 ソースファイル構成
+
+| ファイル | 役割 |
+|----------|------|
+| `Program.cs` | エントリポイント、`BridgeForm`（不可視フォーム）、JSON Lines コマンドディスパッチ |
+| `JVLinkWrapper.cs` | JV-Link COM ラッパー。Init/Open/Read/Close 等の COM 呼び出しとエンコーディング処理 |
+| `AxJVLink.cs` | `AxHost` 派生クラス。JV-Link ActiveX コントロールのホスティング |
+| `jvlink-bridge.csproj` | プロジェクト定義。`win-x86` ターゲット、WinForms 有効化、self-contained publish 設定 |
+
+### 3.8 ビルド
+
+```powershell
+# ワークスペースルートから実行
+dotnet build jvlink-bridge -c Debug && dotnet publish jvlink-bridge -c Release
+```
+
+**注意**: .NET SDK 10.0 以降では `--project` フラグは廃止されている。プロジェクトパスは引数として直接渡すこと。
+
+| 構成 | 出力先 | 用途 |
+|------|--------|------|
+| Debug | `jvlink-bridge/bin/Debug/net10.0-windows/win-x86/` | 開発・デバッグ |
+| Release (publish) | `jvlink-bridge/bin/Release/net10.0-windows/win-x86/publish/` | 本番実行（self-contained 単一ファイル） |
+
+Python 側の `_find_bridge_exe()` は以下の優先順位で実行ファイルを探索する:
+
+1. 環境変数 `JVLINK_BRIDGE_PATH`
+2. `jvlink-bridge/bin/` 配下（逆順ソートのため Release が優先される）
+3. `jvlink-bridge/publish/` 配下
+4. PATH 上の `jvlink-bridge.exe`
+
+**ソースを変更した場合は必ず Release/publish をリビルドすること**（`dotnet build -c Debug` だけでは本番実行に反映されない）。
+
+### 3.9 前提条件
+
+| 項目 | 要件 |
+|------|------|
+| .NET SDK | 10.0 以上（`win-x86` ワークロード含む） |
+| JV-Link | JRA-VAN Data Lab. SDK に含まれる COM コンポーネント（32bit） |
+| OS | Windows 10 以降（32bit COM をサポートする 64bit Windows でも動作） |
+
+---
+
+## 4. 技術選定
 
 | 項目 | 選定 | 理由 |
 |------|------|------|
-| 言語 | Python 3.10〜3.12 | JV-Link が 32bit COM のため 32bit Python が必要 |
-| DB ドライバ | pg8000 | 純粋 Python のため 32bit 環境でもビルド不要 |
+| 言語 | Python 3.13（64bit） | JV-Link COM は C# ブリッジ（32bit）が処理するため、Python は 64bit で動作する |
+| C# ブリッジ | .NET 10 / WinForms / win-x86 | JV-Link COM の STA メッセージループとBSTR マーシャリングを安定的に処理するため |
+| DB ドライバ | psycopg2-binary | PostgreSQL 標準ドライバ。バイナリ版のため 32bit 環境でもビルド不要 |
 | ORM / 実行 | SQLAlchemy（Core） | DDL 実行・パラメータバインド・トランザクションを明示的に制御 |
 | 設定 | 環境変数 + python-dotenv | DB 接続情報を .env で管理 |
 | JV-Data 参照 | docs/references | JVData_IF_Specifications.pdf, JVData_Struct.cs を正本とする |
 
 ---
 
-## 4. ETL 設計
+## 5. ETL 設計
 
-### 4.1 5フェーズ処理
+### 5.1 5フェーズ処理
 
 ETL はデータ種別と依存関係に応じて **5 つのフェーズ**に分割し、順序どおりに実行する。
 
@@ -144,7 +281,7 @@ ETL はデータ種別と依存関係に応じて **5 つのフェーズ**に分
 | 4 | **odds** | RACE（再オープン） | O1〜O4, HR, H1, H6 | odds, odds_win_history, payouts, races.post_ticket_pools |
 | 5 | **mining** | MING | DM, TM | dm_mining_predictions, tm_mining_predictions |
 
-### 4.2 フェーズ依存関係
+### 5.2 フェーズ依存関係
 
 ```text
 masters ──→ races ──→ odds
@@ -157,7 +294,7 @@ masters ──→ races ──→ odds
 - **pedigree**: masters と同じウォーターマークベースの増分取得だが、独立した BLDN ストリームを使用する。masters フェーズの後に実行する。
 - **mining**: MING ストリームを使用する独立フェーズ。`race_id` の存在を事前チェックし、存在しないレースのマイニング予想はスキップする。
 
-### 4.3 ウォーターマークベースの増分取得
+### 5.3 ウォーターマークベースの増分取得
 
 masters フェーズと pedigree フェーズは、`etl_watermarks` テーブルで管理するウォーターマーク（最終取得タイムスタンプ）を使用して増分取得を行う。
 
@@ -171,7 +308,7 @@ fromtime = get_etl_watermark(engine, phase="masters")  # → "20250201123456" or
 set_etl_watermark(engine, phase="masters", watermark=now_utc_str)
 ```
 
-### 4.4 セットアップモードと通常モード
+### 5.4 セットアップモードと通常モード
 
 | 項目 | セットアップモード (`--setup`) | 通常モード |
 |------|------|------|
@@ -180,7 +317,7 @@ set_etl_watermark(engine, phase="masters", watermark=now_utc_str)
 | masters/pedigree fromtime | `"19860101000000"` | ウォーターマーク値 |
 | races/odds | 指定日付範囲 | 指定日付範囲 |
 
-### 4.5 トランザクション方針
+### 5.5 トランザクション方針
 
 バッファ単位でトランザクションを管理する。各バッファの閾値は `orchestration/constants.py` で定義する。
 
@@ -198,7 +335,7 @@ set_etl_watermark(engine, phase="masters", watermark=now_utc_str)
 - **デッドロック回避**: 複数のレースを同時に更新する場合、race_id 順にソートしてから処理
 - **ロールバック**: エラー発生時はロールバックして新規トランザクションを開始する
 
-### 4.6 定数・設定値
+### 5.6 定数・設定値
 
 `orchestration/constants.py` で定義される主要な制御パラメータ:
 
@@ -210,14 +347,14 @@ set_etl_watermark(engine, phase="masters", watermark=now_utc_str)
 | `ODDS_BATCH_SIZE` | 10,000 | オッズフェーズのバッチサイズ |
 | `ODDS_COMMIT_EVERY_BATCHES` | 10 | オッズフェーズのコミット頻度（バッチ数） |
 | `ODDS_PARALLEL_THRESHOLD` | 5,000 | オッズ並列フラッシュの閾値 |
-| `ODDS_PARALLEL_MAX_WORKERS` | 4 | オッズ並列フラッシュの最大ワーカー数 |
-| `ODDS_USE_COPY_STRATEGY` | False | COPY 戦略の有効化フラグ |
+| `ODDS_PARALLEL_MAX_WORKERS` | 1 | オッズ並列フラッシュの最大ワーカー数（デッドロック回避のため 1 に設定） |
+| `ODDS_USE_COPY_STRATEGY` | True | COPY 戦略の有効化フラグ（COPY FROM STDIN → ステージングテーブル → INSERT ON CONFLICT 方式） |
 | `MINING_BATCH_UPSERT_SIZE` | 200 | マイニングフェーズのバッチ UPSERT サイズ |
 | `BREEDING_BATCH_COMMIT_SIZE` | 1,000 | 繁殖馬フェーズのコミット間隔 |
 | `BREEDING_BATCH_UPSERT_SIZE` | 200 | 繁殖馬フェーズのバッチ UPSERT サイズ |
-| `JV_GETS_BUFFER_SIZE` | 110,000 | JVGets バッファサイズ（H6 最大 102,890 バイト対応） |
+| `JV_READ_BUFFER_SIZE` | 110,000 | JVRead バッファサイズ（H6 最大 102,890 バイト対応） |
 
-### 4.7 リードループ
+### 5.7 リードループ
 
 `run_read_loop()` が JV-Link ストリームからレコードを逐次読み取り、フェーズハンドラーに振り分ける。
 
@@ -226,7 +363,7 @@ set_etl_watermark(engine, phase="masters", watermark=now_utc_str)
 - **日付範囲フィルタ**: `_race_in_date_range()` で対象外の日付のレースをスキップ
 - **メトリクス追跡**: JV-Link 読み取り時間・パース時間・DB 時間を個別に計測
 
-### 4.8 フェーズハンドラー
+### 5.8 フェーズハンドラー
 
 レコード種別に応じたバッファ振り分けを行うハンドラー関数（すべて `bool` を返す）:
 
@@ -242,7 +379,7 @@ set_etl_watermark(engine, phase="masters", watermark=now_utc_str)
 | `handle_jg_record()` | JG | race_entries の `exception_cd` と `is_cancelled` を直接更新 |
 | `handle_speed_report_record()` | WH, WE, AV, JC, TC, CC | races / race_entries を直接更新（option=2 のみ） |
 
-### 4.9 エラーハンドリング（Fail-Soft）
+### 5.9 エラーハンドリング（Fail-Soft）
 
 | ケース | 対応 |
 |--------|------|
@@ -252,7 +389,7 @@ set_etl_watermark(engine, phase="masters", watermark=now_utc_str)
 | JV-Link エラー | リトライ（3 回・指数バックオフ）。致命的な場合は例外を上げて終了 |
 | DB 書き込み失敗 | ロールバックしてバッチを再開。エラーログ記録自体が失敗した場合はロガーにフォールバック |
 
-### 4.10 パフォーマンス最適化
+### 5.10 パフォーマンス最適化
 
 | 最適化 | 実装 |
 |--------|------|
@@ -264,9 +401,9 @@ set_etl_watermark(engine, phase="masters", watermark=now_utc_str)
 
 ---
 
-## 5. 進捗管理とレジューム
+## 6. 進捗管理とレジューム
 
-### 5.1 進捗ファイル
+### 6.1 進捗ファイル
 
 ETL の実行進捗は `logs/load_progress.json` に保存される。`ProgressManager` クラスがファイルの読み書きを管理する。
 
@@ -280,7 +417,7 @@ ETL の実行進捗は `logs/load_progress.json` に保存される。`ProgressM
 | `record_count_by_spec` | レコード種別ごとの処理件数 |
 | `completed_at` | フェーズ完了タイムスタンプ |
 
-### 5.2 レジューム機構
+### 6.2 レジューム機構
 
 ETL が中断した場合、次回実行時に中断地点から再開できる。
 
@@ -289,7 +426,7 @@ ETL が中断した場合、次回実行時に中断地点から再開できる�
 3. **スキップ処理**: `skip_to_resume_point()` でレジュームポイントまで高速スキップ
 4. **完了マーク**: `mark_completed()` でフェーズ完了を記録（中間フィールドをクリア）
 
-### 5.3 ストリーム別レジューム
+### 6.3 ストリーム別レジューム
 
 masters フェーズは DIFF → DIFN の 2 ストリームを順次処理するため、ストリーム別にファイルインデックスを管理する。
 
@@ -301,11 +438,11 @@ last_file_index_difn = progress.get_resume_file_index("DIFN")
 
 ---
 
-## 6. 派生カラム計算
+## 7. 派生カラム計算
 
 races フェーズ完了後、`orchestration/derived_columns.py` で派生カラムを一括計算・更新する。DB 側のプロシージャは使用しない。
 
-### 6.1 計算対象カラム
+### 7.1 計算対象カラム
 
 | カラム | 計算ロジック | 前提条件 |
 |--------|------------|---------|
@@ -313,7 +450,7 @@ races フェーズ完了後、`orchestration/derived_columns.py` で派生カラ
 | `post_pace_position_4c_ratio` | `(post_position_4c - 1) / (starter_count - 1)` | `post_position_4c` と `starter_count` が非 NULL |
 | `post_speed_figure` | 距離別基準値 − `post_time_sec` + 距離補正 + 馬場補正 | `post_time` が非 NULL |
 
-### 6.2 実行パターン
+### 7.2 実行パターン
 
 - **通常実行**: `force=False` の場合、NULL のカラムのみ計算（増分更新）
 - **強制実行**: `force=True` の場合、全カラムを再計算
@@ -327,7 +464,7 @@ results = update_all_derived_columns(engine, force=False)
 
 ---
 
-## 7. メトリクス
+## 8. メトリクス
 
 `MetricsCollector` クラスおよびユーティリティ関数で ETL パフォーマンスを計測・出力する。
 
@@ -338,7 +475,7 @@ results = update_all_derived_columns(engine, force=False)
 
 ---
 
-## 8. スキーマとの対応
+## 9. スキーマとの対応
 
 - **正本**: `schemas/init.sql` と設計書（`docs/database/10〜13`）
 - **race_id 形式**: YYYYKKJJRRNN（12 桁文字列）
@@ -347,7 +484,7 @@ results = update_all_derived_columns(engine, force=False)
 
 ---
 
-## 9. 関連ドキュメント
+## 10. 関連ドキュメント
 
 - プロダクト仕様: [01-product.md](01-product.md)
 - データソース: [03-data-sources.md](03-data-sources.md)

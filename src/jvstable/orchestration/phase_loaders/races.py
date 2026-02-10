@@ -44,7 +44,8 @@ def load_races_phase(
         "  → レコード種別 RA/SE/CS/HC/WC/YS → races/race_entries/courses/training_records"
     )
 
-    if downloadcount > 0 and config.wait_for_download:
+    # ダンプモードではダウンロードは C# 側で完了済み
+    if not config.dump_file and downloadcount > 0 and config.wait_for_download:
         config.wait_for_download(downloadcount)
 
     progress_key = get_progress_key(
@@ -82,16 +83,19 @@ def load_races_phase(
                     "phase": "races",
                     "use_setup": config.use_setup,
                 },
+                dump_file=config.dump_file,
             )
         )
 
     elapsed = time.monotonic() - started_at
     logger.info("レース・出走馬(データ種別=RACE)処理完了(%s)", format_elapsed(elapsed))
 
-    try:
-        config.api.jv_close()
-    except Exception as e:
-        logger.debug("JVClose(補助ストリーム取得前): %s", e)
+    # ダンプモードでは JVClose は C# 側で完了済み
+    if not config.dump_file:
+        try:
+            config.api.jv_close()
+        except Exception as e:
+            logger.debug("JVClose(補助ストリーム取得前): %s", e)
 
     # 補助ストリーム（COMM/SLOP/WOOD/YSCH）の取得
     logger.info(

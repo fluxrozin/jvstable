@@ -11,7 +11,7 @@ import time
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
-from jvstable.orchestration.constants import COM_GC_INTERVAL, JV_READ_BUFFER_SIZE
+from jvstable.orchestration.constants import JV_READ_BUFFER_SIZE
 from jvstable.orchestration.derived_columns import (
     update_interval_days,
     update_post_pace_position_4c_ratio,
@@ -48,11 +48,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Windows 環境でのみ pythoncom をインポート（COM メッセージポンプ・ライブラリ解放用）
-try:
-    import pythoncom as _pythoncom
-except ImportError:
-    _pythoncom = None  # type: ignore[assignment]
+# NOTE: pythoncom は C# ブリッジ移行により不要になった。
+# COM メッセージポンプ・ライブラリ解放は C# プロセス側で処理される。
+_pythoncom = None
 
 
 def log_file_progress(
@@ -88,61 +86,63 @@ def log_file_progress(
         return
 
     parse_plus_db_elapsed = max(0.0, elapsed_file - jv_read_elapsed_file)
-    pct_jv = 100.0 * jv_read_elapsed_file / elapsed_file if elapsed_file > 0 else 0.0
-    pct_parse_db = (
-        100.0 * parse_plus_db_elapsed / elapsed_file if elapsed_file > 0 else 0.0
-    )
 
-    file_label = "最終ファイル分" if is_final else "1ファイル分"
-    logger.debug(
-        "(phase=%s) %s: 合計 %s",
-        phase,
-        file_label,
-        format_elapsed(elapsed_file),
-    )
-    logger.debug(
-        "  JV-Link読取 %s (%.1f%%), パース+DB %s (%.1f%%)",
-        format_elapsed(jv_read_elapsed_file),
-        pct_jv,
-        format_elapsed(parse_plus_db_elapsed),
-        pct_parse_db,
-    )
     if is_final:
-        logger.debug("  累計 %s レコード", record_count)
-    else:
+        # 最終ファイル: 1行にまとめる
         logger.debug(
-            "  累計 %s ファイル %s レコード",
-            reading_count,
+            "(phase=%s) 最終ファイル: %s, 累計 %s レコード",
+            phase,
+            format_elapsed(elapsed_file),
             record_count,
         )
-        # レコード数が前回から増えていない場合は進捗ログをスキップ（ノイズ軽減）
-        if prev_record_count is not None and record_count == prev_record_count:
-            if filename:
-                logger.debug("ファイル切替: %s (対象レコードなし)", filename)
-            return
-        elapsed_sec = time.monotonic() - phase_started_at
-        rate_per_sec = record_count / elapsed_sec if elapsed_sec > 0 else 0.0
-        if total_record_count is not None:
-            logger.info(
-                "(phase=%s) 進捗: %s/%s ファイル, %s/%s レコード (%.1f 件/秒)",
-                phase,
-                reading_count,
-                readcount,
-                record_count,
-                total_record_count,
-                rate_per_sec,
-            )
-        else:
-            logger.info(
-                "(phase=%s) 進捗: %s/%s ファイル, %s レコード処理済み (%.1f 件/秒)",
-                phase,
-                reading_count,
-                readcount,
-                record_count,
-                rate_per_sec,
-            )
+        return
+
+    # レコード数が前回から増えていない場合は 1行の DEBUG のみ
+    if prev_record_count is not None and record_count == prev_record_count:
         if filename:
-            logger.debug("ファイル切替: %s", filename)
+            logger.debug(
+                "(phase=%s) %s/%s %s (対象レコードなし, %s)",
+                phase,
+                reading_count,
+                readcount,
+                filename,
+                format_elapsed(elapsed_file),
+            )
+        return
+
+    # レコードがある場合: DEBUG で1行サマリ + INFO で進捗
+    logger.debug(
+        "(phase=%s) %s/%s %s: %s (読取 %s, パース+DB %s)",
+        phase,
+        reading_count,
+        readcount,
+        filename or "?",
+        format_elapsed(elapsed_file),
+        format_elapsed(jv_read_elapsed_file),
+        format_elapsed(parse_plus_db_elapsed),
+    )
+
+    elapsed_sec = time.monotonic() - phase_started_at
+    rate_per_sec = record_count / elapsed_sec if elapsed_sec > 0 else 0.0
+    if total_record_count is not None:
+        logger.info(
+            "(phase=%s) 進捗: %s/%s ファイル, %s/%s レコード (%.1f 件/秒)",
+            phase,
+            reading_count,
+            readcount,
+            record_count,
+            total_record_count,
+            rate_per_sec,
+        )
+    else:
+        logger.info(
+            "(phase=%s) 進捗: %s/%s ファイル, %s レコード処理済み (%.1f 件/秒)",
+            phase,
+            reading_count,
+            readcount,
+            record_count,
+            rate_per_sec,
+        )
 
 
 def skip_to_resume_point(
@@ -169,8 +169,6 @@ def skip_to_resume_point(
             reading_count += 1
         elif ret_skip == -3:
             # ダウンロード/解凍待ち: メッセージポンプを回してから待機
-            if _pythoncom is not None:
-                _pythoncom.PumpWaitingMessages()  # type: ignore[attr-defined]
             time.sleep(0.5)
         elif ret_skip == 0:
             logger.warning(
@@ -340,6 +338,15 @@ def run_read_loop(
                             should_skip = True
                         elif phase == "odds" and head in odds_skip:
                             should_skip = True
+                        elif (
+                            phase == "masters"
+                            and current_dataspec == "DIFF"
+                            and head in ("BR", "UM")
+                        ):
+                            # DIFF の BR/UM は旧フォーマット（生産者コード非8バイト）で
+                            # 現行パーサーと互換性がないため JVSkip でファイルごとスキップ。
+                            # DIFN で新フォーマット版を処理する。
+                            should_skip = True
 
                         if should_skip:
                             # JVSkip で残りのレコードをスキップ（record_iter 使用時は不可）
@@ -420,8 +427,8 @@ def run_read_loop(
                         "RC",
                     ):
                         continue
-                    # DIFF ストリームの BR/UM は旧フォーマット（生産者コード非8バイト）で
-                    # 現行 JVData_Struct.cs と互換性がないためスキップし、DIFN のみ処理する
+                    # DIFF の BR/UM は旧フォーマットで互換性がないためスキップ（DIFN で処理）。
+                    # 通常は上流の JVSkip で到達しないが、record_iter 使用時のフォールバック。
                     if (
                         phase == "masters"
                         and current_dataspec == "DIFF"
@@ -450,9 +457,8 @@ def run_read_loop(
                     del parsed
                 del data
 
-                # COM_GC_INTERVAL レコードごとに GC を強制実行し
-                # COM VARIANT バッファの残留を回収する
-                if raw_records_from_stream % COM_GC_INTERVAL == 0:
+                # 定期的に GC を強制実行しメモリを回収する
+                if raw_records_from_stream % 200 == 0:
                     gc.collect()
 
             elif return_code == -1:
@@ -500,12 +506,8 @@ def run_read_loop(
                 last_file_at = time.monotonic()
                 jv_read_elapsed_file = 0.0
 
-                # ファイル切替の節目で COM リソースを解放し、
-                # メッセージキューを排出して内部デッドロックを防止する
+                # ファイル切替の節目でメモリを回収する
                 gc.collect()
-                if _pythoncom is not None:
-                    _pythoncom.PumpWaitingMessages()  # type: ignore[attr-defined]
-                    _pythoncom.CoFreeUnusedLibraries()  # type: ignore[attr-defined]
 
             elif return_code == 0:
                 # 全レコード読み込み終了（EOF）
@@ -637,11 +639,8 @@ def run_read_loop(
                 break
 
             elif return_code == -3:
-                # ダウンロード/解凍待ち: メッセージポンプを回してから待機
-                # JV-Link がバックグラウンドで処理中のため、ビジーループを避けて
-                # 適切な間隔でリトライする
-                if _pythoncom is not None:
-                    _pythoncom.PumpWaitingMessages()  # type: ignore[attr-defined]
+                # ダウンロード/解凍待ち: JV-Link がバックグラウンドで処理中のため、
+                # ビジーループを避けて適切な間隔でリトライする
                 time.sleep(0.5)
 
             else:

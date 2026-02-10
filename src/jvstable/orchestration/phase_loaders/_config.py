@@ -48,6 +48,9 @@ class LoadConfig:
     race_fromtime: str = ""
     option: int = 1
 
+    # ダンプモード: C# が出力した JSONL ファイルのパス（data_loader が設定）
+    dump_file: Optional[str] = None
+
     # masters フェーズ用オプション
     option_masters: int = field(default=1, init=False)
 

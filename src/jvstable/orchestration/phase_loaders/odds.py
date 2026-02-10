@@ -46,7 +46,8 @@ def load_odds_phase(
         "  → レコード種別 O1～O4/HR/H1/H6 等 → odds/payouts/races.post_ticket_pools"
     )
 
-    if downloadcount > 0 and config.wait_for_download:
+    # ダンプモードではダウンロードは C# 側で完了済み
+    if not config.dump_file and downloadcount > 0 and config.wait_for_download:
         config.wait_for_download(downloadcount)
 
     # オッズは「race_id が races に存在する場合のみ」登録する。
@@ -109,6 +110,7 @@ def load_odds_phase(
                     "use_setup": config.use_setup,
                 },
                 option=config.option,
+                dump_file=config.dump_file,
             )
         )
 

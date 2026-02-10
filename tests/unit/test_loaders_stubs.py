@@ -6,9 +6,7 @@ ensure_stub_masters_for_race_entries_batch をテストする。
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, call
-
-import pytest
+from unittest.mock import MagicMock
 
 from jvstable.loaders.masters.stubs import (
     _existing_cds,
@@ -62,7 +60,12 @@ class TestEnsureStubMastersForRaceEntries:
             ("H001",),
         ]
         se_list = [
-            {"horse_cd": "H001", "jockey_cd": None, "trainer_cd": None, "owner_cd": None},
+            {
+                "horse_cd": "H001",
+                "jockey_cd": None,
+                "trainer_cd": None,
+                "owner_cd": None,
+            },
         ]
         ensure_stub_masters_for_race_entries(conn, se_list)
         # horses の SELECT のみ（+ jockeys/trainers/owners の SELECT）
@@ -101,7 +104,12 @@ class TestEnsureStubMastersForRaceEntries:
         conn = MagicMock()
         conn.execute.return_value.fetchall.return_value = []
         se_list = [
-            {"horse_cd": "H001", "jockey_cd": None, "trainer_cd": None, "owner_cd": None},
+            {
+                "horse_cd": "H001",
+                "jockey_cd": None,
+                "trainer_cd": None,
+                "owner_cd": None,
+            },
         ]
         ensure_stub_masters_for_race_entries(conn, se_list)
         # horses INSERT が呼ばれ、names に "H001" が使われる
@@ -122,7 +130,15 @@ class TestEnsureStubMastersForRaceEntriesBatch:
         conn = MagicMock()
         conn.execute.return_value.fetchall.return_value = []
         se_lists = [
-            [{"horse_cd": "H001", "horse_name": "馬A", "jockey_cd": "J001", "trainer_cd": "T001", "owner_cd": "O001"}],
+            [
+                {
+                    "horse_cd": "H001",
+                    "horse_name": "馬A",
+                    "jockey_cd": "J001",
+                    "trainer_cd": "T001",
+                    "owner_cd": "O001",
+                }
+            ],
         ]
         ensure_stub_masters_for_race_entries_batch(conn, se_lists)
         # 4 SELECT + 4 INSERT = 8
@@ -133,8 +149,24 @@ class TestEnsureStubMastersForRaceEntriesBatch:
         conn = MagicMock()
         conn.execute.return_value.fetchall.return_value = []
         se_lists = [
-            [{"horse_cd": "H001", "horse_name": "馬A", "jockey_cd": "J001", "trainer_cd": "T001", "owner_cd": "O001"}],
-            [{"horse_cd": "H001", "horse_name": "馬A更新", "jockey_cd": "J002", "trainer_cd": "T001", "owner_cd": "O001"}],
+            [
+                {
+                    "horse_cd": "H001",
+                    "horse_name": "馬A",
+                    "jockey_cd": "J001",
+                    "trainer_cd": "T001",
+                    "owner_cd": "O001",
+                }
+            ],
+            [
+                {
+                    "horse_cd": "H001",
+                    "horse_name": "馬A更新",
+                    "jockey_cd": "J002",
+                    "trainer_cd": "T001",
+                    "owner_cd": "O001",
+                }
+            ],
         ]
         ensure_stub_masters_for_race_entries_batch(conn, se_lists)
         # H001は1つ、J001+J002で2つ、T001は1つ、O001は1つ
@@ -143,15 +175,24 @@ class TestEnsureStubMastersForRaceEntriesBatch:
     def test_all_existing_no_insert(self) -> None:
         """全マスタが既存の場合 INSERT は呼ばれない."""
         conn = MagicMock()
+
         # SELECT で常に全コードを返す
         def mock_execute(stmt, params=None):
             result = MagicMock()
             cds = params.get("cds", []) if params else []
             result.fetchall.return_value = [(cd,) for cd in cds]
             return result
+
         conn.execute.side_effect = mock_execute
         se_lists = [
-            [{"horse_cd": "H001", "jockey_cd": "J001", "trainer_cd": "T001", "owner_cd": "O001"}],
+            [
+                {
+                    "horse_cd": "H001",
+                    "jockey_cd": "J001",
+                    "trainer_cd": "T001",
+                    "owner_cd": "O001",
+                }
+            ],
         ]
         ensure_stub_masters_for_race_entries_batch(conn, se_lists)
         # 4回のSELECTのみ、INSERT なし

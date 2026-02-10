@@ -10,10 +10,9 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-import pg8000
 from dotenv import load_dotenv
 from sqlalchemy import create_engine, event, text
-from sqlalchemy.engine import Connection, Engine, make_url
+from sqlalchemy.engine import Connection, Engine
 
 # プロジェクトルートの.envファイルを読み込む
 _project_root = Path(__file__).parent.parent.parent.parent
@@ -35,12 +34,12 @@ def get_db_connection_string(
     user: str,
     password: str,
 ) -> str:
-    """データベース接続文字列を生成（pg8000ドライバーを使用）."""
-    return f"postgresql+pg8000://{user}:{password}@{host}:{port}/{database}"
+    """データベース接続文字列を生成（psycopg2 ドライバーを使用）."""
+    return f"postgresql+psycopg2://{user}:{password}@{host}:{port}/{database}"
 
 
 def _set_timezone_asia_tokyo(dbapi_connection: Any, connection_record: Any) -> None:
-    """プールで新規接続が作成されたときにセッションのタイムゾーンを JST に設定する（02-architecture タイムゾーン方針）。pg8000 は connect() の options 引数に対応していないため、接続後に SET で指定する。JVSTABLE_TZ_JST=0 のときはスキップ（結合テスト等で無効化可能）。"""
+    """プールで新規接続が作成されたときにセッションのタイムゾーンを JST に設定する（02-architecture タイムゾーン方針）。接続後に SET で指定する。JVSTABLE_TZ_JST=0 のときはスキップ（結合テスト等で無効化可能）。"""
     if os.getenv("JVSTABLE_TZ_JST", "1").strip() == "0":
         return
     cursor = dbapi_connection.cursor()
@@ -71,16 +70,31 @@ def create_engine_from_env(database: str | None = None) -> Engine:
         user=user,
         password=password,
     )
-    # pg8000 は connect() の options 引数に対応していない。URL に ?options= が
-    # 含まれる（例: パスワードに & や ? が含まれる場合の誤解釈）と kwargs に
-    # 渡りエラーになるため、options を除去してから create_engine する。
-    url = make_url(connection_string)
-    if url.query and "options" in url.query:
-        q = dict(url.query)
-        del q["options"]
-        url = url.set(query=q)
-        connection_string = str(url)
-    engine = create_engine(connection_string, echo=False)
+    engine = create_engine(
+        connection_string,
+        echo=False,
+        # --- 接続の健全性・タイムアウト設定（NAS 等のリモート DB 向け） ---
+        # プールから取り出す前に SELECT 1 で接続の生存を確認する。
+        # stale 接続を検出した場合は破棄して新規接続を作成する。
+        pool_pre_ping=True,
+        # 30 分を超えた接続は破棄して再接続する（NAS のスリープ等で切断されるのを防止）。
+        pool_recycle=1800,
+        # --- libpq TCP keepalive 設定 ---
+        # connect_timeout: 接続確立のタイムアウト（秒）。クエリには影響しない。
+        # keepalives: TCP keepalive を有効にする (1=有効)。
+        # keepalives_idle: 最後のデータ送受信から keepalive プローブ開始までの秒数。
+        # keepalives_interval: keepalive プローブの送信間隔（秒）。
+        # keepalives_count: 応答なしと判断するまでのプローブ回数。
+        # → ネットワーク障害時、約 90秒（60 + 10×3）で接続断を検出する。
+        #   クエリ自体にはタイムアウトを設けないため、大量バッチ操作に影響しない。
+        connect_args={
+            "connect_timeout": 10,
+            "keepalives": 1,
+            "keepalives_idle": 60,
+            "keepalives_interval": 10,
+            "keepalives_count": 3,
+        },
+    )
     event.listen(engine.pool, "connect", _set_timezone_asia_tokyo)
     return engine
 
@@ -184,21 +198,27 @@ def _quote_ident(name: str) -> str:
     return f'"{escaped}"'
 
 
-def get_pg8000_connection(
+def get_raw_connection(
     host: str,
     port: int,
     database: str,
     user: str,
     password: str,
-) -> Any:  # pg8000.Connection
-    """pg8000接続を取得."""
-    return pg8000.connect(
+) -> Any:  # psycopg2 connection
+    """psycopg2 の生接続を取得する."""
+    import psycopg2
+
+    return psycopg2.connect(
         host=host,
         port=port,
-        database=database,
+        dbname=database,
         user=user,
         password=password,
     )
+
+
+# 後方互換エイリアス
+get_pg8000_connection = get_raw_connection
 
 
 def _get_public_relations_by_kind(conn: Connection, relkind: str) -> list[str]:
@@ -631,14 +651,21 @@ def _apply_pedigree_closure_procedure(conn: Connection) -> None:
     conn.execute(text(procedure_sql))
 
 
-def _format_pg8000_notice(notice: dict[bytes, bytes]) -> str:
-    """pg8000 の notice 辞書（キー・値が bytes）をメッセージ文字列に変換する。"""
-    try:
-        # 'M' がメッセージ本文（PostgreSQL の NoticeResponse 形式）
-        msg = notice.get(b"M", b"")
-        return msg.decode("utf-8", errors="replace").strip()
-    except Exception:
-        return str(notice)
+def _format_notice(notice: Any) -> str:
+    """PostgreSQL の NOTICE メッセージを文字列に変換する。
+
+    psycopg2: notices は文字列のリスト。
+    pg8000 (後方互換): notice は dict[bytes, bytes]。
+    """
+    if isinstance(notice, str):
+        return notice.strip()
+    if isinstance(notice, dict):
+        try:
+            msg = notice.get(b"M", b"")
+            return msg.decode("utf-8", errors="replace").strip()
+        except Exception:
+            return str(notice)
+    return str(notice)
 
 
 def refresh_pedigree_closure(engine: Engine, generations: int = 4) -> None:
@@ -674,7 +701,7 @@ def refresh_pedigree_closure(engine: Engine, generations: int = 4) -> None:
                 raw = getattr(conn.connection, "dbapi_connection", conn.connection)
                 if hasattr(raw, "notices"):
                     for n in raw.notices:
-                        notices.append(_format_pg8000_notice(n))
+                        notices.append(_format_notice(n))
         except BaseException as e:
             exc.append(e)
         finally:

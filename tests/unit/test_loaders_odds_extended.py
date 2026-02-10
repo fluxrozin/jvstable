@@ -146,7 +146,14 @@ class TestPrepareOddsRows:
         assert odds_mod._prepare_odds_rows(rows, {"R1"}) == []
 
     def test_horse_numbers_not_list(self, odds_mod) -> None:
-        rows = [{"race_id": "R1", "odds_type": "win", "horse_numbers": 1, "race_date": "2025-06-15"}]
+        rows = [
+            {
+                "race_id": "R1",
+                "odds_type": "win",
+                "horse_numbers": 1,
+                "race_date": "2025-06-15",
+            }
+        ]
         assert odds_mod._prepare_odds_rows(rows, {"R1"}) == []
 
     def test_missing_race_date(self, odds_mod) -> None:
@@ -154,55 +161,121 @@ class TestPrepareOddsRows:
         assert odds_mod._prepare_odds_rows(rows, {"R1"}) == []
 
     def test_race_not_existing(self, odds_mod) -> None:
-        rows = [{"race_id": "R1", "odds_type": "win", "horse_numbers": [1], "race_date": "2025-06-15"}]
+        rows = [
+            {
+                "race_id": "R1",
+                "odds_type": "win",
+                "horse_numbers": [1],
+                "race_date": "2025-06-15",
+            }
+        ]
         assert odds_mod._prepare_odds_rows(rows, {"R2"}) == []
 
     def test_invalid_race_date_format(self, odds_mod) -> None:
-        rows = [{"race_id": "R1", "odds_type": "win", "horse_numbers": [1], "race_date": "INVALID"}]
+        rows = [
+            {
+                "race_id": "R1",
+                "odds_type": "win",
+                "horse_numbers": [1],
+                "race_date": "INVALID",
+            }
+        ]
         assert odds_mod._prepare_odds_rows(rows, {"R1"}) == []
 
     def test_race_date_unsupported_type(self, odds_mod) -> None:
-        rows = [{"race_id": "R1", "odds_type": "win", "horse_numbers": [1], "race_date": 12345}]
+        rows = [
+            {
+                "race_id": "R1",
+                "odds_type": "win",
+                "horse_numbers": [1],
+                "race_date": 12345,
+            }
+        ]
         assert odds_mod._prepare_odds_rows(rows, {"R1"}) == []
 
     def test_race_date_as_date_object(self, odds_mod) -> None:
-        rows = [{"race_id": "R1", "odds_type": "win", "horse_numbers": [1], "race_date": date(2025, 6, 15)}]
+        rows = [
+            {
+                "race_id": "R1",
+                "odds_type": "win",
+                "horse_numbers": [1],
+                "race_date": date(2025, 6, 15),
+            }
+        ]
         result = odds_mod._prepare_odds_rows(rows, {"R1"})
         assert len(result) == 1
         assert result[0]["race_date"] == date(2025, 6, 15)
 
     def test_valid_win(self, odds_mod) -> None:
-        rows = [{
-            "race_id": "R1", "odds_type": "win", "horse_numbers": [5],
-            "race_date": "2025-06-15", "odds_value": 3.5,
-        }]
+        rows = [
+            {
+                "race_id": "R1",
+                "odds_type": "win",
+                "horse_numbers": [5],
+                "race_date": "2025-06-15",
+                "odds_value": 3.5,
+            }
+        ]
         result = odds_mod._prepare_odds_rows(rows, {"R1"})
         assert len(result) == 1
         assert result[0]["horse_number_1"] == 5
         assert result[0]["odds_value"] == 3.5
 
     def test_exacta_preserves_order(self, odds_mod) -> None:
-        rows = [{"race_id": "R1", "odds_type": "exacta", "horse_numbers": [5, 1], "race_date": "2025-06-15"}]
+        rows = [
+            {
+                "race_id": "R1",
+                "odds_type": "exacta",
+                "horse_numbers": [5, 1],
+                "race_date": "2025-06-15",
+            }
+        ]
         result = odds_mod._prepare_odds_rows(rows, {"R1"})
         assert result[0]["horse_number_1"] == 5
         assert result[0]["horse_number_2"] == 1
 
     def test_quinella_sorted(self, odds_mod) -> None:
-        rows = [{"race_id": "R1", "odds_type": "quinella", "horse_numbers": [5, 1], "race_date": "2025-06-15"}]
+        rows = [
+            {
+                "race_id": "R1",
+                "odds_type": "quinella",
+                "horse_numbers": [5, 1],
+                "race_date": "2025-06-15",
+            }
+        ]
         result = odds_mod._prepare_odds_rows(rows, {"R1"})
         assert result[0]["horse_number_1"] == 1
         assert result[0]["horse_number_2"] == 5
 
     def test_trio(self, odds_mod) -> None:
-        rows = [{"race_id": "R1", "odds_type": "trio", "horse_numbers": [3, 1, 5], "race_date": "2025-06-15"}]
+        rows = [
+            {
+                "race_id": "R1",
+                "odds_type": "trio",
+                "horse_numbers": [3, 1, 5],
+                "race_date": "2025-06-15",
+            }
+        ]
         result = odds_mod._prepare_odds_rows(rows, {"R1"})
         assert result[0]["horse_number_1"] == 1
         assert result[0]["horse_number_3"] == 5
 
     def test_dedup_last_wins(self, odds_mod) -> None:
         rows = [
-            {"race_id": "R1", "odds_type": "win", "horse_numbers": [1], "race_date": "2025-06-15", "odds_value": 1.0},
-            {"race_id": "R1", "odds_type": "win", "horse_numbers": [1], "race_date": "2025-06-15", "odds_value": 2.0},
+            {
+                "race_id": "R1",
+                "odds_type": "win",
+                "horse_numbers": [1],
+                "race_date": "2025-06-15",
+                "odds_value": 1.0,
+            },
+            {
+                "race_id": "R1",
+                "odds_type": "win",
+                "horse_numbers": [1],
+                "race_date": "2025-06-15",
+                "odds_value": 2.0,
+            },
         ]
         result = odds_mod._prepare_odds_rows(rows, {"R1"})
         assert len(result) == 1
@@ -220,35 +293,85 @@ class TestPreparePayoutRows:
         assert odds_mod._prepare_payout_rows([{"race_id": "R1"}], {"R1"}) == []
 
     def test_race_not_existing(self, odds_mod) -> None:
-        rows = [{"race_id": "R1", "payout_type": "win", "horse_numbers": [1], "race_date": "2025-06-15"}]
+        rows = [
+            {
+                "race_id": "R1",
+                "payout_type": "win",
+                "horse_numbers": [1],
+                "race_date": "2025-06-15",
+            }
+        ]
         assert odds_mod._prepare_payout_rows(rows, {"R2"}) == []
 
     def test_invalid_race_date(self, odds_mod) -> None:
-        rows = [{"race_id": "R1", "payout_type": "win", "horse_numbers": [1], "race_date": "INVALID"}]
+        rows = [
+            {
+                "race_id": "R1",
+                "payout_type": "win",
+                "horse_numbers": [1],
+                "race_date": "INVALID",
+            }
+        ]
         assert odds_mod._prepare_payout_rows(rows, {"R1"}) == []
 
     def test_unsupported_race_date_type(self, odds_mod) -> None:
-        rows = [{"race_id": "R1", "payout_type": "win", "horse_numbers": [1], "race_date": 12345}]
+        rows = [
+            {
+                "race_id": "R1",
+                "payout_type": "win",
+                "horse_numbers": [1],
+                "race_date": 12345,
+            }
+        ]
         assert odds_mod._prepare_payout_rows(rows, {"R1"}) == []
 
     def test_valid(self, odds_mod) -> None:
-        rows = [{"race_id": "R1", "payout_type": "win", "horse_numbers": [3], "race_date": "2025-06-15", "payout_amount": 500}]
+        rows = [
+            {
+                "race_id": "R1",
+                "payout_type": "win",
+                "horse_numbers": [3],
+                "race_date": "2025-06-15",
+                "payout_amount": 500,
+            }
+        ]
         result = odds_mod._prepare_payout_rows(rows, {"R1"})
         assert len(result) == 1
         assert result[0]["payout_type"] == "win"
 
     def test_trifecta_preserves_order(self, odds_mod) -> None:
-        rows = [{"race_id": "R1", "payout_type": "trifecta", "horse_numbers": [5, 1, 3], "race_date": "2025-06-15"}]
+        rows = [
+            {
+                "race_id": "R1",
+                "payout_type": "trifecta",
+                "horse_numbers": [5, 1, 3],
+                "race_date": "2025-06-15",
+            }
+        ]
         result = odds_mod._prepare_payout_rows(rows, {"R1"})
         assert result[0]["horse_numbers"] == [5, 1, 3]
 
     def test_quinella_sorted(self, odds_mod) -> None:
-        rows = [{"race_id": "R1", "payout_type": "quinella", "horse_numbers": [5, 1], "race_date": "2025-06-15"}]
+        rows = [
+            {
+                "race_id": "R1",
+                "payout_type": "quinella",
+                "horse_numbers": [5, 1],
+                "race_date": "2025-06-15",
+            }
+        ]
         result = odds_mod._prepare_payout_rows(rows, {"R1"})
         assert result[0]["horse_numbers"] == [1, 5]
 
     def test_race_date_as_date_object(self, odds_mod) -> None:
-        rows = [{"race_id": "R1", "payout_type": "win", "horse_numbers": [1], "race_date": date(2025, 6, 15)}]
+        rows = [
+            {
+                "race_id": "R1",
+                "payout_type": "win",
+                "horse_numbers": [1],
+                "race_date": date(2025, 6, 15),
+            }
+        ]
         result = odds_mod._prepare_payout_rows(rows, {"R1"})
         assert len(result) == 1
 
@@ -261,25 +384,58 @@ class TestPrepareOddsWinHistoryRows:
         assert odds_mod._prepare_odds_win_history_rows([], {"R1"}) == []
 
     def test_missing_required(self, odds_mod) -> None:
-        assert odds_mod._prepare_odds_win_history_rows([{"race_id": "R1"}], {"R1"}) == []
+        assert (
+            odds_mod._prepare_odds_win_history_rows([{"race_id": "R1"}], {"R1"}) == []
+        )
 
     def test_race_not_existing(self, odds_mod) -> None:
-        rows = [{"race_id": "R1", "horse_number": 1, "odds_value": 5.0, "announcement_time": "06151430", "race_date": "2025-06-15"}]
+        rows = [
+            {
+                "race_id": "R1",
+                "horse_number": 1,
+                "odds_value": 5.0,
+                "announcement_time": "06151430",
+                "race_date": "2025-06-15",
+            }
+        ]
         assert odds_mod._prepare_odds_win_history_rows(rows, {"R2"}) == []
 
     def test_horse_number_from_horse_numbers(self, odds_mod) -> None:
-        rows = [{"race_id": "R1", "horse_numbers": [3], "odds_value": 5.0, "announcement_time": "06151430", "race_date": "2025-06-15"}]
+        rows = [
+            {
+                "race_id": "R1",
+                "horse_numbers": [3],
+                "odds_value": 5.0,
+                "announcement_time": "06151430",
+                "race_date": "2025-06-15",
+            }
+        ]
         result = odds_mod._prepare_odds_win_history_rows(rows, {"R1"})
         assert len(result) == 1
         assert result[0]["horse_number"] == 3
 
     def test_invalid_race_date(self, odds_mod) -> None:
-        rows = [{"race_id": "R1", "horse_number": 1, "odds_value": 5.0, "announcement_time": "06151430", "race_date": "INVALID"}]
+        rows = [
+            {
+                "race_id": "R1",
+                "horse_number": 1,
+                "odds_value": 5.0,
+                "announcement_time": "06151430",
+                "race_date": "INVALID",
+            }
+        ]
         assert odds_mod._prepare_odds_win_history_rows(rows, {"R1"}) == []
 
     def test_missing_odds_value(self, odds_mod) -> None:
         """odds_value がない場合はスキップ."""
-        rows = [{"race_id": "R1", "horse_number": 1, "announcement_time": "06151430", "race_date": "2025-06-15"}]
+        rows = [
+            {
+                "race_id": "R1",
+                "horse_number": 1,
+                "announcement_time": "06151430",
+                "race_date": "2025-06-15",
+            }
+        ]
         assert odds_mod._prepare_odds_win_history_rows(rows, {"R1"}) == []
 
 

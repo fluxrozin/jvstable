@@ -1,19 +1,25 @@
-"""マイニングフェーズのローダー."""
+"""マイニングフェーズのローダー（ダンプモード対応）."""
 
 from __future__ import annotations
 
 import logging
+import os
 import time
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 from jvstable.core.models import ReadAndSaveOptions
-from jvstable.core.retry import with_retry
+from jvstable.infra.dump_reader import is_dump_complete, result_from_dump_file
 from jvstable.loaders.mining import (
     flush_missing_race_id_summary as flush_mining_missing,
 )
 from jvstable.orchestration.metrics import emit_phase_metrics, format_elapsed
 from jvstable.orchestration.phase_loaders._config import LoadConfig
-from jvstable.orchestration.progress import get_progress_key, load_progress
+from jvstable.orchestration.progress import (
+    get_progress_key,
+    load_progress,
+    save_progress_run,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +28,7 @@ def load_mining_phase(
     config: LoadConfig,
     started_at: float,
 ) -> Dict[str, Any]:
-    """マイニングフェーズ（DM/TM）を実行する.
+    """マイニングフェーズ（DM/TM）を実行する（ダンプモード）.
 
     Args:
         config: ロード設定
@@ -31,7 +37,6 @@ def load_mining_phase(
     Returns:
         フェーズ完了時のメトリクス辞書
     """
-    # 今回処理したレコード数を追跡（データなしの場合は空）
     record_count_by_spec: Dict[str, int] = {}
 
     progress_key = get_progress_key(
@@ -49,68 +54,86 @@ def load_mining_phase(
                 last,
             )
 
-    try:
-        config.api.jv_close()
-    except Exception as e:
-        logger.debug("JVClose(MING 取得前): %s", e)
+    # ダンプモード: MING ストリームをダンプ（ダンプファイル再利用対応）
+    progress_data = progress_runs.get(progress_key, {})
+    existing_dump = progress_data.get("dump_file")
 
-    return_code_ming, readcount_ming, downloadcount_ming, _ = with_retry(
-        lambda: config.api.jv_open(
-            dataspec="MING",
-            fromtime=config.race_fromtime,
-            option=config.option,
-        ),
-        should_retry=lambda r: r[0] < -2,  # 0=正常, -1=データなし, -2=キャンセル
-        delays=(1.0, 2.0, 4.0),
-    )
-
-    if return_code_ming == 0 and readcount_ming > 0:
-        if downloadcount_ming > 0 and config.wait_for_download:
-            config.wait_for_download(downloadcount_ming)
-        logger.info(
-            "取得・処理開始: データ種別=MING, option=%s, ファイル数=%s → dm_mining_predictions / tm_mining_predictions",
-            config.option,
-            readcount_ming,
-        )
-        if config.read_and_save_data:
-            config.read_and_save_data(
-                ReadAndSaveOptions(
-                    readcount=readcount_ming,
-                    courses=config.courses,
-                    phase="mining",
-                    current_dataspec="MING",
-                    start_date=config.start_date,
-                    end_date=config.end_date,
-                    resume_from_file_index=resume_from_file_index,
-                    progress_key=progress_key,
-                    progress_run_info={
-                        "start_date": str(config.start_date),
-                        "end_date": str(config.end_date),
-                        "phase": "mining",
-                        "use_setup": config.use_setup,
-                    },
-                )
-            )
-        # 処理完了後に progress から今回のレコード数を取得
-        progress_runs = load_progress()
-        record_count_by_spec = (
-            progress_runs.get(progress_key, {}).get("record_count_by_spec") or {}
-        )
-        elapsed = time.monotonic() - started_at
-        logger.info(
-            "データ取得完了(phase=mining, データ種別=MING): 処理時間 %s",
-            format_elapsed(elapsed),
-        )
+    if existing_dump and is_dump_complete(existing_dump):
+        logger.info("前回のダンプファイルを再利用: %s (データ種別=MING)", existing_dump)
+        dump_path = existing_dump
+        dump_result = result_from_dump_file(existing_dump)
     else:
-        logger.info("該当するデータがありません(phase=mining)")
+        if existing_dump and os.path.exists(existing_dump):
+            os.unlink(existing_dump)
+        dump_dir = Path("data") / "dump"
+        dump_dir.mkdir(parents=True, exist_ok=True)
+        dump_path = str(dump_dir / f"MING_mining_{int(time.time())}.jsonl")
 
-    # スキップされた race_id のサマリを出力
-    flush_mining_missing()
+        try:
+            dump_result = config.api.dump_data(
+                dataspec="MING",
+                fromtime=config.race_fromtime,
+                option=config.option,
+                output_path=dump_path,
+            )
+            # ダンプ成功 → パスを進捗に保存
+            save_progress_run(progress_key, {"dump_file": dump_path})
+        except Exception as e:
+            logger.warning("MING ダンプエラー: %s", e)
+            if os.path.exists(dump_path):
+                os.unlink(dump_path)
+            flush_mining_missing()
+            elapsed = time.monotonic() - started_at
+            return emit_phase_metrics(
+                "mining", elapsed, config.start_date, config.end_date, {}
+            )
 
     try:
-        config.api.jv_close()
-    except Exception as e:
-        logger.debug("JVClose(MING 完了後): %s", e)
+        if dump_result.return_code == 0 and dump_result.read_count > 0:
+            logger.info(
+                "取得・処理開始: データ種別=MING, option=%s, ファイル数=%s → dm_mining_predictions / tm_mining_predictions",
+                config.option,
+                dump_result.read_count,
+            )
+            if config.read_and_save_data:
+                config.read_and_save_data(
+                    ReadAndSaveOptions(
+                        readcount=dump_result.read_count,
+                        courses=config.courses,
+                        phase="mining",
+                        current_dataspec="MING",
+                        start_date=config.start_date,
+                        end_date=config.end_date,
+                        resume_from_file_index=resume_from_file_index,
+                        progress_key=progress_key,
+                        progress_run_info={
+                            "start_date": str(config.start_date),
+                            "end_date": str(config.end_date),
+                            "phase": "mining",
+                            "use_setup": config.use_setup,
+                        },
+                        dump_file=dump_path,
+                    )
+                )
+            progress_runs = load_progress()
+            record_count_by_spec = (
+                progress_runs.get(progress_key, {}).get("record_count_by_spec") or {}
+            )
+            elapsed = time.monotonic() - started_at
+            logger.info(
+                "データ取得完了(phase=mining, データ種別=MING): 処理時間 %s",
+                format_elapsed(elapsed),
+            )
+        else:
+            logger.info("該当するデータがありません(phase=mining)")
+        # 成功 → ダンプファイルを削除
+        if os.path.exists(dump_path):
+            os.unlink(dump_path)
+    except Exception:
+        # エラー時はダンプファイルを保持（レジュームで再利用するため）
+        raise
+
+    flush_mining_missing()
 
     elapsed = time.monotonic() - started_at
     return emit_phase_metrics(
