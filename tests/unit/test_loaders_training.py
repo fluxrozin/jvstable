@@ -1,7 +1,7 @@
 """loaders/training.py のユニットテスト.
 
 _training_row_params, _dedupe_rows_by_key, ensure_stub_horses_for_training_batch,
-upsert_training_records_batch, upsert_training_record をテストする。
+upsert_training_records_batch をテストする。
 """
 
 from __future__ import annotations
@@ -13,7 +13,6 @@ from jvstable.loaders.training import (
     _dedupe_rows_by_key,
     _training_row_params,
     ensure_stub_horses_for_training_batch,
-    upsert_training_record,
     upsert_training_records_batch,
 )
 
@@ -223,75 +222,3 @@ class TestUpsertTrainingRecordsBatch:
         upsert_training_records_batch(conn, rows)
         # 重複除外後 1 件
         assert conn.execute.call_count >= 2
-
-
-# =============================================================================
-# upsert_training_record（単件）
-# =============================================================================
-class TestUpsertTrainingRecord:
-    def test_missing_horse_cd(self) -> None:
-        engine = MagicMock()
-        upsert_training_record(
-            engine, {"training_date": "2025-06-15", "course_type": "HC"}
-        )
-        engine.begin.assert_not_called()
-
-    def test_missing_training_date(self) -> None:
-        engine = MagicMock()
-        upsert_training_record(engine, {"horse_cd": "H001", "course_type": "HC"})
-        engine.begin.assert_not_called()
-
-    def test_missing_course_type(self) -> None:
-        engine = MagicMock()
-        upsert_training_record(
-            engine, {"horse_cd": "H001", "training_date": "2025-06-15"}
-        )
-        engine.begin.assert_not_called()
-
-    def test_valid_horse_exists(self) -> None:
-        engine = MagicMock()
-        conn = MagicMock()
-        engine.begin.return_value.__enter__ = MagicMock(return_value=conn)
-        engine.begin.return_value.__exit__ = MagicMock(return_value=False)
-        # SELECT 1 FROM horses: 存在する
-        conn.execute.return_value.fetchone.return_value = (1,)
-        data = {
-            "horse_cd": "H001",
-            "training_date": "2025-06-15",
-            "training_time": "0630",
-            "course_type": "HC",
-        }
-        upsert_training_record(engine, data)
-        # SELECT horses + INSERT training_records
-        assert conn.execute.call_count == 2
-
-    def test_valid_horse_not_exists(self) -> None:
-        engine = MagicMock()
-        conn = MagicMock()
-        engine.begin.return_value.__enter__ = MagicMock(return_value=conn)
-        engine.begin.return_value.__exit__ = MagicMock(return_value=False)
-        # SELECT 1 FROM horses: 存在しない
-        conn.execute.return_value.fetchone.return_value = None
-        data = {
-            "horse_cd": "H001",
-            "training_date": "2025-06-15",
-            "course_type": "HC",
-        }
-        upsert_training_record(engine, data)
-        # SELECT horses + INSERT stub + INSERT training_records
-        assert conn.execute.call_count == 3
-
-    def test_with_lap_times(self) -> None:
-        engine = MagicMock()
-        conn = MagicMock()
-        engine.begin.return_value.__enter__ = MagicMock(return_value=conn)
-        engine.begin.return_value.__exit__ = MagicMock(return_value=False)
-        conn.execute.return_value.fetchone.return_value = (1,)
-        data = {
-            "horse_cd": "H001",
-            "training_date": "2025-06-15",
-            "course_type": "HC",
-            "lap_times": [12.5, 13.0],
-        }
-        upsert_training_record(engine, data)
-        assert conn.execute.call_count == 2

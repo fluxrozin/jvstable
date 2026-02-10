@@ -15,27 +15,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from jvstable.data_loader import DataLoader
-from jvstable.infra.dump_reader import DumpResult
 from jvstable.orchestration.progress import (
     get_progress_key as _get_progress_key,
 )
-
-
-def _make_dump_result(
-    return_code: int = 0,
-    read_count: int = 0,
-    download_count: int = 0,
-    timestamp: str = "",
-    output_path: str = "",
-) -> DumpResult:
-    """テスト用 DumpResult を生成する."""
-    return DumpResult(
-        return_code=return_code,
-        read_count=read_count,
-        download_count=download_count,
-        timestamp=timestamp,
-        output_path=output_path,
-    )
+from tests.helpers import make_dump_result
 
 
 def _write_dump_file(
@@ -101,7 +84,7 @@ def mock_engine():
 def mock_api_no_data():
     """dump_data がデータなし (read_count=0) を返す API モック（早期 return 用）."""
     api = MagicMock()
-    api.dump_data.return_value = _make_dump_result(return_code=0, read_count=0)
+    api.dump_data.return_value = make_dump_result(return_code=0, read_count=0)
     return api
 
 
@@ -113,7 +96,7 @@ def test_load_race_data_masters_phase(mock_api_no_data, mock_engine) -> None:
             return_value={},
         ),
         patch(
-            "jvstable.orchestration.phase_loaders.masters._cleanup_dump",
+            "jvstable.orchestration.phase_loaders.masters.cleanup_dump",
         ),
     ):
         loader = DataLoader(db_engine=mock_engine, jra_api=mock_api_no_data)
@@ -174,7 +157,7 @@ def test_load_race_data_phase_return_structure(mock_api_no_data, mock_engine) ->
             return_value={},
         ),
         patch(
-            "jvstable.orchestration.phase_loaders.masters._cleanup_dump",
+            "jvstable.orchestration.phase_loaders.masters.cleanup_dump",
         ),
     ):
         loader = DataLoader(db_engine=mock_engine, jra_api=mock_api_no_data)
@@ -229,7 +212,7 @@ def test_resume_from_saved_progress(mock_engine, tmp_path: Path) -> None:
     )
 
     api = MagicMock()
-    api.dump_data.return_value = _make_dump_result(
+    api.dump_data.return_value = make_dump_result(
         return_code=0,
         read_count=10,
         timestamp="20240101000000",
@@ -267,7 +250,7 @@ def test_eof_processing_flushes_buffers(mock_engine, tmp_path: Path) -> None:
     _write_dump_file(dump_path, [(0, None, "")])
 
     api = MagicMock()
-    api.dump_data.return_value = _make_dump_result(
+    api.dump_data.return_value = make_dump_result(
         return_code=0,
         read_count=1,
         timestamp="20240101000000",
@@ -309,7 +292,7 @@ def test_eof_processing_updates_derived_columns(mock_engine, tmp_path: Path) -> 
     _write_dump_file(dump_path, [(0, None, "")])
 
     api = MagicMock()
-    api.dump_data.return_value = _make_dump_result(
+    api.dump_data.return_value = make_dump_result(
         return_code=0,
         read_count=1,
         timestamp="20240101000000",
@@ -355,7 +338,7 @@ def test_eof_processing_odds_phase(mock_engine, tmp_path: Path) -> None:
     _write_dump_file(dump_path, [(0, None, "")])
 
     api = MagicMock()
-    api.dump_data.return_value = _make_dump_result(
+    api.dump_data.return_value = make_dump_result(
         return_code=0,
         read_count=1,
         timestamp="20240101000000",
@@ -406,7 +389,7 @@ def test_invalid_record_in_stream_skipped_then_eof(mock_engine, tmp_path: Path) 
     )
 
     api = MagicMock()
-    api.dump_data.return_value = _make_dump_result(
+    api.dump_data.return_value = make_dump_result(
         return_code=0,
         read_count=1,
         timestamp="20240101000000",
@@ -459,7 +442,7 @@ def test_process_auxiliary_stream_dump_mode(mock_engine, tmp_path: Path) -> None
     )
 
     api = MagicMock()
-    api.dump_data.return_value = _make_dump_result(
+    api.dump_data.return_value = make_dump_result(
         return_code=0,
         read_count=2,
         output_path=dump_path,
@@ -479,7 +462,7 @@ def test_process_auxiliary_stream_dump_mode(mock_engine, tmp_path: Path) -> None
 def test_process_auxiliary_stream_no_data(mock_engine) -> None:
     """_process_auxiliary_stream: データなし早期 return 時."""
     api = MagicMock()
-    api.dump_data.return_value = _make_dump_result(return_code=0, read_count=0)
+    api.dump_data.return_value = make_dump_result(return_code=0, read_count=0)
 
     loader = DataLoader(db_engine=mock_engine, jra_api=api)
     count = loader._process_auxiliary_stream("COMM", "CS", "20240101000000", 4)

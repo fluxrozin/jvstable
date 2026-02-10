@@ -28,7 +28,14 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
 from jvstable.loaders import _common as loaders_common
-from jvstable.orchestration.constants import ODDS_USE_COPY_STRATEGY
+
+# COPY 戦略の有効化フラグ。
+# True: COPY FROM STDIN → ステージングテーブル → INSERT ON CONFLICT 方式。
+# psycopg2 の copy_expert を使用し、insertmanyvalues より 3〜10 倍高速。
+# 注: この定数は orchestration.constants にも同名で定義されていたが、
+# 循環インポート（loaders.odds → orchestration.constants → orchestration.__init__
+# → phase_loaders.odds → loaders.odds）を断ち切るためここに移動した。
+ODDS_USE_COPY_STRATEGY = True
 
 logger = logging.getLogger(__name__)
 

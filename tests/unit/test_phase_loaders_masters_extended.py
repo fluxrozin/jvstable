@@ -1,6 +1,6 @@
 """orchestration/phase_loaders/masters.py の拡張テスト.
 
-_make_dump_path, _cleanup_dump, _dump_masters_stream, load_masters_phase
+make_dump_path, cleanup_dump, _dump_masters_stream, load_masters_phase
 の未カバーパスをテストする。
 """
 
@@ -11,8 +11,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from jvstable.infra.dump_reader import DumpResult
+from jvstable.infra import dump_manager as dm_mod
 from jvstable.orchestration.phase_loaders._config import ExecutionContext, LoadConfig
+from tests.helpers import make_dump_result
 
 
 @pytest.fixture()
@@ -31,23 +32,6 @@ def mock_engine():
     engine.begin.return_value.__enter__ = MagicMock(return_value=mock_conn)
     engine.begin.return_value.__exit__ = MagicMock(return_value=False)
     return engine
-
-
-def _make_dump_result(
-    return_code: int = 0,
-    read_count: int = 0,
-    download_count: int = 0,
-    timestamp: str = "",
-    output_path: str = "dummy.jsonl",
-) -> DumpResult:
-    """テスト用 DumpResult を生成するヘルパー."""
-    return DumpResult(
-        return_code=return_code,
-        read_count=read_count,
-        download_count=download_count,
-        timestamp=timestamp,
-        output_path=output_path,
-    )
 
 
 def _make_config(
@@ -71,16 +55,16 @@ def _make_config(
 
 
 # =============================================================================
-# _make_dump_path
+# make_dump_path（dump_manager モジュール）
 # =============================================================================
 class TestMakeDumpPath:
-    """_make_dump_path のテスト."""
+    """make_dump_path のテスト."""
 
-    def test_creates_directory(self, masters_mod) -> None:
+    def test_creates_directory(self) -> None:
         """data/dump ディレクトリが作成される."""
         with patch("pathlib.Path.mkdir") as mock_mkdir:
             with patch("time.time", return_value=1234567890):
-                result = masters_mod._make_dump_path("test_label")
+                result = dm_mod.make_dump_path("test_label")
                 # Windows のパス区切り文字を考慮
                 assert "data" in result.replace("\\", "/")
                 assert "dump" in result.replace("\\", "/")
@@ -88,48 +72,48 @@ class TestMakeDumpPath:
                 assert "1234567890" in result
                 mock_mkdir.assert_called_once_with(parents=True, exist_ok=True)
 
-    def test_path_format(self, masters_mod) -> None:
+    def test_path_format(self) -> None:
         """パス形式が正しい."""
         with patch("pathlib.Path.mkdir"):
             with patch("time.time", return_value=1234567890):
-                result = masters_mod._make_dump_path("DIFF_masters")
+                result = dm_mod.make_dump_path("DIFF_masters")
                 assert result.endswith(".jsonl")
                 assert "DIFF_masters" in result
                 assert "1234567890" in result
 
 
 # =============================================================================
-# _cleanup_dump
+# cleanup_dump（dump_manager モジュール）
 # =============================================================================
 class TestCleanupDump:
-    """_cleanup_dump のテスト."""
+    """cleanup_dump のテスト."""
 
-    def test_file_exists(self, masters_mod) -> None:
+    def test_file_exists(self) -> None:
         """ファイルが存在する場合は削除される."""
         with patch("os.path.exists", return_value=True):
             with patch("os.unlink") as mock_unlink:
-                masters_mod._cleanup_dump("test.jsonl")
+                dm_mod.cleanup_dump("test.jsonl")
                 mock_unlink.assert_called_once_with("test.jsonl")
 
-    def test_file_not_exists(self, masters_mod) -> None:
+    def test_file_not_exists(self) -> None:
         """ファイルが存在しない場合は何もしない."""
         with patch("os.path.exists", return_value=False):
             with patch("os.unlink") as mock_unlink:
-                masters_mod._cleanup_dump("test.jsonl")
+                dm_mod.cleanup_dump("test.jsonl")
                 mock_unlink.assert_not_called()
 
-    def test_none_path(self, masters_mod) -> None:
+    def test_none_path(self) -> None:
         """パスが None の場合は何もしない."""
         with patch("os.path.exists") as mock_exists:
-            masters_mod._cleanup_dump(None)
+            dm_mod.cleanup_dump(None)
             mock_exists.assert_not_called()
 
-    def test_os_error_handled(self, masters_mod) -> None:
-        """OSError が発生しても例外を投げない."""
+    def test_os_error_handled(self) -> None:
+        """OSError が発生しても例外を投げない（warning ログが出力される）."""
         with patch("os.path.exists", return_value=True):
             with patch("os.unlink", side_effect=OSError("Permission denied")):
                 # 例外が発生しないことを確認
-                masters_mod._cleanup_dump("test.jsonl")
+                dm_mod.cleanup_dump("test.jsonl")
 
 
 # =============================================================================
@@ -152,7 +136,7 @@ class TestDumpMastersStream:
             patch.object(masters_mod, "is_dump_complete", return_value=True),
             patch.object(masters_mod, "result_from_dump_file") as mock_result,
         ):
-            mock_result.return_value = _make_dump_result(
+            mock_result.return_value = make_dump_result(
                 return_code=0, read_count=10, output_path=existing_dump
             )
             result = masters_mod._dump_masters_stream(
@@ -180,12 +164,12 @@ class TestDumpMastersStream:
                 return_value={"key": {"dump_file_diff": existing_dump}},
             ),
             patch.object(masters_mod, "is_dump_complete", return_value=False),
-            patch.object(masters_mod, "_cleanup_dump") as mock_cleanup,
-            patch.object(masters_mod, "_make_dump_path", return_value="new.jsonl"),
+            patch.object(masters_mod, "cleanup_dump") as mock_cleanup,
+            patch.object(masters_mod, "make_dump_path", return_value="new.jsonl"),
             patch.object(
                 config.api,
                 "dump_data",
-                return_value=_make_dump_result(read_count=0),
+                return_value=make_dump_result(read_count=0),
             ),
         ):
             masters_mod._dump_masters_stream(
@@ -213,9 +197,9 @@ class TestDumpMastersStream:
             ),
             patch.object(masters_mod, "is_dump_complete", return_value=True),
             patch.object(masters_mod, "result_from_dump_file") as mock_result,
-            patch.object(masters_mod, "_cleanup_dump") as mock_cleanup,
+            patch.object(masters_mod, "cleanup_dump") as mock_cleanup,
         ):
-            mock_result.return_value = _make_dump_result(
+            mock_result.return_value = make_dump_result(
                 return_code=0, read_count=0, output_path=existing_dump
             )
             result = masters_mod._dump_masters_stream(
@@ -237,11 +221,11 @@ class TestDumpMastersStream:
 
         with (
             patch.object(masters_mod, "load_progress", return_value={}),
-            patch.object(masters_mod, "_make_dump_path", return_value=new_dump),
+            patch.object(masters_mod, "make_dump_path", return_value=new_dump),
             patch.object(
                 config.api,
                 "dump_data",
-                return_value=_make_dump_result(read_count=5, output_path=new_dump),
+                return_value=make_dump_result(read_count=5, output_path=new_dump),
             ),
             patch.object(masters_mod, "save_progress_run") as mock_save,
         ):
@@ -265,13 +249,13 @@ class TestDumpMastersStream:
 
         with (
             patch.object(masters_mod, "load_progress", return_value={}),
-            patch.object(masters_mod, "_make_dump_path", return_value=new_dump),
+            patch.object(masters_mod, "make_dump_path", return_value=new_dump),
             patch.object(
                 config.api,
                 "dump_data",
-                return_value=_make_dump_result(read_count=0, output_path=new_dump),
+                return_value=make_dump_result(read_count=0, output_path=new_dump),
             ),
-            patch.object(masters_mod, "_cleanup_dump") as mock_cleanup,
+            patch.object(masters_mod, "cleanup_dump") as mock_cleanup,
         ):
             result = masters_mod._dump_masters_stream(
                 config,
@@ -292,11 +276,11 @@ class TestDumpMastersStream:
 
         with (
             patch.object(masters_mod, "load_progress", return_value={}),
-            patch.object(masters_mod, "_make_dump_path", return_value=new_dump),
+            patch.object(masters_mod, "make_dump_path", return_value=new_dump),
             patch.object(
                 config.api, "dump_data", side_effect=RuntimeError("dump error")
             ),
-            patch.object(masters_mod, "_cleanup_dump") as mock_cleanup,
+            patch.object(masters_mod, "cleanup_dump") as mock_cleanup,
         ):
             result = masters_mod._dump_masters_stream(
                 config,
@@ -320,7 +304,7 @@ class TestLoadMastersPhase:
     def test_resume_diff(self, masters_mod, mock_engine) -> None:
         """DIFF のレジューム処理."""
         api = MagicMock()
-        api.dump_data.return_value = _make_dump_result(
+        api.dump_data.return_value = make_dump_result(
             read_count=5, output_path="diff.jsonl"
         )
         read_and_save = MagicMock()
@@ -338,13 +322,13 @@ class TestLoadMastersPhase:
             ),
             patch.object(masters_mod, "get_progress_key", return_value="key"),
             patch.object(masters_mod, "set_etl_watermark"),
-            patch.object(masters_mod, "_cleanup_dump"),
+            patch.object(masters_mod, "cleanup_dump"),
             patch.object(masters_mod, "_dump_masters_stream") as mock_dump,
         ):
             # _dump_masters_stream はモックされているので、その内部の load_progress は呼ばれない
             # DIFF のみを返し、DIFN は None を返す
             mock_dump.side_effect = [
-                _make_dump_result(read_count=5, output_path="diff.jsonl"),  # DIFF
+                make_dump_result(read_count=5, output_path="diff.jsonl"),  # DIFF
                 None,  # DIFN
             ]
             result = masters_mod.load_masters_phase(config, 0.0)
@@ -373,12 +357,12 @@ class TestLoadMastersPhase:
             ),
             patch.object(masters_mod, "get_progress_key", return_value="key"),
             patch.object(masters_mod, "set_etl_watermark"),
-            patch.object(masters_mod, "_cleanup_dump"),
+            patch.object(masters_mod, "cleanup_dump"),
             patch.object(masters_mod, "_dump_masters_stream") as mock_dump,
         ):
             mock_dump.side_effect = [
-                _make_dump_result(read_count=0),  # DIFF: データなし
-                _make_dump_result(
+                make_dump_result(read_count=0),  # DIFF: データなし
+                make_dump_result(
                     read_count=3, output_path="difn.jsonl"
                 ),  # DIFN: データあり
             ]
@@ -397,7 +381,7 @@ class TestLoadMastersPhase:
             patch.object(masters_mod, "load_progress", return_value={}),
             patch.object(masters_mod, "get_progress_key", return_value="key"),
             patch.object(masters_mod, "set_etl_watermark") as mock_watermark,
-            patch.object(masters_mod, "_cleanup_dump"),
+            patch.object(masters_mod, "cleanup_dump"),
             patch.object(masters_mod, "_dump_masters_stream", return_value=None),
         ):
             masters_mod.load_masters_phase(config, 0.0)
@@ -417,12 +401,12 @@ class TestLoadMastersPhase:
             patch.object(masters_mod, "load_progress", return_value={}),
             patch.object(masters_mod, "get_progress_key", return_value="key"),
             patch.object(masters_mod, "set_etl_watermark"),
-            patch.object(masters_mod, "_cleanup_dump"),
+            patch.object(masters_mod, "cleanup_dump"),
             patch.object(masters_mod, "_dump_masters_stream") as mock_dump,
         ):
             mock_dump.side_effect = [
-                _make_dump_result(read_count=2, output_path="diff.jsonl"),  # DIFF
-                _make_dump_result(read_count=3, output_path="difn.jsonl"),  # DIFN
+                make_dump_result(read_count=2, output_path="diff.jsonl"),  # DIFF
+                make_dump_result(read_count=3, output_path="difn.jsonl"),  # DIFN
             ]
             result = masters_mod.load_masters_phase(config, 0.0)
             assert result is not None

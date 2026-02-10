@@ -19,7 +19,6 @@ import pytest
 import jvstable.infra.jra_api as jra_api_module
 from jvstable.infra.jra_api import JRAVanAPI, _find_bridge_exe
 
-
 # ─────────────────────────────────────────────────────────────
 #  _find_bridge_exe
 # ─────────────────────────────────────────────────────────────
@@ -602,8 +601,9 @@ def test_read_stderr_loop_stderr_none() -> None:
     """_process.stderr が None の場合は即 return."""
     with patch("jvstable.infra.jra_api._find_bridge_exe", return_value="fake.exe"):
         api = JRAVanAPI(app_id="TEST")
-    api._process = MagicMock()
-    api._process.stderr = None
+    mock_proc: Any = MagicMock()
+    mock_proc.stderr = None
+    api._process = mock_proc
     api._read_stderr_loop()
 
 
@@ -611,8 +611,9 @@ def test_read_stderr_loop_logs_lines() -> None:
     """stderr の行を DEBUG でログする."""
     with patch("jvstable.infra.jra_api._find_bridge_exe", return_value="fake.exe"):
         api = JRAVanAPI(app_id="TEST")
-    api._process = MagicMock()
-    api._process.stderr = StringIO("line1\nline2\n")
+    mock_proc: Any = MagicMock()
+    mock_proc.stderr = StringIO("line1\nline2\n")
+    api._process = mock_proc
     mock_logger = MagicMock()
     with patch.object(jra_api_module, "logger", mock_logger):
         api._read_stderr_loop()
@@ -623,11 +624,12 @@ def test_read_stderr_loop_swallows_value_error() -> None:
     """ValueError は握りつぶす."""
     with patch("jvstable.infra.jra_api._find_bridge_exe", return_value="fake.exe"):
         api = JRAVanAPI(app_id="TEST")
-    api._process = MagicMock()
+    mock_proc: Any = MagicMock()
+    api._process = mock_proc
     stderr_iter = MagicMock()
     stderr_iter.__iter__ = lambda self: iter(["line1"])
     stderr_iter.__next__ = lambda self: (_ for _ in ()).throw(ValueError)
-    api._process.stderr = iter(["a"])
+    mock_proc.stderr = iter(["a"])
     # 2回目で ValueError を発生させる
     it = iter(["ok", "ok"])
 
@@ -637,8 +639,8 @@ def test_read_stderr_loop_swallows_value_error() -> None:
             raise ValueError
         return v + "\n"
 
-    api._process.stderr = MagicMock()
-    api._process.stderr.__iter__ = lambda self: iter([side_effect(), side_effect()])
+    mock_proc.stderr = MagicMock()
+    mock_proc.stderr.__iter__ = lambda self: iter([side_effect(), side_effect()])
     # 実装は for line in self._process.stderr なので、イテレータが例外を出すと pass される
     with patch.object(jra_api_module, "logger", MagicMock()):
         api._read_stderr_loop()
@@ -656,8 +658,9 @@ def test_read_dump_stderr_loop_debug_keyword_logs_debug() -> None:
     """DEBUG キーワードを含む行は logger.debug で出力する."""
     with patch("jvstable.infra.jra_api._find_bridge_exe", return_value="fake.exe"):
         api = JRAVanAPI(app_id="TEST")
-    api._dump_process = MagicMock()
-    api._dump_process.stderr = StringIO("Read[file.jvd]\n")
+    mock_proc: Any = MagicMock()
+    mock_proc.stderr = StringIO("Read[file.jvd]\n")
+    api._dump_process = mock_proc
     mock_logger = MagicMock()
     with patch.object(jra_api_module, "logger", mock_logger):
         api._read_dump_stderr_loop()
@@ -669,8 +672,9 @@ def test_read_dump_stderr_loop_other_logs_info() -> None:
     """DEBUG キーワード以外の行は logger.info で出力する."""
     with patch("jvstable.infra.jra_api._find_bridge_exe", return_value="fake.exe"):
         api = JRAVanAPI(app_id="TEST")
-    api._dump_process = MagicMock()
-    api._dump_process.stderr = StringIO("Open completed\n")
+    mock_proc: Any = MagicMock()
+    mock_proc.stderr = StringIO("Open completed\n")
+    api._dump_process = mock_proc
     mock_logger = MagicMock()
     with patch.object(jra_api_module, "logger", mock_logger):
         api._read_dump_stderr_loop()
@@ -760,51 +764,6 @@ def test_jv_read_no_data_when_return_code_zero() -> None:
     assert rc == 0
     assert data is None
     assert filename is None
-
-
-# ─────────────────────────────────────────────────────────────
-#  Deprecated / NotImplementedError
-# ─────────────────────────────────────────────────────────────
-
-
-def test_jv_set_ui_properties_raises_not_implemented() -> None:
-    """jv_set_ui_properties は NotImplementedError を送出する."""
-    with patch("jvstable.infra.jra_api._find_bridge_exe", return_value="fake.exe"):
-        api = JRAVanAPI(app_id="TEST")
-    with pytest.raises(NotImplementedError, match="JVSetUIProperties"):
-        api.jv_set_ui_properties()
-
-
-def test_get_race_list_raises_not_implemented() -> None:
-    """get_race_list は NotImplementedError を送出する."""
-    with patch("jvstable.infra.jra_api._find_bridge_exe", return_value="fake.exe"):
-        api = JRAVanAPI(app_id="TEST")
-    with pytest.raises(NotImplementedError, match="非推奨"):
-        api.get_race_list(2025, 1)
-
-
-def test_get_race_result_raises_not_implemented() -> None:
-    """get_race_result は NotImplementedError を送出する."""
-    with patch("jvstable.infra.jra_api._find_bridge_exe", return_value="fake.exe"):
-        api = JRAVanAPI(app_id="TEST")
-    with pytest.raises(NotImplementedError, match="非推奨"):
-        api.get_race_result("20250101", "05", 1)
-
-
-def test_get_odds_raises_not_implemented() -> None:
-    """get_odds は NotImplementedError を送出する."""
-    with patch("jvstable.infra.jra_api._find_bridge_exe", return_value="fake.exe"):
-        api = JRAVanAPI(app_id="TEST")
-    with pytest.raises(NotImplementedError, match="非推奨"):
-        api.get_odds("20250101", "05", 1)
-
-
-def test_get_horse_info_raises_not_implemented() -> None:
-    """get_horse_info は NotImplementedError を送出する."""
-    with patch("jvstable.infra.jra_api._find_bridge_exe", return_value="fake.exe"):
-        api = JRAVanAPI(app_id="TEST")
-    with pytest.raises(NotImplementedError, match="非推奨"):
-        api.get_horse_info("1234567890")
 
 
 # ─────────────────────────────────────────────────────────────

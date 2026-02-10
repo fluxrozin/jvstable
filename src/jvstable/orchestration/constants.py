@@ -29,8 +29,6 @@ ODDS_PARALLEL_MAX_WORKERS = 1
 # H6（3連単票数）が最大 102,890 バイトのため、余裕を持って 110,000 に設定
 JV_READ_BUFFER_SIZE = 110000
 
-# COM GC 間隔: この件数ごとに gc.collect() を実行し COM VARIANT バッファの残留を回収する
-COM_GC_INTERVAL = 200
 
 # オッズフェーズ: 一括投入のバッチサイズ（insertmanyvalues で効率化）
 ODDS_BATCH_SIZE = 10000

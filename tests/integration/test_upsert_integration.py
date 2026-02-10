@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from datetime import date
-from unittest.mock import MagicMock
 
 import pytest
 from sqlalchemy import text
 
 from jvstable.data_loader import DataLoader
 from jvstable.infra.database import init_database_schema
+from tests.helpers import make_mock_api
 
 
 def _sjis(s: str) -> bytes:
@@ -56,55 +56,6 @@ def _build_se_fixture(horse_number: int, horse_cd: str = "1234567890") -> bytes:
     return bytes(base)
 
 
-def _make_mock_api(ra_bytes: bytes, se_list: list[bytes]) -> MagicMock:
-    """dump_data をモックした API を返す（ダンプモード対応）."""
-    import base64
-    import json
-    import os
-
-    from jvstable.infra.dump_reader import DumpResult
-
-    all_records = [ra_bytes] + se_list
-
-    def _dump_data(
-        dataspec: str,
-        fromtime: str,
-        option: int,
-        output_path: str,
-        buffer_size: int = 110000,
-    ) -> DumpResult:
-        records = all_records if dataspec == "RACE" else []
-        os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
-        with open(output_path, "w", encoding="utf-8") as f:
-            meta = {
-                "type": "meta",
-                "return_code": 0,
-                "read_count": len(records),
-                "download_count": 0,
-                "timestamp": "20250101000000",
-            }
-            f.write(json.dumps(meta) + "\n")
-            for rec in records:
-                line = {
-                    "rc": len(rec),
-                    "d": base64.b64encode(rec).decode("ascii"),
-                    "f": "test.jvd",
-                }
-                f.write(json.dumps(line) + "\n")
-            f.write(json.dumps({"rc": 0}) + "\n")
-        return DumpResult(
-            return_code=0,
-            read_count=len(records),
-            download_count=0,
-            timestamp="20250101000000",
-            output_path=output_path,
-        )
-
-    mock = MagicMock()
-    mock.dump_data.side_effect = _dump_data
-    return mock
-
-
 @pytest.mark.integration
 def test_upsert_same_race_does_not_duplicate(db_engine) -> None:
     """
@@ -128,7 +79,7 @@ def test_upsert_same_race_does_not_duplicate(db_engine) -> None:
     se2 = _build_se_fixture(horse_number=2, horse_cd="2222222222")
 
     # 1回目のロード
-    mock_api_1 = _make_mock_api(ra, [se1, se2])
+    mock_api_1 = make_mock_api(ra, [se1, se2])
     loader_1 = DataLoader(db_engine=db_engine, jra_api=mock_api_1)
     loader_1.load_race_data(
         start_date=date(2025, 1, 29),
@@ -148,7 +99,7 @@ def test_upsert_same_race_does_not_duplicate(db_engine) -> None:
     assert entry_count_1 == 2, "1回目: race_entries に 2 件"
 
     # 2回目のロード（同一データ）
-    mock_api_2 = _make_mock_api(ra, [se1, se2])
+    mock_api_2 = make_mock_api(ra, [se1, se2])
     loader_2 = DataLoader(db_engine=db_engine, jra_api=mock_api_2)
     loader_2.load_race_data(
         start_date=date(2025, 1, 29),
@@ -187,7 +138,7 @@ def test_race_id_format_is_12_chars(db_engine) -> None:
 
     ra = _build_ra_fixture()
     se = _build_se_fixture(horse_number=1)
-    mock_api = _make_mock_api(ra, [se])
+    mock_api = make_mock_api(ra, [se])
 
     loader = DataLoader(db_engine=db_engine, jra_api=mock_api)
     loader.load_race_data(
@@ -225,7 +176,7 @@ def test_horse_number_unique_within_race(db_engine) -> None:
     se1 = _build_se_fixture(horse_number=1, horse_cd="1111111111")
     se2 = _build_se_fixture(horse_number=2, horse_cd="2222222222")
     se3 = _build_se_fixture(horse_number=3, horse_cd="3333333333")
-    mock_api = _make_mock_api(ra, [se1, se2, se3])
+    mock_api = make_mock_api(ra, [se1, se2, se3])
 
     loader = DataLoader(db_engine=db_engine, jra_api=mock_api)
     loader.load_race_data(

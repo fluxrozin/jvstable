@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from datetime import date
-from unittest.mock import MagicMock
 
 import pytest
 from sqlalchemy import text
 
 from jvstable.data_loader import DataLoader
 from jvstable.infra.database import init_database_schema
+from tests.helpers import make_mock_api
 
 
 def _sjis(s: str) -> bytes:
@@ -62,55 +62,6 @@ def _build_se_fixture(
     return bytes(base)
 
 
-def _make_mock_api(ra_bytes: bytes, se_list: list[bytes]) -> MagicMock:
-    """dump_data をモックした API を返す（ダンプモード対応）."""
-    import base64
-    import json
-    import os
-
-    from jvstable.infra.dump_reader import DumpResult
-
-    all_records = [ra_bytes] + se_list
-
-    def _dump_data(
-        dataspec: str,
-        fromtime: str,
-        option: int,
-        output_path: str,
-        buffer_size: int = 110000,
-    ) -> DumpResult:
-        records = all_records if dataspec == "RACE" else []
-        os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
-        with open(output_path, "w", encoding="utf-8") as f:
-            meta = {
-                "type": "meta",
-                "return_code": 0,
-                "read_count": len(records),
-                "download_count": 0,
-                "timestamp": "20250101000000",
-            }
-            f.write(json.dumps(meta) + "\n")
-            for rec in records:
-                line = {
-                    "rc": len(rec),
-                    "d": base64.b64encode(rec).decode("ascii"),
-                    "f": "test.jvd",
-                }
-                f.write(json.dumps(line) + "\n")
-            f.write(json.dumps({"rc": 0}) + "\n")
-        return DumpResult(
-            return_code=0,
-            read_count=len(records),
-            download_count=0,
-            timestamp="20250101000000",
-            output_path=output_path,
-        )
-
-    mock = MagicMock()
-    mock.dump_data.side_effect = _dump_data
-    return mock
-
-
 @pytest.mark.integration
 def test_ghost_record_created_when_master_not_exists(db_engine) -> None:
     """
@@ -139,7 +90,7 @@ def test_ghost_record_created_when_master_not_exists(db_engine) -> None:
         trainer_cd="66666",  # 存在しない調教師
         owner_cd="555555",  # 存在しない馬主
     )
-    mock_api = _make_mock_api(ra, [se])
+    mock_api = make_mock_api(ra, [se])
 
     loader = DataLoader(db_engine=db_engine, jra_api=mock_api)
 

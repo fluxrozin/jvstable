@@ -1,11 +1,9 @@
 """データ取得・加工・保存のメインモジュール."""
 
 import logging
-import os
 import threading
 import time
 from datetime import date, timedelta, timezone
-from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
 from sqlalchemy import text
@@ -13,12 +11,16 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from jvstable.core.models import ReadAndSaveOptions
-from jvstable.core.retry import with_retry
 from jvstable.exceptions import DatabaseConnectionError
 from jvstable.infra import JRAVanAPI
 from jvstable.infra.database import (
     create_engine_from_env,
     get_etl_watermark,
+)
+from jvstable.infra.dump_manager import (
+    cleanup_dump,
+    dump_with_retry,
+    make_dump_path,
 )
 from jvstable.infra.dump_reader import (
     DumpFileIterator,
@@ -48,6 +50,7 @@ from jvstable.orchestration.phase_loaders import (
 from jvstable.orchestration.progress import (
     get_progress_key,
     load_progress,
+    purge_stale_entries,
     save_progress_run,
 )
 from jvstable.parsers import parse_record
@@ -229,6 +232,9 @@ class DataLoader:
         """
         started_at = time.monotonic()
 
+        # 孤立した進捗エントリをクリーンアップ
+        purge_stale_entries()
+
         # DB 接続を事前確認（JV-Link 読み込み前に失敗させる）
         self.check_db_connection()
 
@@ -379,17 +385,6 @@ class DataLoader:
 
         レジューム時にダンプ済みファイルが残っていれば再利用し、
         JV-Link からの再ダンプをスキップする。
-
-        Args:
-            progress_key: 進捗キー
-            dump_label: ダンプファイルのラベル
-            dataspec: データ種別（RACE, DIFF, DIFN, MING, BLDN 等）
-            fromtime: 開始時刻
-            option: JV-Link オプション
-            dump_file_key: 進捗に保存するダンプファイルのキー名
-
-        Returns:
-            (dump_path, DumpResult) のタプル
         """
         progress_data = load_progress().get(progress_key, {})
         existing_dump = progress_data.get(dump_file_key)
@@ -420,27 +415,13 @@ class DataLoader:
 
     @staticmethod
     def _make_dump_path(label: str) -> str:
-        """一時ダンプファイルのパスを生成する.
-
-        Args:
-            label: ファイル名に含めるラベル（例: "RACE_odds"）
-
-        Returns:
-            ダンプファイルの絶対パス
-        """
-        dump_dir = Path("data") / "dump"
-        dump_dir.mkdir(parents=True, exist_ok=True)
-        return str(dump_dir / f"{label}_{int(time.time())}.jsonl")
+        """一時ダンプファイルのパスを生成する（dump_manager に委譲）."""
+        return make_dump_path(label)
 
     @staticmethod
     def _cleanup_dump(dump_path: Optional[str]) -> None:
-        """ダンプファイルを削除する（存在する場合のみ）."""
-        if dump_path and os.path.exists(dump_path):
-            try:
-                os.unlink(dump_path)
-                logger.debug("ダンプファイルを削除: %s", dump_path)
-            except OSError as e:
-                logger.debug("ダンプファイル削除失敗: %s (%s)", dump_path, e)
+        """ダンプファイルを削除する（dump_manager に委譲）."""
+        cleanup_dump(dump_path)
 
     def _dump_with_retry(
         self,
@@ -449,26 +430,13 @@ class DataLoader:
         option: int,
         output_path: str,
     ) -> DumpResult:
-        """ダンプ実行（リトライ付き）.
-
-        Args:
-            dataspec: データ種別
-            fromtime: 開始時刻
-            option: JV-Link オプション
-            output_path: 出力パス
-
-        Returns:
-            DumpResult: ダンプ結果メタデータ
-        """
-        return with_retry(
-            lambda: self.api.dump_data(
-                dataspec=dataspec,
-                fromtime=fromtime,
-                option=option,
-                output_path=output_path,
-            ),
-            should_retry=lambda r: r.return_code < -2,
-            delays=(1.0, 2.0, 4.0),
+        """ダンプ実行（リトライ付き、dump_manager に委譲）."""
+        return dump_with_retry(
+            self.api,
+            dataspec=dataspec,
+            fromtime=fromtime,
+            option=option,
+            output_path=output_path,
         )
 
     def _process_auxiliary_stream(
@@ -497,7 +465,7 @@ class DataLoader:
 
         try:
             logger.info(
-                "取得開始: データ種別=%s, レコード種別=%s → 保存先=%s",
+                "(phase=races) 取得開始: データ種別=%s, レコード種別=%s → 保存先=%s",
                 dataspec,
                 record_spec,
                 save_target,
@@ -514,14 +482,14 @@ class DataLoader:
 
             if dump_result.return_code != 0 or dump_result.read_count == 0:
                 logger.info(
-                    "該当するデータがありません(データ種別=%s, return_code=%s)",
+                    "(phase=races) 該当するデータがありません(データ種別=%s, return_code=%s)",
                     dataspec,
                     dump_result.return_code,
                 )
                 return 0
 
             logger.info(
-                "読み込み・処理開始: データ種別=%s, ファイル数=%s",
+                "(phase=races) 読み込み・処理開始: データ種別=%s, ファイル数=%s",
                 dataspec,
                 dump_result.read_count,
             )
@@ -562,7 +530,7 @@ class DataLoader:
                     except Exception:
                         pass
             logger.info(
-                "保存完了: データ種別=%s, レコード種別=%s → %s, %s件",
+                "(phase=races) 保存完了: データ種別=%s, レコード種別=%s → %s, %s件",
                 dataspec,
                 record_spec,
                 save_target,
@@ -570,7 +538,7 @@ class DataLoader:
             )
         except Exception as e:
             logger.warning(
-                "取得・保存エラー: データ種別=%s, レコード種別=%s → %s: %s",
+                "(phase=races) 取得・保存エラー: データ種別=%s, レコード種別=%s → %s: %s",
                 dataspec,
                 record_spec,
                 save_target,
@@ -631,7 +599,9 @@ class DataLoader:
         count = 0
         dump_path: Optional[str] = None
         try:
-            logger.info("取得開始: データ種別=YSCH, レコード種別=YS → 保存先=races")
+            logger.info(
+                "(phase=races) 取得開始: データ種別=YSCH, レコード種別=YS → 保存先=races"
+            )
 
             dump_path = self._make_dump_path("YSCH_YS")
             dump_result = self._dump_with_retry(
@@ -643,13 +613,13 @@ class DataLoader:
 
             if dump_result.return_code != 0 or dump_result.read_count == 0:
                 logger.info(
-                    "該当するデータがありません(データ種別=YSCH, return_code=%s)",
+                    "(phase=races) 該当するデータがありません(データ種別=YSCH, return_code=%s)",
                     dump_result.return_code,
                 )
                 return 0
 
             logger.info(
-                "読み込み・処理開始: データ種別=YSCH, ファイル数=%s",
+                "(phase=races) 読み込み・処理開始: データ種別=YSCH, ファイル数=%s",
                 dump_result.read_count,
             )
 
@@ -668,12 +638,12 @@ class DataLoader:
                     del parsed
 
             logger.info(
-                "保存完了: データ種別=YSCH, レコード種別=YS → races, %s件",
+                "(phase=races) 保存完了: データ種別=YSCH, レコード種別=YS → races, %s件",
                 count,
             )
         except Exception as e:
             logger.warning(
-                "取得・保存エラー: データ種別=YSCH, レコード種別=YS → races: %s",
+                "(phase=races) 取得・保存エラー: データ種別=YSCH, レコード種別=YS → races: %s",
                 e,
             )
         finally:

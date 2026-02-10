@@ -26,7 +26,7 @@ JV-Data を補完する拡張機能の設計・実装ドキュメントを格納
 | サイト別ブラウザプロファイル | 実装済み | `src/jvstable/scraping/profiles.py` |
 | NordVPN 統合 | 実装済み | `src/jvstable/scraping/vpn.py` |
 | スクレイピング CLI | 実装済み | `src/jvstable/cli/scrape.py` |
-| DB スキーマ拡張（Alembic） | 実装済み | `alembic/versions/003_*`, `004_*` |
+| DB スキーマ拡張（Alembic） | 実装済み | `schemas/init.sql` に統合済み（マイグレーション履歴はスカッシュ済み） |
 | 管理 UI | 実装済み | `src/jvstable/admin_ui/` |
 
 ---

@@ -89,7 +89,7 @@ def load_odds_phase(
         if isinstance(last, int) and last > 0:
             resume_from_file_index = last
             logger.info(
-                "レジューム: ファイル %s から再開します(前回 %s ファイルまで処理済み)",
+                "レジューム(phase=odds): ファイル %s から再開（前回 %s ファイルまで処理済み）",
                 last,
                 last,
             )
@@ -119,8 +119,7 @@ def load_odds_phase(
 
     elapsed = time.monotonic() - started_at
     logger.info(
-        "データ取得完了(phase=odds, データ種別=RACE): 最終タイムスタンプ=%s (合計 %s)",
-        lastfiletimestamp,
+        "データ取得完了(phase=odds, データ種別=RACE): 処理時間 %s",
         format_elapsed(elapsed),
     )
 

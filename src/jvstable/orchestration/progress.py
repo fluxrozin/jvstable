@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -111,6 +112,63 @@ def is_phase_completed(
     runs = load_progress()
     run_info = runs.get(key, {})
     return bool(run_info.get("completed_at") and run_info.get("record_count_by_spec"))
+
+
+_DUMP_FILE_KEYS = ("dump_file", "dump_file_diff", "dump_file_difn")
+
+
+def purge_stale_entries() -> int:
+    """ダンプファイルが消失した未完了エントリを削除する.
+
+    以下の条件を**すべて**満たすエントリを孤立とみなし削除する:
+    - ``completed_at`` が存在しない（未完了）
+    - エントリ内のダンプファイルパス（dump_file / dump_file_diff / dump_file_difn）が
+      すべて存在しない、またはダンプパスキーが一切ない
+
+    Returns:
+        削除したエントリ数
+    """
+    path = _PROGRESS_DIR / "load_progress.json"
+    if not path.exists():
+        return 0
+
+    runs = load_progress()
+    if not runs:
+        return 0
+
+    stale_keys: list[str] = []
+    for key, info in runs.items():
+        if info.get("completed_at"):
+            continue  # 完了済み → スキップ
+
+        # ダンプファイルパスを収集
+        dump_paths = [info[k] for k in _DUMP_FILE_KEYS if k in info and info[k]]
+
+        if not dump_paths:
+            # ダンプパスが一切ない未完了エントリ → 孤立
+            stale_keys.append(key)
+            continue
+
+        # いずれかのダンプファイルが存在すればレジューム可能
+        if any(os.path.exists(p) for p in dump_paths):
+            continue
+
+        stale_keys.append(key)
+
+    if not stale_keys:
+        return 0
+
+    for key in stale_keys:
+        del runs[key]
+        logger.warning("孤立した進捗エントリを削除: %s", key)
+
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"runs": runs}, f, ensure_ascii=False, indent=2)
+    except OSError as e:
+        logger.warning("進捗ファイルの保存に失敗: %s", e)
+
+    return len(stale_keys)
 
 
 class ProgressManager:

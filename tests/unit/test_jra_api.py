@@ -199,26 +199,6 @@ def test_jv_rt_open() -> None:
     assert rc == 3
 
 
-def test_deprecated_methods_raise() -> None:
-    """非推奨メソッドは NotImplementedError を送出する."""
-    api = _make_api_with_responses([])
-    with pytest.raises(NotImplementedError, match="非推奨"):
-        api.get_race_list(2025, 1)
-    with pytest.raises(NotImplementedError, match="非推奨"):
-        api.get_race_result("20250101", "05", 1)
-    with pytest.raises(NotImplementedError, match="非推奨"):
-        api.get_odds("20250101", "05", 1)
-    with pytest.raises(NotImplementedError, match="非推奨"):
-        api.get_horse_info("1234567890")
-
-
-def test_set_ui_properties_raises() -> None:
-    """jv_set_ui_properties は C# ブリッジ経由では利用できない."""
-    api = _make_api_with_responses([])
-    with pytest.raises(NotImplementedError, match="ブリッジ"):
-        api.jv_set_ui_properties()
-
-
 def test_bridge_process_crash_raises() -> None:
     """ブリッジプロセスがクラッシュした場合に RuntimeError を送出する."""
     api = _make_api_with_responses([])

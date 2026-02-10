@@ -9,26 +9,8 @@ from datetime import date
 from typing import Any
 from unittest.mock import MagicMock, patch
 
-
-from jvstable.infra.dump_reader import DumpResult
 from jvstable.orchestration.phase_loaders._config import ExecutionContext, LoadConfig
-
-
-def _make_dump_result(
-    return_code: int = 0,
-    read_count: int = 0,
-    download_count: int = 0,
-    timestamp: str = "",
-    output_path: str = "dummy.jsonl",
-) -> DumpResult:
-    """テスト用 DumpResult を生成するヘルパー."""
-    return DumpResult(
-        return_code=return_code,
-        read_count=read_count,
-        download_count=download_count,
-        timestamp=timestamp,
-        output_path=output_path,
-    )
+from tests.helpers import make_dump_result
 
 
 def _make_engine() -> MagicMock:
@@ -91,7 +73,7 @@ class TestLoadPedigreePhase:
         from jvstable.orchestration.phase_loaders.pedigree import load_pedigree_phase
 
         api = MagicMock()
-        api.dump_data.return_value = _make_dump_result(read_count=0)
+        api.dump_data.return_value = make_dump_result(read_count=0)
         config = _make_config(api=api, phase="pedigree")
         result = load_pedigree_phase(config, 0.0)
         assert result is not None
@@ -114,7 +96,7 @@ class TestLoadPedigreePhase:
         from jvstable.orchestration.phase_loaders.pedigree import load_pedigree_phase
 
         api = MagicMock()
-        api.dump_data.return_value = _make_dump_result(
+        api.dump_data.return_value = make_dump_result(
             read_count=5, output_path="pedigree.jsonl"
         )
         read_and_save = MagicMock()
@@ -176,7 +158,7 @@ class TestLoadMiningPhase:
         from jvstable.orchestration.phase_loaders.mining import load_mining_phase
 
         api = MagicMock()
-        api.dump_data.return_value = _make_dump_result(read_count=0)
+        api.dump_data.return_value = make_dump_result(read_count=0)
         config = _make_config(api=api, phase="mining")
         result = load_mining_phase(config, 0.0)
         assert result is not None
@@ -199,7 +181,7 @@ class TestLoadMiningPhase:
         from jvstable.orchestration.phase_loaders.mining import load_mining_phase
 
         api = MagicMock()
-        api.dump_data.return_value = _make_dump_result(
+        api.dump_data.return_value = make_dump_result(
             read_count=5, output_path="mining.jsonl"
         )
         read_and_save = MagicMock()

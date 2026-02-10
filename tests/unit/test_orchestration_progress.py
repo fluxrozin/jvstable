@@ -13,6 +13,7 @@ from jvstable.orchestration.progress import (
     get_progress_key,
     is_phase_completed,
     load_progress,
+    purge_stale_entries,
     save_progress_run,
 )
 
@@ -281,3 +282,110 @@ def test_is_phase_completed_false_no_entry(tmp_path: Path) -> None:
         assert not is_phase_completed(
             date(2024, 1, 1), date(2024, 1, 31), "races", use_setup=False
         )
+
+
+# =============================================================================
+# purge_stale_entries
+# =============================================================================
+
+
+class TestPurgeStaleEntries:
+    """purge_stale_entries のテスト."""
+
+    def test_no_progress_file(self, tmp_path: Path) -> None:
+        """進捗ファイルが存在しない場合は 0 を返す."""
+        with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+            assert purge_stale_entries() == 0
+
+    def test_completed_entries_preserved(self, tmp_path: Path) -> None:
+        """completed_at がある完了済みエントリは保持される."""
+        with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+            save_progress_run(
+                "masters_setup_2024-01-01_2024-01-31",
+                {
+                    "completed_at": "2024-01-31T12:00:00",
+                    "record_count_by_spec": {"UM": 100},
+                },
+            )
+            assert purge_stale_entries() == 0
+            runs = load_progress()
+            assert "masters_setup_2024-01-01_2024-01-31" in runs
+
+    def test_stale_entry_missing_dump_file(self, tmp_path: Path) -> None:
+        """ダンプファイルが存在しない未完了エントリは削除される."""
+        with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+            save_progress_run(
+                "masters_normal_2024-01-01_2024-01-31",
+                {"dump_file_diff": "data/dump/nonexistent.jsonl"},
+            )
+            assert purge_stale_entries() == 1
+            runs = load_progress()
+            assert "masters_normal_2024-01-01_2024-01-31" not in runs
+
+    def test_resumable_entry_preserved(self, tmp_path: Path) -> None:
+        """ダンプファイルが存在する未完了エントリは保持される（レジューム可能）."""
+        with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+            # 実在するダンプファイルを作成
+            dump_file = tmp_path / "existing.jsonl"
+            dump_file.write_text("{}")
+            save_progress_run(
+                "masters_normal_2024-01-01_2024-01-31",
+                {"dump_file_diff": str(dump_file)},
+            )
+            assert purge_stale_entries() == 0
+            runs = load_progress()
+            assert "masters_normal_2024-01-01_2024-01-31" in runs
+
+    def test_no_dump_keys_incomplete(self, tmp_path: Path) -> None:
+        """ダンプパスキーが一切ない未完了エントリは削除される."""
+        with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+            save_progress_run(
+                "mining_normal_2024-01-01_2024-01-31",
+                {"last_file_index": 3},
+            )
+            assert purge_stale_entries() == 1
+            runs = load_progress()
+            assert "mining_normal_2024-01-01_2024-01-31" not in runs
+
+    def test_mixed_entries(self, tmp_path: Path) -> None:
+        """完了・レジューム可能・孤立が混在する場合、孤立のみ削除される."""
+        with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+            # 完了済み
+            save_progress_run(
+                "masters_setup_2024-01-01_2024-01-31",
+                {
+                    "completed_at": "2024-01-31T12:00:00",
+                    "record_count_by_spec": {"UM": 100},
+                },
+            )
+            # 孤立（ダンプ消失）
+            save_progress_run(
+                "masters_normal_2024-02-01_2024-02-28",
+                {"dump_file_diff": "data/dump/gone.jsonl"},
+            )
+            # 孤立（ダンプパスなし）
+            save_progress_run(
+                "mining_normal_2024-02-01_2024-02-28",
+                {"last_file_index": 5},
+            )
+            assert purge_stale_entries() == 2
+            runs = load_progress()
+            assert "masters_setup_2024-01-01_2024-01-31" in runs
+            assert "masters_normal_2024-02-01_2024-02-28" not in runs
+            assert "mining_normal_2024-02-01_2024-02-28" not in runs
+
+    def test_multiple_dump_keys_one_exists(self, tmp_path: Path) -> None:
+        """dump_file_diff と dump_file_difn のうち1つが存在すれば保持される."""
+        with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+            dump_file = tmp_path / "difn.jsonl"
+            dump_file.write_text("{}")
+            save_progress_run(
+                "masters_normal_2024-01-01_2024-01-31",
+                {
+                    "dump_file_diff": "data/dump/gone.jsonl",
+                    "dump_file_difn": str(dump_file),
+                },
+            )
+            assert purge_stale_entries() == 0
+            runs = load_progress()
+            assert "masters_normal_2024-01-01_2024-01-31" in runs

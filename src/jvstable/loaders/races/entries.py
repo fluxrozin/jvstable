@@ -17,6 +17,35 @@ _jockey_name_cache: Dict[str, Optional[str]] = {}
 _trainer_name_cache: Dict[str, Optional[str]] = {}
 
 
+def update_exception_status(
+    conn: Conn,
+    race_id: str,
+    horse_cd: str,
+    exception_cd: str,
+) -> None:
+    """競走馬除外情報（JG）に基づいて race_entries の除外ステータスを更新する.
+
+    Args:
+        conn: SQLAlchemy 接続（トランザクション内）
+        race_id: レース ID
+        horse_cd: 馬コード
+        exception_cd: 除外区分コード（'1'=出走取消, '2'=発走除外）
+    """
+    conn.execute(
+        text("""
+            UPDATE race_entries
+            SET exception_cd = :exception_cd,
+                is_cancelled = TRUE
+            WHERE race_id = :race_id AND horse_cd = :horse_cd
+        """),
+        {
+            "race_id": race_id,
+            "horse_cd": horse_cd,
+            "exception_cd": exception_cd,
+        },
+    )
+
+
 def clear_name_caches() -> None:
     """騎手・調教師名キャッシュをクリアする。フェーズ開始時に呼ぶ。"""
     global _jockey_name_cache, _trainer_name_cache

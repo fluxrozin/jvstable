@@ -122,7 +122,7 @@ https://jiro8.sakura.ne.jp/index.php?code={code}
 
 | テーブル | 追加カラム | 説明 | マイグレーション |
 |----------|-----------|------|-----------------|
-| races | race_name_netkeiba | netkeiba 由来レース名 | `003_add_race_name_netkeiba` |
+| races | race_name_netkeiba | netkeiba 由来レース名 | `init.sql` に統合済み |
 
 #### 補完用テーブルの新設（実装済み）
 
@@ -156,10 +156,10 @@ uv run alembic revision -m "add_new_column"
 
 実施済みのマイグレーション:
 
-| リビジョン | 内容 |
-|-----------|------|
-| `003_add_race_name_netkeiba` | `races.race_name_netkeiba` カラムを追加 |
-| `004_add_discourse_evaluation` | `race_entries_extra.discourse_evaluation` カラムを追加 |
+以下のカラム追加は `schemas/init.sql` に統合済みである（マイグレーション履歴はスカッシュ済み）。
+
+- `races.race_name_netkeiba`: netkeiba 由来レース名
+- `race_entries_extra.discourse_evaluation`: 談話評価
 
 ---
 

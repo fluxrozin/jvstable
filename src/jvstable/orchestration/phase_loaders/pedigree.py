@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import logging
-import os
 import time
-from pathlib import Path
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from jvstable.core.models import ReadAndSaveOptions
 from jvstable.infra.database import set_etl_watermark
+from jvstable.infra.dump_manager import cleanup_dump, make_dump_path
 from jvstable.infra.dump_reader import is_dump_complete, result_from_dump_file
 from jvstable.orchestration.metrics import emit_phase_metrics, format_elapsed
 from jvstable.orchestration.phase_loaders._config import LoadConfig
@@ -59,11 +58,8 @@ def load_pedigree_phase(
         dump_path = existing_dump
         dump_result = result_from_dump_file(existing_dump)
     else:
-        if existing_dump and os.path.exists(existing_dump):
-            os.unlink(existing_dump)
-        dump_dir = Path("data") / "dump"
-        dump_dir.mkdir(parents=True, exist_ok=True)
-        dump_path = str(dump_dir / f"BLDN_pedigree_{int(time.time())}.jsonl")
+        cleanup_dump(existing_dump)
+        dump_path = make_dump_path("BLDN_pedigree")
 
         try:
             dump_result = config.api.dump_data(
@@ -75,9 +71,8 @@ def load_pedigree_phase(
             # ダンプ成功 → パスを進捗に保存
             save_progress_run(progress_key, {"dump_file": dump_path})
         except Exception as e:
-            logger.warning("BLDN ダンプエラー: %s", e)
-            if os.path.exists(dump_path):
-                os.unlink(dump_path)
+            logger.warning("ダンプエラー(phase=pedigree, データ種別=BLDN): %s", e)
+            cleanup_dump(dump_path)
             with config.engine.begin() as conn:
                 set_etl_watermark(conn, "pedigree", datetime.now(timezone.utc))
             elapsed = time.monotonic() - started_at
@@ -100,15 +95,16 @@ def load_pedigree_phase(
                 if isinstance(last, int) and last > 0:
                     resume_from = last
                     logger.info(
-                        "レジューム: BLDN ファイル %s から再開します(前回 %s ファイルまで処理済み)",
+                        "レジューム(phase=pedigree): ファイル %s から再開（前回 %s ファイルまで処理済み）",
                         last,
                         last,
                     )
             logger.info(
-                "取得・処理開始: データ種別=BLDN, option=%s, ファイル数=%s → breeding_horses（HN）",
+                "取得・処理開始: データ種別=BLDN, option=%s, ファイル数=%s",
                 option_pedigree,
                 dump_result.read_count,
             )
+            logger.info("  → レコード種別 HN → breeding_horses")
             if config.read_and_save_data:
                 config.read_and_save_data(
                     ReadAndSaveOptions(
@@ -141,8 +137,7 @@ def load_pedigree_phase(
         else:
             logger.info("該当するデータがありません(phase=pedigree)")
         # 成功 → ダンプファイルを削除
-        if os.path.exists(dump_path):
-            os.unlink(dump_path)
+        cleanup_dump(dump_path)
     except Exception:
         # エラー時はダンプファイルを保持（レジュームで再利用するため）
         raise

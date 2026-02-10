@@ -1,9 +1,6 @@
 """loaders.odds の _prepare_* 関数と _MissingRaceIdTracker のテスト.
 
 DB 接続不要の純粋関数・ユーティリティをカバーする。
-
-注意: jvstable.loaders.odds は orchestration パッケージとの間に
-循環参照パスがあるため、fixture 経由で遅延インポートする。
 """
 
 from __future__ import annotations
@@ -12,19 +9,13 @@ from datetime import date
 
 import pytest
 
+import jvstable.loaders.odds as _odds_mod
+
 
 @pytest.fixture()
 def odds_mod():
-    """loaders.odds モジュールを遅延インポートする fixture.
-
-    orchestration パッケージとの循環参照が先行テストの import 順で
-    発生する場合は skip する。
-    """
-    try:
-        import jvstable.loaders.odds as mod
-    except ImportError:
-        pytest.skip("circular import: jvstable.loaders.odds")
-    return mod
+    """loaders.odds モジュールを返す fixture."""
+    return _odds_mod
 
 
 # --- _collect_race_ids ---

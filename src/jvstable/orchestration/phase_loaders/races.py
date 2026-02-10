@@ -58,7 +58,7 @@ def load_races_phase(
         if isinstance(last, int) and last > 0:
             resume_from_file_index = last
             logger.info(
-                "レジューム: ファイル %s から再開します(前回 %s ファイルまで処理済み)",
+                "レジューム(phase=races): ファイル %s から再開（前回 %s ファイルまで処理済み）",
                 last,
                 last,
             )
@@ -88,7 +88,7 @@ def load_races_phase(
         )
 
     elapsed = time.monotonic() - started_at
-    logger.info("レース・出走馬(データ種別=RACE)処理完了(%s)", format_elapsed(elapsed))
+    logger.info("(phase=races) RACE読み込み完了: %s", format_elapsed(elapsed))
 
     # ダンプモードでは JVClose は C# 側で完了済み
     if not config.dump_file:
@@ -99,7 +99,7 @@ def load_races_phase(
 
     # 補助ストリーム（COMM/SLOP/WOOD/YSCH）の取得
     logger.info(
-        "取得・処理開始: データ種別=COMM/SLOP/WOOD/YSCH (CS→courses, HC/WC→training_records, YS→races)"
+        "(phase=races) 取得・処理開始: データ種別=COMM/SLOP/WOOD/YSCH (CS→courses, HC/WC→training_records, YS→races)"
     )
     if config.load_auxiliary_streams:
         config.load_auxiliary_streams(
@@ -108,8 +108,7 @@ def load_races_phase(
 
     elapsed = time.monotonic() - started_at
     logger.info(
-        "データ取得完了(phase=races, データ種別=RACE): 最終タイムスタンプ=%s (合計 %s)",
-        lastfiletimestamp,
+        "データ取得完了(phase=races, データ種別=RACE): 処理時間 %s",
         format_elapsed(elapsed),
     )
 

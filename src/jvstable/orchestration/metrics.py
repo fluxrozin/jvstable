@@ -183,12 +183,7 @@ def log_bottleneck_summary(
         pct_parse_db,
         main_cause,
     )
-    if (
-        phase in ("masters", "races")
-        and parse_elapsed is not None
-        and db_elapsed is not None
-        and parse_plus_db_total > 0
-    ):
+    if parse_elapsed is not None and db_elapsed is not None and parse_plus_db_total > 0:
         pct_parse = 100.0 * parse_elapsed / parse_plus_db_total
         pct_db = 100.0 * db_elapsed / parse_plus_db_total
         logger.info(

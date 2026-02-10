@@ -2,10 +2,9 @@
 
 import json
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from sqlalchemy import text
-from sqlalchemy.engine import Engine
 
 # Connection は begin() の戻り値（Connection 互換）
 Conn = Any
@@ -160,86 +159,3 @@ def upsert_training_records_batch(conn: Conn, rows: List[Dict[str, Any]]) -> Non
         """
     )
     conn.execute(stmt, flat)
-
-
-# --------------------------------------------------------------------------
-# 単件 UPSERT
-# --------------------------------------------------------------------------
-
-
-def upsert_training_record(engine: Engine, data: Dict[str, Any]) -> None:
-    """training_records を UPSERT（キー: horse_cd, training_date, training_time, course_type）。
-
-    馬が未登録の場合はゴーストで挿入する。
-    """
-    horse_cd = data.get("horse_cd")
-    training_date = data.get("training_date")
-    training_time = data.get("training_time")
-    course_type = data.get("course_type")
-    if not horse_cd or not training_date or not course_type:
-        return
-    lap_times_raw = data.get("lap_times")
-    lap_times_json: Optional[str] = None
-    if isinstance(lap_times_raw, list):
-        lap_times_json = json.dumps(lap_times_raw)
-    training_timestamp = None
-    if training_date and training_time and len(training_time) >= 4:
-        try:
-            h, m = int(training_time[:2]), int(training_time[2:4])
-            if 0 <= h <= 23 and 0 <= m <= 59:
-                training_timestamp = datetime.strptime(
-                    f"{training_date} {h:02d}:{m:02d}:00", "%Y-%m-%d %H:%M:%S"
-                )
-        except (ValueError, TypeError):
-            pass
-    with engine.begin() as conn:
-        row = conn.execute(
-            text("SELECT 1 FROM horses WHERE horse_cd = :cd"),
-            {"cd": horse_cd},
-        ).fetchone()
-        if not row:
-            conn.execute(
-                text("""
-                    INSERT INTO horses (horse_cd, horse_name, is_stub)
-                    VALUES (:horse_cd, :horse_name, TRUE)
-                    ON CONFLICT (horse_cd) DO NOTHING
-                """),
-                {"horse_cd": horse_cd, "horse_name": horse_cd},
-            )
-        conn.execute(
-            text("""
-                INSERT INTO training_records (
-                    horse_cd, training_date, training_time, training_timestamp,
-                    training_center_type, course_type, track_direction,
-                    lap_times, furlong_4_time, lap_1_time, source_type, jv_created_date
-                ) VALUES (
-                    :horse_cd, :training_date, :training_time, :training_timestamp,
-                    :training_center_type, :course_type, :track_direction,
-                    CAST(:lap_times AS JSONB), :furlong_4_time, :lap_1_time, :source_type, :jv_created_date
-                )
-                ON CONFLICT (horse_cd, training_date, training_time, course_type)
-                DO UPDATE SET
-                    training_timestamp = EXCLUDED.training_timestamp,
-                    training_center_type = EXCLUDED.training_center_type,
-                    track_direction = EXCLUDED.track_direction,
-                    lap_times = EXCLUDED.lap_times,
-                    furlong_4_time = EXCLUDED.furlong_4_time,
-                    lap_1_time = EXCLUDED.lap_1_time,
-                    source_type = EXCLUDED.source_type,
-                    jv_created_date = EXCLUDED.jv_created_date
-            """),
-            {
-                "horse_cd": horse_cd,
-                "training_date": training_date,
-                "training_time": training_time,
-                "training_timestamp": training_timestamp,
-                "training_center_type": data.get("training_center_type"),
-                "course_type": course_type,
-                "track_direction": data.get("track_direction"),
-                "lap_times": lap_times_json,
-                "furlong_4_time": data.get("furlong_4_time"),
-                "lap_1_time": data.get("lap_1_time"),
-                "source_type": data.get("source_type"),
-                "jv_created_date": data.get("jv_created_date"),
-            },
-        )

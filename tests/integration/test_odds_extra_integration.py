@@ -15,21 +15,10 @@ from .conftest import seed_race, seed_race_entry, truncate_core
 
 @pytest.fixture(scope="module")
 def odds_mod():
-    """循環インポートを回避するため遅延インポートする.
+    """loaders.odds モジュールを返す fixture."""
+    import jvstable.loaders.odds as mod
 
-    jvstable.loaders.odds → jvstable.orchestration.constants
-    → jvstable.orchestration.__init__ → jvstable.orchestration.phase_loaders
-    → jvstable.loaders.odds  の循環を回避するため、
-    先に orchestration.constants を直接インポートして cycle を断ち切る。
-    """
-    try:
-        import jvstable.orchestration.constants  # noqa: F401  # cycle breaker
-
-        import jvstable.loaders.odds as mod
-
-        return mod
-    except ImportError:
-        pytest.skip("jvstable.loaders.odds の循環インポートが解消できない")
+    return mod
 
 
 RACE_ID = "202506030811"

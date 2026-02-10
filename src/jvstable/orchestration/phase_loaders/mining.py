@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import logging
-import os
 import time
-from pathlib import Path
 from typing import Any, Dict, Optional
 
 from jvstable.core.models import ReadAndSaveOptions
+from jvstable.infra.dump_manager import cleanup_dump, make_dump_path
 from jvstable.infra.dump_reader import is_dump_complete, result_from_dump_file
 from jvstable.loaders.mining import (
     flush_missing_race_id_summary as flush_mining_missing,
@@ -49,7 +48,7 @@ def load_mining_phase(
         if isinstance(last, int) and last > 0:
             resume_from_file_index = last
             logger.info(
-                "レジューム: ファイル %s から再開します(前回 %s ファイルまで処理済み)",
+                "レジューム(phase=mining): ファイル %s から再開（前回 %s ファイルまで処理済み）",
                 last,
                 last,
             )
@@ -63,11 +62,8 @@ def load_mining_phase(
         dump_path = existing_dump
         dump_result = result_from_dump_file(existing_dump)
     else:
-        if existing_dump and os.path.exists(existing_dump):
-            os.unlink(existing_dump)
-        dump_dir = Path("data") / "dump"
-        dump_dir.mkdir(parents=True, exist_ok=True)
-        dump_path = str(dump_dir / f"MING_mining_{int(time.time())}.jsonl")
+        cleanup_dump(existing_dump)
+        dump_path = make_dump_path("MING_mining")
 
         try:
             dump_result = config.api.dump_data(
@@ -79,9 +75,8 @@ def load_mining_phase(
             # ダンプ成功 → パスを進捗に保存
             save_progress_run(progress_key, {"dump_file": dump_path})
         except Exception as e:
-            logger.warning("MING ダンプエラー: %s", e)
-            if os.path.exists(dump_path):
-                os.unlink(dump_path)
+            logger.warning("ダンプエラー(phase=mining, データ種別=MING): %s", e)
+            cleanup_dump(dump_path)
             flush_mining_missing()
             elapsed = time.monotonic() - started_at
             return emit_phase_metrics(
@@ -91,9 +86,12 @@ def load_mining_phase(
     try:
         if dump_result.return_code == 0 and dump_result.read_count > 0:
             logger.info(
-                "取得・処理開始: データ種別=MING, option=%s, ファイル数=%s → dm_mining_predictions / tm_mining_predictions",
+                "取得・処理開始: データ種別=MING, option=%s, ファイル数=%s",
                 config.option,
                 dump_result.read_count,
+            )
+            logger.info(
+                "  → レコード種別 DM/TM → dm_mining_predictions/tm_mining_predictions"
             )
             if config.read_and_save_data:
                 config.read_and_save_data(
@@ -127,8 +125,7 @@ def load_mining_phase(
         else:
             logger.info("該当するデータがありません(phase=mining)")
         # 成功 → ダンプファイルを削除
-        if os.path.exists(dump_path):
-            os.unlink(dump_path)
+        cleanup_dump(dump_path)
     except Exception:
         # エラー時はダンプファイルを保持（レジュームで再利用するため）
         raise

@@ -28,7 +28,6 @@ from jvstable.loaders.masters import (
     upsert_trainer,
     upsert_trainers_batch,
 )
-from jvstable.loaders.training import upsert_training_record
 
 __all__ = [
     # Breeding (HN / BLDN)
@@ -53,6 +52,4 @@ __all__ = [
     "upsert_course",
     "upsert_courses_batch",
     "upsert_course_records_batch",
-    # Training
-    "upsert_training_record",
 ]

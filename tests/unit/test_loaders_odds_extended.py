@@ -3,9 +3,6 @@
 _prepare_odds_rows, _prepare_odds_win_history_rows, _prepare_payout_rows,
 _MissingRaceIdTracker, _existing_race_ids, _build_ticket_pools_jsonb,
 update_race_ticket_pools 等をテストする。
-
-注意: jvstable.loaders.odds は orchestration パッケージとの間に
-循環参照パスがあるため、fixture 経由で遅延インポートする。
 """
 
 from __future__ import annotations
@@ -15,19 +12,13 @@ from unittest.mock import MagicMock
 
 import pytest
 
+import jvstable.loaders.odds as _odds_mod
+
 
 @pytest.fixture()
 def odds_mod():
-    """loaders.odds モジュールを遅延インポートする fixture.
-
-    orchestration パッケージとの循環参照が先行テストの import 順で
-    発生する場合は skip する。
-    """
-    try:
-        import jvstable.loaders.odds as m
-    except ImportError:
-        pytest.skip("circular import: jvstable.loaders.odds")
-    return m
+    """loaders.odds モジュールを返す fixture."""
+    return _odds_mod
 
 
 # =============================================================================

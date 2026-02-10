@@ -288,7 +288,9 @@ class TestNordVPNManager:
         mock_status = VPNStatus(connected=True, server="jp789", ip="9.10.11.12")
 
         with patch.object(manager, "disconnect", return_value=True) as mock_disc:
-            with patch.object(manager, "connect", return_value=mock_status) as mock_conn:
+            with patch.object(
+                manager, "connect", return_value=mock_status
+            ) as mock_conn:
                 with patch("time.sleep"):
                     result = manager.rotate_server()
                     assert result.connected is True
@@ -345,7 +347,9 @@ class TestNordVPNManager:
         """コンテキストマネージャーとして使用する場合."""
         manager = NordVPNManager(token="test-token")
 
-        with patch.object(manager, "ensure_connected", return_value=True) as mock_ensure:
+        with patch.object(
+            manager, "ensure_connected", return_value=True
+        ) as mock_ensure:
             with patch.object(manager, "disconnect", return_value=True) as mock_disc:
                 with manager:
                     pass

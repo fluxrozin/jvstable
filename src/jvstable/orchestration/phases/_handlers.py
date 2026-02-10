@@ -1,6 +1,13 @@
 """レコード種別ごとのハンドラ関数.
 
 ETL 処理の _read_and_save_data から各レコード種別の処理ロジックを抽出したもの。
+
+注記: 各ハンドラの実装は以下の個別モジュールにも定義されている:
+- race_handler.py, masters_handler.py, odds_handler.py, jg_handler.py,
+  mining_handler.py, training_handler.py, course_handler.py,
+  breeding_handler.py, schedule_handler.py
+テストコードが本モジュールのモジュールレベル属性（loaders_common, loaders_races 等）を
+パッチしているため、テストリファクタリング完了まではこのモジュールに実装を残す。
 """
 
 from __future__ import annotations
@@ -15,6 +22,7 @@ from jvstable.loaders import masters as loaders_masters
 from jvstable.loaders import races as loaders_races
 from jvstable.loaders import schedule as loaders_schedule
 from jvstable.loaders.courses import upsert_course
+from jvstable.loaders.races.entries import update_exception_status
 from jvstable.orchestration.phases._context import PhaseContext
 
 logger = logging.getLogger(__name__)
@@ -101,6 +109,38 @@ def handle_breeding_record(
     return True
 
 
+def _flush_previous_race(ctx: PhaseContext, rbuf: Any) -> None:
+    """バッファ内の前レースをフラッシュまたはスキップする."""
+    if not rbuf.has_buffered_race:
+        return
+
+    if _race_in_date_range(ctx, rbuf.buffered_race_data):
+        se_count = rbuf.buffered_se_count
+        rbuf.flush()
+        ctx.record_count += 1 + se_count
+    else:
+        _log_out_of_range_skip(ctx, rbuf)
+        rbuf.clear_buffer()
+
+
+def _log_out_of_range_skip(ctx: PhaseContext, rbuf: Any) -> None:
+    """対象期間外スキップのログ出力（最初の 3 件のみ）."""
+    if ctx._out_of_range_skip_log_count < 3:
+        buf_data = rbuf.buffered_race_data
+        if buf_data:
+            race_ctx = loaders_races.build_race_context(buf_data)
+            if race_ctx:
+                rid, rdate, *_ = race_ctx
+                logger.debug(
+                    "対象期間外のレースをスキップ: race_id=%s, レース日=%s（指定: %s ～ %s）",
+                    rid,
+                    rdate,
+                    ctx.start_date,
+                    ctx.end_date,
+                )
+        ctx._out_of_range_skip_log_count += 1
+
+
 def handle_race_record(
     ctx: PhaseContext,
     record_spec: str,
@@ -118,103 +158,79 @@ def handle_race_record(
     Returns:
         処理した場合 True、スキップした場合 False
     """
-    if record_spec not in ("RA", "SE"):
+    if record_spec == "RA":
+        return _handle_ra(ctx, parsed, data)
+    elif record_spec == "SE":
+        return _handle_se(ctx, parsed)
+    return False
+
+
+def _handle_ra(
+    ctx: PhaseContext,
+    parsed: Dict[str, Any],
+    data: Union[bytes, str],
+) -> bool:
+    """RA レコード（レース情報）を処理する."""
+    # RA バイト長の確認（985 未満だと distance, track_cd 等が null になる）
+    data_byte_len = (
+        len(data.encode("cp932", errors="replace"))
+        if isinstance(data, str)
+        else len(data)
+    )
+    if data_byte_len < 985:
+        logger.warning(
+            "RA record length %d < 985, extended fields "
+            "(distance, track_cd, weather_cd, etc.) will be null",
+            data_byte_len,
+        )
+
+    # 競馬場フィルタ
+    if ctx.courses:
+        jyo_cd = parsed.get("race_id", {}).get("jyo_cd", "")
+        if jyo_cd not in ctx.courses:
+            ctx.ensure_race_buffer().clear_buffer()
+            return False
+
+    # 前のレースがあれば race + race_entries をフラッシュ
+    rbuf = ctx.ensure_race_buffer()
+    _flush_previous_race(ctx, rbuf)
+
+    rbuf.buffer_race(parsed)
+    ctx.increment_record_count("RA", count=0)  # RA はフラッシュ時にカウント
+    ctx.record_count_by_spec["RA"] = ctx.record_count_by_spec.get("RA", 0) + 1
+    return True
+
+
+def _handle_se(
+    ctx: PhaseContext,
+    parsed: Dict[str, Any],
+) -> bool:
+    """SE レコード（出走馬情報）を処理する."""
+    se_race_id = loaders_common.race_id_string_from_dict(parsed.get("race_id"))
+    if not se_race_id:
         return False
 
-    if record_spec == "RA":
-        # RA バイト長の確認（985 未満だと distance, track_cd 等が null になる）
-        # str の場合はバイト長が文字長と異なるため cp932 でエンコードして検査する
-        data_byte_len = (
-            len(data.encode("cp932", errors="replace"))
-            if isinstance(data, str)
-            else len(data)
-        )
-        if data_byte_len < 985:
-            logger.warning(
-                "RA record length %d < 985, extended fields "
-                "(distance, track_cd, weather_cd, etc.) will be null",
-                data_byte_len,
-            )
-
-        # 競馬場フィルタ
-        if ctx.courses:
-            jyo_cd = parsed.get("race_id", {}).get("jyo_cd", "")
-            if jyo_cd not in ctx.courses:
-                ctx.ensure_race_buffer().clear_buffer()
-                return False
-
-        # 前のレースがあれば race + race_entries をフラッシュ
-        rbuf = ctx.ensure_race_buffer()
-        if rbuf.has_buffered_race:
+    rbuf = ctx.ensure_race_buffer()
+    if rbuf.has_buffered_race:
+        buf_race_id = rbuf.current_race_id
+        if buf_race_id == se_race_id:
+            rbuf.add_entry(parsed)
+            ctx.record_count_by_spec["SE"] = ctx.record_count_by_spec.get("SE", 0) + 1
+        else:
+            # 指定期間外のレースは保存しない
             if _race_in_date_range(ctx, rbuf.buffered_race_data):
                 se_count = rbuf.buffered_se_count
                 rbuf.flush()
                 ctx.record_count += 1 + se_count
             else:
-                if ctx._out_of_range_skip_log_count < 3:
-                    buf_data = rbuf.buffered_race_data
-                    if buf_data:
-                        race_ctx = loaders_races.build_race_context(buf_data)
-                        if race_ctx:
-                            rid, rdate, *_ = race_ctx
-                            logger.debug(
-                                "対象期間外のレースをスキップ: race_id=%s, レース日=%s（指定: %s ～ %s）",
-                                rid,
-                                rdate,
-                                ctx.start_date,
-                                ctx.end_date,
-                            )
-                    ctx._out_of_range_skip_log_count += 1
+                _log_out_of_range_skip(ctx, rbuf)
                 rbuf.clear_buffer()
-
-        rbuf.buffer_race(parsed)
-        ctx.increment_record_count("RA", count=0)  # RA はフラッシュ時にカウント
-        ctx.record_count_by_spec["RA"] = ctx.record_count_by_spec.get("RA", 0) + 1
-        return True
-
-    elif record_spec == "SE":
-        se_race_id = loaders_common.race_id_string_from_dict(parsed.get("race_id"))
-        if not se_race_id:
-            return False
-
-        rbuf = ctx.ensure_race_buffer()
-        if rbuf.has_buffered_race:
-            buf_race_id = rbuf.current_race_id
-            if buf_race_id == se_race_id:
-                rbuf.add_entry(parsed)
-                ctx.record_count_by_spec["SE"] = (
-                    ctx.record_count_by_spec.get("SE", 0) + 1
-                )
-            else:
-                # 指定期間外のレースは保存しない
-                if _race_in_date_range(ctx, rbuf.buffered_race_data):
-                    se_count = rbuf.buffered_se_count
-                    rbuf.flush()
-                    ctx.record_count += 1 + se_count
-                else:
-                    if ctx._out_of_range_skip_log_count < 3:
-                        buf_data = rbuf.buffered_race_data
-                        if buf_data:
-                            race_ctx = loaders_races.build_race_context(buf_data)
-                            if race_ctx:
-                                rid, rdate, *_ = race_ctx
-                                logger.debug(
-                                    "対象期間外のレースをスキップ: race_id=%s, レース日=%s（指定: %s ～ %s）",
-                                    rid,
-                                    rdate,
-                                    ctx.start_date,
-                                    ctx.end_date,
-                                )
-                        ctx._out_of_range_skip_log_count += 1
-                    rbuf.clear_buffer()
-                rbuf.buffer_race(loaders_races.minimal_race_data_from_se(parsed))
-                rbuf.add_entry(parsed)
-        else:
             rbuf.buffer_race(loaders_races.minimal_race_data_from_se(parsed))
             rbuf.add_entry(parsed)
-        return True
-
-    return False
+    else:
+        rbuf.buffer_race(loaders_races.minimal_race_data_from_se(parsed))
+        rbuf.add_entry(parsed)
+    return True
 
 
 # ShussoKubun（出走区分）から exception_cd へのマッピング
@@ -270,28 +286,17 @@ def handle_jg_record(
         ctx.increment_record_count("JG")
         return True
 
-    # race_entries を更新
-    from sqlalchemy import text
-
+    # race_entries を更新（ローダーに委譲）
     t_db_start = time.monotonic()
     try:
         with ctx.engine.begin() as conn:
-            conn.execute(
-                text("""
-                    UPDATE race_entries
-                    SET exception_cd = :exception_cd,
-                        is_cancelled = TRUE
-                    WHERE race_id = :race_id AND horse_cd = :horse_cd
-                """),
-                {
-                    "race_id": race_id,
-                    "horse_cd": horse_cd,
-                    "exception_cd": exception_cd,
-                },
-            )
+            update_exception_status(conn, race_id, horse_cd, exception_cd)
     except Exception as e:
         logger.warning(
-            "JG: 除外情報の更新に失敗 race_id=%s, horse_cd=%s: %s", race_id, horse_cd, e
+            "JG: 除外情報の更新に失敗 race_id=%s, horse_cd=%s: %s",
+            race_id,
+            horse_cd,
+            e,
         )
 
     ctx.add_db_elapsed(time.monotonic() - t_db_start)
@@ -324,16 +329,6 @@ def handle_training_record(
         "調教データ %s はデータ量が莫大なため、ロードをスキップします", record_spec
     )
     return False
-
-    # 以下は将来の実装用にコメントアウト
-    # if ctx.phase == "races":
-    #     training_buf = ctx.ensure_training_buffer()
-    #     t_db_start = time.monotonic()
-    #     training_buf.add(parsed)
-    #     ctx.add_db_elapsed(time.monotonic() - t_db_start)
-    #
-    # ctx.increment_record_count(record_spec)
-    # return True
 
 
 def handle_courses_record(

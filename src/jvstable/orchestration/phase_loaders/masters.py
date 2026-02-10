@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import logging
-import os
 import time
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Dict, Optional
 
 from jvstable.core.models import ReadAndSaveOptions
 from jvstable.infra.database import set_etl_watermark
+from jvstable.infra.dump_manager import cleanup_dump, make_dump_path
 from jvstable.infra.dump_reader import (
     DumpResult,
     is_dump_complete,
@@ -29,22 +28,6 @@ logger = logging.getLogger(__name__)
 # DIFF/DIFN は 1986 年以降のデータを保持。初回（watermark なし）は全件取得のため
 # fromtime を 1986-01-01 に固定する。
 MASTERS_FROMTIME = "19860101000000"
-
-
-def _make_dump_path(label: str) -> str:
-    """一時ダンプファイルのパスを生成する."""
-    dump_dir = Path("data") / "dump"
-    dump_dir.mkdir(parents=True, exist_ok=True)
-    return str(dump_dir / f"{label}_{int(time.time())}.jsonl")
-
-
-def _cleanup_dump(dump_path: Optional[str]) -> None:
-    """ダンプファイルを削除する."""
-    if dump_path and os.path.exists(dump_path):
-        try:
-            os.unlink(dump_path)
-        except OSError:
-            pass
 
 
 def _dump_masters_stream(
@@ -84,16 +67,16 @@ def _dump_masters_stream(
         result = result_from_dump_file(existing_dump)
         if result.return_code != 0 or result.read_count == 0:
             logger.info("該当するデータがありません(データ種別=%s)", dataspec)
-            _cleanup_dump(existing_dump)
+            cleanup_dump(existing_dump)
             return None
         return result
 
     # 既存ファイルが不完全な場合は削除
     if existing_dump:
-        _cleanup_dump(existing_dump)
+        cleanup_dump(existing_dump)
 
     # 新規ダンプ
-    dump_path = _make_dump_path(dump_label)
+    dump_path = make_dump_path(dump_label)
     try:
         result = config.api.dump_data(
             dataspec=dataspec,
@@ -103,14 +86,14 @@ def _dump_masters_stream(
         )
         if result.return_code != 0 or result.read_count == 0:
             logger.info("該当するデータがありません(データ種別=%s)", dataspec)
-            _cleanup_dump(dump_path)
+            cleanup_dump(dump_path)
             return None
         # ダンプ成功 → パスを進捗に保存
         save_progress_run(progress_key, {dump_file_key: dump_path})
         return result
     except Exception as e:
-        logger.warning("ダンプエラー (データ種別=%s): %s", dataspec, e)
-        _cleanup_dump(dump_path)
+        logger.warning("ダンプエラー(phase=masters, データ種別=%s): %s", dataspec, e)
+        cleanup_dump(dump_path)
         return None
 
 
@@ -153,7 +136,7 @@ def load_masters_phase(
             if isinstance(last, int) and last > 0:
                 resume_diff = last
                 logger.info(
-                    "レジューム: DIFF ファイル %s から再開します(前回 %s ファイルまで処理済み)",
+                    "レジューム(phase=masters): ファイル %s から再開（前回 %s ファイルまで処理済み）",
                     last,
                     last,
                 )
@@ -196,7 +179,7 @@ def load_masters_phase(
             "データ取得完了(phase=masters, データ種別=DIFF): 処理時間 %s",
             format_elapsed(elapsed),
         )
-    _cleanup_dump(dump_diff)
+    cleanup_dump(dump_diff)
 
     # 第2段階: DIFN（新フォーマット）で 2023年8月以降を取得（ダンプファイル再利用対応）
     dump_difn: Optional[str] = None
@@ -218,7 +201,7 @@ def load_masters_phase(
             if isinstance(last, int) and last > 0:
                 resume_difn = last
                 logger.info(
-                    "レジューム: DIFN ファイル %s から再開します(前回 %s ファイルまで処理済み)",
+                    "レジューム(phase=masters): ファイル %s から再開（前回 %s ファイルまで処理済み）",
                     last,
                     last,
                 )
@@ -261,7 +244,7 @@ def load_masters_phase(
             "データ取得完了(phase=masters, データ種別=DIFN): 処理時間 %s",
             format_elapsed(elapsed),
         )
-    _cleanup_dump(dump_difn)
+    cleanup_dump(dump_difn)
 
     # masters は常に etl_watermarks を更新（次回以降の差分取得用）
     with config.engine.begin() as conn:

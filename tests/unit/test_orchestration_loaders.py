@@ -5,26 +5,9 @@ from __future__ import annotations
 from datetime import date
 from unittest.mock import MagicMock, patch
 
-from jvstable.infra.dump_reader import DumpResult
 from jvstable.orchestration.phase_loaders._config import ExecutionContext, LoadConfig
 from jvstable.orchestration.phase_loaders.masters import load_masters_phase
-
-
-def _make_dump_result(
-    return_code: int = 0,
-    read_count: int = 0,
-    download_count: int = 0,
-    timestamp: str = "",
-    output_path: str = "dummy.jsonl",
-) -> DumpResult:
-    """テスト用 DumpResult を生成するヘルパー."""
-    return DumpResult(
-        return_code=return_code,
-        read_count=read_count,
-        download_count=download_count,
-        timestamp=timestamp,
-        output_path=output_path,
-    )
+from tests.helpers import make_dump_result
 
 
 def test_load_masters_phase_no_data_returns_metrics() -> None:
@@ -32,7 +15,7 @@ def test_load_masters_phase_no_data_returns_metrics() -> None:
     engine = MagicMock()
     api = MagicMock()
     # dump_data がデータなし（read_count=0）を返す
-    api.dump_data.return_value = _make_dump_result(return_code=0, read_count=0)
+    api.dump_data.return_value = make_dump_result(return_code=0, read_count=0)
 
     config = LoadConfig(
         engine=engine,
@@ -54,7 +37,7 @@ def test_load_masters_phase_no_data_returns_metrics() -> None:
             "jvstable.orchestration.phase_loaders.masters.set_etl_watermark",
         ),
         patch(
-            "jvstable.orchestration.phase_loaders.masters._cleanup_dump",
+            "jvstable.orchestration.phase_loaders.masters.cleanup_dump",
         ),
     ):
         result = load_masters_phase(config, started_at)
@@ -77,8 +60,8 @@ def test_load_masters_phase_with_diff_data_calls_read_and_save() -> None:
     api = MagicMock()
     # DIFF: データあり (read_count=2), DIFN: データなし (read_count=0)
     api.dump_data.side_effect = [
-        _make_dump_result(return_code=0, read_count=2, output_path="diff.jsonl"),
-        _make_dump_result(return_code=0, read_count=0),
+        make_dump_result(return_code=0, read_count=2, output_path="diff.jsonl"),
+        make_dump_result(return_code=0, read_count=0),
     ]
     read_and_save = MagicMock()
 
@@ -104,7 +87,7 @@ def test_load_masters_phase_with_diff_data_calls_read_and_save() -> None:
             "jvstable.orchestration.phase_loaders.masters.set_etl_watermark",
         ),
         patch(
-            "jvstable.orchestration.phase_loaders.masters._cleanup_dump",
+            "jvstable.orchestration.phase_loaders.masters.cleanup_dump",
         ),
     ):
         result = load_masters_phase(config, started_at)
@@ -124,7 +107,7 @@ def test_load_masters_phase_updates_watermark() -> None:
     """masters フェーズ完了時に etl_watermarks が更新される."""
     engine = MagicMock()
     api = MagicMock()
-    api.dump_data.return_value = _make_dump_result(return_code=0, read_count=0)
+    api.dump_data.return_value = make_dump_result(return_code=0, read_count=0)
 
     config = LoadConfig(
         engine=engine,
@@ -145,7 +128,7 @@ def test_load_masters_phase_updates_watermark() -> None:
             "jvstable.orchestration.phase_loaders.masters.set_etl_watermark",
         ) as mock_watermark,
         patch(
-            "jvstable.orchestration.phase_loaders.masters._cleanup_dump",
+            "jvstable.orchestration.phase_loaders.masters.cleanup_dump",
         ),
     ):
         load_masters_phase(config, 0.0)
@@ -159,7 +142,7 @@ def test_load_masters_phase_uses_watermark_fromtime() -> None:
     """fromtime_masters が設定されていれば dump_data の fromtime に使用される."""
     engine = MagicMock()
     api = MagicMock()
-    api.dump_data.return_value = _make_dump_result(return_code=0, read_count=0)
+    api.dump_data.return_value = make_dump_result(return_code=0, read_count=0)
 
     config = LoadConfig(
         engine=engine,
@@ -181,7 +164,7 @@ def test_load_masters_phase_uses_watermark_fromtime() -> None:
             "jvstable.orchestration.phase_loaders.masters.set_etl_watermark",
         ),
         patch(
-            "jvstable.orchestration.phase_loaders.masters._cleanup_dump",
+            "jvstable.orchestration.phase_loaders.masters.cleanup_dump",
         ),
     ):
         load_masters_phase(config, 0.0)
@@ -198,7 +181,7 @@ def test_load_masters_phase_falls_back_to_1986() -> None:
     """fromtime_masters が空のとき 1986 年からの全件取得にフォールバックする."""
     engine = MagicMock()
     api = MagicMock()
-    api.dump_data.return_value = _make_dump_result(return_code=0, read_count=0)
+    api.dump_data.return_value = make_dump_result(return_code=0, read_count=0)
 
     config = LoadConfig(
         engine=engine,
@@ -220,7 +203,7 @@ def test_load_masters_phase_falls_back_to_1986() -> None:
             "jvstable.orchestration.phase_loaders.masters.set_etl_watermark",
         ),
         patch(
-            "jvstable.orchestration.phase_loaders.masters._cleanup_dump",
+            "jvstable.orchestration.phase_loaders.masters.cleanup_dump",
         ),
     ):
         load_masters_phase(config, 0.0)
