@@ -54,7 +54,7 @@ class TestApplyWhBodyWeight:
         mock_result.rowcount = 1
         conn.execute.return_value = mock_result
         row = {
-            "race_id": "202506030811",
+            "race_id": "202506150611",
             "race_date": "2025-06-15",
             "horse_number": 1,
             "body_weight": 0,
@@ -73,7 +73,7 @@ class TestApplyWhBodyWeight:
         mock_result.rowcount = 1
         conn.execute.return_value = mock_result
         row = {
-            "race_id": "202506030811",
+            "race_id": "202506150611",
             "race_date": "2025-06-15",
             "horse_number": 1,
             "body_weight": 999,
@@ -92,7 +92,7 @@ class TestApplyWhBodyWeight:
         mock_result.rowcount = 1
         conn.execute.return_value = mock_result
         row = {
-            "race_id": "202506030811",
+            "race_id": "202506150611",
             "race_date": "2025-06-15",
             "horse_number": 1,
             "body_weight": 480,
@@ -110,7 +110,7 @@ class TestApplyWhBodyWeight:
         mock_result.rowcount = 1
         conn.execute.return_value = mock_result
         row = {
-            "race_id": "202506030811",
+            "race_id": "202506150611",
             "race_date": "2025-06-15",
             "horse_number": 5,
             "body_weight": 480,
@@ -167,7 +167,7 @@ class TestApplyWeWeather:
         mock_result.rowcount = 12
         conn.execute.return_value = mock_result
         record = {
-            "race_id_prefix": "2025060308",
+            "race_id_prefix": "2025061506",
             "weather_cd": "1",
             "track_condition_cd": "1",
             "track_moisture": "2",
@@ -179,7 +179,7 @@ class TestApplyWeWeather:
         assert result == 12
         conn.execute.assert_called_once()
         params = conn.execute.call_args[0][1]
-        assert params["prefix_pattern"] == "2025060308%"
+        assert params["prefix_pattern"] == "2025061506%"
 
 
 # =============================================================================
@@ -212,7 +212,7 @@ class TestApplyAvException:
         mock_result.rowcount = 1
         conn.execute.return_value = mock_result
         record = {
-            "race_id": "202506030811",
+            "race_id": "202506150611",
             "race_date": "2025-06-15",
             "horse_number": 5,
         }
@@ -227,7 +227,7 @@ class TestApplyAvException:
         mock_result.rowcount = 1
         conn.execute.return_value = mock_result
         record = {
-            "race_id": "202506030811",
+            "race_id": "202506150611",
             "race_date": "2025-06-15",
             "horse_number": 5,
             "exception_cd": "3",
@@ -262,7 +262,7 @@ class TestApplyJcJockeyChange:
         mock_result.rowcount = 1
         conn.execute.return_value = mock_result
         record = {
-            "race_id": "202506030811",
+            "race_id": "202506150611",
             "race_date": "2025-06-15",
             "horse_number": 3,
             "jockey_cd": "00123",
@@ -295,7 +295,7 @@ class TestApplyTcStartTime:
         mock_result.rowcount = 1
         conn.execute.return_value = mock_result
         record = {
-            "race_id": "202506030811",
+            "race_id": "202506150611",
             "start_time": "1430",
             "start_time_before": "1400",
         }
@@ -322,7 +322,7 @@ class TestApplyCcCourseChange:
         mock_result.rowcount = 1
         conn.execute.return_value = mock_result
         record = {
-            "race_id": "202506030811",
+            "race_id": "202506150611",
             "distance": 2000,
             "track_cd": "10",
             "distance_before": 1800,

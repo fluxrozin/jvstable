@@ -104,7 +104,7 @@ def test_ghost_record_created_when_master_not_exists(db_engine) -> None:
     with db_engine.connect() as conn:
         # race_entries に保存されていること
         entry_count = conn.execute(
-            text("SELECT COUNT(*) FROM race_entries WHERE race_id = '202505010211'")
+            text("SELECT COUNT(*) FROM race_entries WHERE race_id = '202501290511'")
         ).scalar()
         assert entry_count == 1, "race_entries に 1 件保存されていること"
 

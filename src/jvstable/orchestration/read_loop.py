@@ -503,6 +503,9 @@ def _handle_eof(
     if progress_key:
         if phase == "masters" and current_dataspec != "DIFN":
             pass
+        elif phase == "pedigree" and current_dataspec != "BLDN":
+            # BLOD 完了時はクリアしない（BLDN 完了後にクリア）
+            pass
         elif phase == "races" and current_dataspec == "RACE":
             pass
         else:

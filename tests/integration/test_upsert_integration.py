@@ -89,10 +89,10 @@ def test_upsert_same_race_does_not_duplicate(db_engine) -> None:
 
     with db_engine.connect() as conn:
         race_count_1 = conn.execute(
-            text("SELECT COUNT(*) FROM races WHERE race_id = '202505010211'")
+            text("SELECT COUNT(*) FROM races WHERE race_id = '202501290511'")
         ).scalar()
         entry_count_1 = conn.execute(
-            text("SELECT COUNT(*) FROM race_entries WHERE race_id = '202505010211'")
+            text("SELECT COUNT(*) FROM race_entries WHERE race_id = '202501290511'")
         ).scalar()
 
     assert race_count_1 == 1, "1回目: races に 1 件"
@@ -109,10 +109,10 @@ def test_upsert_same_race_does_not_duplicate(db_engine) -> None:
 
     with db_engine.connect() as conn:
         race_count_2 = conn.execute(
-            text("SELECT COUNT(*) FROM races WHERE race_id = '202505010211'")
+            text("SELECT COUNT(*) FROM races WHERE race_id = '202501290511'")
         ).scalar()
         entry_count_2 = conn.execute(
-            text("SELECT COUNT(*) FROM race_entries WHERE race_id = '202505010211'")
+            text("SELECT COUNT(*) FROM race_entries WHERE race_id = '202501290511'")
         ).scalar()
 
     assert race_count_2 == 1, "2回目: races は依然 1 件（重複なし）"
@@ -152,7 +152,7 @@ def test_race_id_format_is_12_chars(db_engine) -> None:
 
     assert race_id is not None
     assert len(race_id) == 12, f"race_id は 12 文字であること: {race_id}"
-    assert race_id == "202505010211", f"race_id の形式が YYYYKKJJRRNN: {race_id}"
+    assert race_id == "202501290511", f"race_id の形式が YYYYMMDDJJRR: {race_id}"
 
 
 @pytest.mark.integration
@@ -189,7 +189,7 @@ def test_horse_number_unique_within_race(db_engine) -> None:
         horse_numbers = conn.execute(
             text("""
                 SELECT horse_number FROM race_entries
-                WHERE race_id = '202505010211'
+                WHERE race_id = '202501290511'
                 ORDER BY horse_number
             """)
         ).fetchall()

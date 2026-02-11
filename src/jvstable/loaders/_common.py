@@ -33,18 +33,16 @@ def normalize_grade_cd(grade_cd: Optional[str]) -> Optional[str]:
 def race_id_string_from_dict(
     race_id_dict: Optional[Dict[str, Any]],
 ) -> Optional[str]:
-    """race_id 辞書（year, month_day, jyo_cd, kaiji, nichiji, race_num）から 12 文字の race_id を返す."""
+    """race_id 辞書から 12 文字の race_id（YYYYMMDDJJRR）を返す."""
     if not race_id_dict:
         return None
     year = race_id_dict.get("year", "")
     month_day = race_id_dict.get("month_day", "")
     jyo_cd = race_id_dict.get("jyo_cd", "")
-    kaiji = race_id_dict.get("kaiji", "").zfill(2)
-    nichiji = race_id_dict.get("nichiji", "").zfill(2)
     race_num = race_id_dict.get("race_num", "").zfill(2)
-    if not all([year, month_day, jyo_cd, kaiji, nichiji, race_num]):
+    if not all([year, month_day, jyo_cd, race_num]):
         return None
-    race_id = f"{year}{jyo_cd}{kaiji}{nichiji}{race_num}"
+    race_id = f"{year}{month_day}{jyo_cd}{race_num}"
     return race_id if len(race_id) == 12 else None
 
 

@@ -86,7 +86,7 @@ class TestParseYsBasic:
         assert result is not None
         assert result["record_spec"] == "YS"
         assert result["data_division"] == "1"
-        assert result["race_id_prefix"] == "2026050108"
+        assert result["race_id_prefix"] == "2026020905"
         assert result["race_date"] == "2026-02-09"
         assert result["course_cd"] == "05"
         assert result["weekday_cd"] == "2"
@@ -207,12 +207,12 @@ class TestParseYsEdgeCases:
         assert parse_ys(b"") is None
 
     def test_race_id_prefix_format(self) -> None:
-        """race_id_prefix が YYYYKKJJRR 形式になる."""
+        """race_id_prefix が YYYYMMDDJJ 形式になる."""
         base = _build_ys_base(year="2025", jyo_cd="06", kaiji="02", nichiji="03")
         result = parse_ys(bytes(base))
         assert result is not None
-        # YYYY=2025, KK=06 (jyo), JJ=02 (kaiji), RR=03 (nichiji)
-        assert result["race_id_prefix"] == "2025060203"
+        # YYYY=2025, MMDD=0209（デフォルト）, JJ=06 (jyo)
+        assert result["race_id_prefix"] == "2025020906"
 
     def test_weekday_codes(self) -> None:
         """各曜日コードが正しくパースされる."""
@@ -234,4 +234,4 @@ class TestParseYsViaDispatcher:
         result = parse_record(bytes(base))
         assert result is not None
         assert result["record_spec"] == "YS"
-        assert result["race_id_prefix"] == "2026050108"
+        assert result["race_id_prefix"] == "2026020905"

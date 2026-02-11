@@ -26,89 +26,67 @@ DB 内部の一貫性と件数傾向から、データ品質の異常を検知�
 
 ## 2. 整合性チェック
 
-DB 内部の一貫性を保つために定期的に実行する。
+`check-integrity` コマンド（`orchestration/audit.py`）で DB 内部の一貫性を検証する。チェックはエラー（不整合あり = 終了コード 1）と警告（データ品質の注意喚起のみ）の2種類に分かれる。
 
-### 2.1 race_entries.race_date と races.race_date の一致
+### エラー（all_ok に影響する）
 
-[32-query-patterns.md](../../database/32-query-patterns.md#52-race_entriesrace_dateとracesdateの整合性チェック) を参照。
+#### 2.1 race_entries.race_date と races.race_date の一致
 
-```sql
-SELECT re.race_id, re.race_date AS entries_date, r.race_date AS races_date, COUNT(*) AS mismatch_count
-FROM race_entries re
-JOIN races r ON re.race_id = r.race_id
-WHERE re.race_date != r.race_date
-GROUP BY re.race_id, re.race_date, r.race_date;
-```
+`race_entries.race_date` と `races.race_date` が一致しないレコードを検出する。race_id に日付が埋め込まれているため、通常は発生しない。
 
-期待: 0 行。
+期待: 0 件。
 
-### 2.2 重複の有無（race_entries）
+#### 2.2 race_entries の重複
 
-同一 (race_id, horse_number, race_date) が2件以上存在しないこと。
+同一 (race_id, horse_number, race_date) が2件以上存在しないことを確認する。
 
-```sql
-SELECT race_id, horse_number, race_date, COUNT(*) AS cnt
-FROM race_entries
-GROUP BY race_id, horse_number, race_date
-HAVING COUNT(*) > 1;
-```
+期待: 0 件。
 
-期待: 0 行。
+#### 2.3 冗長フィールドの同期ずれ
 
-### 2.3 参照整合性（race_entries → races）
+`race_entries` に冗長化した `course_cd`, `track_cd`, `distance`, `track_condition_cd` が `races` テーブルの値と一致することを確認する。
 
-すべての `race_entries.race_id` が `races` に存在すること。FK制約で保証されている場合は省略可能。パーティション運用時は同一スキーマ内の参照のみ確認する。
+期待: 0 件。
 
-### 2.4 残留ゴースト（スタブ）の検知
+#### 2.4 odds/payouts/odds_win_history の race_date 不一致
 
-`orchestration/check_stubs.py` で実装。**7日以上** `is_stub = TRUE` のままのレコードを「残留ゴースト」として検知する。`check-stubs` コマンドで実行可能。検知結果は `error_logs` テーブルにも自動記録される。
+`odds`, `payouts`, `odds_win_history` の `race_date` が `races.race_date` と一致することを確認する。
 
-```sql
--- 各マスタテーブルで残留ゴーストを検知（horses の例）
-SELECT horse_cd, created_at::date AS created_date
-FROM horses
-WHERE is_stub = TRUE
-  AND (created_at::date <= :threshold OR updated_at::date <= :threshold)
-ORDER BY horse_cd;
-```
+期待: 0 件。
+
+### 警告（all_ok に影響しない）
+
+#### 2.5 出走馬 0 頭のレース
+
+`race_entries` が1件も存在しないレースを検出する。CANCELLED レースは成績が存在しないのが正常であるため、除外される。
+
+#### 2.6 確定成績が未登録の過去レース
+
+過去のレースで `post_final_position` が1件も登録されていないレースを検出する。CANCELLED レースは除外される。
+
+#### 2.7 状態遷移の矛盾
+
+`exception_cd`（取消/除外）と着順・`is_cancelled` の整合性を確認する。取消/除外なのに着順がある、`is_cancelled=TRUE` だが取消系コードでない等のケースを検出する。
+
+#### 2.8 孤立レコード
+
+FK 制約のないテーブル（`race_events`, `race_entry_snapshots`）で参照先が存在しないレコードを検出する。
+
+#### 2.9 順延リンク未設定の CANCELLED レース
+
+`status='CANCELLED'` であるが `postponed_to_date` が設定されていないレースを検出する。`link-postponed` コマンドで一括リンクを設定できる。
+
+### 2.10 残留ゴースト（スタブ）の検知
+
+`check-stubs` コマンド（`orchestration/check_stubs.py`）で実行する。**7日以上** `is_stub = TRUE` のままのレコードを「残留ゴースト」として検知する。検知結果は `error_logs` テーブルにも自動記録される。
 
 対象テーブル: `horses`, `jockeys`, `trainers`, `owners`, `breeders`
 
-管理 UI のダッシュボードでは以下のサマリクエリでゴースト件数を表示する（`admin_ui/services/db_stats.py`）:
+管理 UI のダッシュボードでもゴースト件数を表示する（`admin_ui/services/db_stats.py`）。
 
-```sql
-SELECT 'horses' AS tbl, COUNT(*) FROM horses
-    WHERE is_stub = TRUE AND created_at < NOW() - INTERVAL '7 days'
-UNION ALL
-SELECT 'jockeys', COUNT(*) FROM jockeys
-    WHERE is_stub = TRUE AND created_at < NOW() - INTERVAL '7 days'
-UNION ALL
-SELECT 'trainers', COUNT(*) FROM trainers
-    WHERE is_stub = TRUE AND created_at < NOW() - INTERVAL '7 days'
-UNION ALL
-SELECT 'owners', COUNT(*) FROM owners
-    WHERE is_stub = TRUE AND created_at < NOW() - INTERVAL '7 days'
-UNION ALL
-SELECT 'breeders', COUNT(*) FROM breeders
-    WHERE is_stub = TRUE AND created_at < NOW() - INTERVAL '7 days';
-```
+### 2.11 期間別件数サマリ
 
-### 2.5 期間別件数サマリ
-
-`orchestration/audit.py` `_count_summary()` で実装。指定期間のレース数・出走馬数を日付ごとに集計する。
-
-```sql
-SELECT
-    r.race_date,
-    COUNT(DISTINCT r.race_id) AS races_count,
-    COUNT(re.race_id)         AS entries_count
-FROM races r
-LEFT JOIN race_entries re
-    ON re.race_id = r.race_id AND re.race_date = r.race_date
-WHERE r.race_date >= :start_date AND r.race_date <= :end_date
-GROUP BY r.race_date
-ORDER BY r.race_date;
-```
+`check-integrity --start-date YYYY-MM-DD --end-date YYYY-MM-DD` で実行すると、整合性チェック結果のあとに日付ごとの races / race_entries 件数が出力される。欠損日や異常な落ち込みの発見に使用する。
 
 ---
 

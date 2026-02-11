@@ -25,6 +25,26 @@ uv run python -m jvstable.cli init-db [オプション]
 - **`--no-recreate-database`** 指定時: DB はそのままで、public 内の MV/VIEW/TABLE を DROP してから init.sql を実行する。データ量が多いと DROP に時間がかかることがある（従来の挙動）。
 - 既定で `schemas/seeds/code_masters.sql` を投入する。
 
+**クリーンアップ**: DB 再構築に合わせて、以下の関連ファイルも自動的にクリーンアップする。
+
+| 対象 | 処理 |
+|------|------|
+| `logs/load_progress.json` | 進捗をリセット（全フェーズを未完了に戻す） |
+| `data/dump/` | ダンプディレクトリごと削除 |
+| `logs/test_*.log` | テスト生成物のため削除 |
+| `logs/*.log`（上記以外） | `logs/archive/` にタイムスタンプ付きでアーカイブ |
+
+**admin-ui サービスの自動停止・再開**: NSSM で `jvstable-admin-ui` サービスが実行中の場合、ログファイルのロックを解放するため自動的に停止し、処理完了後に再開する。管理者権限が必要な場合は `gsudo` または `sudo`（Windows 11 24H2+）経由で昇格を試みる。権限が取得できない場合はログのアーカイブがスキップされるが、init-db 自体は正常に進行する。
+
+> **ヒント**: 完全なクリーンアップを行いたい場合は、事前に admin-ui サービスを手動停止しておくと確実である。
+>
+> ```powershell
+> # gsudo がある場合
+> gsudo nssm stop jvstable-admin-ui
+> # または管理者 PowerShell で
+> nssm stop jvstable-admin-ui
+> ```
+
 **所要時間**: デフォルト（DB 再作成）では数十秒で完了する。`--no-recreate-database` を使う場合は、既存データが多いと DROP に時間がかかることがある。
 
 ---
@@ -97,6 +117,8 @@ METRICS {"event": "run_summary", "elapsed_sec": 123.45, "phases": ["races", "odd
 
 code_masters シードを既存 DB に投入する（冪等）。
 
+> **注**: `init-db` コマンド実行時に自動的に呼び出されるため、新規環境構築時は個別実行不要である。
+
 ```bash
 uv run python -m jvstable.cli seed-code-masters [オプション]
 ```
@@ -112,6 +134,8 @@ uv run python -m jvstable.cli seed-code-masters [オプション]
 ## 4. seed-courses
 
 CSV からコースの手入力データ（直線距離・高低差・回転方向・フルゲート）を `courses` テーブルに反映する（冪等）。
+
+> **注**: `load-data` の races フェーズ実行時に自動的に呼び出されるため、通常は個別実行不要である。
 
 ```bash
 uv run python -m jvstable.cli seed-courses [CSV_PATH] [オプション]
@@ -307,7 +331,7 @@ breeders: 0 件
 
 ## 12. check-integrity
 
-DB 内部の整合性チェックを実行する。race_entries.race_date と races.race_date の不一致、および race_entries の重複（同一 race_id, horse_number, race_date が複数行）を検知する。不整合がある場合は終了コード 1 を返す。`--start-date` / `--end-date` を指定すると、期間別件数サマリ（日付ごとのレース数・出走馬数）も出力する。
+DB 内部の整合性チェックを包括的に実行する。エラーレベルの不整合がある場合は終了コード 1 を返す。`--start-date` / `--end-date` を指定すると、期間別件数サマリ（日付ごとのレース数・出走馬数）も出力する。
 
 ```bash
 uv run python -m jvstable.cli check-integrity [オプション]
@@ -319,31 +343,82 @@ uv run python -m jvstable.cli check-integrity [オプション]
 | `--start-date DATE` | 期間別件数サマリの開始日（YYYY-MM-DD）。`--end-date` と併用 |
 | `--end-date DATE` | 期間別件数サマリの終了日（YYYY-MM-DD）。`--start-date` と併用 |
 
-**出力例**（期間指定あり）:
+**チェック項目**:
+
+| # | チェック内容 | レベル | 説明 |
+|---|-------------|--------|------|
+| 1 | race_entries.race_date 不一致 | エラー | race_entries.race_date と races.race_date の不一致 |
+| 2 | race_entries の重複 | エラー | 同一 (race_id, horse_number, race_date) が複数行 |
+| 3 | 冗長フィールド同期ずれ | エラー | race_entries の course_cd/track_cd/distance/track_condition_cd が races と不一致 |
+| 4 | odds/payouts の race_date 不一致 | エラー | odds/payouts/odds_win_history の race_date が races.race_date と不一致 |
+| 5 | 出走馬 0 頭のレース | 警告 | races に存在するが race_entries が 0 件 |
+| 6 | 確定成績未登録 | 警告 | 過去レースで着順（post_final_position）が 1 件も未登録 |
+| 7 | 状態遷移の矛盾 | 警告 | 取消/除外なのに着順あり、is_cancelled と exception_cd の不整合 |
+| 8 | 孤立レコード | 警告 | race_events/race_entry_snapshots が存在しないレースを参照 |
+| 9 | 順延リンク未設定 | 警告 | status='CANCELLED' で postponed_to_date が NULL のレース。`link-postponed` コマンドで一括補完可能 |
+
+エラーレベルの不整合は `all_ok=False` となり終了コード 1 を返す。警告レベルは表示のみで終了コードに影響しない。検出された不整合は `error_logs` テーブルにも記録される。
+
+**出力例**:
 
 ```
 === 整合性チェック結果 ===
+
+--- エラー ---
 
 1. race_entries.race_date と races.race_date の不一致: 0 件
 
 2. race_entries の重複: 0 件
 
-結果: OK（不整合なし）
+3. 冗長フィールドの同期ずれ（course_cd/track_cd/distance/track_condition_cd）: 0 件
 
-=== 期間別件数サマリ（2025-01-05 ～ 2025-01-26）===
-  2025-01-05  races=12  entries=168
-  2025-01-06  races=12  entries=162
-  2025-01-11  races=12  entries=180
-  2025-01-12  races=12  entries=174
-  2025-01-18  races=12  entries=172
-  2025-01-19  races=12  entries=166
-  2025-01-25  races=12  entries=170
-  2025-01-26  races=12  entries=176
+4. odds/payouts/odds_win_history の race_date 不一致: 0 件
+
+--- 警告 ---
+
+5. 出走馬 0 頭のレース: 0 件
+
+6. 確定成績が未登録の過去レース: 0 件
+
+7. 状態遷移の矛盾（exception_cd と着順/is_cancelled）: 0 件
+
+8. 孤立レコード（参照先なし）: 0 件
+
+9. 順延リンク未設定の CANCELLED レース: 0 件
+
+結果: OK（不整合なし）
 ```
 
 ---
 
-## 13. realtime（リアルタイム速報データ取得）
+## 13. link-postponed
+
+順延レースの `postponed_to_date` / `original_date` を一括設定する。
+
+```bash
+uv run python -m jvstable.cli link-postponed [オプション]
+```
+
+| オプション | 説明 |
+|------------|------|
+| `--log-file PATH` | ログ出力先ファイル |
+
+**動作**:
+
+- `status='CANCELLED'` のレースと、同一「論理レース枠」（`course_cd + round_number + day_number + race_number`）を共有する `SCHEDULED` / `COMPLETED` のレースをペアとして検出する。
+- 中止側の `postponed_to_date` に順延先の日付を、順延先の `original_date` に元の日付を設定する。
+- データロード時にも自動でリンクを試みるが、本コマンドはロード後に未リンク分を一括補完する用途で使用する。
+- 冪等な操作であり、何度実行しても同じ結果になる。
+
+**出力例**:
+
+```
+順延リンクを 3 ペア設定した。
+```
+
+---
+
+## 14. realtime（リアルタイム速報データ取得）
 
 レース当日にオッズ・馬体重などの速報データをリアルタイムで取得する。`JVOpen`（蓄積系）ではなく `JVRTOpen`（リアルタイム系）を使用する。
 
@@ -356,7 +431,7 @@ uv run python -m jvstable.cli realtime [オプション]
 | `--target-date` | 取得対象日（YYYY-MM-DD）。省略時は当日 |
 | `--courses` | 競馬場コードをカンマ区切り（例: `05,06,09`） |
 | `--races` | レース番号をカンマ区切り（例: `1,11,12`） |
-| `--race-id` | netkeiba形式のレースID（YYYYJJKKDDRR）を指定してオンデマンド取得 |
+| `--race-id` | レースID（YYYYMMDDJJRR）を指定してオンデマンド取得 |
 | `--dataspec` | 取得する dataspec（カンマ区切り）。既定: 全対象 |
 | `--once` | 1回実行して終了（ポーリングしない） |
 | `--log-file PATH` | ログ出力先ファイル（既定: `logs/real-time.log`） |
@@ -379,7 +454,7 @@ uv run python -m jvstable.cli realtime [オプション]
 
 ---
 
-## 14. scrape（スクレイピング）
+## 15. scrape（スクレイピング）
 
 Web サイトからデータをスクレイピングする。ローカル環境（VPN なし・ブラウザ表示）と Docker 環境（NordVPN 経由）の両方に対応する。
 
@@ -387,7 +462,7 @@ Web サイトからデータをスクレイピングする。ローカル環境�
 uv run jvstable scrape [オプション]
 ```
 
-### 14.1 オプション
+### 15.1 オプション
 
 | オプション | 説明 |
 |------------|------|
@@ -410,14 +485,14 @@ uv run jvstable scrape [オプション]
 | デフォルト | 直近 7 日間の未取得分 | 日次更新（NAS タスクスケジューラ） |
 | `--setup` | 全期間の未取得分 | 初回バックフィル（手動実行） |
 
-### 14.2 取得データ
+### 15.2 取得データ
 
 | ソース | 取得内容 | 保存先 |
 |--------|---------|--------|
 | netkeiba | レース名 | `races.race_name_netkeiba` |
 | 競馬ブック | 厩舎の話（談話） | `race_entries_extra`（`discourse_evaluation`, `stable_comment_source`, `stable_comment`） |
 
-### 14.3 実行例
+### 15.3 実行例
 
 ```bash
 # --- 初回バックフィル（--setup: 全期間の未取得分） ---
@@ -439,13 +514,13 @@ uv run jvstable scrape --source keibabook --race-id 202101010101 --skip-vpn --no
 uv run jvstable scrape --source keibabook --date 2021-02-13 --skip-vpn --no-headless --session-dir ./sessions
 ```
 
-### 14.4 セッション永続化
+### 15.4 セッション永続化
 
 `--session-dir` を指定すると、ログイン後の Cookie/LocalStorage を `session.json` に保存する。次回実行時にセッションが有効であればログインをスキップし、無効であれば再ログインして保存し直す。
 
 セッション永続化が有効な場合、終了時にログアウトを行わない（ログアウトするとセッションが無効化されるため）。
 
-### 14.5 前提条件
+### 15.5 前提条件
 
 - **初回のみ**: Playwright の Chromium をインストールする。
 
@@ -459,7 +534,7 @@ uv run playwright install chromium
 
 ---
 
-## 15. Alembic（マイグレーション）
+## 16. Alembic（マイグレーション）
 
 既存 DB にスキーマ変更を適用する場合は Alembic を使用する。
 
@@ -481,11 +556,11 @@ uv run alembic history
 
 ---
 
-## 16. jvlink-bridge のビルド
+## 17. jvlink-bridge のビルド
 
 C# ブリッジ（`jvlink-bridge/`）のビルドコマンドである。JV-Link からデータを取得する場合に必要となる。
 
-### 16.1 一括ビルド（推奨）
+### 17.1 一括ビルド（推奨）
 
 ```powershell
 dotnet build jvlink-bridge -c Debug && dotnet publish jvlink-bridge -c Release
@@ -493,7 +568,7 @@ dotnet build jvlink-bridge -c Debug && dotnet publish jvlink-bridge -c Release
 
 Debug 版（開発用）と Release/publish 版（本番用・self-contained 単一ファイル）を順にビルドする。
 
-### 16.2 個別ビルド
+### 17.2 個別ビルド
 
 ```powershell
 # Debug 版のみ
@@ -503,14 +578,14 @@ dotnet build jvlink-bridge -c Debug
 dotnet publish jvlink-bridge -c Release
 ```
 
-### 16.3 出力先
+### 17.3 出力先
 
 | 構成 | 出力先 |
 |------|--------|
 | Debug | `jvlink-bridge/bin/Debug/net10.0-windows/win-x86/` |
 | Release (publish) | `jvlink-bridge/bin/Release/net10.0-windows/win-x86/publish/` |
 
-### 16.4 動作モード
+### 17.4 動作モード
 
 jvlink-bridge.exe は 2 つのモードを使用する。
 
@@ -521,7 +596,7 @@ jvlink-bridge.exe は 2 つのモードを使用する。
 
 いずれも `load-data` / `realtime` コマンドが内部的に起動するため、ユーザーが直接指定する必要はない。
 
-### 16.5 注意事項
+### 17.5 注意事項
 
 - `load-data` コマンドは **Release/publish 版を優先して使用する**。ソースを変更した場合は `dotnet publish jvlink-bridge -c Release` を必ず実行すること（`dotnet build -c Debug` だけでは本番実行に反映されない）
 - ビルド時に `jvlink-bridge.exe` がロックされてエラーになる場合は、実行中の jvlink-bridge プロセスを終了してからリビルドする
@@ -530,7 +605,7 @@ jvlink-bridge.exe は 2 つのモードを使用する。
 
 ---
 
-## 17. 共通オプション
+## 18. 共通オプション
 
 すべてのコマンドで使用できるオプション。
 
@@ -538,7 +613,7 @@ jvlink-bridge.exe は 2 つのモードを使用する。
 |------------|------|
 | `--log-file PATH` | ログ出力先ファイル（既定: `logs/jvstable.log`） |
 
-### 17.1 ログレベル
+### 18.1 ログレベル
 
 環境変数 `LOG_LEVEL` でログレベルを切り替える。
 
@@ -555,7 +630,7 @@ LOG_LEVEL=DEBUG uv run python -m jvstable.cli load-data ...
 
 ---
 
-## 18. 関連ドキュメント
+## 19. 関連ドキュメント
 
 - 初回セットアップ: [01-setup.md](01-setup.md)
 - 運用シナリオ: [03-scenarios.md](03-scenarios.md)

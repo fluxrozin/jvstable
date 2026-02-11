@@ -48,13 +48,13 @@ def test_refresh_training_record_race_ids_sets_race_id(db_engine) -> None:
         conn.execute(
             text("""
                 INSERT INTO races (race_id, race_date, course_cd, round_number, day_number, race_number)
-                VALUES ('202401150101', '2024-01-15', '05', '01', '01', 1)
+                VALUES ('202401150501', '2024-01-15', '05', '01', '01', 1)
             """)
         )
         conn.execute(
             text("""
                 INSERT INTO race_entries (race_id, horse_number, race_date, horse_cd, jockey_cd, trainer_cd, owner_cd)
-                VALUES ('202401150101', 1, '2024-01-15', '0000000001', '00001', '00001', '000001')
+                VALUES ('202401150501', 1, '2024-01-15', '0000000001', '00001', '00001', '000001')
             """)
         )
         conn.execute(
@@ -73,4 +73,4 @@ def test_refresh_training_record_race_ids_sets_race_id(db_engine) -> None:
                 WHERE horse_cd = '0000000001' AND training_date = '2024-01-10'
             """)
         ).fetchone()
-    assert row is not None and row[0] == "202401150101"
+    assert row is not None and row[0] == "202401150501"

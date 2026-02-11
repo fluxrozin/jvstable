@@ -35,14 +35,14 @@ def test_log_etl_error_with_all_params() -> None:
         error_message="msg",
         severity_level="ERROR",
         source_table="races",
-        source_record_id="202501010101",
+        source_record_id="202506010101",
         error_data={"key": "value"},
         stack_trace="traceback...",
     )
     params = conn.execute.call_args[0][1]
     assert params["severity_level"] == "ERROR"
     assert params["source_table"] == "races"
-    assert params["source_record_id"] == "202501010101"
+    assert params["source_record_id"] == "202506010101"
     assert '"key": "value"' in params["error_data"]
     assert params["stack_trace"] == "traceback..."
 

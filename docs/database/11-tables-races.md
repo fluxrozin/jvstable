@@ -32,12 +32,15 @@ JV_RA_RACE構造体（レース詳細フォーマット仕様1272バイト）に
 
 ```sql
 CREATE TABLE races (
-    race_id VARCHAR(12) PRIMARY KEY,  -- YYYYKKJJRRNN形式
+    race_id VARCHAR(12) PRIMARY KEY,  -- YYYYMMDDJJRR形式（年+月日+場コード+レース番号）
     
     -- ============================================
     -- 識別・開催情報（RACE_ID / レコードヘッダー）
     -- ============================================
     race_date DATE NOT NULL,           -- レース開催日（KaisaiNengappi）
+    status VARCHAR(10) DEFAULT 'SCHEDULED', -- レースステータス（SCHEDULED/COMPLETED/CANCELLED）
+    postponed_to_date DATE,            -- 順延先の日付（中止レコードにのみ設定）
+    original_date DATE,                -- 元の日付（順延先レコードにのみ設定）
     year VARCHAR(4) GENERATED ALWAYS AS (LPAD((EXTRACT(YEAR FROM race_date)::INTEGER)::TEXT, 4, '0')) STORED,
     month_day VARCHAR(4) GENERATED ALWAYS AS (LPAD((EXTRACT(MONTH FROM race_date)::INTEGER)::TEXT, 2, '0') || LPAD((EXTRACT(DAY FROM race_date)::INTEGER)::TEXT, 2, '0')) STORED,
     course_cd VARCHAR(2) NOT NULL,     -- 競馬場コード
@@ -132,7 +135,7 @@ JV_SE_RACE_UMA構造体（馬毎レース情報フォーマット仕様555バイ
 ```sql
 CREATE TABLE race_entries (
     id BIGSERIAL,                         -- 主キー（サロゲート）。パーティションのため race_date と複合
-    race_id VARCHAR(12) NOT NULL,         -- レース識別子（YYYYKKJJRRNN形式）。races.race_id を参照
+    race_id VARCHAR(12) NOT NULL,         -- レース識別子（YYYYMMDDJJRR形式）。races.race_id を参照
     horse_cd VARCHAR(10) NOT NULL,       -- 血統登録番号。horses.horse_cd を参照
     race_date DATE NOT NULL,             -- パーティションキー（races.race_date から冗長化）
     interval_days INTEGER,               -- 前走からの日数（データロード時に Python で一括計算）
@@ -320,34 +323,20 @@ JV-Data の賞金は **百円単位**（本賞金・付加賞金・獲得賞金�
 
 `race_entries.race_date`は`races.race_date`から冗長化されたフィールドであり、パーティションキーとして使用されるため、**必須で同期**する必要がある。
 
-**同期トリガー**:
-
-```sql
--- race_dateの同期関数
-CREATE OR REPLACE FUNCTION sync_race_date()
-RETURNS TRIGGER AS $$
-BEGIN
-    IF TG_OP = 'UPDATE' AND OLD.race_date IS DISTINCT FROM NEW.race_date THEN
-        UPDATE race_entries SET race_date = NEW.race_date
-        WHERE race_id = NEW.race_id;
-    END IF;
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
--- races.race_date更新時にrace_entries.race_dateを自動同期
-CREATE TRIGGER trg_sync_race_date
-AFTER UPDATE OF race_date ON races
-FOR EACH ROW EXECUTE FUNCTION sync_race_date();
-```
-
 **ETL時の同期ルール**:
 
 - `race_entries`挿入時: `race_date`は必ず`races.race_date`から取得して設定する
-- `races.race_date`更新時: トリガーにより自動的に`race_entries.race_date`が更新される
 - 整合性チェック: 日次バッチで`race_entries.race_date`と`races.race_date`の一致を確認する
 
 → 参照: [40-etl-overview.md#冗長フィールドの同期ルール](40-etl-overview.md#冗長フィールドの同期ルール)
+
+### 順延レースの管理
+
+レースが順延（天候不良等による中止→別日開催）された場合、順延元と順延先は**別の`race_id`**として管理する。`race_id`が日付ベース（YYYYMMDDJJRR）であるため、日付が変わればIDも変わる。
+
+- **順延元レース**: `status = 'CANCELLED'`、`postponed_to_date` に順延先の日付を設定
+- **順延先レース**: `status = 'SCHEDULED'`（通常通り）、`original_date` に元の日付を設定
+- 両者は`course_cd`と`race_number`で対応関係を追跡可能である
 
 ### post_winner_info（1着馬(相手馬)情報）のデータ構造
 
@@ -434,7 +423,7 @@ SELECT partman.create_parent(
 ```sql
 CREATE TABLE race_entries_extra (
     id SERIAL PRIMARY KEY,                -- 主キー（サロゲート）
-    race_id VARCHAR(12) NOT NULL,         -- レース識別子（YYYYKKJJRRNN形式）。races.race_id を参照。race_entries と race_id + horse_number で結合
+    race_id VARCHAR(12) NOT NULL,         -- レース識別子（YYYYMMDDJJRR形式）。races.race_id を参照。race_entries と race_id + horse_number で結合
     horse_number INTEGER NOT NULL,       -- 馬番。race_entries と結合するキー
     
     -- 厩舎コメント（使用頻度が低い長文のため race_entries から分離）

@@ -212,19 +212,18 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
    uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-01-31
    ```
 
-### 3.3 順延レースと race_date の扱い
+### 3.3 順延レースの管理
 
-天候や災害により開催が順延された場合、同一 `race_id` に対して異なる `race_date` を持つレコードが JV-Data から提供される（例: 番組データ div='9' は元日程 3/29、確定データ div='7' は実開催日 3/31）。
+天候や災害により開催が順延された場合、race_id に開催日（YYYYMMDD）が埋め込まれているため、中止レースと順延先レースは**別の race_id**として管理される。
 
-ETL は以下のルールで自動的に正しい開催日を採用する。
-
-- **races テーブル**: UPSERT 時に `GREATEST(既存日付, 新日付)` で常に最新の日付を保持する
-- **race_entries テーブル**: races UPSERT 後に DB の `race_date` を参照し、旧日付の stale entries を削除したうえで正しい日付で投入する
-- **バッチ内重複**: 同一バッチに同じ `race_id` が複数含まれる場合、`data_division='7'`（確定データ）を優先する
+- **中止レコード**: 元日程の race_id（例: `202003290603`）に `status='CANCELLED'`、`postponed_to_date` で順延先日付を記録
+- **実施レコード**: 順延先の race_id（例: `202003310603`）に `status='COMPLETED'`、`original_date` で元日程を記録
+- **status の優先度**: UPSERT 時に CANCELLED > COMPLETED > SCHEDULED の優先度で更新し、確定状態が下位に戻ることを防ぐ
+- **順延リンク**: `link_postponed_races()` がロード時に自動実行される。事後の一括リンクは `link-postponed` コマンドで実行可能
 
 これらの処理は初回構築（`--setup`）・日次更新のいずれでも自動的に機能するため、ユーザーが手動で対応する必要はない。整合性の確認には `check-integrity` コマンドを使用する。
 
-### 3.3 スキーマ・制約違反の場合
+### 3.4 スキーマ・制約違反の場合
 
 init-db で完全初期化のうえ、load-data で再投入する。
 

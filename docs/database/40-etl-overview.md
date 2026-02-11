@@ -163,14 +163,16 @@ SELECT
 FROM staging_table;
 ```
 
-**順延レースにおける race_date の正規化**:
+**順延レースの管理**:
 
-順延（代替開催）により、同一 `race_id` で `data_division` ごとに異なる `race_date` が JV-Data から提供されることがある（例: div='9' の番組データは元日程 3/29、div='7' の確定データは実開催日 3/31）。ETL では以下の多層防御で `race_entries.race_date` と `races.race_date` の整合性を保証する。
+新設計では `race_id` に開催日（YYYYMMDD）が埋め込まれているため、順延レースは別の `race_id` として管理される。同一 `race_id` で `race_date` が変わることはない。
 
-1. **races UPSERT の GREATEST**: `race_date = GREATEST(races.race_date, EXCLUDED.race_date)` により、races テーブルに常に最新の開催日を保持する（§7.1 参照）
-2. **RaceBuffer の dedup 優先**: 同一バッチ内に同じ `race_id` が複数存在する場合、`data_division='7'`（確定データ）を優先して残す。確定データは実際の開催日と成績を持つため、番組データ（div='9'）より信頼性が高い
-3. **race_date 正規化ステップ**: `RaceBuffer._commit()` および `flush_race_and_entries()` では、races UPSERT 後に DB の `race_date` を再取得し、incoming の日付と異なる場合は stale entries（旧日付で登録済みの行）を削除したうえで、正しい日付で race_entries を投入する
-4. **sync_race_date トリガー**: `races.race_date` が UPDATE された場合、DB トリガーが `race_entries.race_date` を自動的に追従更新する（`schemas/init.sql` で定義）
+- **中止レコード**: 元日程の `race_id`（例: `202003290603`）に `status='CANCELLED'`、`postponed_to_date` で順延先を記録
+- **実施レコード**: 順延先の `race_id`（例: `202003310603`）に `status='COMPLETED'`、`original_date` で元日程を記録
+- **status の優先度**: UPSERT 時に CANCELLED > COMPLETED > SCHEDULED の優先度で status を更新し、確定状態が下位に戻ることを防ぐ
+- **順延リンク**: `link_postponed_races()` がロード時および `link-postponed` コマンドで両レコードを紐付ける
+
+旧設計の `GREATEST()`・`data_division='7'` 優先 dedup・`race_date` 正規化ステップ・`sync_race_date` トリガーはすべて廃止した。
 
 **race_entries.jockey_name, trainer_name の同期**:
 

@@ -16,23 +16,29 @@ class TestRaceIdToKeibabook:
 
     def test_race_id_to_keibabook_success(self) -> None:
         """race_id_to_keibabook が正常に変換する."""
-        # 阪神09, 1回, 1日, 1R
-        jv_race_id = "202109010101"
-        kb_race_id = race_id_to_keibabook(jv_race_id)
+        # 阪神09, 1回, 1日, 1R（新形式: YYYYMMDDJJRR）
+        jv_race_id = "202101010901"
+        kb_race_id = race_id_to_keibabook(
+            jv_race_id, round_number="01", day_number="01"
+        )
         assert kb_race_id == "202101010101"  # 1回, 阪神01, 1日, 1R
 
     def test_race_id_to_keibabook_tokyo(self) -> None:
         """東京競馬場の変換をテストする."""
-        # 東京05, 2回, 3日, 5R
-        jv_race_id = "202105020305"
-        kb_race_id = race_id_to_keibabook(jv_race_id)
+        # 東京05, 2回, 3日, 5R（新形式: YYYYMMDDJJRR）
+        jv_race_id = "202103010505"
+        kb_race_id = race_id_to_keibabook(
+            jv_race_id, round_number="02", day_number="03"
+        )
         assert kb_race_id == "202102040305"  # 2回, 東京04, 3日, 5R
 
     def test_race_id_to_keibabook_kyoto(self) -> None:
         """京都競馬場の変換をテストする."""
-        # 京都08, 3回, 2日, 10R
-        jv_race_id = "202308030210"
-        kb_race_id = race_id_to_keibabook(jv_race_id)
+        # 京都08, 3回, 2日, 10R（新形式: YYYYMMDDJJRR）
+        jv_race_id = "202306010810"
+        kb_race_id = race_id_to_keibabook(
+            jv_race_id, round_number="03", day_number="02"
+        )
         assert kb_race_id == "202303000210"  # 3回, 京都00, 2日, 10R
 
     def test_race_id_to_keibabook_invalid_length(self) -> None:
@@ -43,7 +49,7 @@ class TestRaceIdToKeibabook:
     def test_race_id_to_keibabook_invalid_course_cd(self) -> None:
         """未対応の course_cd の場合 ValueError を送出する."""
         with pytest.raises(ValueError, match="未対応の course_cd"):
-            race_id_to_keibabook("202199010101")  # 99 は未対応
+            race_id_to_keibabook("202101019901")  # course_cd=99 は未対応
 
 
 class TestParseDanwaText:

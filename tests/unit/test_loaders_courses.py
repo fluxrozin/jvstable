@@ -184,7 +184,7 @@ def test_course_record_row_params_valid() -> None:
         "distance": 2000,
         "record_category": "1",
         "record_time": "1123",
-        "set_race_id": "202401010101",
+        "set_race_id": "202406010101",
         "set_date": "2024-01-01",
     }
     result = _course_record_row_params(data, 0)

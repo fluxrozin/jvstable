@@ -188,7 +188,7 @@ def test_e2e_ra_se_upsert_idempotent(db_engine) -> None:
 
     # 検証: 重複なし
     with db_engine.connect() as conn:
-        race_id = "202506030811"
+        race_id = "202506150611"
         race_count = conn.execute(
             text(f"SELECT COUNT(*) FROM races WHERE race_id = '{race_id}'")
         ).scalar()
@@ -335,7 +335,7 @@ def test_e2e_dm_mining_to_db(db_engine) -> None:
             text("""
                 INSERT INTO races (race_id, race_date, course_cd, race_number,
                                    round_number, day_number)
-                VALUES ('202506030811', '2025-06-15', '06', 11, 3, 8)
+                VALUES ('202506150611', '2025-06-15', '06', 11, 3, 8)
                 ON CONFLICT DO NOTHING
             """)
         )
@@ -343,7 +343,7 @@ def test_e2e_dm_mining_to_db(db_engine) -> None:
     # DM パース結果を模擬
     rows = [
         {
-            "race_id": "202506030811",
+            "race_id": "202506150611",
             "horse_number": 1,
             "prediction_phase": "1",
             "dm_time": "1085",
@@ -351,7 +351,7 @@ def test_e2e_dm_mining_to_db(db_engine) -> None:
             "made_hm": "0930",
         },
         {
-            "race_id": "202506030811",
+            "race_id": "202506150611",
             "horse_number": 2,
             "prediction_phase": "1",
             "dm_time": "1100",
@@ -365,7 +365,7 @@ def test_e2e_dm_mining_to_db(db_engine) -> None:
     with db_engine.connect() as conn:
         count = conn.execute(
             text(
-                "SELECT COUNT(*) FROM dm_mining_predictions WHERE race_id = '202506030811'"
+                "SELECT COUNT(*) FROM dm_mining_predictions WHERE race_id = '202506150611'"
             )
         ).scalar()
     assert count == 2
@@ -384,14 +384,14 @@ def test_e2e_tm_mining_to_db(db_engine) -> None:
             text("""
                 INSERT INTO races (race_id, race_date, course_cd, race_number,
                                    round_number, day_number)
-                VALUES ('202506030811', '2025-06-15', '06', 11, 3, 8)
+                VALUES ('202506150611', '2025-06-15', '06', 11, 3, 8)
                 ON CONFLICT DO NOTHING
             """)
         )
 
     rows = [
         {
-            "race_id": "202506030811",
+            "race_id": "202506150611",
             "horse_number": 1,
             "prediction_phase": "2",
             "tm_score": 85,
@@ -405,7 +405,7 @@ def test_e2e_tm_mining_to_db(db_engine) -> None:
     with db_engine.connect() as conn:
         count = conn.execute(
             text(
-                "SELECT COUNT(*) FROM tm_mining_predictions WHERE race_id = '202506030811'"
+                "SELECT COUNT(*) FROM tm_mining_predictions WHERE race_id = '202506150611'"
             )
         ).scalar()
     assert count == 1

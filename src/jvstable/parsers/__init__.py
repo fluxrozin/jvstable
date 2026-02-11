@@ -12,6 +12,7 @@
 - courses: parse_cs (CS), parse_rc (RC)
 - odds: parse_o1-o6 (O1-O6), parse_hr (HR), parse_h1 (H1), parse_h6 (H6)
 - mining: parse_dm (DM), parse_tm (TM)
+- stats: parse_ck (CK)
 - _common: 共通 dataclass とユーティリティ
 """
 
@@ -66,6 +67,7 @@ from jvstable.parsers.speed_report import (
     parse_we,
     parse_wh,
 )
+from jvstable.parsers.stats import parse_ck
 from jvstable.parsers.training import parse_hc, parse_wc
 
 __all__ = [
@@ -129,6 +131,8 @@ __all__ = [
     "parse_jc",
     "parse_tc",
     "parse_cc",
+    # Parsers - Stats (CK)
+    "parse_ck",
 ]
 
 
@@ -139,7 +143,7 @@ def parse_record(
 ) -> Optional[dict[str, Any]]:
     """レコード種別（record_spec）に応じて適切なパーサを呼び、辞書を返す.
 
-    RA/SE/UM/KS/CH/BN/BR/CS/RC/HC/WC/O1-O6/HR/H1/H6/DM/TM/JG を判別し、対応するパーサを実行する。
+    RA/SE/UM/KS/CH/BN/BR/CS/RC/HC/WC/O1-O6/HR/H1/H6/DM/TM/JG/CK を判別し、対応するパーサを実行する。
     未対応の record_spec の場合は None を返す。
     masters_format が指定された場合、UM/BR のパース方法を切り替える。
     DIFF の BR/UM は旧フォーマットのため read_loop でスキップし、DIFN のみ処理する。
@@ -252,4 +256,6 @@ def parse_record(
         return parse_hn(data)
     if record_spec == "YS":
         return parse_ys(data)
+    if record_spec == "CK":
+        return parse_ck(data)
     return None

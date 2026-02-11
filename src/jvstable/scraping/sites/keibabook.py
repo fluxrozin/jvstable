@@ -58,17 +58,24 @@ _COURSE_CD_TO_KB: dict[str, str] = {
 _KB_TO_COURSE_CD: dict[str, str] = {v: k for k, v in _COURSE_CD_TO_KB.items()}
 
 
-def race_id_to_keibabook(race_id: str) -> str:
+def race_id_to_keibabook(
+    race_id: str,
+    *,
+    round_number: str = "01",
+    day_number: str = "01",
+) -> str:
     """JV-Data の race_id を競馬ブック形式に変換する.
 
-    JV-Data:    YYYY + KK(course_cd) + JJ(回次) + RR(日次) + NN(レース番号)
+    JV-Data:    YYYYMMDDJJRR（年+月日+場コード+レース番号）
     競馬ブック: YYYY + KK(回次) + PP(場所コード) + DD(日次) + RR(レース番号)
 
-    例: ``202109010101`` (阪神09, 1回, 1日, 1R)
-      → ``202101010101`` (1回, 阪神01, 1日, 1R)
+    race_id に回次・日次が含まれなくなったため、round_number/day_number を
+    別途引数で受け取る。
 
     Args:
-        race_id: JV-Data 形式のレースID（12桁）
+        race_id: JV-Data 形式のレースID（12桁, YYYYMMDDJJRR）
+        round_number: 回次（2桁, races.round_number から取得）
+        day_number: 日次（2桁, races.day_number から取得）
 
     Returns:
         競馬ブック形式のレースID（12桁）
@@ -82,9 +89,7 @@ def race_id_to_keibabook(race_id: str) -> str:
         raise ValueError(msg)
 
     yyyy = race_id[0:4]
-    course_cd = race_id[4:6]
-    kai = race_id[6:8]
-    nichi = race_id[8:10]
+    course_cd = race_id[8:10]
     race_no = race_id[10:12]
 
     kb_place = _COURSE_CD_TO_KB.get(course_cd)
@@ -92,7 +97,7 @@ def race_id_to_keibabook(race_id: str) -> str:
         msg = f"未対応の course_cd: {course_cd!r} (race_id={race_id!r})"
         raise ValueError(msg)
 
-    return f"{yyyy}{kai}{kb_place}{nichi}{race_no}"
+    return f"{yyyy}{round_number}{kb_place}{day_number}{race_no}"
 
 
 # 談話テキストのパース用正規表現

@@ -96,7 +96,7 @@ def test_post_fields_are_null_before_race(db_engine) -> None:
                     post_margin_length,
                     post_prize_money
                 FROM race_entries
-                WHERE race_id = '202505010211' AND horse_number = 1
+                WHERE race_id = '202501290511' AND horse_number = 1
             """)
         ).fetchone()
 
@@ -144,7 +144,7 @@ def test_required_fields_not_null(db_engine) -> None:
             text("""
                 SELECT race_id, horse_cd, horse_number, race_date
                 FROM race_entries
-                WHERE race_id = '202505010211'
+                WHERE race_id = '202501290511'
             """)
         ).fetchone()
 
@@ -187,7 +187,7 @@ def test_races_required_fields_not_null(db_engine) -> None:
             text("""
                 SELECT race_id, race_date, course_cd, race_number
                 FROM races
-                WHERE race_id = '202505010211'
+                WHERE race_id = '202501290511'
             """)
         ).fetchone()
 

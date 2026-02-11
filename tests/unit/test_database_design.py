@@ -38,6 +38,7 @@ _DESIGN_RECORD_SPEC_TO_SAVE_TARGET = {
     "HN": "breeding_horses",
     "DM": "dm_mining_predictions",
     "TM": "tm_mining_predictions",
+    "CK": "race_entry_stats",
     "JG": "race_entries(除外)",
 }
 
@@ -53,7 +54,7 @@ _DESIGN_GRADE_CD_VALUES = frozenset(("A", "B", "C", "D", "E", "F", "G", "H", "L"
 
 # --- 02-naming-conventions.md に基づく race_id 形式 ---
 
-# race_id は YYYYKKJJRRNN の 12 桁（netkeiba 互換）
+# race_id は YYYYMMDDJJRR の 12 桁
 _RACE_ID_PATTERN = re.compile(r"^\d{4}\d{2}\d{2}\d{2}\d{2}$")
 
 
@@ -98,7 +99,7 @@ def test_grade_cd_allowed_values_match_code_reference() -> None:
 
 
 def test_race_id_format_matches_naming_conventions() -> None:
-    """race_id が 02-naming-conventions の YYYYKKJJRRNN 形式（12 桁）であること."""
+    """race_id が 02-naming-conventions の YYYYMMDDJJRR 形式（12 桁）であること."""
     d = {
         "year": "2026",
         "month_day": "0601",
@@ -109,13 +110,13 @@ def test_race_id_format_matches_naming_conventions() -> None:
     }
     rid = race_id_string_from_dict(d)
     assert rid is not None
-    assert len(rid) == 12, "設計書: race_id は 12 桁（YYYYKKJJRRNN）"
+    assert len(rid) == 12, "設計書: race_id は 12 桁（YYYYMMDDJJRR）"
     assert _RACE_ID_PATTERN.match(rid), "設計書: 数字 12 桁の形式であること"
-    assert rid == "202606010801", "Year+JyoCD+Kaiji+Nichiji+RaceNum の順で結合"
+    assert rid == "202606010601", "Year+MonthDay+JyoCD+RaceNum の順で結合"
 
 
-def test_race_id_excludes_month_day_from_twelve_chars() -> None:
-    """race_id の 12 桁に month_day は含めない（設計書 02: Year, JyoCD, Kaiji, Nichiji, RaceNum）."""
+def test_race_id_includes_month_day() -> None:
+    """race_id の 12 桁に month_day を含む（設計書 02: Year, MonthDay, JyoCD, RaceNum）."""
     d = {
         "year": "2025",
         "month_day": "0129",
@@ -125,8 +126,8 @@ def test_race_id_excludes_month_day_from_twelve_chars() -> None:
         "race_num": "11",
     }
     rid = race_id_string_from_dict(d)
-    assert rid == "202505010211"
-    assert "0129" not in rid, "month_day は race_id 文字列に含めない（設計書）"
+    assert rid == "202501290511"
+    assert "0129" in rid, "month_day は race_id 文字列に含まれる（設計書）"
 
 
 # --- 02-naming-conventions.md: 事後情報は post_ プレフィックス、スネークケース ---

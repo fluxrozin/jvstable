@@ -64,10 +64,10 @@ def test_data_loader_race_exists_cached_miss() -> None:
     conn.execute.return_value.fetchone.return_value = (1,)  # 存在する
 
     loader = DataLoader(db_engine=engine)
-    result = loader._race_exists_cached(conn, "202501010101")
+    result = loader._race_exists_cached(conn, "202506010101")
     assert result is True
     conn.execute.assert_called_once()
-    assert "202501010101" in loader._race_id_cache
+    assert "202506010101" in loader._race_id_cache
 
 
 def test_data_loader_race_exists_cached_hit() -> None:
@@ -75,9 +75,9 @@ def test_data_loader_race_exists_cached_hit() -> None:
     engine = MagicMock()
     conn = MagicMock()
     loader = DataLoader(db_engine=engine)
-    loader._race_id_cache.add("202501010101")
+    loader._race_id_cache.add("202506010101")
 
-    result = loader._race_exists_cached(conn, "202501010101")
+    result = loader._race_exists_cached(conn, "202506010101")
     assert result is True
     conn.execute.assert_not_called()
 
@@ -97,7 +97,7 @@ def test_data_loader_race_exists_not_found() -> None:
 def test_data_loader_clear_race_id_cache() -> None:
     """DataLoader._clear_race_id_cache: キャッシュを空にする."""
     loader = DataLoader(db_engine=MagicMock())
-    loader._race_id_cache.add("202501010101")
+    loader._race_id_cache.add("202506010101")
     loader._clear_race_id_cache()
     assert len(loader._race_id_cache) == 0
 
@@ -217,7 +217,7 @@ def test_data_loader_race_exists() -> None:
     conn.execute.return_value.fetchone.return_value = (1,)
 
     loader = DataLoader(db_engine=engine)
-    assert loader._race_exists(conn, "202501010101") is True
+    assert loader._race_exists(conn, "202506010101") is True
 
 
 def test_data_loader_race_exists_miss() -> None:

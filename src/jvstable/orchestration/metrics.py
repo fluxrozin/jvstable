@@ -44,6 +44,7 @@ RECORD_SPEC_TO_SAVE_TARGET: dict[str, str] = {
     "H1": "races",
     "DM": "dm_mining_predictions",
     "TM": "tm_mining_predictions",
+    "CK": "race_entry_stats",
 }
 
 

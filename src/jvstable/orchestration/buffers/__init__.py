@@ -9,6 +9,7 @@ from jvstable.orchestration.buffers.master import MasterBuffer
 from jvstable.orchestration.buffers.mining import MiningBuffer
 from jvstable.orchestration.buffers.odds import OddsBuffer
 from jvstable.orchestration.buffers.race import RaceBuffer
+from jvstable.orchestration.buffers.stats import StatsBuffer
 from jvstable.orchestration.buffers.training import TrainingBuffer
 
 __all__ = [
@@ -18,5 +19,6 @@ __all__ = [
     "MiningBuffer",
     "OddsBuffer",
     "RaceBuffer",
+    "StatsBuffer",
     "TrainingBuffer",
 ]

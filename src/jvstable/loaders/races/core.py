@@ -87,7 +87,7 @@ def build_race_context(
             },
         )
         return None
-    race_id = f"{year}{jyo_cd}{kaiji}{nichiji}{race_num}"
+    race_id = f"{year}{month_day}{jyo_cd}{race_num}"
     if len(race_id) != 12:
         log_etl_error(
             None,
@@ -287,6 +287,7 @@ _RACE_BULK_COLUMNS = (
     "day_number",
     "race_number",
     "data_division",
+    "status",
     "weekday_cd",
     "race_name",
     "race_name_sub",
@@ -408,10 +409,14 @@ def upsert_races_batch(conn: Conn, race_params_list: List[Dict[str, Any]]) -> No
                 AS t({unnest_cols})
             ) t
             ON CONFLICT (race_id) DO UPDATE SET
-                race_date = GREATEST(races.race_date, EXCLUDED.race_date),
-                data_division = CASE
-                    WHEN races.data_division IN ('9', '0') THEN races.data_division
-                    ELSE COALESCE(EXCLUDED.data_division, races.data_division)
+                race_date = EXCLUDED.race_date,
+                data_division = COALESCE(EXCLUDED.data_division, races.data_division),
+                status = CASE
+                    WHEN EXCLUDED.status = 'CANCELLED' OR races.status = 'CANCELLED'
+                        THEN 'CANCELLED'
+                    WHEN EXCLUDED.status = 'COMPLETED' OR races.status = 'COMPLETED'
+                        THEN 'COMPLETED'
+                    ELSE COALESCE(EXCLUDED.status, races.status)
                 END,
                 weekday_cd = COALESCE(EXCLUDED.weekday_cd, races.weekday_cd),
                 race_name = COALESCE(EXCLUDED.race_name, races.race_name),
@@ -477,6 +482,7 @@ def upsert_race(
     day_number: str,
     race_number: int,
     data_division: Optional[str] = None,
+    status: Optional[str] = None,
     weekday_cd: Optional[str] = None,
     race_name: Optional[str] = None,
     race_name_sub: Optional[str] = None,
@@ -558,7 +564,7 @@ def upsert_race(
         text("""
             INSERT INTO races (
                 race_id, race_date, course_cd, round_number, day_number, race_number,
-                data_division, weekday_cd, race_name, race_name_sub, race_name_bracket,
+                data_division, status, weekday_cd, race_name, race_name_sub, race_name_bracket,
                 race_name_eng, race_name_sub_eng, race_name_bracket_eng,
                 race_name_short_10, race_name_short_6, race_name_short_3, race_type,
                 qualification_cd, weight_class_cd, eligibility_codes, graded_race_info,
@@ -574,7 +580,7 @@ def upsert_race(
                 jv_created_date
             ) VALUES (
                 :race_id, :race_date, :course_cd, :round_number, :day_number, :race_number,
-                :data_division, :weekday_cd, :race_name, :race_name_sub, :race_name_bracket,
+                :data_division, :status, :weekday_cd, :race_name, :race_name_sub, :race_name_bracket,
                 :race_name_eng, :race_name_sub_eng, :race_name_bracket_eng,
                 :race_name_short_10, :race_name_short_6, :race_name_short_3, :race_type,
                 :qualification_cd, :weight_class_cd, CAST(:eligibility_codes AS jsonb), CAST(:graded_race_info AS jsonb),
@@ -591,10 +597,14 @@ def upsert_race(
                 :jv_created_date
             )
             ON CONFLICT (race_id) DO UPDATE SET
-                race_date = GREATEST(races.race_date, EXCLUDED.race_date),
-                data_division = CASE
-                    WHEN races.data_division IN ('9', '0') THEN races.data_division
-                    ELSE COALESCE(EXCLUDED.data_division, races.data_division)
+                race_date = EXCLUDED.race_date,
+                data_division = COALESCE(EXCLUDED.data_division, races.data_division),
+                status = CASE
+                    WHEN EXCLUDED.status = 'CANCELLED' OR races.status = 'CANCELLED'
+                        THEN 'CANCELLED'
+                    WHEN EXCLUDED.status = 'COMPLETED' OR races.status = 'COMPLETED'
+                        THEN 'COMPLETED'
+                    ELSE COALESCE(EXCLUDED.status, races.status)
                 END,
                 weekday_cd = COALESCE(EXCLUDED.weekday_cd, races.weekday_cd),
                 race_name = COALESCE(EXCLUDED.race_name, races.race_name),
@@ -654,6 +664,7 @@ def upsert_race(
             "day_number": day_number,
             "race_number": race_number,
             "data_division": data_division,
+            "status": status,
             "weekday_cd": weekday_cd,
             "race_name": race_name,
             "race_name_sub": race_name_sub,
@@ -795,6 +806,7 @@ def build_race_params(
         "day_number": day_number,
         "race_number": race_number,
         "data_division": race_data.get("data_division") or None,
+        "status": data_division_to_status(race_data.get("data_division")),
         "weekday_cd": weekday_cd,
         "race_name": race_name,
         "race_name_sub": race_name_sub,
@@ -890,6 +902,7 @@ def upsert_race_from_ra(engine: Engine, race_data: Dict[str, Any]) -> None:
             day_number=day_number,
             race_number=race_number,
             data_division=race_data.get("data_division") or None,
+            status=data_division_to_status(race_data.get("data_division")),
             weekday_cd=weekday_cd,
             race_name=race_name,
             race_name_sub=race_name_sub,
@@ -1003,6 +1016,7 @@ def flush_race_and_entries(
             day_number=day_number,
             race_number=race_number,
             data_division=race_data.get("data_division") or None,
+            status=data_division_to_status(race_data.get("data_division")),
             weekday_cd=weekday_cd,
             race_name=race_name,
             race_name_sub=race_name_sub,
@@ -1056,10 +1070,6 @@ def flush_race_and_entries(
             post_record_time=post_record_time,
             jv_created_date=race_data.get("jv_created_date"),
         )
-        # races UPSERT 後に DB の race_date を取得し、incoming と異なれば正規化
-        # （代替開催等で data_division ごとに month_day が異なるケースに対応）
-        actual_race_date = _resolve_race_date(c, race_id, race_date)
-
         loaders_masters.ensure_stub_masters_for_race_entries(c, se_list)
         jockey_name_map, trainer_name_map = _fetch_jockey_trainer_names_batch(
             c, se_list
@@ -1067,7 +1077,7 @@ def flush_race_and_entries(
         upsert_race_entries_batch(
             c,
             race_id,
-            actual_race_date,
+            race_date,
             course_cd,
             se_list,
             jockey_name_map=jockey_name_map,
@@ -1088,42 +1098,79 @@ def flush_race_and_entries(
     return race_id
 
 
-def _resolve_race_date(conn: Conn, race_id: str, incoming_date: str) -> str:
-    """races テーブルの race_date を取得し、incoming と異なれば正規化する.
+def data_division_to_status(data_division: Optional[str]) -> str:
+    """data_division からレースステータスを導出する."""
+    if data_division in ("3", "4", "5", "6", "7", "A", "B"):
+        return "COMPLETED"
+    if data_division == "9":
+        return "CANCELLED"
+    return "SCHEDULED"
 
-    代替開催等で data_division ごとに RACE_ID の month_day が異なるケースに対応。
-    races.race_date は UPSERT 時に GREATEST で最新日付が保持されるため、
-    DB の値を正とし、incoming の日付で登録された stale entries を削除する。
+
+def link_postponed_races(conn: Conn, race_ids: Optional[List[str]] = None) -> int:
+    """順延レースのリンク（postponed_to_date / original_date）を設定する.
+
+    同一「論理レース枠」（course_cd + round_number + day_number + race_number）を
+    共有するが race_id が異なるレース同士を検出し、双方向にリンクする。
 
     Args:
         conn: DB 接続
-        race_id: 対象レース ID
-        incoming_date: incoming レコードから算出した race_date
+        race_ids: 対象を限定する場合の race_id リスト（None で全件）
 
     Returns:
-        使用すべき race_date（DB の値、または incoming と同一）
+        リンクを設定したペア数
     """
-    row = conn.execute(
-        text("SELECT race_date FROM races WHERE race_id = :race_id"),
-        {"race_id": race_id},
-    ).fetchone()
-    if row is None:
-        return incoming_date
-    db_date = str(row[0])
-    if db_date == incoming_date:
-        return incoming_date
-    logger.info(
-        "race_date 正規化: race_id=%s incoming=%s → DB=%s",
-        race_id,
-        incoming_date,
-        db_date,
-    )
-    # stale entries（incoming の日付で登録された古い行）を削除
-    conn.execute(
-        text(
-            "DELETE FROM race_entries"
-            " WHERE race_id = :race_id AND race_date = :race_date"
-        ),
-        {"race_id": race_id, "race_date": incoming_date},
-    )
-    return db_date
+    where_clause = ""
+    params: Dict[str, Any] = {}
+    if race_ids:
+        where_clause = " AND (c.race_id = ANY(:race_ids) OR r.race_id = ANY(:race_ids))"
+        params["race_ids"] = race_ids
+
+    # CANCELLED ↔ SCHEDULED/COMPLETED のペアを検出
+    rows = conn.execute(
+        text(f"""
+            SELECT c.race_id AS cancelled_id, r.race_date AS replacement_date,
+                   r.race_id AS replacement_id, c.race_date AS cancelled_date
+            FROM races c
+            JOIN races r ON c.course_cd = r.course_cd
+                        AND c.round_number = r.round_number
+                        AND c.day_number = r.day_number
+                        AND c.race_number = r.race_number
+                        AND c.race_id != r.race_id
+            WHERE c.status = 'CANCELLED'
+              AND r.status IN ('SCHEDULED', 'COMPLETED')
+              AND (c.postponed_to_date IS NULL OR r.original_date IS NULL)
+              {where_clause}
+        """),
+        params,
+    ).fetchall()
+
+    if not rows:
+        return 0
+
+    for row in rows:
+        cancelled_id = row[0]
+        replacement_date = row[1]
+        replacement_id = row[2]
+        cancelled_date = row[3]
+        # 中止側に順延先日付を設定
+        conn.execute(
+            text(
+                "UPDATE races SET postponed_to_date = :to_date"
+                " WHERE race_id = :race_id AND postponed_to_date IS NULL"
+            ),
+            {"to_date": replacement_date, "race_id": cancelled_id},
+        )
+        # 順延先に元の日付を設定
+        conn.execute(
+            text(
+                "UPDATE races SET original_date = :orig_date"
+                " WHERE race_id = :race_id AND original_date IS NULL"
+            ),
+            {"orig_date": cancelled_date, "race_id": replacement_id},
+        )
+
+    count = len(rows)
+    if count > 0:
+        logger.info("順延リンクを %d ペア設定", count)
+    return count

@@ -178,7 +178,7 @@ class TestRaceIdFromData:
     def test_valid(self) -> None:
         data = b"\x00" * 11 + _build_race_id_bytes()
         result = race_id_from_data(data)
-        assert result == "202506030811"
+        assert result == "202506150611"
 
     def test_kaiji_zfill(self) -> None:
         """kaiji が 1桁でもゼロ埋めされる."""
@@ -1054,7 +1054,7 @@ class TestRaceId2FromData:
     def test_valid(self) -> None:
         data = _sjis("2025" + "0615" + "06" + "03" + "08")
         result = _race_id2_from_data(data, 0)
-        assert result == "2025060308"
+        assert result == "2025061506"
 
 
 class TestParseWhExtended:

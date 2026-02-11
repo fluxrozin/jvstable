@@ -30,7 +30,7 @@
 
 | サフィックス | 用途 | 型 | 例 |
 |-------------|------|------|------|
-| `_id` | 複合要素を結合して生成された識別子 | VARCHAR または INTEGER | `race_id` (VARCHAR(12), YYYYKKJJRRNN形式) |
+| `_id` | 複合要素を結合して生成された識別子 | VARCHAR または INTEGER | `race_id` (VARCHAR(12), YYYYMMDDJJRR形式) |
 | `_cd` | JV-Dataで定義されたコード体系に基づく識別子 | VARCHAR | `horse_cd`, `jockey_cd`, `course_cd`, `track_cd` |
 | `_no` | 登録番号系の識別子 | VARCHAR | `breeding_reg_no`（繁殖登録番号） |
 
@@ -166,7 +166,7 @@
 
 | プレフィックス | 命名規則 | 例 |
 |---------------|---------|------|
-| `trg_` | `trg_{動作}_{対象}` | `trg_sync_race_date`, `trg_ensure_jockey_exists_before_insert` |
+| `trg_` | `trg_{動作}_{対象}` | `trg_update_updated_at`, `trg_ensure_jockey_exists_before_insert` |
 
 ### プロシージャ・関数
 
@@ -175,26 +175,25 @@
 | `refresh_` | `refresh_pedigree_closure()`, `refresh_all_statistics()` | データ再構築 |
 | `ensure_` | `ensure_jockey_exists()`, `ensure_horse_exists()` | ゴーストレコード作成 |
 | `update_` | `update_updated_at_column()`, `update_descendant_pedigree()` | 更新処理 |
-| `sync_` | `sync_race_date()` | データ同期 |
+| `sync_` | `sync_redundant_fields()` | データ同期 |
 | `generate_` | `generate_race_id()` | 識別子生成 |
 
 ---
 
 ## レースID形式
 
-`race_id`は**netkeiba互換の12桁形式**を採用する。
+`race_id`は**12桁の日付ベース形式**を採用する。
 
-**形式**: `YYYYKKJJRRNN` (VARCHAR(12))
+**形式**: `YYYYMMDDJJRR` (VARCHAR(12))
 
 | 位置 | 桁数 | 内容 | JV-Data対応 | 例 |
 |------|------|------|------------|------|
 | 1-4 | 4 | 年 | `Year` | `2026` |
-| 5-6 | 2 | 競馬場コード | `JyoCd` | `06`（中山） |
-| 7-8 | 2 | 回次 | `Kaiji` | `01` |
-| 9-10 | 2 | 日次 | `Nichiji` | `08` |
+| 5-8 | 4 | 月日 | `MonthDay` | `0601`（6月1日） |
+| 9-10 | 2 | 競馬場コード | `JyoCd` | `06`（中山） |
 | 11-12 | 2 | レース番号 | `RaceNum` | `01` |
 
-**例**: `202606010801` = 2026年 中山(06) 1回(01) 8日(08) 1R(01)
+**例**: `202606010601` = 2026年6月1日 中山(06) 1R(01)
 
 ### JV-Data → race_id 変換ロジック
 
@@ -206,15 +205,12 @@ CREATE OR REPLACE FUNCTION generate_race_id(
     p_year VARCHAR(4),
     p_month_day VARCHAR(4),
     p_course_cd VARCHAR(2),
-    p_round_number VARCHAR(2),
-    p_day_number VARCHAR(2),
     p_race_number INTEGER
 ) RETURNS VARCHAR(12) AS $$
 BEGIN
     RETURN LPAD(p_year, 4, '0') || 
+           LPAD(p_month_day, 4, '0') ||
            LPAD(p_course_cd, 2, '0') || 
-           LPAD(p_round_number, 2, '0') ||
-           LPAD(p_day_number, 2, '0') || 
            LPAD(p_race_number::VARCHAR, 2, '0');
 END;
 $$ LANGUAGE plpgsql IMMUTABLE;
@@ -225,21 +221,20 @@ $$ LANGUAGE plpgsql IMMUTABLE;
 | JV-Dataフィールド | データ型 | 変換方法 | 例 |
 |-----------------|---------|---------|------|
 | `Year` | VARCHAR(4) | そのまま使用 | `'2026'` |
-| `MonthDay` | VARCHAR(4) | 使用しない（`Year`から`date`を生成） | `'0601'` |
+| `MonthDay` | VARCHAR(4) | そのまま使用（4桁ゼロ埋め） | `'0601'` |
 | `JyoCd` | VARCHAR(2) | そのまま使用（2桁ゼロ埋め） | `'06'` |
-| `Kaiji` | VARCHAR(2) | そのまま使用（2桁ゼロ埋め） | `'01'` |
-| `Nichiji` | VARCHAR(2) | そのまま使用（2桁ゼロ埋め） | `'08'` |
 | `RaceNum` | INTEGER | INTEGER→VARCHAR変換後、2桁ゼロ埋め | `1` → `'01'` |
 
 **注意事項**:
 
 - `RaceNum`は1-14の整数値であるため、2桁ゼロ埋めが必要である
 - 変換後の`race_id`は常に12桁の文字列となる
+- 順延レースは順延先の日付で新しい`race_id`が生成される（別レースとして管理）
 
 ### 採用理由
 
-- netkeibaとの互換性により、外部データソースとの連携が容易である
-- JV-Dataの識別子と完全対応しており、変換が容易である
+- 日付が`race_id`に直接含まれるため、日付範囲でのフィルタリングが容易である
+- JV-Dataの`Year`+`MonthDay`+`JyoCd`+`RaceNum`から直接構築可能であり、回次・日次の不要な複雑さを排除できる
 - 視認性が高く、デバッグやログ確認が容易である
 
 ---

@@ -3,7 +3,9 @@
 from jvstable.loaders.races.core import (
     build_race_context,
     build_race_params,
+    data_division_to_status,
     flush_race_and_entries,
+    link_postponed_races,
     minimal_race_data_from_se,
     upsert_race,
     upsert_race_from_ra,
@@ -24,6 +26,8 @@ __all__ = [
     "minimal_race_data_from_se",
     "build_race_context",
     "build_race_params",
+    "data_division_to_status",
+    "link_postponed_races",
     "upsert_race",
     "upsert_race_from_ra",
     "upsert_races_batch",

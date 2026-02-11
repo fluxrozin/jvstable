@@ -21,7 +21,7 @@ def _pad(length: int, char: str = " ") -> bytes:
 
 
 def _build_ra_fixture() -> bytes:
-    """1 件の RA レコード（race_id=202505010211）の最小バイト列."""
+    """1 件の RA レコード（race_id=202501290511）の最小バイト列."""
     base = bytearray(620)
     base[0:2] = b"RA"
     base[2:3] = b"1"
@@ -36,7 +36,7 @@ def _build_ra_fixture() -> bytes:
 
 
 def _build_se_fixture(horse_number: int, horse_cd: str = "1234567890") -> bytes:
-    """1 件の SE レコード（同一 race_id=202505010211）の最小バイト列."""
+    """1 件の SE レコード（同一 race_id=202501290511）の最小バイト列."""
     base = bytearray(400)
     base[0:2] = b"SE"
     base[2:3] = b"1"
@@ -91,10 +91,10 @@ def test_load_race_data_ra_se_saves_races_and_race_entries(db_engine) -> None:
 
     with db_engine.connect() as conn:
         race_count = conn.execute(
-            text("SELECT COUNT(*) FROM races WHERE race_id = '202505010211'")
+            text("SELECT COUNT(*) FROM races WHERE race_id = '202501290511'")
         ).scalar()
         entry_count = conn.execute(
-            text("SELECT COUNT(*) FROM race_entries WHERE race_id = '202505010211'")
+            text("SELECT COUNT(*) FROM race_entries WHERE race_id = '202501290511'")
         ).scalar()
     assert race_count == 1, "races に 1 件保存されていること"
     assert entry_count == 2, "race_entries に 2 件保存されていること"

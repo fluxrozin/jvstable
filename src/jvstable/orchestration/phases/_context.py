@@ -19,6 +19,7 @@ from jvstable.orchestration.buffers import (
     MiningBuffer,
     OddsBuffer,
     RaceBuffer,
+    StatsBuffer,
     TrainingBuffer,
 )
 
@@ -40,7 +41,7 @@ class PhaseContext:
     """
 
     engine: Engine
-    phase: Literal["races", "odds", "masters", "mining", "pedigree"]
+    phase: Literal["races", "odds", "masters", "mining", "pedigree", "stats"]
     start_date: Optional[date] = None
     end_date: Optional[date] = None
     courses: Optional[List[str]] = None
@@ -55,6 +56,7 @@ class PhaseContext:
     mining_buf: Optional[MiningBuffer] = field(default=None, init=False)
     master_buf: Optional[MasterBuffer] = field(default=None, init=False)
     breeding_buf: Optional[BreedingBuffer] = field(default=None, init=False)
+    stats_buf: Optional[StatsBuffer] = field(default=None, init=False)
     odds_buf: Optional[OddsBuffer] = field(default=None, init=False)
 
     # 統計カウンター
@@ -117,6 +119,12 @@ class PhaseContext:
         if self.breeding_buf is None:
             self.breeding_buf = BreedingBuffer(self.engine)
         return self.breeding_buf
+
+    def ensure_stats_buffer(self) -> StatsBuffer:
+        """StatsBuffer を遅延初期化して返す."""
+        if self.stats_buf is None:
+            self.stats_buf = StatsBuffer(self.engine)
+        return self.stats_buf
 
     def ensure_odds_buffer(self) -> OddsBuffer:
         """OddsBuffer を遅延初期化して返す."""
@@ -210,6 +218,18 @@ class PhaseContext:
         finally:
             self.breeding_buf = None
 
+    def close_stats_stream(self) -> None:
+        """出走別着度数バッファをフラッシュし、コミット・クローズする."""
+        if self.stats_buf is None:
+            return
+        try:
+            self.stats_buf.close()
+        except Exception:
+            logger.exception("出走別着度数バッファのクローズに失敗しました")
+            raise
+        finally:
+            self.stats_buf = None
+
     def close_race_stream(self) -> None:
         """レースバッファをコミット・クローズする."""
         if self.race_buf is None:
@@ -250,6 +270,7 @@ class PhaseContext:
             self.close_mining_stream,
             self.close_master_stream,
             self.close_breeding_stream,
+            self.close_stats_stream,
             self.close_race_stream,
             self.close_odds_stream,
         ):
@@ -298,3 +319,5 @@ class PhaseContext:
         self.close_master_stream()
         # phase=pedigree: 繁殖馬バッファをフラッシュ
         self.close_breeding_stream()
+        # phase=stats: 出走別着度数バッファをフラッシュ
+        self.close_stats_stream()

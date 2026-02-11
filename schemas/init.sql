@@ -235,6 +235,9 @@ CREATE TABLE IF NOT EXISTS races (
     day_number VARCHAR(2) NOT NULL,
     race_number INTEGER NOT NULL,
     data_division VARCHAR(1),
+    status VARCHAR(10) DEFAULT 'SCHEDULED',  -- SCHEDULED, COMPLETED, CANCELLED
+    postponed_to_date DATE,                  -- 順延先の日付（中止レコードにのみ設定）
+    original_date DATE,                      -- 元の日付（順延先レコードにのみ設定）
     weekday_cd VARCHAR(1),
     qualification_cd VARCHAR(3),
     weight_class_cd VARCHAR(1),
@@ -291,7 +294,7 @@ CREATE TABLE IF NOT EXISTS races (
     jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT uk_races_unique UNIQUE (year, month_day, course_cd, round_number, day_number, race_number),
+    CONSTRAINT chk_race_status CHECK (status IN ('SCHEDULED', 'COMPLETED', 'CANCELLED')),
     CONSTRAINT chk_race_number CHECK (race_number >= 1 AND race_number <= 14),
     CONSTRAINT chk_grade_cd CHECK (grade_cd IS NULL OR grade_cd IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' ')),
     CONSTRAINT chk_grade_cd_before CHECK (grade_cd_before IS NULL OR grade_cd_before IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' '))
@@ -771,7 +774,386 @@ CREATE TABLE IF NOT EXISTS tm_mining_predictions (
 );
 -- 検索用インデックスは schemas/indexes.sql を参照
 
--- 4.11 etl_watermarks（増分取得用水準）Phase 3 M3-2 用。設計書: 13-tables-auxiliary.md §8
+-- 4.11 race_entry_stats（出走別着度数スナップショット）JV_CK_CHAKU
+CREATE TABLE IF NOT EXISTS race_entry_stats (
+    -- キーカラム
+    id BIGSERIAL,
+    race_id VARCHAR(12) NOT NULL,
+    horse_cd VARCHAR(10) NOT NULL,
+    race_date DATE NOT NULL,
+
+    -- 馬セクション - 賞金（BIGINT、単位: 百円）
+    horse_prize_flat BIGINT,
+    horse_prize_steeple BIGINT,
+    horse_prize_flat_added BIGINT,
+    horse_prize_steeple_added BIGINT,
+    horse_prize_flat_obtained BIGINT,
+    horse_prize_steeple_obtained BIGINT,
+
+    -- 馬セクション - 着回数（JSONB: [1着,2着,3着,4着,5着,着外]）
+    horse_finish_total JSONB,              -- 総合（中央+地方+海外）
+    horse_finish_jra JSONB,                -- 中央のみ
+
+    -- 馬セクション - 馬場別着回数（7カラム）
+    horse_finish_turf_straight JSONB,      -- 芝・直線
+    horse_finish_turf_right JSONB,         -- 芝・右回り
+    horse_finish_turf_left JSONB,          -- 芝・左回り
+    horse_finish_dirt_straight JSONB,      -- ダート・直線
+    horse_finish_dirt_right JSONB,         -- ダート・右回り
+    horse_finish_dirt_left JSONB,          -- ダート・左回り
+    horse_finish_steeple JSONB,            -- 障害
+
+    -- 馬セクション - 馬場状態別着回数（12カラム）
+    horse_finish_turf_good JSONB,
+    horse_finish_turf_yielding JSONB,
+    horse_finish_turf_heavy JSONB,
+    horse_finish_turf_soft JSONB,
+    horse_finish_dirt_good JSONB,
+    horse_finish_dirt_yielding JSONB,
+    horse_finish_dirt_heavy JSONB,
+    horse_finish_dirt_soft JSONB,
+    horse_finish_steeple_good JSONB,
+    horse_finish_steeple_yielding JSONB,
+    horse_finish_steeple_heavy JSONB,
+    horse_finish_steeple_soft JSONB,
+
+    -- 馬セクション - 距離別着回数（18カラム: 芝9 + ダート9）
+    horse_finish_turf_d1200 JSONB,
+    horse_finish_turf_d1400 JSONB,
+    horse_finish_turf_d1600 JSONB,
+    horse_finish_turf_d1800 JSONB,
+    horse_finish_turf_d2000 JSONB,
+    horse_finish_turf_d2200 JSONB,
+    horse_finish_turf_d2400 JSONB,
+    horse_finish_turf_d2800 JSONB,
+    horse_finish_turf_d2801 JSONB,
+    horse_finish_dirt_d1200 JSONB,
+    horse_finish_dirt_d1400 JSONB,
+    horse_finish_dirt_d1600 JSONB,
+    horse_finish_dirt_d1800 JSONB,
+    horse_finish_dirt_d2000 JSONB,
+    horse_finish_dirt_d2200 JSONB,
+    horse_finish_dirt_d2400 JSONB,
+    horse_finish_dirt_d2800 JSONB,
+    horse_finish_dirt_d2801 JSONB,
+
+    -- 馬セクション - 競馬場別着回数（30カラム: 10場×芝/ダ/障）
+    horse_finish_sapporo_turf JSONB,
+    horse_finish_sapporo_dirt JSONB,
+    horse_finish_sapporo_steeple JSONB,
+    horse_finish_hakodate_turf JSONB,
+    horse_finish_hakodate_dirt JSONB,
+    horse_finish_hakodate_steeple JSONB,
+    horse_finish_fukushima_turf JSONB,
+    horse_finish_fukushima_dirt JSONB,
+    horse_finish_fukushima_steeple JSONB,
+    horse_finish_niigata_turf JSONB,
+    horse_finish_niigata_dirt JSONB,
+    horse_finish_niigata_steeple JSONB,
+    horse_finish_tokyo_turf JSONB,
+    horse_finish_tokyo_dirt JSONB,
+    horse_finish_tokyo_steeple JSONB,
+    horse_finish_nakayama_turf JSONB,
+    horse_finish_nakayama_dirt JSONB,
+    horse_finish_nakayama_steeple JSONB,
+    horse_finish_chukyo_turf JSONB,
+    horse_finish_chukyo_dirt JSONB,
+    horse_finish_chukyo_steeple JSONB,
+    horse_finish_kyoto_turf JSONB,
+    horse_finish_kyoto_dirt JSONB,
+    horse_finish_kyoto_steeple JSONB,
+    horse_finish_hanshin_turf JSONB,
+    horse_finish_hanshin_dirt JSONB,
+    horse_finish_hanshin_steeple JSONB,
+    horse_finish_kokura_turf JSONB,
+    horse_finish_kokura_dirt JSONB,
+    horse_finish_kokura_steeple JSONB,
+
+    -- 馬セクション - 脚質傾向
+    horse_running_style_front INTEGER,
+    horse_running_style_stalker INTEGER,
+    horse_running_style_closer INTEGER,
+    horse_running_style_finisher INTEGER,
+
+    -- 馬セクション - 登録レース数
+    horse_race_count INTEGER,
+
+    -- 騎手セクション
+    jockey_cd VARCHAR(5),
+    -- 騎手本年成績
+    jockey_year_set_year INTEGER,
+    jockey_year_prize_flat BIGINT,
+    jockey_year_prize_steeple BIGINT,
+    jockey_year_prize_flat_added BIGINT,
+    jockey_year_prize_steeple_added BIGINT,
+    jockey_year_finish_turf JSONB,
+    jockey_year_finish_dirt JSONB,
+    jockey_year_finish_steeple JSONB,
+    jockey_year_finish_turf_d1200 JSONB,
+    jockey_year_finish_turf_d1400 JSONB,
+    jockey_year_finish_turf_d1600 JSONB,
+    jockey_year_finish_turf_d1800 JSONB,
+    jockey_year_finish_turf_d2000 JSONB,
+    jockey_year_finish_turf_d2200 JSONB,
+    jockey_year_finish_turf_d2400 JSONB,
+    jockey_year_finish_turf_d2800 JSONB,
+    jockey_year_finish_turf_d2801 JSONB,
+    jockey_year_finish_dirt_d1200 JSONB,
+    jockey_year_finish_dirt_d1400 JSONB,
+    jockey_year_finish_dirt_d1600 JSONB,
+    jockey_year_finish_dirt_d1800 JSONB,
+    jockey_year_finish_dirt_d2000 JSONB,
+    jockey_year_finish_dirt_d2200 JSONB,
+    jockey_year_finish_dirt_d2400 JSONB,
+    jockey_year_finish_dirt_d2800 JSONB,
+    jockey_year_finish_dirt_d2801 JSONB,
+    jockey_year_finish_sapporo_turf JSONB,
+    jockey_year_finish_sapporo_dirt JSONB,
+    jockey_year_finish_sapporo_steeple JSONB,
+    jockey_year_finish_hakodate_turf JSONB,
+    jockey_year_finish_hakodate_dirt JSONB,
+    jockey_year_finish_hakodate_steeple JSONB,
+    jockey_year_finish_fukushima_turf JSONB,
+    jockey_year_finish_fukushima_dirt JSONB,
+    jockey_year_finish_fukushima_steeple JSONB,
+    jockey_year_finish_niigata_turf JSONB,
+    jockey_year_finish_niigata_dirt JSONB,
+    jockey_year_finish_niigata_steeple JSONB,
+    jockey_year_finish_tokyo_turf JSONB,
+    jockey_year_finish_tokyo_dirt JSONB,
+    jockey_year_finish_tokyo_steeple JSONB,
+    jockey_year_finish_nakayama_turf JSONB,
+    jockey_year_finish_nakayama_dirt JSONB,
+    jockey_year_finish_nakayama_steeple JSONB,
+    jockey_year_finish_chukyo_turf JSONB,
+    jockey_year_finish_chukyo_dirt JSONB,
+    jockey_year_finish_chukyo_steeple JSONB,
+    jockey_year_finish_kyoto_turf JSONB,
+    jockey_year_finish_kyoto_dirt JSONB,
+    jockey_year_finish_kyoto_steeple JSONB,
+    jockey_year_finish_hanshin_turf JSONB,
+    jockey_year_finish_hanshin_dirt JSONB,
+    jockey_year_finish_hanshin_steeple JSONB,
+    jockey_year_finish_kokura_turf JSONB,
+    jockey_year_finish_kokura_dirt JSONB,
+    jockey_year_finish_kokura_steeple JSONB,
+    -- 騎手累計成績
+    jockey_career_set_year INTEGER,
+    jockey_career_prize_flat BIGINT,
+    jockey_career_prize_steeple BIGINT,
+    jockey_career_prize_flat_added BIGINT,
+    jockey_career_prize_steeple_added BIGINT,
+    jockey_career_finish_turf JSONB,
+    jockey_career_finish_dirt JSONB,
+    jockey_career_finish_steeple JSONB,
+    jockey_career_finish_turf_d1200 JSONB,
+    jockey_career_finish_turf_d1400 JSONB,
+    jockey_career_finish_turf_d1600 JSONB,
+    jockey_career_finish_turf_d1800 JSONB,
+    jockey_career_finish_turf_d2000 JSONB,
+    jockey_career_finish_turf_d2200 JSONB,
+    jockey_career_finish_turf_d2400 JSONB,
+    jockey_career_finish_turf_d2800 JSONB,
+    jockey_career_finish_turf_d2801 JSONB,
+    jockey_career_finish_dirt_d1200 JSONB,
+    jockey_career_finish_dirt_d1400 JSONB,
+    jockey_career_finish_dirt_d1600 JSONB,
+    jockey_career_finish_dirt_d1800 JSONB,
+    jockey_career_finish_dirt_d2000 JSONB,
+    jockey_career_finish_dirt_d2200 JSONB,
+    jockey_career_finish_dirt_d2400 JSONB,
+    jockey_career_finish_dirt_d2800 JSONB,
+    jockey_career_finish_dirt_d2801 JSONB,
+    jockey_career_finish_sapporo_turf JSONB,
+    jockey_career_finish_sapporo_dirt JSONB,
+    jockey_career_finish_sapporo_steeple JSONB,
+    jockey_career_finish_hakodate_turf JSONB,
+    jockey_career_finish_hakodate_dirt JSONB,
+    jockey_career_finish_hakodate_steeple JSONB,
+    jockey_career_finish_fukushima_turf JSONB,
+    jockey_career_finish_fukushima_dirt JSONB,
+    jockey_career_finish_fukushima_steeple JSONB,
+    jockey_career_finish_niigata_turf JSONB,
+    jockey_career_finish_niigata_dirt JSONB,
+    jockey_career_finish_niigata_steeple JSONB,
+    jockey_career_finish_tokyo_turf JSONB,
+    jockey_career_finish_tokyo_dirt JSONB,
+    jockey_career_finish_tokyo_steeple JSONB,
+    jockey_career_finish_nakayama_turf JSONB,
+    jockey_career_finish_nakayama_dirt JSONB,
+    jockey_career_finish_nakayama_steeple JSONB,
+    jockey_career_finish_chukyo_turf JSONB,
+    jockey_career_finish_chukyo_dirt JSONB,
+    jockey_career_finish_chukyo_steeple JSONB,
+    jockey_career_finish_kyoto_turf JSONB,
+    jockey_career_finish_kyoto_dirt JSONB,
+    jockey_career_finish_kyoto_steeple JSONB,
+    jockey_career_finish_hanshin_turf JSONB,
+    jockey_career_finish_hanshin_dirt JSONB,
+    jockey_career_finish_hanshin_steeple JSONB,
+    jockey_career_finish_kokura_turf JSONB,
+    jockey_career_finish_kokura_dirt JSONB,
+    jockey_career_finish_kokura_steeple JSONB,
+
+    -- 調教師セクション
+    trainer_cd VARCHAR(5),
+    -- 調教師本年成績
+    trainer_year_set_year INTEGER,
+    trainer_year_prize_flat BIGINT,
+    trainer_year_prize_steeple BIGINT,
+    trainer_year_prize_flat_added BIGINT,
+    trainer_year_prize_steeple_added BIGINT,
+    trainer_year_finish_turf JSONB,
+    trainer_year_finish_dirt JSONB,
+    trainer_year_finish_steeple JSONB,
+    trainer_year_finish_turf_d1200 JSONB,
+    trainer_year_finish_turf_d1400 JSONB,
+    trainer_year_finish_turf_d1600 JSONB,
+    trainer_year_finish_turf_d1800 JSONB,
+    trainer_year_finish_turf_d2000 JSONB,
+    trainer_year_finish_turf_d2200 JSONB,
+    trainer_year_finish_turf_d2400 JSONB,
+    trainer_year_finish_turf_d2800 JSONB,
+    trainer_year_finish_turf_d2801 JSONB,
+    trainer_year_finish_dirt_d1200 JSONB,
+    trainer_year_finish_dirt_d1400 JSONB,
+    trainer_year_finish_dirt_d1600 JSONB,
+    trainer_year_finish_dirt_d1800 JSONB,
+    trainer_year_finish_dirt_d2000 JSONB,
+    trainer_year_finish_dirt_d2200 JSONB,
+    trainer_year_finish_dirt_d2400 JSONB,
+    trainer_year_finish_dirt_d2800 JSONB,
+    trainer_year_finish_dirt_d2801 JSONB,
+    trainer_year_finish_sapporo_turf JSONB,
+    trainer_year_finish_sapporo_dirt JSONB,
+    trainer_year_finish_sapporo_steeple JSONB,
+    trainer_year_finish_hakodate_turf JSONB,
+    trainer_year_finish_hakodate_dirt JSONB,
+    trainer_year_finish_hakodate_steeple JSONB,
+    trainer_year_finish_fukushima_turf JSONB,
+    trainer_year_finish_fukushima_dirt JSONB,
+    trainer_year_finish_fukushima_steeple JSONB,
+    trainer_year_finish_niigata_turf JSONB,
+    trainer_year_finish_niigata_dirt JSONB,
+    trainer_year_finish_niigata_steeple JSONB,
+    trainer_year_finish_tokyo_turf JSONB,
+    trainer_year_finish_tokyo_dirt JSONB,
+    trainer_year_finish_tokyo_steeple JSONB,
+    trainer_year_finish_nakayama_turf JSONB,
+    trainer_year_finish_nakayama_dirt JSONB,
+    trainer_year_finish_nakayama_steeple JSONB,
+    trainer_year_finish_chukyo_turf JSONB,
+    trainer_year_finish_chukyo_dirt JSONB,
+    trainer_year_finish_chukyo_steeple JSONB,
+    trainer_year_finish_kyoto_turf JSONB,
+    trainer_year_finish_kyoto_dirt JSONB,
+    trainer_year_finish_kyoto_steeple JSONB,
+    trainer_year_finish_hanshin_turf JSONB,
+    trainer_year_finish_hanshin_dirt JSONB,
+    trainer_year_finish_hanshin_steeple JSONB,
+    trainer_year_finish_kokura_turf JSONB,
+    trainer_year_finish_kokura_dirt JSONB,
+    trainer_year_finish_kokura_steeple JSONB,
+    -- 調教師累計成績
+    trainer_career_set_year INTEGER,
+    trainer_career_prize_flat BIGINT,
+    trainer_career_prize_steeple BIGINT,
+    trainer_career_prize_flat_added BIGINT,
+    trainer_career_prize_steeple_added BIGINT,
+    trainer_career_finish_turf JSONB,
+    trainer_career_finish_dirt JSONB,
+    trainer_career_finish_steeple JSONB,
+    trainer_career_finish_turf_d1200 JSONB,
+    trainer_career_finish_turf_d1400 JSONB,
+    trainer_career_finish_turf_d1600 JSONB,
+    trainer_career_finish_turf_d1800 JSONB,
+    trainer_career_finish_turf_d2000 JSONB,
+    trainer_career_finish_turf_d2200 JSONB,
+    trainer_career_finish_turf_d2400 JSONB,
+    trainer_career_finish_turf_d2800 JSONB,
+    trainer_career_finish_turf_d2801 JSONB,
+    trainer_career_finish_dirt_d1200 JSONB,
+    trainer_career_finish_dirt_d1400 JSONB,
+    trainer_career_finish_dirt_d1600 JSONB,
+    trainer_career_finish_dirt_d1800 JSONB,
+    trainer_career_finish_dirt_d2000 JSONB,
+    trainer_career_finish_dirt_d2200 JSONB,
+    trainer_career_finish_dirt_d2400 JSONB,
+    trainer_career_finish_dirt_d2800 JSONB,
+    trainer_career_finish_dirt_d2801 JSONB,
+    trainer_career_finish_sapporo_turf JSONB,
+    trainer_career_finish_sapporo_dirt JSONB,
+    trainer_career_finish_sapporo_steeple JSONB,
+    trainer_career_finish_hakodate_turf JSONB,
+    trainer_career_finish_hakodate_dirt JSONB,
+    trainer_career_finish_hakodate_steeple JSONB,
+    trainer_career_finish_fukushima_turf JSONB,
+    trainer_career_finish_fukushima_dirt JSONB,
+    trainer_career_finish_fukushima_steeple JSONB,
+    trainer_career_finish_niigata_turf JSONB,
+    trainer_career_finish_niigata_dirt JSONB,
+    trainer_career_finish_niigata_steeple JSONB,
+    trainer_career_finish_tokyo_turf JSONB,
+    trainer_career_finish_tokyo_dirt JSONB,
+    trainer_career_finish_tokyo_steeple JSONB,
+    trainer_career_finish_nakayama_turf JSONB,
+    trainer_career_finish_nakayama_dirt JSONB,
+    trainer_career_finish_nakayama_steeple JSONB,
+    trainer_career_finish_chukyo_turf JSONB,
+    trainer_career_finish_chukyo_dirt JSONB,
+    trainer_career_finish_chukyo_steeple JSONB,
+    trainer_career_finish_kyoto_turf JSONB,
+    trainer_career_finish_kyoto_dirt JSONB,
+    trainer_career_finish_kyoto_steeple JSONB,
+    trainer_career_finish_hanshin_turf JSONB,
+    trainer_career_finish_hanshin_dirt JSONB,
+    trainer_career_finish_hanshin_steeple JSONB,
+    trainer_career_finish_kokura_turf JSONB,
+    trainer_career_finish_kokura_dirt JSONB,
+    trainer_career_finish_kokura_steeple JSONB,
+
+    -- 馬主セクション
+    owner_cd VARCHAR(6),
+    owner_year_set_year INTEGER,
+    owner_year_prize_main BIGINT,
+    owner_year_prize_added BIGINT,
+    owner_year_finish JSONB,
+    owner_career_set_year INTEGER,
+    owner_career_prize_main BIGINT,
+    owner_career_prize_added BIGINT,
+    owner_career_finish JSONB,
+
+    -- 生産者セクション
+    breeder_cd VARCHAR(8),
+    breeder_year_set_year INTEGER,
+    breeder_year_prize_main BIGINT,
+    breeder_year_prize_added BIGINT,
+    breeder_year_finish JSONB,
+    breeder_career_set_year INTEGER,
+    breeder_career_prize_main BIGINT,
+    breeder_career_prize_added BIGINT,
+    breeder_career_finish JSONB,
+
+    -- メタデータ
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+
+    PRIMARY KEY (id, race_date),
+    CONSTRAINT uk_race_entry_stats UNIQUE (race_id, horse_cd, race_date),
+    CONSTRAINT fk_race_entry_stats_race FOREIGN KEY (race_id) REFERENCES races(race_id)
+) PARTITION BY RANGE (race_date);
+-- パーティション（pg_partman による自動管理。CKデータは2004年以降）
+SELECT partman.create_parent(
+    p_parent_table => 'public.race_entry_stats',
+    p_control => 'race_date',
+    p_interval => '1 year',
+    p_premake => 2,
+    p_start_partition => '2004-01-01',
+    p_default_table => true,
+    p_jobmon => false
+);
+
+-- 4.12 etl_watermarks（増分取得用水準）Phase 3 M3-2 用。設計書: 13-tables-auxiliary.md §8
 CREATE TABLE IF NOT EXISTS etl_watermarks (
     phase VARCHAR(20) NOT NULL PRIMARY KEY,
     last_fetched_at TIMESTAMP WITH TIME ZONE NOT NULL,
@@ -999,7 +1381,8 @@ BEGIN
         'races', 'race_entries', 'courses', 'course_records',
         'odds', 'odds_win_history', 'payouts', 'training_records',
         'code_masters', 'breeding_horses', 'race_entries_extra',
-        'dm_mining_predictions', 'tm_mining_predictions', 'etl_watermarks'
+        'dm_mining_predictions', 'tm_mining_predictions', 'race_entry_stats',
+        'etl_watermarks'
     ]
     LOOP
         EXECUTE format(
@@ -1014,34 +1397,9 @@ BEGIN
     END LOOP;
 END $$;
 
--- race_entries.race_date 同期（races.race_date 更新時）
--- 代替開催等で race_date が変更された場合、race_entries の race_date も同期する。
--- 新旧両方の race_date で entries が存在する場合は UNIQUE 制約違反を回避するため、
--- 重複する horse_number の旧 entries を先に削除してから残りを更新する。
-CREATE OR REPLACE FUNCTION sync_race_date()
-RETURNS TRIGGER AS $$
-BEGIN
-    IF TG_OP = 'UPDATE' AND OLD.race_date IS DISTINCT FROM NEW.race_date THEN
-        -- 新しい race_date で既に entries がある horse_number は、旧 entries を削除
-        DELETE FROM race_entries
-        WHERE race_id = NEW.race_id
-          AND race_date = OLD.race_date
-          AND horse_number IN (
-              SELECT horse_number FROM race_entries
-              WHERE race_id = NEW.race_id AND race_date = NEW.race_date
-          );
-        -- 残りの旧 entries を新しい race_date に更新
-        UPDATE race_entries SET race_date = NEW.race_date
-        WHERE race_id = NEW.race_id AND race_date = OLD.race_date;
-    END IF;
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-DROP TRIGGER IF EXISTS trg_sync_race_date ON races;
-CREATE TRIGGER trg_sync_race_date
-    AFTER UPDATE OF race_date ON races
-    FOR EACH ROW EXECUTE FUNCTION sync_race_date();
+-- 注: sync_race_date トリガーは廃止。
+-- race_id に開催日（YYYYMMDDJJRR）が含まれるため、同一 race_id で
+-- race_date が変更されることはない。順延レースは別 race_id として管理する。
 
 -- 血統名称更新伝播（horses.horse_name 更新時に子孫馬の血統名称を自動更新）
 CREATE OR REPLACE FUNCTION update_descendant_pedigree()

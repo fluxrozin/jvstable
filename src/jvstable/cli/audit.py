@@ -1,4 +1,4 @@
-"""check-integrity コマンド."""
+"""check-integrity / link-postponed コマンド."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from datetime import datetime
 
 from jvstable.cli._common import add_log_file_handler
 from jvstable.infra.database import create_engine_from_env
+from jvstable.loaders.races import link_postponed_races
 from jvstable.orchestration.audit import check_integrity, format_integrity_output
 
 logger = logging.getLogger(__name__)
@@ -45,3 +46,18 @@ def check_integrity_cmd(
 
     if not result["all_ok"]:
         raise SystemExit(1)
+
+
+def link_postponed_cmd(log_file: str | None = None) -> None:
+    """順延レースの postponed_to_date / original_date を一括設定する.
+
+    CANCELLED ↔ SCHEDULED/COMPLETED のペアを検出してリンクする。
+    """
+    add_log_file_handler(log_file)
+    engine = create_engine_from_env()
+    with engine.begin() as conn:
+        count = link_postponed_races(conn)
+    if count > 0:
+        print(f"順延リンクを {count} ペア設定した。")
+    else:
+        print("順延リンクの対象ペアなし。")

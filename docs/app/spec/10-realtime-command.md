@@ -94,7 +94,7 @@ uv run python -m jvstable.cli realtime [オプション]
 | `--once` | × | 1回実行して終了（スケジューリングしない） | false |
 | `--log-file PATH` | × | ログ出力先ファイル | `logs/jvstable.log` |
 
-**`--race-id` オプション**: netkeiba形式のレースID（YYYYJJKKDDRR）を指定して、特定レースの速報データを取得する。オンデマンド取得用であり、`--once` と併用することを前提とする。DBの `races` テーブルから日付を取得してJVRTOpenのkey形式に変換する。
+**`--race-id` オプション**: レースID（YYYYMMDDJJRR）を指定して、特定レースの速報データを取得する。オンデマンド取得用であり、`--once` と併用することを前提とする。race_id 自体が YYYYMMDDJJRR 形式であるため、JVRTOpen の key としてそのまま使用できる。netkeiba 形式（YYYYJJKKDDRR）が指定された場合は DB から変換する。
 
 #### dataspec の取得単位
 
@@ -617,11 +617,11 @@ def refresh_realtime(race_id: str | None = None) -> dict:
 
 ### 8.4 netkeiba形式からJVRTOpen key形式への変換
 
-`--race-id` オプションで指定されたnetkeiba形式のIDを、JVRTOpenのkey形式に変換する。
+`--race-id` オプションで指定された ID が netkeiba 形式（YYYYJJKKDDRR）の場合、DB を参照して JVRTOpen の key 形式に変換する。JVStable の race_id は YYYYMMDDJJRR 形式であり、JVRTOpen key と同一であるため、race_id がそのまま指定された場合は変換不要である。
 
 ```
-netkeiba形式: YYYYJJKKDDRR（年+競馬場+回次+日次+レース番号）
-JVRTOpen key: YYYYMMDDJJRR（年月日+競馬場+レース番号）
+JVStable race_id / JVRTOpen key: YYYYMMDDJJRR（年月日+競馬場+レース番号）
+netkeiba形式:                    YYYYJJKKDDRR（年+競馬場+回次+日次+レース番号）
 ```
 
 ```python

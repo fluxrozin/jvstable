@@ -14,7 +14,7 @@ from sqlalchemy import text
 
 def seed_race(
     conn: Any,
-    race_id: str = "202506030811",
+    race_id: str = "202506150611",
     race_date: str = "2025-06-15",
     course_cd: str = "06",
     race_number: int = 11,
@@ -43,7 +43,7 @@ def seed_race(
 
 def seed_race_entry(
     conn: Any,
-    race_id: str = "202506030811",
+    race_id: str = "202506150611",
     horse_cd: str = "2021100001",
     horse_number: int = 1,
     race_date: str = "2025-06-15",

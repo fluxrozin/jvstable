@@ -52,7 +52,7 @@ def test_race_id_string_from_dict_full() -> None:
         "nichiji": "2",
         "race_num": "11",
     }
-    assert race_id_string_from_dict(d) == "202505010211"
+    assert race_id_string_from_dict(d) == "202501290511"
 
 
 def test_race_id_string_from_dict_zfill() -> None:

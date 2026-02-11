@@ -18,7 +18,7 @@ from jvstable.loaders.speed_report import (
 from .conftest import seed_race, seed_race_entry, truncate_core
 
 # 共通テストデータ
-RACE_ID = "202506030811"
+RACE_ID = "202506150611"
 RACE_DATE = "2025-06-15"
 COURSE_CD = "06"
 

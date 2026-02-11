@@ -380,26 +380,11 @@ PostgreSQL の B-tree インデックスは差分更新に最適化されてお�
 
 ## 12. パフォーマンス最適化
 
-### race_date の冗長化と同期
+### race_date の冗長化
 
-`race_entries` テーブルに `race_date` を冗長化し、前走データ取得時の `races` テーブルとのJOINを回避する。`races.race_date` が更新された場合、トリガーで自動同期する。
+`race_entries` テーブルに `race_date` を冗長化し、前走データ取得時の `races` テーブルとの JOIN を回避する。
 
-```sql
-CREATE OR REPLACE FUNCTION sync_race_date()
-RETURNS TRIGGER AS $$
-BEGIN
-    IF TG_OP = 'UPDATE' AND OLD.race_date IS DISTINCT FROM NEW.race_date THEN
-        UPDATE race_entries SET race_date = NEW.race_date
-        WHERE race_id = NEW.race_id;
-    END IF;
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-CREATE TRIGGER trg_sync_race_date
-AFTER UPDATE OF race_date ON races
-FOR EACH ROW EXECUTE FUNCTION sync_race_date();
-```
+新設計では `race_id` に日付（YYYYMMDD）が埋め込まれているため、同一 `race_id` に対して `race_date` が変わることはない。順延レースは異なる `race_id`（異なる日付）として登録されるため、`race_date` の同期トリガー（旧 `sync_race_date`）は廃止した。
 
 ### 降順インデックス
 

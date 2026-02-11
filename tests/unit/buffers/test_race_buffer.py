@@ -28,6 +28,7 @@ class TestRaceBuffer:
         race_data = {
             "race_id": {
                 "year": "2024",
+                "month_day": "0101",
                 "jyo_cd": "05",
                 "kaiji": "1",
                 "nichiji": "1",
@@ -36,7 +37,7 @@ class TestRaceBuffer:
         }
         buf.buffer_race(race_data)
         assert buf.has_buffered_race
-        assert buf.current_race_id == "202405010101"
+        assert buf.current_race_id == "202401010501"
 
     def test_add_entry(self) -> None:
         """SE をバッファに追加できる."""
@@ -45,6 +46,7 @@ class TestRaceBuffer:
         race_data = {
             "race_id": {
                 "year": "2024",
+                "month_day": "0101",
                 "jyo_cd": "05",
                 "kaiji": "1",
                 "nichiji": "1",
@@ -68,7 +70,7 @@ class TestRaceBuffer:
 
         # build_race_params がパラメータ辞書を返すようにモック
         mock_build_params.return_value = {
-            "race_id": "202405010101",
+            "race_id": "202401010501",
             "race_date": "2024-01-01",
             "course_cd": "05",
         }
@@ -126,7 +128,7 @@ class TestRaceBufferExtended:
         engine.connect.return_value = mock_conn
 
         mock_build_params.return_value = {
-            "race_id": "202405010101",
+            "race_id": "202401010501",
             "race_date": "2024-01-01",
             "course_cd": "05",
         }
@@ -161,7 +163,7 @@ class TestRaceBufferExtended:
         engine.connect.return_value = mock_conn
 
         mock_build_params.return_value = {
-            "race_id": "202405010101",
+            "race_id": "202401010501",
             "race_date": "2024-01-01",
             "course_cd": "05",
         }
@@ -192,7 +194,7 @@ class TestRaceBufferExtended:
         buf.buffer_race(race2)  # これで race1 がペンディングに追加される
 
         assert mock_build_params.call_count == 1
-        assert buf.current_race_id == "202405010102"
+        assert buf.current_race_id == "202401010502"
 
     @patch(
         "jvstable.orchestration.buffers.race.loaders_races.sync_race_entries_redundant_batch"
@@ -229,7 +231,7 @@ class TestRaceBufferExtended:
         def side_effect(*args, **kwargs):
             call_count[0] += 1
             return {
-                "race_id": f"20240501010{call_count[0]}",
+                "race_id": f"20240101050{call_count[0]}",
                 "race_date": "2024-01-01",
                 "course_cd": "05",
             }
@@ -282,6 +284,7 @@ class TestRaceBufferConnFailure:
         buf._race_data = {
             "race_id": {
                 "year": "2024",
+                "month_day": "0101",
                 "jyo_cd": "05",
                 "kaiji": "1",
                 "nichiji": "1",

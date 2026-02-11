@@ -124,12 +124,10 @@ def fetch_race_realtime(request: RealtimeRequest) -> RealtimeResponse:
     race_id = request.race_id
     jvlink_key: str | None = None
 
-    # race_id の形式を判定（12桁でYYYYMMDD形式なら JVLink形式）
+    # race_id の形式を判定（12桁で5-8桁目がMMDD形式なら JVLink形式）
     if len(race_id) == 12:
-        # netkeiba形式かJVLink形式かを判定
-        # netkeiba形式: YYYYJJKKDDRR（JJ=競馬場, KK=回次, DD=日次, RR=レース番号）
-        # JVLink形式: YYYYMMDDJJRR（MMDD=月日, JJ=競馬場, RR=レース番号）
-        # 5-8桁目が月日（0101-1231）ならJVLink形式
+        # JVLink形式: YYYYMMDDJJRR（年+月日+場コード+レース番号）
+        # netkeiba形式の場合は DB から変換が必要
         middle = race_id[4:8]
         try:
             month = int(middle[:2])

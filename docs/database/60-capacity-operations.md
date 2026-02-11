@@ -595,7 +595,6 @@ docker exec jvstable-postgres pg_dump -U ${DB_USER} ${DB_NAME} | gzip > backup_$
 | `refresh_pedigree_closure(p_max_generation)` | 血統クロージャテーブルの再構築（3〜5 世代） |
 | `refresh_training_record_race_ids()` | `training_records.race_id` の紐付け更新（10 万件バッチ） |
 | `update_updated_at_column()` | `updated_at` カラム自動更新トリガー関数 |
-| `sync_race_date()` | `races.race_date` 更新時に `race_entries.race_date` を同期するトリガー関数 |
 | `update_descendant_pedigree()` | 馬名変更時に子孫の血統名を伝播するトリガー関数 |
 | `ensure_jockey_exists()` 等 | ゴーストレコード自動作成トリガー関数（4 種） |
 

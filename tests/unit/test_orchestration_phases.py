@@ -366,14 +366,14 @@ def test_handle_race_record_se_no_race_id(ctx_races) -> None:
 def test_handle_race_record_se_same_race_id(ctx_races) -> None:
     """SE で同じ race_id なら add_entry のみ."""
     rbuf = MagicMock()
-    rbuf.current_race_id = "202201010101"
+    rbuf.current_race_id = "202206010101"
     rbuf.has_buffered_race = True
     rbuf.buffered_race_data = None
     rbuf.buffered_se_count = 0
     with (
         patch(
             "jvstable.orchestration.phases._handlers.loaders_common.race_id_string_from_dict",
-            return_value="202201010101",
+            return_value="202206010101",
         ),
         patch.object(ctx_races, "ensure_race_buffer", return_value=rbuf),
     ):
@@ -387,14 +387,14 @@ def test_handle_race_record_se_same_race_id(ctx_races) -> None:
 def test_handle_race_record_se_different_race_id_flush(ctx_races) -> None:
     """SE で別 race_id ならフラッシュしてから buffer_race + add_entry."""
     rbuf = MagicMock()
-    rbuf.current_race_id = "202201010101"
+    rbuf.current_race_id = "202206010101"
     rbuf.has_buffered_race = True
     rbuf.buffered_race_data = {}
     rbuf.buffered_se_count = 5
     with (
         patch(
             "jvstable.orchestration.phases._handlers.loaders_common.race_id_string_from_dict",
-            return_value="202201010102",
+            return_value="202206010102",
         ),
         patch(
             "jvstable.orchestration.phases._handlers.loaders_races.minimal_race_data_from_se",
@@ -562,7 +562,7 @@ def test_handle_odds_record_h1(ctx_odds) -> None:
     """H1 で OddsBuffer.update_ticket_pools が呼び出される."""
     mock_buf = MagicMock()
     parsed = {
-        "race_id": "202501010101",
+        "race_id": "202506010101",
         "totals": {"win": 100, "place": 200},
         "refunds": {"win": 0, "place": 0},
     }
@@ -570,7 +570,7 @@ def test_handle_odds_record_h1(ctx_odds) -> None:
         result = handle_odds_record(ctx_odds, "H1", parsed)
     assert result is True
     mock_buf.update_ticket_pools.assert_called_once_with(
-        "202501010101",
+        "202506010101",
         {"win": 100, "place": 200},
         {"win": 0, "place": 0},
     )

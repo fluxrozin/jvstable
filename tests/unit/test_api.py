@@ -137,7 +137,7 @@ class TestFetchRaceRealtime:
             resp = client.post(
                 "/realtime/race",
                 json={
-                    "race_id": "202406010112",  # netkeiba形式
+                    "race_id": "202413010112",  # netkeiba形式（5-8桁が無効な月日→変換パスへ）
                     "save_to_db": True,
                 },
             )

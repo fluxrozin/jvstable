@@ -132,7 +132,7 @@ def test_build_race_context_valid() -> None:
         race_name_short_10,
         race_name_short_6,
     ) = ctx
-    assert race_id == "202505010211"
+    assert race_id == "202501290511"
     assert race_date == "2025-01-29"
     assert course_cd == "05"
     assert race_number == 11

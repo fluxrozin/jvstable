@@ -40,6 +40,7 @@ _PHASE_CHECK_TABLE: dict[str, str] = {
     "races": "races",
     "masters": "horses",
     "pedigree": "horses",
+    "stats": "races",
     "odds": "races",
     "mining": "races",
 }
@@ -76,7 +77,8 @@ def load_data(
     courses: str | None = None,
     log_file: str | None = None,
     *,
-    phase: Literal["masters", "races", "odds", "mining", "pedigree"] | None = None,
+    phase: Literal["masters", "races", "stats", "odds", "mining", "pedigree"]
+    | None = None,
     setup: bool = False,
     force: bool = False,
 ) -> None:
@@ -134,12 +136,19 @@ def load_data(
     phase_results: list[dict] = []
     try:
         if phase is None:
-            # フェーズ未指定: --setup でないときは日次更新としてマスタ増分・血統も含める（masters → pedigree → races → odds → mining）。
-            # --setup 時はマスタ・血統は別コマンドで1回だけ実行するため含めず、races → odds → mining のみ。
+            # フェーズ未指定: --setup でないときは日次更新としてマスタ増分・血統も含める（masters → pedigree → races → stats → odds → mining）。
+            # --setup 時はマスタ・血統は別コマンドで1回だけ実行するため含めず、races → stats → odds → mining のみ。
             if setup:
-                phases_to_run = ("races", "odds", "mining")
+                phases_to_run = ("races", "stats", "odds", "mining")
             else:
-                phases_to_run = ("masters", "pedigree", "races", "odds", "mining")
+                phases_to_run = (
+                    "masters",
+                    "pedigree",
+                    "races",
+                    "stats",
+                    "odds",
+                    "mining",
+                )
             for ph in phases_to_run:
                 if not force and is_phase_completed(start, end, ph, setup):
                     # 進捗上「完了済み」でも DB にデータが無い場合は
@@ -162,8 +171,8 @@ def load_data(
                         )
                         continue
 
-                # odds / mining は races が DB に存在しないと無駄になるため事前チェック
-                if ph in ("odds", "mining"):
+                # stats / odds / mining は races が DB に存在しないと無駄になるため事前チェック
+                if ph in ("stats", "odds", "mining"):
                     race_count = _count_races_in_period(loader.engine, start, end)
                     if race_count == 0:
                         logger.error(

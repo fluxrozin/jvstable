@@ -46,6 +46,7 @@ from jvstable.orchestration.phase_loaders import (
     load_odds_phase,
     load_pedigree_phase,
     load_races_phase,
+    load_stats_phase,
 )
 from jvstable.orchestration.progress import (
     get_progress_key,
@@ -140,7 +141,7 @@ class DataLoader:
         self,
         start_date: date,
         end_date: date,
-        phase: Literal["masters", "races", "odds", "mining", "pedigree"],
+        phase: Literal["masters", "races", "stats", "odds", "mining", "pedigree"],
         courses: Optional[List[str]],
         use_setup_for_race: bool,
     ) -> LoadConfig:
@@ -158,12 +159,15 @@ class DataLoader:
         """
         fromtime_masters = ""
         fromtime_pedigree = ""
+        fromtime_stats = ""
 
-        # masters / pedigree は常に差分取得を試みる（watermark があれば使用、なければ日付ベース）
+        # masters / pedigree / stats は常に差分取得を試みる（watermark があれば使用、なければ日付ベース）
         if phase == "masters":
             fromtime_masters = self._compute_fromtime_watermark("masters")
         elif phase == "pedigree":
             fromtime_pedigree = self._compute_fromtime_pedigree()
+        elif phase == "stats":
+            fromtime_stats = self._compute_fromtime_watermark("stats")
 
         # JV-Link の fromtime は「指定時刻より後」のデータのみ返す（指定日を含まない）解釈のため、
         # 開始日を含めるには前日 00:00:00 を指定する。
@@ -197,6 +201,7 @@ class DataLoader:
             fromtime=fromtime,
             fromtime_masters=fromtime_masters,
             fromtime_pedigree=fromtime_pedigree,
+            fromtime_stats=fromtime_stats,
             race_fromtime=race_fromtime,
             option=option,
             ctx=ctx,
@@ -208,7 +213,9 @@ class DataLoader:
         end_date: date,
         courses: Optional[List[str]] = None,
         *,
-        phase: Literal["masters", "races", "odds", "mining", "pedigree"] = "races",
+        phase: Literal[
+            "masters", "races", "stats", "odds", "mining", "pedigree"
+        ] = "races",
         use_setup_for_race: bool = False,
     ) -> Optional[Dict[str, Any]]:
         """
@@ -252,6 +259,8 @@ class DataLoader:
             target_desc = "データ種別 DIFF→DIFN, レコード種別 UM/KS/CH/BN/BR → horses/jockeys/trainers/owners/breeders"
         elif phase == "races":
             target_desc = None  # 取得対象は2行で出力する
+        elif phase == "stats":
+            target_desc = "データ種別 SNAP→SNPN, レコード種別 CK → race_entry_stats"
         elif phase == "mining":
             target_desc = "データ種別 MING, レコード種別 DM/TM → dm_mining_predictions/tm_mining_predictions"
         elif phase == "pedigree":
@@ -273,10 +282,10 @@ class DataLoader:
         )
         if not self._phase_order_logged:
             logger.info(
-                "推奨フェーズ実行順序: masters → pedigree → races → odds → mining"
+                "推奨フェーズ実行順序: masters → pedigree → races → stats → odds → mining"
             )
             self._phase_order_logged = True
-        if phase in ("masters", "odds", "mining", "pedigree"):
+        if phase in ("masters", "stats", "odds", "mining", "pedigree"):
             logger.info("取得対象: %s", target_desc)
         elif phase == "races":
             logger.info(
@@ -290,6 +299,8 @@ class DataLoader:
                 return load_masters_phase(config, started_at)
             if phase == "pedigree":
                 return load_pedigree_phase(config, started_at)
+            if phase == "stats":
+                return load_stats_phase(config, started_at)
             if phase == "mining":
                 return load_mining_phase(config, started_at)
 

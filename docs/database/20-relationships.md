@@ -533,7 +533,6 @@ CREATE UNIQUE INDEX idx_race_entries_tentative ON race_entries (race_id, horse_c
 
 | トリガー名 | テーブル | タイミング | 目的 | 関数名 |
 |-----------|---------|----------|------|--------|
-| `trg_sync_race_date` | `races` | AFTER UPDATE OF date | `race_entries.race_date`の同期 | `sync_race_date()` |
 | `trg_update_descendant_pedigree` | `horses` | AFTER UPDATE（`horse_name`変更時） | 血統名称の更新伝播 | `update_descendant_pedigree()` |
 | `trg_ensure_jockey_exists_before_insert` | `race_entries` | BEFORE INSERT OR UPDATE | ゴーストレコード作成（騎手） | `ensure_jockey_exists()` |
 | `trg_ensure_trainer_exists_before_insert` | `race_entries` | BEFORE INSERT OR UPDATE | ゴーストレコード作成（調教師） | `ensure_trainer_exists()` |
@@ -548,17 +547,7 @@ CREATE UNIQUE INDEX idx_race_entries_tentative ON race_entries (race_id, horse_c
 
 ### 8.3 トリガー詳細
 
-#### 8.3.1 `trg_sync_race_date`（race_date同期）
-
-**実装箇所**: `schemas/init.sql`
-
-**目的**: `races.race_date`が更新された際に、関連する`race_entries.race_date`を自動的に同期する。
-
-**定義場所**: [11-tables-races.md](11-tables-races.md#race_dateの同期メカニズム)
-
-**動作**: `races.race_date`が変更された場合、同じ`race_id`を持つすべての`race_entries`レコードの`race_date`を更新する。
-
-#### 8.3.2 `trg_update_descendant_pedigree`（血統名称更新伝播）
+#### 8.3.1 `trg_update_descendant_pedigree`（血統名称更新伝播）
 
 **実装箇所**: `schemas/init.sql`
 
@@ -568,7 +557,7 @@ CREATE UNIQUE INDEX idx_race_entries_tentative ON race_entries (race_id, horse_c
 
 **動作**: 親馬の`horse_name`が変更された場合、1代目（`sire_name`, `dam_name`）、2代目（`sire_sire_name`等）、3代目（`sire_sire_sire_name`等）の全14カラムを対象に更新する。トリガーの`WHEN`句で`OLD.horse_name IS DISTINCT FROM NEW.horse_name`を条件としており、名称変更時のみ発火する。
 
-#### 8.3.3 ゴーストレコード作成トリガー
+#### 8.3.2 ゴーストレコード作成トリガー
 
 **実装箇所**: `schemas/init.sql`
 

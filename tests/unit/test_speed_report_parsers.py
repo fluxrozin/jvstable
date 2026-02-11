@@ -36,7 +36,7 @@ def test_parse_wh_minimal() -> None:
     result = parse_wh(data)
     assert result is not None
     assert result.get("record_spec") == "WH"
-    assert result.get("race_id") == "202605010111"
+    assert result.get("race_id") == "202601300511"
     rows = result.get("rows") or []
     assert len(rows) >= 1
     row = next((r for r in rows if r.get("horse_number") == 1), None)
@@ -69,7 +69,7 @@ def test_parse_we_minimal() -> None:
     result = parse_we(data)
     assert result is not None
     assert result.get("record_spec") == "WE"
-    assert result.get("race_id_prefix") == "2026050101"
+    assert result.get("race_id_prefix") == "2026013005"
     assert result.get("weather_cd") == "3"
     assert result.get("track_condition_cd") in ("2", "1")
     assert result.get("track_moisture") == "1"
@@ -131,7 +131,7 @@ def test_parse_tc_minimal() -> None:
     result = parse_tc(data)
     assert result is not None
     assert result.get("record_spec") == "TC"
-    assert result.get("race_id") == "202605010111"
+    assert result.get("race_id") == "202605010511"
     assert result.get("start_time") == "1435"
     assert result.get("start_time_before") == "1430"
 

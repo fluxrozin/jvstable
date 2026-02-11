@@ -234,7 +234,7 @@ class TestHandleJgRecord:
     def test_jg_with_valid_data(self, ctx_races) -> None:
         """JG で有効なデータが処理される."""
         parsed = {
-            "race_id": "202401010101",
+            "race_id": "202406010101",
             "horse_cd": "1234567890",
             "entry_status": "2",  # 除外を示す値
         }
@@ -245,7 +245,7 @@ class TestHandleJgRecord:
     def test_jg_without_entry_status(self, ctx_races) -> None:
         """JG で entry_status が None のとき True（カウントのみ）."""
         parsed = {
-            "race_id": "202401010101",
+            "race_id": "202406010101",
             "horse_cd": "1234567890",
             "entry_status": None,
         }
@@ -288,7 +288,7 @@ class TestHandleOddsRecordEdgeCases:
         """H6 で update_ticket_pools が呼ばれる."""
         mock_buf = MagicMock()
         parsed = {
-            "race_id": "202501010101",
+            "race_id": "202506010101",
             "totals": {"win": 100},
             "refunds": {},
         }
@@ -314,7 +314,7 @@ class TestHandleRaceRecordEdgeCases:
         rbuf.has_buffered_race = True
         rbuf.buffered_race_data = {"race_id": {"year": "2023"}}
         rbuf.buffered_se_count = 3
-        rbuf.current_race_id = "202301010101"
+        rbuf.current_race_id = "202306010101"
         with (
             patch.object(ctx_races, "ensure_race_buffer", return_value=rbuf),
             patch(
@@ -338,7 +338,7 @@ class TestHandleRaceRecordEdgeCases:
         with (
             patch(
                 "jvstable.orchestration.phases._handlers.loaders_common.race_id_string_from_dict",
-                return_value="202401010101",
+                return_value="202406010101",
             ),
             patch(
                 "jvstable.orchestration.phases._handlers.loaders_races.minimal_race_data_from_se",

@@ -216,17 +216,19 @@ def ymd_to_date(ymd_str: str) -> Optional[str]:
 
 
 def race_id_from_data(data: bytes, offset: int = 11) -> Optional[str]:
-    """data の offset から RACE_ID（16バイト）を読み、12文字の race_id を返す."""
+    """data の offset から RACE_ID（16バイト）を読み、12文字の race_id を返す.
+
+    フォーマット: YYYYMMDDJJRR（年+月日+場コード+レース番号）
+    """
     if offset + 16 > len(data):
         return None
     year = extract_string(data, offset, 4)
+    month_day = extract_string(data, offset + 4, 4)
     jyo_cd = extract_string(data, offset + 8, 2)
-    kaiji = extract_string(data, offset + 10, 2).zfill(2)
-    nichiji = extract_string(data, offset + 12, 2).zfill(2)
     race_num = extract_string(data, offset + 14, 2).zfill(2)
-    if not all([year, jyo_cd]):
+    if not all([year, month_day, jyo_cd]):
         return None
-    return f"{year}{jyo_cd}{kaiji}{nichiji}{race_num}"
+    return f"{year}{month_day}{jyo_cd}{race_num}"
 
 
 def race_date_from_data(data: bytes, offset: int = 11) -> Optional[str]:

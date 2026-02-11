@@ -68,7 +68,7 @@ async def api_error_logs_nav_badge(request: Request) -> HTMLResponse:
     summary = get_error_logs_summary()
     total = summary.get("total", 0)
     if total > 0:
-        return HTMLResponse(f'<span class="badge badge-error badge-sm">{total}</span>')
+        return HTMLResponse(f'<span class="badge bg-danger">{total}</span>')
     return HTMLResponse("")
 
 

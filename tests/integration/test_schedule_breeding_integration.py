@@ -14,10 +14,10 @@ from jvstable.loaders.schedule import apply_ys_schedule
 
 from .conftest import seed_race, seed_race_entry, truncate_core
 
-RACE_ID = "202506030811"
+RACE_ID = "202506150611"
 RACE_DATE = "2025-06-15"
 COURSE_CD = "06"
-PREFIX = "2025060308"  # 先頭 10 文字
+PREFIX = "2025061506"  # 先頭 10 文字
 
 
 def _setup_race_with_entries(conn, num_entries: int = 2) -> None:

@@ -478,7 +478,7 @@ results = update_all_derived_columns(engine, force=False)
 ## 9. スキーマとの対応
 
 - **正本**: `schemas/init.sql` と設計書（`docs/database/10〜13`）
-- **race_id 形式**: YYYYKKJJRRNN（12 桁文字列）
+- **race_id 形式**: YYYYMMDDJJRR（12 桁文字列、年+月日+場コード+レース番号）
 - **シード**: `schemas/seeds/code_masters.sql`
 - **マイグレーション**: 既存 DB には Alembic で ALTER TABLE 等を適用（`alembic/` 参照）
 

@@ -448,7 +448,7 @@ def test_parse_rc_minimal() -> None:
     assert result.get("distance") == 1200
     assert result.get("record_category") == "1"
     assert result.get("record_time") == "1085"
-    assert result.get("set_race_id") == "202405010111"
+    assert result.get("set_race_id") == "202401070511"
     assert result.get("set_date") == "2024-01-07"
 
 
@@ -771,7 +771,7 @@ def test_parse_jg_minimal() -> None:
     result = parse_jg(data)
     assert result is not None
     assert result.get("record_spec") == "JG"
-    assert result.get("race_id") == "202505010211"
+    assert result.get("race_id") == "202501290511"
     assert result.get("horse_cd") == "1234567890"
     assert result.get("horse_name") == "サンプル馬"
     assert result.get("entry_status") == "2"
@@ -811,11 +811,11 @@ def test_parse_record_routes_jg() -> None:
     result = parse_record(data)
     assert result is not None
     assert result.get("record_spec") == "JG"
-    assert result.get("race_id") == "202506010101"
+    assert result.get("race_id") == "202501310601"
 
 
-def test_parse_record_ra_and_race_id_format_yyykkjjrrnn() -> None:
-    """parse_record(RA): race_id を YYYYKKJJRRNN（12文字）で組み立てられる."""
+def test_parse_record_ra_and_race_id_format_yyyymmddjjrr() -> None:
+    """parse_record(RA): race_id を YYYYMMDDJJRR（12文字）で組み立てられる."""
     # RA 最小: ヘッダ + RACE_ID(11〜26) + RACE_INFO(28〜614) → 615バイト以上
     base = bytearray(620)
     base[0:2] = b"RA"
@@ -833,13 +833,12 @@ def test_parse_record_ra_and_race_id_format_yyykkjjrrnn() -> None:
     assert result.get("record_spec") == "RA"
     rid = result.get("race_id") or {}
     year = rid.get("year", "")
+    month_day = rid.get("month_day", "")
     jyo_cd = rid.get("jyo_cd", "")
-    kaiji = (rid.get("kaiji") or "").zfill(2)
-    nichiji = (rid.get("nichiji") or "").zfill(2)
     race_num = (rid.get("race_num") or "").zfill(2)
-    race_id = f"{year}{jyo_cd}{kaiji}{nichiji}{race_num}"
+    race_id = f"{year}{month_day}{jyo_cd}{race_num}"
     assert len(race_id) == 12, "race_id は12文字であること"
-    assert race_id == "202505010211", "YYYYKKJJRRNN 形式であること"
+    assert race_id == "202501290511", "YYYYMMDDJJRR 形式であること"
     assert result.get("jv_created_date") == "2024-01-01"
 
 
@@ -897,7 +896,7 @@ def test_parse_o1_minimal() -> None:
     result = parse_o1(data)
     assert result is not None
     assert result.get("record_spec") == "O1"
-    assert result.get("race_id") == "202505010211"
+    assert result.get("race_id") == "202501290511"
     assert result.get("race_date") == "2025-01-29"
     assert result.get("data_kbn") == "1"
     assert result.get("announcement_time") == "01291530"
@@ -940,7 +939,7 @@ def test_parse_o2_minimal() -> None:
     result = parse_o2(data)
     assert result is not None
     assert result.get("record_spec") == "O2"
-    assert result.get("race_id") == "202506010105"
+    assert result.get("race_id") == "202501300605"
     rows = result.get("rows") or []
     assert len(rows) >= 1
     row = rows[0]
@@ -970,7 +969,7 @@ def test_parse_hr_minimal() -> None:
     result = parse_hr(data)
     assert result is not None
     assert result.get("record_spec") == "HR"
-    assert result.get("race_id") == "202501010101"
+    assert result.get("race_id") == "202502010101"
     rows = result.get("rows") or []
     assert len(rows) >= 1
     row = rows[0]
@@ -1000,7 +999,7 @@ def test_parse_h1_minimal() -> None:
     result = parse_h1(data)
     assert result is not None
     assert result.get("record_spec") == "H1"
-    assert result.get("race_id") == "202505010208"
+    assert result.get("race_id") == "202503010508"
     assert isinstance(result.get("totals"), dict)
     assert isinstance(result.get("refunds"), dict)
 
@@ -1022,7 +1021,7 @@ def test_parse_h6_minimal() -> None:
     result = parse_h6(data)
     assert result is not None
     assert result.get("record_spec") == "H6"
-    assert result.get("race_id") == "202505010208"
+    assert result.get("race_id") == "202503010508"
     assert isinstance(result.get("totals"), dict)
     assert isinstance(result.get("refunds"), dict)
 
@@ -1365,7 +1364,7 @@ def test_parse_dm_minimal() -> None:
     result = parse_dm(bytes(data))
     assert result is not None
     assert result.get("record_spec") == "DM"
-    assert result.get("race_id") == "202405010112"
+    assert result.get("race_id") == "202405010512"
     entries = result.get("entries") or []
     assert len(entries) >= 1
     entry = entries[0]
@@ -1435,7 +1434,7 @@ def test_parse_tm_minimal() -> None:
     result = parse_tm(bytes(data))
     assert result is not None
     assert result.get("record_spec") == "TM"
-    assert result.get("race_id") == "202405010112"
+    assert result.get("race_id") == "202405010512"
     entries = result.get("entries") or []
     assert len(entries) >= 1
     entry = entries[0]
@@ -1727,7 +1726,7 @@ def test_common_race_id_from_data() -> None:
     from jvstable.parsers._common import race_id_from_data
 
     data = b"2025" + b"0129" + b"05" + b"01" + b"02" + b"11"
-    assert race_id_from_data(data, 0) == "202505010211"
+    assert race_id_from_data(data, 0) == "202501290511"
     assert race_id_from_data(b"12", 0) is None
 
 

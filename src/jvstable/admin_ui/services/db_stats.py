@@ -75,19 +75,25 @@ def get_record_counts(engine: Engine | None = None) -> dict[str, int]:
 def get_all_table_stats(engine: Engine | None = None) -> list[dict[str, Any]]:
     """すべてのテーブルの詳細統計を取得.
 
+    パーティションテーブルは親子関係を含めて返す。
+    親テーブルの統計値には子パーティションの合計が反映される。
+
     Returns:
         テーブル統計のリスト。各要素は以下のキーを持つ:
         - table_name: テーブル名
-        - row_count: 推定行数（pg_classより高速取得）
+        - row_count: 推定行数（親テーブルは子の合計）
+        - column_count: カラム数
         - table_size: テーブルサイズ（人間が読みやすい形式）
-        - table_size_bytes: テーブルサイズ（バイト）
-        - dead_tuples: デッドタプル数
-        - seq_scan: シーケンススキャン回数
-        - idx_scan: インデックススキャン回数
-        - n_tup_ins: 挿入行数（累積）
-        - last_analyze: 最終ANALYZE日時
-        - last_vacuum: 最終VACUUM日時
-        - is_partitioned: パーティションテーブルか
+        - table_size_bytes: テーブルサイズ（バイト。親は pg_total_relation_size で子を含む）
+        - dead_tuples: デッドタプル数（親テーブルは子の合計）
+        - seq_scan: シーケンススキャン回数（親テーブルは子の合計）
+        - idx_scan: インデックススキャン回数（親テーブルは子の合計）
+        - n_tup_ins: 挿入行数・累積（親テーブルは子の合計）
+        - last_analyze: 最終ANALYZE日時（親テーブルは子の中で最新）
+        - last_vacuum: 最終VACUUM日時（親テーブルは子の中で最新）
+        - is_partitioned: パーティション親テーブルか
+        - parent_table_name: 親テーブル名（子パーティションのみ、それ以外は None）
+        - children: 子テーブルのリスト（親テーブルのみ、それ以外は空リスト）
     """
     if engine is None:
         engine = get_engine()
@@ -95,7 +101,6 @@ def get_all_table_stats(engine: Engine | None = None) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     try:
         with engine.connect() as conn:
-            # 最適化版：サイズ計算を1回に、カラム数はpg_attributeから高速取得
             result = conn.execute(
                 text(
                     """
@@ -129,10 +134,13 @@ def get_all_table_stats(engine: Engine | None = None) -> list[dict[str, Any]]:
                         COALESCE(s.n_tup_ins, 0) AS n_tup_ins,
                         s.last_analyze,
                         s.last_autovacuum AS last_vacuum,
-                        t.is_partitioned
+                        t.is_partitioned,
+                        parent_c.relname AS parent_table_name
                     FROM base_tables t
                     LEFT JOIN pg_stat_user_tables s ON s.relid = t.oid
                     LEFT JOIN column_counts cc ON cc.attrelid = t.oid
+                    LEFT JOIN pg_inherits inh ON inh.inhrelid = t.oid
+                    LEFT JOIN pg_class parent_c ON parent_c.oid = inh.inhparent
                     ORDER BY t.size_bytes DESC
                     """
                 )
@@ -153,6 +161,8 @@ def get_all_table_stats(engine: Engine | None = None) -> list[dict[str, Any]]:
                         "last_analyze": (row[9].isoformat() if row[9] else None),
                         "last_vacuum": (row[10].isoformat() if row[10] else None),
                         "is_partitioned": row[11],
+                        "parent_table_name": row[12],
+                        "children": [],
                     }
                 )
 
@@ -160,7 +170,59 @@ def get_all_table_stats(engine: Engine | None = None) -> list[dict[str, Any]]:
         logger.exception("テーブル統計取得エラー: %s", e)
         return []
 
-    return results
+    return _group_partition_tables(results)
+
+
+def _group_partition_tables(
+    tables: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """パーティション親テーブルに子テーブルをネストし、親の統計値を子の合計で上書きする.
+
+    親テーブルの pg_total_relation_size は既に子を含むためサイズはそのまま使う。
+    行数・デッドタプル・スキャン回数・挿入数は子の合計に置換する。
+    last_analyze / last_vacuum は子の中で最新の値を採用する。
+    """
+    parent_map: dict[str, dict[str, Any]] = {}
+    top_level: list[dict[str, Any]] = []
+
+    # 1. 親テーブルをマップに登録
+    for t in tables:
+        if t["is_partitioned"]:
+            parent_map[t["table_name"]] = t
+
+    # 2. 子テーブルを親に紐付け
+    for t in tables:
+        parent_name = t["parent_table_name"]
+        if parent_name and parent_name in parent_map:
+            parent_map[parent_name]["children"].append(t)
+        elif not t["parent_table_name"]:
+            top_level.append(t)
+        else:
+            # 親がマップにない場合（通常起こらない）はトップレベルに配置
+            top_level.append(t)
+
+    # 3. 親テーブルの統計値を子の合計で上書き
+    for parent in parent_map.values():
+        children = parent["children"]
+        if children:
+            parent["row_count"] = sum(c["row_count"] for c in children)
+            parent["dead_tuples"] = sum(c["dead_tuples"] for c in children)
+            parent["seq_scan"] = sum(c["seq_scan"] for c in children)
+            parent["idx_scan"] = sum(c["idx_scan"] for c in children)
+            parent["n_tup_ins"] = sum(c["n_tup_ins"] for c in children)
+
+            # last_analyze / last_vacuum は子の中で最新
+            analyzes = [c["last_analyze"] for c in children if c["last_analyze"]]
+            parent["last_analyze"] = max(analyzes) if analyzes else None
+            vacuums = [c["last_vacuum"] for c in children if c["last_vacuum"]]
+            parent["last_vacuum"] = max(vacuums) if vacuums else None
+
+            # 子をサイズ降順でソート
+            parent["children"].sort(key=lambda c: c["table_size_bytes"], reverse=True)
+
+    # サイズ降順でソート
+    top_level.sort(key=lambda t: t["table_size_bytes"], reverse=True)
+    return top_level
 
 
 def get_database_summary(engine: Engine | None = None) -> dict[str, Any]:

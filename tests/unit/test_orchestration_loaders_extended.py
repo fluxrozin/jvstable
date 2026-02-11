@@ -54,7 +54,7 @@ def _make_config(
 
 
 class TestLoadPedigreePhase:
-    """load_pedigree_phase のテスト."""
+    """load_pedigree_phase のテスト（BLOD → BLDN 2 段階取得）."""
 
     @patch(
         "jvstable.orchestration.phase_loaders.pedigree.set_etl_watermark",
@@ -69,7 +69,7 @@ class TestLoadPedigreePhase:
     def test_no_data_returns_metrics(
         self, mock_progress: MagicMock, mock_save: MagicMock, mock_wm: MagicMock
     ) -> None:
-        """データなしのときメトリクス辞書を返す."""
+        """BLOD/BLDN 両方データなしのときメトリクス辞書を返す."""
         from jvstable.orchestration.phase_loaders.pedigree import load_pedigree_phase
 
         api = MagicMock()
@@ -78,6 +78,8 @@ class TestLoadPedigreePhase:
         result = load_pedigree_phase(config, 0.0)
         assert result is not None
         assert result["phase"] == "pedigree"
+        # BLOD と BLDN の 2 回ダンプが試行される
+        assert api.dump_data.call_count == 2
 
     @patch(
         "jvstable.orchestration.phase_loaders.pedigree.set_etl_watermark",
@@ -89,10 +91,10 @@ class TestLoadPedigreePhase:
         "jvstable.orchestration.phase_loaders.pedigree.load_progress",
         return_value={},
     )
-    def test_with_data_calls_read_and_save(
+    def test_with_data_calls_read_and_save_twice(
         self, mock_progress: MagicMock, mock_save: MagicMock, mock_wm: MagicMock
     ) -> None:
-        """データがあるとき read_and_save_data が呼ばれる."""
+        """BLOD/BLDN 両方にデータがあるとき read_and_save_data が 2 回呼ばれる."""
         from jvstable.orchestration.phase_loaders.pedigree import load_pedigree_phase
 
         api = MagicMock()
@@ -106,7 +108,14 @@ class TestLoadPedigreePhase:
         with patch("os.path.exists", return_value=False):
             result = load_pedigree_phase(config, 0.0)
         assert result is not None
-        read_and_save.assert_called_once()
+        # BLOD + BLDN で 2 回呼ばれる
+        assert read_and_save.call_count == 2
+        # 1 回目は BLOD
+        first_call_opts = read_and_save.call_args_list[0][0][0]
+        assert first_call_opts.current_dataspec == "BLOD"
+        # 2 回目は BLDN
+        second_call_opts = read_and_save.call_args_list[1][0][0]
+        assert second_call_opts.current_dataspec == "BLDN"
 
     @patch(
         "jvstable.orchestration.phase_loaders.pedigree.set_etl_watermark",
@@ -118,10 +127,42 @@ class TestLoadPedigreePhase:
         "jvstable.orchestration.phase_loaders.pedigree.load_progress",
         return_value={},
     )
-    def test_dump_error_returns_metrics(
+    def test_blod_only_data(
         self, mock_progress: MagicMock, mock_save: MagicMock, mock_wm: MagicMock
     ) -> None:
-        """ダンプエラー時もメトリクスを返す."""
+        """BLOD のみデータがある場合でも正常終了する."""
+        from jvstable.orchestration.phase_loaders.pedigree import load_pedigree_phase
+
+        api = MagicMock()
+        blod_result = make_dump_result(read_count=3, output_path="blod.jsonl")
+        bldn_result = make_dump_result(read_count=0)
+        api.dump_data.side_effect = [blod_result, bldn_result]
+        read_and_save = MagicMock()
+        ctx = ExecutionContext(read_and_save_data=read_and_save)
+        config = _make_config(api=api, phase="pedigree", ctx=ctx)
+
+        with patch("os.path.exists", return_value=False):
+            result = load_pedigree_phase(config, 0.0)
+        assert result is not None
+        # BLOD のみ処理
+        read_and_save.assert_called_once()
+        opts = read_and_save.call_args[0][0]
+        assert opts.current_dataspec == "BLOD"
+
+    @patch(
+        "jvstable.orchestration.phase_loaders.pedigree.set_etl_watermark",
+    )
+    @patch(
+        "jvstable.orchestration.phase_loaders.pedigree.save_progress_run",
+    )
+    @patch(
+        "jvstable.orchestration.phase_loaders.pedigree.load_progress",
+        return_value={},
+    )
+    def test_dump_error_both_streams_returns_metrics(
+        self, mock_progress: MagicMock, mock_save: MagicMock, mock_wm: MagicMock
+    ) -> None:
+        """BLOD/BLDN 両方でダンプエラー時もメトリクスを返す."""
         from jvstable.orchestration.phase_loaders.pedigree import load_pedigree_phase
 
         api = MagicMock()
@@ -131,6 +172,37 @@ class TestLoadPedigreePhase:
             result = load_pedigree_phase(config, 0.0)
         assert result is not None
         assert result["phase"] == "pedigree"
+
+    @patch(
+        "jvstable.orchestration.phase_loaders.pedigree.set_etl_watermark",
+    )
+    @patch(
+        "jvstable.orchestration.phase_loaders.pedigree.save_progress_run",
+    )
+    @patch(
+        "jvstable.orchestration.phase_loaders.pedigree.load_progress",
+        return_value={},
+    )
+    def test_blod_error_bldn_ok(
+        self, mock_progress: MagicMock, mock_save: MagicMock, mock_wm: MagicMock
+    ) -> None:
+        """BLOD がエラーでも BLDN で処理を継続する."""
+        from jvstable.orchestration.phase_loaders.pedigree import load_pedigree_phase
+
+        api = MagicMock()
+        bldn_result = make_dump_result(read_count=5, output_path="bldn.jsonl")
+        api.dump_data.side_effect = [RuntimeError("blod error"), bldn_result]
+        read_and_save = MagicMock()
+        ctx = ExecutionContext(read_and_save_data=read_and_save)
+        config = _make_config(api=api, phase="pedigree", ctx=ctx)
+
+        with patch("os.path.exists", return_value=False):
+            result = load_pedigree_phase(config, 0.0)
+        assert result is not None
+        # BLDN のみ処理
+        read_and_save.assert_called_once()
+        opts = read_and_save.call_args[0][0]
+        assert opts.current_dataspec == "BLDN"
 
 
 # ===================================================================

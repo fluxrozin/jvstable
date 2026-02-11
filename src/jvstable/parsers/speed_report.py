@@ -74,17 +74,15 @@ def parse_wh(data: bytes) -> Optional[dict[str, Any]]:
 
 
 def _race_id2_from_data(data: bytes, offset: int) -> Optional[str]:
-    """RACE_ID2（14バイト: Year, MonthDay, JyoCD, Kaiji, Nichiji）から race_id プレフィックスを返す. レース番号なしなので YYYYKKJJRR の10文字."""
+    """RACE_ID2（14バイト: Year, MonthDay, JyoCD, Kaiji, Nichiji）から race_id プレフィックスを返す. YYYYMMDDJJ の10文字."""
     if offset + 14 > len(data):
         return None
     year = extract_string(data, offset, 4)
     month_day = extract_string(data, offset + 4, 4)
     jyo_cd = extract_string(data, offset + 8, 2)
-    kaiji = extract_string(data, offset + 10, 2)
-    nichiji = extract_string(data, offset + 12, 2)
     if not year or not month_day or not jyo_cd:
         return None
-    return f"{year}{jyo_cd}{kaiji}{nichiji}"
+    return f"{year}{month_day}{jyo_cd}"
 
 
 def parse_we(data: bytes) -> Optional[dict[str, Any]]:

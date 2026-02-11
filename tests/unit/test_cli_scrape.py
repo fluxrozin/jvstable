@@ -72,8 +72,8 @@ class TestSaveRaceNamesToDb:
     def test_save_race_names_to_db_success(self) -> None:
         """正常にレース名を保存できる."""
         entries = [
-            MagicMock(race_id="202405010211", race_name="レース名1"),
-            MagicMock(race_id="202405010212", race_name="レース名2"),
+            MagicMock(race_id="202405010511", race_name="レース名1"),
+            MagicMock(race_id="202405010512", race_name="レース名2"),
         ]
 
         engine = MagicMock()
@@ -112,8 +112,8 @@ class TestSaveRaceNamesToDb:
     def test_save_race_names_to_db_partial_update(self) -> None:
         """一部のレースのみ更新される場合."""
         entries = [
-            MagicMock(race_id="202405010211", race_name="レース名1"),
-            MagicMock(race_id="202405010212", race_name="レース名2"),
+            MagicMock(race_id="202405010511", race_name="レース名1"),
+            MagicMock(race_id="202405010512", race_name="レース名2"),
         ]
 
         engine = MagicMock()
@@ -225,14 +225,14 @@ class TestSaveDanwaToDb:
         """正常に談話を保存できる."""
         entries = [
             MagicMock(
-                race_id="202405010211",
+                race_id="202405010511",
                 horse_number=1,
                 discourse_evaluation="好走",
                 stable_comment_source="keibabook",
                 stable_comment="コメント1",
             ),
             MagicMock(
-                race_id="202405010211",
+                race_id="202405010511",
                 horse_number=2,
                 discourse_evaluation="要注意",
                 stable_comment_source="keibabook",
@@ -277,7 +277,7 @@ class TestSaveDanwaToDb:
         """UPSERTで既存レコードを更新できる."""
         entries = [
             MagicMock(
-                race_id="202405010211",
+                race_id="202405010511",
                 horse_number=1,
                 discourse_evaluation="好走",
                 stable_comment_source="keibabook",
@@ -319,9 +319,9 @@ class TestGetRaceIdsForDate:
         engine.connect.return_value = cm
 
         rows = [
-            ("202405010211",),
-            ("202405010212",),
-            ("202405010213",),
+            ("202405010511",),
+            ("202405010512",),
+            ("202405010513",),
         ]
         result = MagicMock()
         result.fetchall.return_value = rows
@@ -335,7 +335,7 @@ class TestGetRaceIdsForDate:
         ):
             race_ids = _get_race_ids_for_date("2024-05-01")
 
-            assert race_ids == ["202405010211", "202405010212", "202405010213"]
+            assert race_ids == ["202405010511", "202405010512", "202405010513"]
             call_args = conn.execute.call_args
             assert call_args[0][1]["target_date"] == "2024-05-01"
             mock_logger.info.assert_called_once()
@@ -374,8 +374,8 @@ class TestGetRaceIdsMissingDanwa:
         engine.connect.return_value = cm
 
         rows = [
-            ("202405010211",),
-            ("202405010212",),
+            ("202405010511",),
+            ("202405010512",),
         ]
         result = MagicMock()
         result.fetchall.return_value = rows
@@ -389,7 +389,7 @@ class TestGetRaceIdsMissingDanwa:
         ):
             race_ids = _get_race_ids_missing_danwa(setup=True)
 
-            assert race_ids == ["202405010211", "202405010212"]
+            assert race_ids == ["202405010511", "202405010512"]
             call_args = conn.execute.call_args
             assert "INTERVAL" not in str(call_args[0][0])
             mock_logger.info.assert_called_once()
@@ -403,7 +403,7 @@ class TestGetRaceIdsMissingDanwa:
         cm.__exit__ = MagicMock(return_value=False)
         engine.connect.return_value = cm
 
-        rows = [("202405010211",)]
+        rows = [("202405010511",)]
         result = MagicMock()
         result.fetchall.return_value = rows
         conn.execute.return_value = result
@@ -416,7 +416,7 @@ class TestGetRaceIdsMissingDanwa:
         ):
             race_ids = _get_race_ids_missing_danwa(setup=False)
 
-            assert race_ids == ["202405010211"]
+            assert race_ids == ["202405010511"]
             call_args = conn.execute.call_args
             assert "INTERVAL '3 days'" in str(call_args[0][0])
             mock_logger.info.assert_called_once()

@@ -5,275 +5,604 @@ from __future__ import annotations
 from datetime import date
 from unittest.mock import MagicMock, patch
 
-from jvstable.orchestration.audit import check_integrity, format_integrity_output
+
+from jvstable.orchestration.audit import (
+    _check_duplicate_entries,
+    _check_odds_race_date_mismatches,
+    _check_orphaned_records,
+    _check_post_data_missing,
+    _check_race_date_mismatches,
+    _check_races_without_entries,
+    _check_redundant_field_mismatches,
+    _check_state_conflicts,
+    check_integrity,
+    format_integrity_output,
+)
+
+# ---------------------------------------------------------------------------
+# ヘルパー: check_integrity のモック
+# ---------------------------------------------------------------------------
+
+_PATCH_BASE = "jvstable.orchestration.audit"
 
 
-def test_check_integrity_all_ok() -> None:
-    """不整合がない場合 all_ok=True を返す."""
+def _mock_engine() -> MagicMock:
+    """テスト用の Engine モックを返す."""
     engine = MagicMock()
     conn = MagicMock()
-    engine.connect.return_value.__enter__.return_value = conn
-    engine.connect.return_value.__exit__.return_value = None
-
-    # mismatches: 0件, duplicates: 0件
-    conn.execute.return_value.fetchall.side_effect = [[], []]
-
-    result = check_integrity(engine)
-    assert result["all_ok"] is True
-    assert result["race_date_mismatches"] == []
-    assert result["duplicate_entries"] == []
-    assert result["count_summary"] is None  # 期間未指定時はスキップ
+    engine.connect.return_value.__enter__ = MagicMock(return_value=conn)
+    engine.connect.return_value.__exit__ = MagicMock(return_value=None)
+    return engine
 
 
-def test_check_integrity_race_date_mismatch() -> None:
-    """race_date 不一致があると all_ok=False になる."""
-    engine = MagicMock()
-    conn = MagicMock()
-    engine.connect.return_value.__enter__.return_value = conn
-    engine.connect.return_value.__exit__.return_value = None
+def _run_with_overrides(
+    overrides: dict[str, list] | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+) -> dict:
+    """_safe_run をモックし、overrides で指定した結果を返す.
 
-    mismatch_row = ("202201010101", "2022-01-01", "2022-01-02", 1)
-    conn.execute.return_value.fetchall.side_effect = [[mismatch_row], []]
+    _ERROR_CHECKS / _WARNING_CHECKS のタプルが関数オブジェクトへの直接参照を
+    保持しているため、関数名でパッチしても効かない。代わりに _safe_run を差し替え、
+    呼ばれた関数の __name__ から key を引いて overrides の値を返す。
+    """
+    overrides = overrides or {}
 
-    result = check_integrity(engine)
-    assert result["all_ok"] is False
-    assert len(result["race_date_mismatches"]) == 1
-    assert result["race_date_mismatches"][0]["race_id"] == "202201010101"
-    assert result["duplicate_entries"] == []
+    def mock_safe_run(fn: object, conn: object) -> list:
+        fn_name = getattr(fn, "__name__", "")
+        key = fn_name.replace("_check_", "")
+        return overrides.get(key, [])
 
-
-def test_check_integrity_duplicate_entries() -> None:
-    """重複があると all_ok=False になる."""
-    engine = MagicMock()
-    conn = MagicMock()
-    engine.connect.return_value.__enter__.return_value = conn
-    engine.connect.return_value.__exit__.return_value = None
-
-    dup_row = ("202201010101", 3, "2022-01-01", 2)
-    conn.execute.return_value.fetchall.side_effect = [[], [dup_row]]
-
-    result = check_integrity(engine)
-    assert result["all_ok"] is False
-    assert result["race_date_mismatches"] == []
-    assert len(result["duplicate_entries"]) == 1
-    assert result["duplicate_entries"][0]["horse_number"] == 3
-    assert result["duplicate_entries"][0]["count"] == 2
+    with (
+        patch(f"{_PATCH_BASE}._safe_run", side_effect=mock_safe_run),
+        patch(f"{_PATCH_BASE}.log_etl_error"),
+    ):
+        engine = _mock_engine()
+        # count_summary 用のモック
+        conn = engine.connect.return_value.__enter__.return_value
+        if start_date and end_date:
+            conn.execute.return_value.fetchall.return_value = []
+        return check_integrity(engine, start_date=start_date, end_date=end_date)
 
 
-def test_check_integrity_both_failures() -> None:
-    """不一致と重複の両方がある場合."""
-    engine = MagicMock()
-    conn = MagicMock()
-    engine.connect.return_value.__enter__.return_value = conn
-    engine.connect.return_value.__exit__.return_value = None
-
-    mismatch_row = ("202201010101", "2022-01-01", "2022-01-02", 1)
-    dup_row = ("202201010102", 5, "2022-01-01", 3)
-    conn.execute.return_value.fetchall.side_effect = [[mismatch_row], [dup_row]]
-
-    result = check_integrity(engine)
-    assert result["all_ok"] is False
-    assert len(result["race_date_mismatches"]) == 1
-    assert len(result["duplicate_entries"]) == 1
+# ---------------------------------------------------------------------------
+# check_integrity: 統合テスト（後方互換）
+# ---------------------------------------------------------------------------
 
 
-def test_format_integrity_output_ok() -> None:
-    """不整合なしの出力フォーマット."""
-    result = {
-        "all_ok": True,
-        "race_date_mismatches": [],
-        "duplicate_entries": [],
-    }
-    output = format_integrity_output(result)
-    assert "整合性チェック結果" in output
-    assert "不一致: 0 件" in output
-    assert "重複: 0 件" in output
-    assert "OK（不整合なし）" in output
+class TestCheckIntegrityBackwardCompat:
+    """check_integrity の後方互換キー（race_date_mismatches, duplicate_entries）のテスト."""
+
+    def test_all_ok(self) -> None:
+        """不整合がない場合 all_ok=True を返す."""
+        result = _run_with_overrides()
+        assert result["all_ok"] is True
+        assert result["race_date_mismatches"] == []
+        assert result["duplicate_entries"] == []
+        assert result["count_summary"] is None
+
+    def test_race_date_mismatch(self) -> None:
+        """race_date 不一致があると all_ok=False になる."""
+        mismatch = {
+            "race_id": "R1",
+            "entries_date": "2022-01-01",
+            "races_date": "2022-01-02",
+            "count": 1,
+        }
+        result = _run_with_overrides({"race_date_mismatches": [mismatch]})
+        assert result["all_ok"] is False
+        assert len(result["race_date_mismatches"]) == 1
+        assert result["race_date_mismatches"][0]["race_id"] == "R1"
+
+    def test_duplicate_entries(self) -> None:
+        """重複があると all_ok=False になる."""
+        dup = {
+            "race_id": "R2",
+            "horse_number": 3,
+            "race_date": "2022-01-01",
+            "count": 2,
+        }
+        result = _run_with_overrides({"duplicate_entries": [dup]})
+        assert result["all_ok"] is False
+        assert len(result["duplicate_entries"]) == 1
+        assert result["duplicate_entries"][0]["horse_number"] == 3
+
+    def test_count_summary_with_dates(self) -> None:
+        """start_date / end_date 指定時に count_summary が返る."""
+        result = _run_with_overrides(
+            start_date=date(2022, 1, 1), end_date=date(2022, 1, 31)
+        )
+        assert result["all_ok"] is True
+        assert result["count_summary"] is not None
+
+    def test_count_summary_none_without_dates(self) -> None:
+        """日付未指定時は count_summary=None."""
+        result = _run_with_overrides()
+        assert result["count_summary"] is None
 
 
-def test_format_integrity_output_failures() -> None:
-    """不整合ありの出力フォーマット."""
-    result = {
-        "all_ok": False,
-        "race_date_mismatches": [
+class TestCheckIntegrityLevels:
+    """エラー/警告レベルの区分テスト."""
+
+    def test_warnings_dont_affect_all_ok(self) -> None:
+        """警告レベルの不整合は all_ok に影響しない."""
+        warning_item = {
+            "race_id": "R1",
+            "race_date": "2022-01-01",
+            "race_name": "テスト",
+        }
+        result = _run_with_overrides({"races_without_entries": [warning_item]})
+        assert result["all_ok"] is True
+        assert result["has_warnings"] is True
+
+    def test_errors_affect_all_ok(self) -> None:
+        """エラーレベルの不整合は all_ok=False にする."""
+        error_item = {
+            "race_id": "R1",
+            "race_date": "2022-01-01",
+            "entry_count": 5,
+            "course_cd": True,
+            "track_cd": False,
+            "distance": False,
+            "track_condition_cd": False,
+        }
+        result = _run_with_overrides({"redundant_field_mismatches": [error_item]})
+        assert result["all_ok"] is False
+
+    def test_checks_list_has_all_items(self) -> None:
+        """checks リストに全チェック（9項目）が含まれる."""
+        result = _run_with_overrides()
+        assert len(result["checks"]) == 9
+        keys = {c["key"] for c in result["checks"]}
+        assert "race_date_mismatches" in keys
+        assert "duplicate_entries" in keys
+        assert "redundant_field_mismatches" in keys
+        assert "odds_race_date_mismatches" in keys
+        assert "races_without_entries" in keys
+        assert "post_data_missing" in keys
+        assert "state_conflicts" in keys
+        assert "orphaned_records" in keys
+
+
+# ---------------------------------------------------------------------------
+# 個別チェック関数のテスト
+# ---------------------------------------------------------------------------
+
+
+class TestCheckRaceDateMismatches:
+    """_check_race_date_mismatches のテスト."""
+
+    def test_returns_empty_when_no_mismatch(self) -> None:
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = []
+        assert _check_race_date_mismatches(conn) == []
+
+    def test_returns_mismatches(self) -> None:
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = [
+            ("R1", "2022-01-01", "2022-01-02", 3),
+        ]
+        result = _check_race_date_mismatches(conn)
+        assert len(result) == 1
+        assert result[0]["race_id"] == "R1"
+        assert result[0]["entries_date"] == "2022-01-01"
+        assert result[0]["races_date"] == "2022-01-02"
+        assert result[0]["count"] == 3
+
+
+class TestCheckDuplicateEntries:
+    """_check_duplicate_entries のテスト."""
+
+    def test_returns_empty_when_no_duplicates(self) -> None:
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = []
+        assert _check_duplicate_entries(conn) == []
+
+    def test_returns_duplicates(self) -> None:
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = [
+            ("R1", 5, "2022-01-01", 2),
+        ]
+        result = _check_duplicate_entries(conn)
+        assert len(result) == 1
+        assert result[0]["horse_number"] == 5
+        assert result[0]["count"] == 2
+
+
+class TestCheckRedundantFieldMismatches:
+    """_check_redundant_field_mismatches のテスト."""
+
+    def test_returns_empty_when_synced(self) -> None:
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = []
+        assert _check_redundant_field_mismatches(conn) == []
+
+    def test_returns_mismatches_with_flags(self) -> None:
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = [
+            ("R1", "2022-01-01", 10, True, False, True, False),
+        ]
+        result = _check_redundant_field_mismatches(conn)
+        assert len(result) == 1
+        assert result[0]["course_cd"] is True
+        assert result[0]["track_cd"] is False
+        assert result[0]["distance"] is True
+        assert result[0]["track_condition_cd"] is False
+
+
+class TestCheckOddsRaceDateMismatches:
+    """_check_odds_race_date_mismatches のテスト."""
+
+    def test_returns_empty_when_all_match(self) -> None:
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = []
+        assert _check_odds_race_date_mismatches(conn) == []
+
+    def test_returns_mismatches_from_multiple_tables(self) -> None:
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = [
+            ("odds", "R1", "2022-01-01", "2022-01-02", 5),
+            ("payouts", "R1", "2022-01-01", "2022-01-02", 3),
+        ]
+        result = _check_odds_race_date_mismatches(conn)
+        assert len(result) == 2
+        assert result[0]["source"] == "odds"
+        assert result[1]["source"] == "payouts"
+
+
+class TestCheckRacesWithoutEntries:
+    """_check_races_without_entries のテスト."""
+
+    def test_returns_empty_when_all_have_entries(self) -> None:
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = []
+        assert _check_races_without_entries(conn) == []
+
+    def test_returns_orphaned_races(self) -> None:
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = [
+            ("R1", "2022-01-01", "テストレース"),
+        ]
+        result = _check_races_without_entries(conn)
+        assert len(result) == 1
+        assert result[0]["race_name"] == "テストレース"
+
+
+class TestCheckPostDataMissing:
+    """_check_post_data_missing のテスト."""
+
+    def test_returns_empty_when_all_finalized(self) -> None:
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = []
+        assert _check_post_data_missing(conn) == []
+
+    def test_returns_races_missing_results(self) -> None:
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = [
+            ("R1", "2022-01-01", 16),
+        ]
+        result = _check_post_data_missing(conn)
+        assert len(result) == 1
+        assert result[0]["total_entries"] == 16
+
+
+class TestCheckStateConflicts:
+    """_check_state_conflicts のテスト."""
+
+    def test_returns_empty_when_consistent(self) -> None:
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = []
+        assert _check_state_conflicts(conn) == []
+
+    def test_returns_conflicts(self) -> None:
+        conn = MagicMock()
+        # 取消なのに着順あり
+        conn.execute.return_value.fetchall.return_value = [
+            ("R1", 3, "2022-01-01", "1", 5, False),
+        ]
+        result = _check_state_conflicts(conn)
+        assert len(result) == 1
+        assert result[0]["exception_cd"] == "1"
+        assert result[0]["post_final_position"] == 5
+
+
+class TestCheckOrphanedRecords:
+    """_check_orphaned_records のテスト."""
+
+    def test_returns_empty_when_no_orphans(self) -> None:
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = []
+        assert _check_orphaned_records(conn) == []
+
+    def test_returns_orphans(self) -> None:
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = [
+            ("race_events", "R1", 10),
+        ]
+        result = _check_orphaned_records(conn)
+        # race_events + race_entry_snapshots の両方をチェック
+        # 同じモックを使うので両方から結果が返る
+        assert len(result) == 2
+        assert result[0]["source"] == "race_events"
+
+    def test_skips_missing_table(self) -> None:
+        """テーブルが存在しない場合はスキップする."""
+        conn = MagicMock()
+        conn.execute.side_effect = Exception("relation does not exist")
+        result = _check_orphaned_records(conn)
+        assert result == []
+
+
+# ---------------------------------------------------------------------------
+# error_logs への記録
+# ---------------------------------------------------------------------------
+
+
+class TestErrorLogging:
+    """error_logs への記録テスト."""
+
+    def test_logs_errors(self) -> None:
+        """エラーレベルの不整合が error_logs に記録される."""
+        mismatch = {
+            "race_id": "R1",
+            "entries_date": "2022-01-01",
+            "races_date": "2022-01-02",
+            "count": 1,
+        }
+        # 直接 _log_integrity_errors を呼び出してテスト
+        from jvstable.orchestration.audit import _log_integrity_errors
+
+        conn = MagicMock()
+        checks = [
             {
-                "race_id": "R1",
-                "entries_date": "2022-01-01",
-                "races_date": "2022-01-02",
+                "key": "race_date_mismatches",
+                "label": "テスト",
+                "level": "error",
                 "count": 1,
-            },
-        ],
-        "duplicate_entries": [
-            {"race_id": "R2", "horse_number": 3, "race_date": "2022-01-01", "count": 2},
-        ],
-    }
-    output = format_integrity_output(result)
-    assert "不一致: 1 件" in output
-    assert "重複: 1 件" in output
-    assert "不整合あり" in output
-    assert "R1" in output
-    assert "R2" in output
+                "details": [mismatch],
+            }
+        ]
+        with patch(f"{_PATCH_BASE}.log_etl_error") as mock_log:
+            _log_integrity_errors(conn, checks)
+
+        mock_log.assert_called_once()
+        kwargs = mock_log.call_args.kwargs
+        assert kwargs["error_type"] == "RaceDateMismatch"
+        assert kwargs["severity_level"] == "ERROR"
+
+    def test_logs_warnings(self) -> None:
+        """警告レベルの不整合が WARNING で記録される."""
+        from jvstable.orchestration.audit import _log_integrity_errors
+
+        conn = MagicMock()
+        checks = [
+            {
+                "key": "races_without_entries",
+                "label": "テスト",
+                "level": "warning",
+                "count": 1,
+                "details": [{"race_id": "R1"}],
+            }
+        ]
+        with patch(f"{_PATCH_BASE}.log_etl_error") as mock_log:
+            _log_integrity_errors(conn, checks)
+
+        kwargs = mock_log.call_args.kwargs
+        assert kwargs["severity_level"] == "WARNING"
+        assert kwargs["error_type"] == "RacesWithoutEntries"
+
+    def test_no_logs_when_ok(self) -> None:
+        """不整合なしの場合は error_logs に記録しない."""
+        from jvstable.orchestration.audit import _log_integrity_errors
+
+        conn = MagicMock()
+        checks = [
+            {
+                "key": "race_date_mismatches",
+                "label": "テスト",
+                "level": "error",
+                "count": 0,
+                "details": [],
+            }
+        ]
+        with patch(f"{_PATCH_BASE}.log_etl_error") as mock_log:
+            _log_integrity_errors(conn, checks)
+
+        mock_log.assert_not_called()
 
 
-# --- error_logs への記録 ---
+# ---------------------------------------------------------------------------
+# 出力整形
+# ---------------------------------------------------------------------------
 
 
-def test_check_integrity_logs_mismatch_to_error_logs() -> None:
-    """race_date 不一致時に error_logs に記録する."""
-    engine = MagicMock()
-    conn = MagicMock()
-    engine.connect.return_value.__enter__.return_value = conn
-    engine.connect.return_value.__exit__.return_value = None
+class TestFormatIntegrityOutput:
+    """format_integrity_output のテスト."""
 
-    mismatch_row = ("202201010101", "2022-01-01", "2022-01-02", 1)
-    conn.execute.return_value.fetchall.side_effect = [[mismatch_row], []]
+    def test_all_ok_no_warnings(self) -> None:
+        """全チェック OK の出力."""
+        result = {
+            "all_ok": True,
+            "has_warnings": False,
+            "checks": [
+                {
+                    "key": "race_date_mismatches",
+                    "label": "テスト1",
+                    "level": "error",
+                    "count": 0,
+                    "details": [],
+                },
+                {
+                    "key": "races_without_entries",
+                    "label": "テスト2",
+                    "level": "warning",
+                    "count": 0,
+                    "details": [],
+                },
+            ],
+            "count_summary": None,
+        }
+        output = format_integrity_output(result)
+        assert "OK（不整合なし）" in output
 
-    with patch("jvstable.orchestration.audit.log_etl_error") as mock_log:
-        check_integrity(engine)
+    def test_errors_present(self) -> None:
+        """エラーありの出力."""
+        result = {
+            "all_ok": False,
+            "has_warnings": False,
+            "checks": [
+                {
+                    "key": "race_date_mismatches",
+                    "label": "race_date 不一致",
+                    "level": "error",
+                    "count": 1,
+                    "details": [
+                        {
+                            "race_id": "R1",
+                            "entries_date": "2022-01-01",
+                            "races_date": "2022-01-02",
+                            "count": 1,
+                        }
+                    ],
+                },
+            ],
+            "count_summary": None,
+        }
+        output = format_integrity_output(result)
+        assert "NG（エラーあり）" in output
+        assert "R1" in output
 
-    mock_log.assert_called_once()
-    call_kwargs = mock_log.call_args.kwargs
-    assert call_kwargs["process_name"] == "check_integrity"
-    assert call_kwargs["error_type"] == "RaceDateMismatch"
-    assert call_kwargs["severity_level"] == "ERROR"
-    assert call_kwargs["source_table"] == "race_entries"
-    assert "202201010101" in call_kwargs["error_data"]["race_ids"]
+    def test_warnings_only(self) -> None:
+        """警告のみの出力."""
+        result = {
+            "all_ok": True,
+            "has_warnings": True,
+            "checks": [
+                {
+                    "key": "race_date_mismatches",
+                    "label": "テスト",
+                    "level": "error",
+                    "count": 0,
+                    "details": [],
+                },
+                {
+                    "key": "races_without_entries",
+                    "label": "出走馬 0 頭",
+                    "level": "warning",
+                    "count": 1,
+                    "details": [
+                        {
+                            "race_id": "R1",
+                            "race_date": "2022-01-01",
+                            "race_name": "テストR",
+                        }
+                    ],
+                },
+            ],
+            "count_summary": None,
+        }
+        output = format_integrity_output(result)
+        assert "OK（エラーなし、警告あり）" in output
+        assert "テストR" in output
 
+    def test_with_count_summary(self) -> None:
+        """件数サマリありの出力."""
+        result = {
+            "all_ok": True,
+            "has_warnings": False,
+            "checks": [],
+            "count_summary": [
+                {"date": "2022-01-05", "races_count": 12, "entries_count": 168},
+            ],
+        }
+        output = format_integrity_output(result)
+        assert "期間別件数サマリ" in output
+        assert "2022-01-05" in output
+        assert "races=12" in output
 
-def test_check_integrity_logs_duplicates_to_error_logs() -> None:
-    """重複時に error_logs に記録する."""
-    engine = MagicMock()
-    conn = MagicMock()
-    engine.connect.return_value.__enter__.return_value = conn
-    engine.connect.return_value.__exit__.return_value = None
+    def test_redundant_field_detail_format(self) -> None:
+        """冗長フィールドの詳細行フォーマット."""
+        result = {
+            "all_ok": False,
+            "has_warnings": False,
+            "checks": [
+                {
+                    "key": "redundant_field_mismatches",
+                    "label": "冗長フィールド",
+                    "level": "error",
+                    "count": 1,
+                    "details": [
+                        {
+                            "race_id": "R1",
+                            "race_date": "2022-01-01",
+                            "entry_count": 10,
+                            "course_cd": True,
+                            "track_cd": False,
+                            "distance": True,
+                            "track_condition_cd": False,
+                        }
+                    ],
+                },
+            ],
+            "count_summary": None,
+        }
+        output = format_integrity_output(result)
+        assert "course_cd" in output
+        assert "distance" in output
 
-    dup_row = ("202201010101", 3, "2022-01-01", 2)
-    conn.execute.return_value.fetchall.side_effect = [[], [dup_row]]
+    def test_odds_race_date_detail_format(self) -> None:
+        """odds race_date 不一致の詳細行フォーマット."""
+        result = {
+            "all_ok": False,
+            "has_warnings": False,
+            "checks": [
+                {
+                    "key": "odds_race_date_mismatches",
+                    "label": "odds 不一致",
+                    "level": "error",
+                    "count": 1,
+                    "details": [
+                        {
+                            "source": "odds",
+                            "race_id": "R1",
+                            "table_date": "2022-01-01",
+                            "races_date": "2022-01-02",
+                            "count": 5,
+                        }
+                    ],
+                },
+            ],
+            "count_summary": None,
+        }
+        output = format_integrity_output(result)
+        assert "[odds]" in output
+        assert "R1" in output
 
-    with patch("jvstable.orchestration.audit.log_etl_error") as mock_log:
-        check_integrity(engine)
-
-    mock_log.assert_called_once()
-    call_kwargs = mock_log.call_args.kwargs
-    assert call_kwargs["process_name"] == "check_integrity"
-    assert call_kwargs["error_type"] == "DuplicateRaceEntry"
-    assert call_kwargs["severity_level"] == "ERROR"
-    assert "202201010101/3" in call_kwargs["error_data"]["duplicates"]
-
-
-def test_check_integrity_no_error_logs_when_ok() -> None:
-    """不整合なしの場合は error_logs に記録しない."""
-    engine = MagicMock()
-    conn = MagicMock()
-    engine.connect.return_value.__enter__.return_value = conn
-    engine.connect.return_value.__exit__.return_value = None
-
-    conn.execute.return_value.fetchall.side_effect = [[], []]
-
-    with patch("jvstable.orchestration.audit.log_etl_error") as mock_log:
-        check_integrity(engine)
-
-    mock_log.assert_not_called()
-
-
-def test_check_integrity_logs_both_errors() -> None:
-    """不一致と重複の両方で error_logs に 2 回記録する."""
-    engine = MagicMock()
-    conn = MagicMock()
-    engine.connect.return_value.__enter__.return_value = conn
-    engine.connect.return_value.__exit__.return_value = None
-
-    mismatch_row = ("R1", "2022-01-01", "2022-01-02", 1)
-    dup_row = ("R2", 5, "2022-01-01", 3)
-    conn.execute.return_value.fetchall.side_effect = [[mismatch_row], [dup_row]]
-
-    with patch("jvstable.orchestration.audit.log_etl_error") as mock_log:
-        check_integrity(engine)
-
-    assert mock_log.call_count == 2
-    error_types = {c.kwargs["error_type"] for c in mock_log.call_args_list}
-    assert error_types == {"RaceDateMismatch", "DuplicateRaceEntry"}
-
-
-# --- 期間別件数サマリ ---
-
-
-def test_check_integrity_with_count_summary() -> None:
-    """start_date / end_date 指定時に count_summary が返る."""
-    engine = MagicMock()
-    conn = MagicMock()
-    engine.connect.return_value.__enter__.return_value = conn
-    engine.connect.return_value.__exit__.return_value = None
-
-    summary_row = ("2022-01-05", 12, 168)
-    # mismatches: 0件, duplicates: 0件, summary: 1件
-    conn.execute.return_value.fetchall.side_effect = [[], [], [summary_row]]
-
-    result = check_integrity(
-        engine,
-        start_date=date(2022, 1, 1),
-        end_date=date(2022, 1, 31),
-    )
-    assert result["all_ok"] is True
-    assert result["count_summary"] is not None
-    assert len(result["count_summary"]) == 1
-    assert result["count_summary"][0]["date"] == "2022-01-05"
-    assert result["count_summary"][0]["races_count"] == 12
-    assert result["count_summary"][0]["entries_count"] == 168
-
-
-def test_check_integrity_without_dates_skips_summary() -> None:
-    """start_date / end_date 未指定時は count_summary が None."""
-    engine = MagicMock()
-    conn = MagicMock()
-    engine.connect.return_value.__enter__.return_value = conn
-    engine.connect.return_value.__exit__.return_value = None
-
-    conn.execute.return_value.fetchall.side_effect = [[], []]
-
-    result = check_integrity(engine)
-    assert result["count_summary"] is None
-
-
-def test_format_integrity_output_with_summary() -> None:
-    """件数サマリありの出力フォーマット."""
-    result = {
-        "all_ok": True,
-        "race_date_mismatches": [],
-        "duplicate_entries": [],
-        "count_summary": [
-            {"date": "2022-01-05", "races_count": 12, "entries_count": 168},
-            {"date": "2022-01-06", "races_count": 12, "entries_count": 162},
-        ],
-    }
-    output = format_integrity_output(result)
-    assert "期間別件数サマリ" in output
-    assert "2022-01-05" in output
-    assert "races=12" in output
-    assert "entries=168" in output
-    assert "2022-01-06" in output
-
-
-def test_format_integrity_output_without_summary() -> None:
-    """件数サマリなし（期間未指定）の出力フォーマット."""
-    result = {
-        "all_ok": True,
-        "race_date_mismatches": [],
-        "duplicate_entries": [],
-        "count_summary": None,
-    }
-    output = format_integrity_output(result)
-    assert "期間別件数サマリ" not in output
-
-
-def test_format_integrity_output_empty_summary() -> None:
-    """件数サマリが空リスト（該当期間にデータなし）の出力フォーマット."""
-    result = {
-        "all_ok": True,
-        "race_date_mismatches": [],
-        "duplicate_entries": [],
-        "count_summary": [],
-    }
-    output = format_integrity_output(result)
-    assert "期間別件数サマリ" in output
-    assert "該当期間にレースデータなし" in output
+    def test_state_conflicts_detail_format(self) -> None:
+        """状態遷移矛盾の詳細行フォーマット."""
+        result = {
+            "all_ok": True,
+            "has_warnings": True,
+            "checks": [
+                {
+                    "key": "state_conflicts",
+                    "label": "状態矛盾",
+                    "level": "warning",
+                    "count": 1,
+                    "details": [
+                        {
+                            "race_id": "R1",
+                            "horse_number": 3,
+                            "race_date": "2022-01-01",
+                            "exception_cd": "1",
+                            "post_final_position": 5,
+                            "is_cancelled": False,
+                        }
+                    ],
+                },
+            ],
+            "count_summary": None,
+        }
+        output = format_integrity_output(result)
+        assert "exception_cd=1" in output
+        assert "post_final_position=5" in output

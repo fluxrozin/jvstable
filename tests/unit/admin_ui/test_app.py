@@ -53,7 +53,7 @@ class TestWindowsExceptionHandler:
 
         loop = asyncio.new_event_loop()
         exc = OSError()
-        exc.winerror = 10013  # type: ignore[attr-defined]
+        exc.winerror = 10013
         context = {"exception": exc}
 
         from unittest.mock import patch
@@ -72,7 +72,7 @@ class TestWindowsExceptionHandler:
 
         loop = asyncio.new_event_loop()
         exc = OSError()
-        exc.winerror = 10022  # type: ignore[attr-defined]
+        exc.winerror = 10022
         context = {"exception": exc}
 
         from unittest.mock import patch

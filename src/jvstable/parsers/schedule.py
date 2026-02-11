@@ -97,7 +97,7 @@ def parse_ys(data: bytes) -> Optional[dict[str, Any]]:
     if not year or not jyo_cd:
         return None
 
-    race_id_prefix = f"{year}{jyo_cd}{kaiji}{nichiji}"
+    race_id_prefix = f"{year}{month_day}{jyo_cd}"
     race_date = ymd_to_date(year + month_day) if month_day else None
 
     # YoubiCD (1 byte, offset 25)

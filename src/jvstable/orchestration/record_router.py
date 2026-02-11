@@ -125,15 +125,22 @@ def route_record(
         handle_odds_record,
         handle_race_record,
         handle_schedule_record,
+        handle_stats_record,
         handle_training_record,
     )
 
     phase = ctx.phase
 
-    # phase "pedigree": BLDN の HN のみ処理
+    # phase "pedigree": BLOD/BLDN の HN のみ処理
     if phase == "pedigree":
         if record_spec == "HN":
             handle_breeding_record(ctx, record_spec, parsed)
+        return
+
+    # phase "stats": SNAP/SNPN の CK のみ処理
+    if phase == "stats":
+        if record_spec == "CK":
+            handle_stats_record(ctx, record_spec, parsed)
         return
 
     # ハンドラ関数でレコード種別ごとに処理

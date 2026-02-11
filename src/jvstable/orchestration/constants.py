@@ -46,3 +46,11 @@ BREEDING_BATCH_COMMIT_SIZE = 1000
 
 # 血統フェーズ（HN）: バッチ UPSERT の1回あたり件数
 BREEDING_BATCH_UPSERT_SIZE = 200
+
+# 出走別着度数フェーズ（CK）: この件数ごとにトランザクションをコミットする
+# COPY 戦略ではバッチあたりの処理量が大きいため、コミット間隔も広げる
+STATS_BATCH_COMMIT_SIZE = 5000
+
+# 出走別着度数フェーズ（CK）: バッチ UPSERT の1回あたり件数
+# COPY FROM STDIN 戦略では大きいバッチほど効率が良いため 2000 に設定
+STATS_BATCH_UPSERT_SIZE = 2000

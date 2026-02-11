@@ -350,6 +350,7 @@ class TestDbStatsExtended:
             9: datetime.now(),
             10: datetime.now(),
             11: False,
+            12: None,  # parent_table_name（非パーティション子）
         }[i]
 
         mock_result = MagicMock()
@@ -360,6 +361,96 @@ class TestDbStatsExtended:
         assert isinstance(result, list)
         assert len(result) == 1
         assert result[0]["table_name"] == "test_table"
+        assert result[0]["parent_table_name"] is None
+        assert result[0]["children"] == []
+
+    def test_get_all_table_stats_partition_grouping(self) -> None:
+        """パーティションテーブルの親子グルーピングを検証."""
+        from jvstable.admin_ui.services import db_stats
+
+        mock_engine = MagicMock()
+        mock_conn = MagicMock()
+        cm = MagicMock()
+        cm.__enter__ = MagicMock(return_value=mock_conn)
+        cm.__exit__ = MagicMock(return_value=False)
+        mock_engine.connect.return_value = cm
+
+        now = datetime.now()
+
+        def make_row(values: dict[int, object]) -> MagicMock:
+            r = MagicMock()
+            r.__getitem__.side_effect = lambda i: values[i]
+            return r
+
+        parent_row = make_row(
+            {
+                0: "race_entries",
+                1: 0,
+                2: 50,
+                3: "100 MB",
+                4: 104857600,
+                5: 0,
+                6: 0,
+                7: 0,
+                8: 0,
+                9: None,
+                10: None,
+                11: True,  # is_partitioned
+                12: None,  # parent_table_name
+            }
+        )
+        child1_row = make_row(
+            {
+                0: "race_entries_2024",
+                1: 5000,
+                2: 50,
+                3: "60 MB",
+                4: 62914560,
+                5: 10,
+                6: 200,
+                7: 100,
+                8: 5000,
+                9: now,
+                10: now,
+                11: False,
+                12: "race_entries",
+            }
+        )
+        child2_row = make_row(
+            {
+                0: "race_entries_2025",
+                1: 3000,
+                2: 50,
+                3: "40 MB",
+                4: 41943040,
+                5: 5,
+                6: 100,
+                7: 50,
+                8: 3000,
+                9: now,
+                10: now,
+                11: False,
+                12: "race_entries",
+            }
+        )
+
+        mock_result = MagicMock()
+        mock_result.fetchall.return_value = [parent_row, child1_row, child2_row]
+        mock_conn.execute.return_value = mock_result
+
+        result = db_stats.get_all_table_stats(engine=mock_engine)
+        # 子テーブルは親にネストされるため、トップレベルは親のみ
+        assert len(result) == 1
+        parent = result[0]
+        assert parent["table_name"] == "race_entries"
+        assert parent["is_partitioned"] is True
+        assert len(parent["children"]) == 2
+        # 親の統計値は子の合計
+        assert parent["row_count"] == 8000
+        assert parent["dead_tuples"] == 15
+        assert parent["seq_scan"] == 300
+        assert parent["idx_scan"] == 150
+        assert parent["n_tup_ins"] == 8000
 
     def test_get_database_summary(self) -> None:
         """データベース全体のサマリ統計を取得."""

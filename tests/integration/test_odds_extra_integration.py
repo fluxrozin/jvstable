@@ -21,7 +21,7 @@ def odds_mod():
     return mod
 
 
-RACE_ID = "202506030811"
+RACE_ID = "202506150611"
 RACE_DATE = "2025-06-15"
 COURSE_CD = "06"
 
@@ -397,7 +397,7 @@ def test_rc_course_record_insert(db_engine) -> None:
                     "distance": 2000,
                     "record_category": "1",
                     "record_time": "1597",
-                    "set_race_id": "202505010101",
+                    "set_race_id": "202501010501",
                     "set_date": "2025-01-01",
                 },
             ],
@@ -432,7 +432,7 @@ def test_rc_course_record_upsert(db_engine) -> None:
                     "distance": 1600,
                     "record_category": "1",
                     "record_time": "1340",
-                    "set_race_id": "202506010101",
+                    "set_race_id": "202506010601",
                 },
             ],
         )
@@ -447,7 +447,7 @@ def test_rc_course_record_upsert(db_engine) -> None:
                     "distance": 1600,
                     "record_category": "1",
                     "record_time": "1330",
-                    "set_race_id": "202506020101",
+                    "set_race_id": "202506080601",
                 },
             ],
         )

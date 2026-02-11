@@ -115,7 +115,7 @@ class TestBuildRaceContextExtended:
         result = build_race_context(race_data)
         assert result is not None
         race_id, race_date, course_cd, race_number, *rest = result
-        assert race_id == "202506030811"
+        assert race_id == "202506150611"
         assert race_date == "2025-06-15"
         assert course_cd == "06"
         assert race_number == 11
@@ -652,7 +652,7 @@ class TestBuildRaceParams:
         }
         result = build_race_params(conn, race_data)
         assert result is not None
-        assert result["race_id"] == "202506030811"
+        assert result["race_id"] == "202506150611"
         assert result["race_date"] == "2025-06-15"
 
     def test_with_graded_race_info(self) -> None:
@@ -718,13 +718,13 @@ class TestRaceIdStringFromDict:
             "nichiji": "8",
             "race_num": "11",
         }
-        assert loaders_common.race_id_string_from_dict(d) == "202506030811"
+        assert loaders_common.race_id_string_from_dict(d) == "202506150611"
 
     def test_missing_field_zfill_still_produces_12(self) -> None:
         """欠けたフィールドは zfill(2) で '00' になり 12 文字の race_id が生成される."""
         d = {"year": "2025", "month_day": "0615", "jyo_cd": "06"}
-        # kaiji/nichiji/race_num 未指定 → "00" に zfill → "202506000000"
-        assert loaders_common.race_id_string_from_dict(d) == "202506000000"
+        # kaiji/nichiji/race_num 未指定 → "00" に zfill → "202506150600"
+        assert loaders_common.race_id_string_from_dict(d) == "202506150600"
 
     def test_wrong_length(self) -> None:
         d = {
@@ -1154,7 +1154,7 @@ class TestUpsertRace:
         conn = MagicMock()
         upsert_race(
             conn,
-            race_id="202506030811",
+            race_id="202506150611",
             race_date="2025-06-15",
             course_cd="06",
             round_number="03",
@@ -1167,7 +1167,7 @@ class TestUpsertRace:
         conn = MagicMock()
         upsert_race(
             conn,
-            race_id="202506030811",
+            race_id="202506150611",
             race_date="2025-06-15",
             course_cd="06",
             round_number="03",
@@ -1252,7 +1252,7 @@ class TestFlushRaceAndEntries:
         result = flush_race_and_entries(
             engine, self._make_race_data(), se_list, conn=conn
         )
-        assert result == "202506030811"
+        assert result == "202506150611"
 
     def test_valid_without_conn(self) -> None:
         """conn なし → engine.begin() で新規トランザクション."""
@@ -1265,7 +1265,7 @@ class TestFlushRaceAndEntries:
         conn.execute.return_value.rowcount = 0
         se_list = [{"horse_cd": "H001", "horse_number": 1}]
         result = flush_race_and_entries(engine, self._make_race_data(), se_list)
-        assert result == "202506030811"
+        assert result == "202506150611"
 
     def test_skip_redundant_sync(self) -> None:
         """skip_redundant_sync=True."""
@@ -1277,7 +1277,7 @@ class TestFlushRaceAndEntries:
         result = flush_race_and_entries(
             engine, self._make_race_data(), [], conn=conn, skip_redundant_sync=True
         )
-        assert result == "202506030811"
+        assert result == "202506150611"
 
     def test_exception_propagates(self) -> None:
         """例外が発生 → raise."""

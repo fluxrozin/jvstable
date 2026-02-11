@@ -83,7 +83,7 @@ JV-Link API → parse_record() → Handler → Buffer → Loader → Database
 2. **処理フロー**:
    - `RaceBuffer` に RA レコードを蓄積し、後続の SE レコードと紐付けてバッチ処理する
    - `races` テーブルに対して `UPSERT`（INSERT ON CONFLICT）を実行
-   - キー: `race_id`（YYYYKKJJRRNN形式、VARCHAR(12)）
+   - キー: `race_id`（YYYYMMDDJJRR形式、VARCHAR(12)）
    - `COALESCE(EXCLUDED.field, races.field)` で既存値を保持（NULL での上書きを防止）
    - `course_records` テーブルからコースレコード（`record_category='2'`）を参照し、`post_record_type`・`post_record_time` を設定
 
@@ -91,7 +91,7 @@ JV-Link API → parse_record() → Handler → Buffer → Loader → Database
 
    | JV-Data フィールド | DB カラム | 特記 |
    |:-------------------|:----------|:-----|
-   | Year + MonthDay + JyoCD + Kaiji + Nichiji + RaceNum | `race_id` | YYYYKKJJRRNN形式で構築 |
+   | Year + MonthDay + JyoCD + RaceNum | `race_id` | YYYYMMDDJJRR形式で構築 |
    | KaisaiNengappi | `date` | Year + MonthDay → `YYYY-MM-DD` |
    | JyoCD | `course_cd` | |
    | Kaiji | `round_number` | 2桁ゼロ埋め |
@@ -173,7 +173,7 @@ JV-Link API → parse_record() → Handler → Buffer → Loader → Database
 
    | JV-Data フィールド | DB カラム | 特記 |
    |:-------------------|:----------|:-----|
-   | RACE_ID | `race_id` | YYYYKKJJRRNN形式 |
+   | RACE_ID | `race_id` | YYYYMMDDJJRR形式 |
    | RACE_ID → race_date | `race_date` | 冗長化フィールド |
    | RACE_ID → jyo_cd | `course_cd` | 冗長化フィールド |
    | RECORD_ID.record_type | `data_division` | |

@@ -15,7 +15,7 @@ from jvstable.orchestration.check_stubs import (
     run_check_stubs,
 )
 
-from .audit import check_integrity_cmd
+from .audit import check_integrity_cmd, link_postponed_cmd
 from .check_stubs import check_stubs_cmd
 from .init_db import init_db
 from .scrape import scrape
@@ -54,6 +54,7 @@ __all__ = [
     "refresh_statistics_cmd",
     "check_stubs_cmd",
     "check_integrity_cmd",
+    "link_postponed_cmd",
     # テスト互換性のための再エクスポート
     "create_engine_from_env",
     "init_database_schema",
@@ -124,9 +125,9 @@ def main() -> None:
         )
         load_parser.add_argument(
             "--phase",
-            choices=["masters", "races", "odds", "mining", "pedigree"],
+            choices=["masters", "races", "stats", "odds", "mining", "pedigree"],
             default=None,
-            help="実行する段階: 省略時は一連実行（--setup でないときはマスタ増分→レース→オッズ→マイニング。--setup 時はレース→オッズ→マイニングのみ）, masters=マスタのみ, races=レース・出走馬のみ, odds=オッズ・払戻・票数のみ, mining=マイニング予想のみ, pedigree=血統（BLDN/HN→breeding_horses）",
+            help="実行する段階: 省略時は一連実行（masters→races→stats→odds→mining）, masters=マスタのみ, races=レース・出走馬のみ, stats=出走別着度数のみ（CK→race_entry_stats）, odds=オッズ・払戻・票数のみ, mining=マイニング予想のみ, pedigree=血統（BLDN/HN→breeding_horses）",
         )
         load_parser.add_argument(
             "--setup",
@@ -352,6 +353,21 @@ def main() -> None:
             log_file=getattr(args, "log_file", None),
             start_date=getattr(args, "start_date", None),
             end_date=getattr(args, "end_date", None),
+        ),
+    )
+
+    # link-postponedコマンド
+    link_parser = subparsers.add_parser(
+        "link-postponed",
+        help="順延レースの postponed_to_date / original_date を一括設定",
+    )
+    link_parser.add_argument(
+        "--log-file",
+        help="ログ出力先ファイルパス",
+    )
+    link_parser.set_defaults(
+        func=lambda args: link_postponed_cmd(
+            log_file=getattr(args, "log_file", None),
         ),
     )
 

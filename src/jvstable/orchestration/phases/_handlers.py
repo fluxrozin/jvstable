@@ -400,6 +400,32 @@ def handle_mining_record(
     return True
 
 
+def handle_stats_record(
+    ctx: PhaseContext,
+    record_spec: str,
+    parsed: Dict[str, Any],
+) -> bool:
+    """出走別着度数レコード（CK）を処理する.
+
+    phase=stats のときのみ CK を race_entry_stats バッファに追加する。
+
+    Args:
+        ctx: フェーズコンテキスト
+        record_spec: レコード種別（CK）
+        parsed: パース済みレコード
+
+    Returns:
+        処理した場合 True、スキップした場合 False
+    """
+    if record_spec != "CK" or ctx.phase != "stats":
+        return False
+    t_db_start = time.monotonic()
+    ctx.ensure_stats_buffer().add(parsed)
+    ctx.add_db_elapsed(time.monotonic() - t_db_start)
+    ctx.increment_record_count(record_spec)
+    return True
+
+
 def handle_schedule_record(
     ctx: PhaseContext,
     record_spec: str,

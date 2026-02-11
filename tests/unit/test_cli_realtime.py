@@ -25,7 +25,7 @@ class TestInsertRaceEvent:
     def test_insert_success(self) -> None:
         """正常にイベントを挿入できる."""
         conn = MagicMock()
-        race_id = "202405010211"
+        race_id = "202405010511"
         event_type = "WEATHER"
         payload = {"weather_cd": "01", "track_condition_cd": "01"}
 
@@ -41,7 +41,7 @@ class TestInsertRaceEvent:
         """例外発生時は警告ログを出力して継続する."""
         conn = MagicMock()
         conn.execute.side_effect = Exception("DB error")
-        race_id = "202405010211"
+        race_id = "202405010511"
         event_type = "JOCKEY_CHANGE"
         payload = {"horse_no": 1, "old": "12345", "new": "67890"}
 
@@ -60,7 +60,7 @@ class TestSaveSnapshot:
         result.rowcount = 5
         conn.execute.return_value = result
 
-        race_id = "202405010211"
+        race_id = "202405010511"
         snapshot_timing = "pre_race"
 
         rowcount = _save_snapshot(conn, race_id, snapshot_timing)
@@ -78,7 +78,7 @@ class TestSaveSnapshot:
         result.rowcount = 0
         conn.execute.return_value = result
 
-        race_id = "202405010211"
+        race_id = "202405010511"
         snapshot_timing = "post_race"
 
         rowcount = _save_snapshot(conn, race_id, snapshot_timing)
@@ -89,7 +89,7 @@ class TestSaveSnapshot:
         """例外発生時は警告ログを出力して0を返す."""
         conn = MagicMock()
         conn.execute.side_effect = Exception("DB error")
-        race_id = "202405010211"
+        race_id = "202405010511"
         snapshot_timing = "pre_race"
 
         with patch("jvstable.cli.realtime.logger") as mock_logger:
@@ -310,8 +310,8 @@ class TestGetRacesForDate:
         """正常にレース一覧を取得できる."""
         conn = MagicMock()
         rows = [
-            ("202405010211", "05", 11, time(11, 0, 0), date(2024, 5, 1)),
-            ("202405010212", "05", 12, time(12, 0, 0), date(2024, 5, 1)),
+            ("202405010511", "05", 11, time(11, 0, 0), date(2024, 5, 1)),
+            ("202405010512", "05", 12, time(12, 0, 0), date(2024, 5, 1)),
         ]
         result = MagicMock()
         result.fetchall.return_value = rows
@@ -321,7 +321,7 @@ class TestGetRacesForDate:
         races = get_races_for_date(conn, target_date)
 
         assert len(races) == 2
-        assert races[0]["race_id"] == "202405010211"
+        assert races[0]["race_id"] == "202405010511"
         assert races[0]["course_cd"] == "05"
         assert races[0]["race_number"] == 11
         assert races[0]["start_time"] == time(11, 0, 0)
@@ -330,7 +330,7 @@ class TestGetRacesForDate:
     def test_get_races_for_date_with_courses(self) -> None:
         """競馬場コード指定でフィルタできる."""
         conn = MagicMock()
-        rows = [("202405010211", "05", 11, time(11, 0, 0), date(2024, 5, 1))]
+        rows = [("202405010511", "05", 11, time(11, 0, 0), date(2024, 5, 1))]
         result = MagicMock()
         result.fetchall.return_value = rows
         conn.execute.return_value = result
@@ -367,7 +367,7 @@ class TestRaceExistsCb:
         result.fetchone.return_value = (1,)
         conn.execute.return_value = result
 
-        race_id = "202405010211"
+        race_id = "202405010511"
         exists = _race_exists_cb(conn, race_id)
 
         assert exists is True
@@ -380,7 +380,7 @@ class TestRaceExistsCb:
         result.fetchone.return_value = None
         conn.execute.return_value = result
 
-        race_id = "202405010211"
+        race_id = "202405010511"
         exists = _race_exists_cb(conn, race_id)
 
         assert exists is False

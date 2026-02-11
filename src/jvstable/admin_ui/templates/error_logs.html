@@ -1,8 +1,8 @@
 {% extends "base.html" %}
-{% block title %}エラーログ - JVStable Admin{% endblock %}
+{% block title %}エラーログテーブル - JVStable Admin{% endblock %}
 {% block content %}
 <div class="d-flex align-items-center justify-content-between mb-4">
-    <h1 class="fs-4 fw-bold mb-0">エラーログ</h1>
+    <h1 class="fs-4 fw-bold mb-0">エラーログテーブル</h1>
     <div id="error-logs-summary"
          hx-get="/api/error-logs-summary"
          hx-trigger="load, every 5s">

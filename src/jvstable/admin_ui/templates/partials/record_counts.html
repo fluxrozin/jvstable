@@ -1,17 +1,63 @@
 {% if tables %}
+{# --- テーブル行レンダリング用マクロ --- #}
+{% macro render_row(table, indent=false) %}
+<tr data-row='{{ table | tojson }}' {% if indent %}class="table-light"{% endif %}>
+    <td class="fw-medium {% if indent %}ps-4{% endif %}">
+        {% if not indent and table.children %}
+        <a class="text-decoration-none me-1" data-bs-toggle="collapse" href="#children-{{ table.table_name }}" role="button" aria-expanded="false" aria-controls="children-{{ table.table_name }}" onclick="toggleCaret(this)">
+            <span class="caret-icon">▶</span>
+        </a>
+        {% elif indent %}
+        <span class="text-muted me-1">└</span>
+        {% endif %}
+        {{ table.table_name }}
+        {% if table.is_partitioned %}
+        <span class="badge bg-primary text-xs ms-1" title="パーティション親テーブル（{{ table.children | length }}子）">P</span>
+        <span class="badge bg-secondary text-xs ms-1">{{ table.children | length }}子</span>
+        {% endif %}
+        {% if table.parent_table_name %}
+        <span class="badge bg-info text-xs ms-1" title="親: {{ table.parent_table_name }}">子</span>
+        {% endif %}
+    </td>
+    <td class="text-end font-monospace">{{ "{:,}".format(table.row_count) }}</td>
+    <td class="text-end font-monospace">{{ table.column_count }}</td>
+    <td class="text-end text-nowrap">{{ table.table_size }}</td>
+    <td class="text-end font-monospace {% if table.dead_tuples > 10000 %}text-warning{% endif %}">
+        {{ "{:,}".format(table.dead_tuples) }}
+    </td>
+    <td class="text-end font-monospace">{{ "{:,}".format(table.seq_scan) }}</td>
+    <td class="text-end font-monospace">{{ "{:,}".format(table.idx_scan) }}</td>
+    <td class="text-end font-monospace">{{ "{:,}".format(table.n_tup_ins) }}</td>
+    <td class="text-xs text-muted text-nowrap">
+        {% if table.last_vacuum %}
+        {{ table.last_vacuum[:10] }}
+        {% else %}
+        <span class="opacity-50">-</span>
+        {% endif %}
+    </td>
+    <td class="text-xs text-muted text-nowrap">
+        {% if table.last_analyze %}
+        {{ table.last_analyze[:10] }}
+        {% else %}
+        <span class="opacity-50">-</span>
+        {% endif %}
+    </td>
+</tr>
+{% endmacro %}
+
 <!-- サマリカード -->
 <div class="row g-2 mb-3">
     <div class="col">
-        <div class="card text-center">
-            <div class="card-body py-2">
+        <div class="card h-100 text-center">
+            <div class="card-body py-2 d-flex flex-column justify-content-center">
                 <div class="text-muted small">テーブル数</div>
                 <div class="fs-4 fw-bold text-primary">{{ summary.total_tables }}</div>
             </div>
         </div>
     </div>
     <div class="col">
-        <div class="card text-center">
-            <div class="card-body py-2">
+        <div class="card h-100 text-center">
+            <div class="card-body py-2 d-flex flex-column justify-content-center">
                 <div class="text-muted small">総レコード数</div>
                 <div class="fs-4 fw-bold text-secondary">{{ "{:,}".format(summary.total_rows) }}</div>
                 <div class="text-muted text-xs">推定値（pg_class）</div>
@@ -19,24 +65,24 @@
         </div>
     </div>
     <div class="col">
-        <div class="card text-center">
-            <div class="card-body py-2">
+        <div class="card h-100 text-center">
+            <div class="card-body py-2 d-flex flex-column justify-content-center">
                 <div class="text-muted small">総カラム数</div>
                 <div class="fs-4 fw-bold">{{ "{:,}".format(summary.total_columns) }}</div>
             </div>
         </div>
     </div>
     <div class="col">
-        <div class="card text-center">
-            <div class="card-body py-2">
+        <div class="card h-100 text-center">
+            <div class="card-body py-2 d-flex flex-column justify-content-center">
                 <div class="text-muted small">インデックス数</div>
                 <div class="fs-4 fw-bold">{{ "{:,}".format(summary.total_indexes) }}</div>
             </div>
         </div>
     </div>
     <div class="col">
-        <div class="card text-center">
-            <div class="card-body py-2">
+        <div class="card h-100 text-center">
+            <div class="card-body py-2 d-flex flex-column justify-content-center">
                 <div class="text-muted small">DB全体サイズ</div>
                 <div class="fs-4 fw-bold">{{ summary.total_size }}</div>
                 {% if summary.largest_table %}
@@ -47,7 +93,7 @@
     </div>
 </div>
 
-<!-- テーブル一覧（ソート可能） -->
+<!-- テーブル一覧（ソート可能・パーティション折りたたみ） -->
 <div class="table-responsive">
     <table class="table table-sm table-hover" id="table-stats">
         <thead class="table-light sticky-top">
@@ -55,7 +101,7 @@
                 <th class="cursor-pointer" onclick="sortTable('table_name', 'string')" title="テーブル名（Pはパーティション親テーブル）">
                     テーブル <span class="sort-icon" data-col="table_name"></span>
                 </th>
-                <th class="text-end cursor-pointer" onclick="sortTable('row_count', 'number')" title="推定行数（pg_class.reltuples）&#10;正確な値はANALYZE後に更新される">
+                <th class="text-end cursor-pointer" onclick="sortTable('row_count', 'number')" title="推定行数（pg_class.reltuples）&#10;パーティション親テーブルは子の合計">
                     行数 <span class="sort-icon" data-col="row_count"></span>
                 </th>
                 <th class="text-end cursor-pointer" onclick="sortTable('column_count', 'number')" title="テーブルのカラム数">
@@ -86,68 +132,82 @@
         </thead>
         <tbody>
             {% for table in tables %}
-            <tr data-row='{{ table | tojson }}'>
-                <td class="fw-medium">
-                    {{ table.table_name }}
-                    {% if table.is_partitioned %}
-                    <span class="badge bg-primary text-xs ms-1">P</span>
-                    {% endif %}
-                </td>
-                <td class="text-end font-monospace">{{ "{:,}".format(table.row_count) }}</td>
-                <td class="text-end font-monospace">{{ table.column_count }}</td>
-                <td class="text-end text-nowrap">{{ table.table_size }}</td>
-                <td class="text-end font-monospace {% if table.dead_tuples > 10000 %}text-warning{% endif %}">
-                    {{ "{:,}".format(table.dead_tuples) }}
-                </td>
-                <td class="text-end font-monospace">{{ "{:,}".format(table.seq_scan) }}</td>
-                <td class="text-end font-monospace">{{ "{:,}".format(table.idx_scan) }}</td>
-                <td class="text-end font-monospace">{{ "{:,}".format(table.n_tup_ins) }}</td>
-                <td class="text-xs text-muted text-nowrap">
-                    {% if table.last_vacuum %}
-                    {{ table.last_vacuum[:10] }}
-                    {% else %}
-                    <span class="opacity-50">-</span>
-                    {% endif %}
-                </td>
-                <td class="text-xs text-muted text-nowrap">
-                    {% if table.last_analyze %}
-                    {{ table.last_analyze[:10] }}
-                    {% else %}
-                    <span class="opacity-50">-</span>
-                    {% endif %}
+            {{ render_row(table) }}
+            {% if table.children %}
+            {# 子テーブル行群を collapse で囲む #}
+            <tr class="collapse-row">
+                <td colspan="10" class="p-0 border-0">
+                    <div class="collapse" id="children-{{ table.table_name }}">
+                        <table class="table table-sm table-hover mb-0">
+                            <tbody>
+                                {% for child in table.children %}
+                                {{ render_row(child, indent=true) }}
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
                 </td>
             </tr>
+            {% endif %}
             {% endfor %}
         </tbody>
     </table>
 </div>
 
+<style>
+.caret-icon {
+    display: inline-block;
+    transition: transform 0.2s ease;
+    font-size: 0.7em;
+}
+.caret-icon.open {
+    transform: rotate(90deg);
+}
+.collapse-row > td {
+    padding: 0 !important;
+}
+</style>
+
 <script>
 (function() {
+    /* キャレットのトグル */
+    window.toggleCaret = function(el) {
+        var icon = el.querySelector('.caret-icon');
+        if (icon) icon.classList.toggle('open');
+    };
+
+    /* ソート（トップレベル行のみ） */
     let currentSort = { col: 'table_size_bytes', asc: false };
-    
+
     window.sortTable = function(col, type) {
         const table = document.getElementById('table-stats');
         const tbody = table.querySelector('tbody');
-        const rows = Array.from(tbody.querySelectorAll('tr'));
-        
-        // 同じカラムなら順序を反転
+        /* トップレベル行 = data-row 属性を持つ行 + 直後の collapse-row */
+        const groups = [];
+        let current = null;
+        tbody.querySelectorAll(':scope > tr').forEach(tr => {
+            if (tr.dataset.row) {
+                current = { main: tr, extra: [] };
+                groups.push(current);
+            } else if (current) {
+                current.extra.push(tr);
+            }
+        });
+
         if (currentSort.col === col) {
             currentSort.asc = !currentSort.asc;
         } else {
             currentSort.col = col;
             currentSort.asc = (col === 'table_name');
         }
-        
-        rows.sort((a, b) => {
-            const dataA = JSON.parse(a.dataset.row);
-            const dataB = JSON.parse(b.dataset.row);
+
+        groups.sort((a, b) => {
+            const dataA = JSON.parse(a.main.dataset.row);
+            const dataB = JSON.parse(b.main.dataset.row);
             let valA = dataA[col];
             let valB = dataB[col];
-            
             if (valA === null || valA === undefined) valA = type === 'number' ? 0 : '';
             if (valB === null || valB === undefined) valB = type === 'number' ? 0 : '';
-            
             let result;
             if (type === 'number') {
                 result = valA - valB;
@@ -156,16 +216,17 @@
             }
             return currentSort.asc ? result : -result;
         });
-        
-        rows.forEach(row => tbody.appendChild(row));
-        
-        // アイコン更新
+
+        groups.forEach(g => {
+            tbody.appendChild(g.main);
+            g.extra.forEach(tr => tbody.appendChild(tr));
+        });
+
         document.querySelectorAll('.sort-icon').forEach(icon => {
             icon.textContent = icon.dataset.col === col ? (currentSort.asc ? '▲' : '▼') : '';
         });
     };
-    
-    // 初期ソートアイコン表示
+
     setTimeout(() => {
         const icon = document.querySelector('.sort-icon[data-col="table_size_bytes"]');
         if (icon) icon.textContent = '▼';
@@ -174,7 +235,8 @@
 </script>
 
 <p class="mt-2 text-xs text-muted">
-    <span class="badge bg-primary text-xs">P</span> パーティション親
+    <span class="badge bg-primary text-xs">P</span> パーティション親（▶で子テーブル展開）
+    ・<span class="badge bg-info text-xs">子</span> パーティション子
     ・Dead=デッドタプル ・Seq=シーケンススキャン ・Idx=インデックススキャン ・Ins=累積挿入数
     ・ヘッダークリックでソート
 </p>

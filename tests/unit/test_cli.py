@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import runpy
 import sys
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -34,6 +35,7 @@ def test_main_init_db_calls_recreate_and_init_database_schema() -> None:
     """main init-db: デフォルトで recreate_database を呼び、init_database_schema(reset_data=False) と seed_code_masters を呼ぶ."""
     with (
         patch.object(sys, "argv", ["jvstable", "init-db"]),
+        patch("jvstable.cli.init_db._stop_admin_ui", return_value=False),
         patch("jvstable.cli.init_db.recreate_database") as mock_recreate,
         patch("jvstable.cli.init_db.create_engine_from_env") as mock_engine,
         patch("jvstable.cli.init_db.init_database_schema") as mock_init,
@@ -52,6 +54,7 @@ def test_main_init_db_no_recreate_database_uses_drop_objects() -> None:
     """main init-db --no-recreate-database: recreate_database は呼ばず、init_database_schema(reset_data=True) を呼ぶ."""
     with (
         patch.object(sys, "argv", ["jvstable", "init-db", "--no-recreate-database"]),
+        patch("jvstable.cli.init_db._stop_admin_ui", return_value=False),
         patch("jvstable.cli.init_db.recreate_database") as mock_recreate,
         patch("jvstable.cli.init_db.create_engine_from_env") as mock_engine,
         patch("jvstable.cli.init_db.init_database_schema") as mock_init,
@@ -69,6 +72,7 @@ def test_main_init_db_seed_code_masters_by_default() -> None:
     """main init-db: デフォルトで seed_code_masters を呼ぶ."""
     with (
         patch.object(sys, "argv", ["jvstable", "init-db"]),
+        patch("jvstable.cli.init_db._stop_admin_ui", return_value=False),
         patch("jvstable.cli.init_db.recreate_database"),
         patch("jvstable.cli.init_db.create_engine_from_env") as mock_engine,
         patch("jvstable.cli.init_db.init_database_schema"),
@@ -83,6 +87,7 @@ def test_main_init_db_no_seed_code_masters() -> None:
     """main init-db --no-seed-code-masters: seed_code_masters を呼ばない."""
     with (
         patch.object(sys, "argv", ["jvstable", "init-db", "--no-seed-code-masters"]),
+        patch("jvstable.cli.init_db._stop_admin_ui", return_value=False),
         patch("jvstable.cli.init_db.recreate_database"),
         patch("jvstable.cli.init_db.create_engine_from_env") as mock_engine,
         patch("jvstable.cli.init_db.init_database_schema"),
@@ -97,6 +102,7 @@ def test_main_init_db_resets_progress() -> None:
     """main init-db: DB再構築時に load_progress.json をリセットする."""
     with (
         patch.object(sys, "argv", ["jvstable", "init-db"]),
+        patch("jvstable.cli.init_db._stop_admin_ui", return_value=False),
         patch("jvstable.cli.init_db.recreate_database"),
         patch("jvstable.cli.init_db.create_engine_from_env") as mock_engine,
         patch("jvstable.cli.init_db.init_database_schema"),
@@ -107,6 +113,156 @@ def test_main_init_db_resets_progress() -> None:
         mock_reset.return_value = 3
         cli.main()
     mock_reset.assert_called_once()
+
+
+def test_init_db_stops_and_restarts_admin_ui() -> None:
+    """init-db: admin-ui サービスを停止し、処理後に再開する."""
+    with (
+        patch.object(sys, "argv", ["jvstable", "init-db"]),
+        patch("jvstable.cli.init_db._stop_admin_ui", return_value=True) as mock_stop,
+        patch("jvstable.cli.init_db._start_admin_ui") as mock_start,
+        patch("jvstable.cli.init_db.recreate_database"),
+        patch("jvstable.cli.init_db.create_engine_from_env") as mock_engine,
+        patch("jvstable.cli.init_db.init_database_schema"),
+        patch("jvstable.cli.init_db.seed_code_masters"),
+    ):
+        mock_engine.return_value = MagicMock()
+        cli.main()
+    mock_stop.assert_called_once()
+    mock_start.assert_called_once()
+
+
+def test_init_db_restarts_admin_ui_on_error() -> None:
+    """init-db: 処理中にエラーが発生しても admin-ui サービスを再開する."""
+    with (
+        patch("jvstable.cli.init_db._stop_admin_ui", return_value=True),
+        patch("jvstable.cli.init_db._start_admin_ui") as mock_start,
+        patch(
+            "jvstable.cli.init_db.recreate_database",
+            side_effect=RuntimeError("DB error"),
+        ),
+    ):
+        with pytest.raises(RuntimeError, match="DB error"):
+            from jvstable.cli.init_db import init_db
+
+            init_db()
+    mock_start.assert_called_once()
+
+
+def test_init_db_skips_restart_when_not_stopped() -> None:
+    """init-db: admin-ui を停止しなかった場合は再開もしない."""
+    with (
+        patch.object(sys, "argv", ["jvstable", "init-db"]),
+        patch("jvstable.cli.init_db._stop_admin_ui", return_value=False),
+        patch("jvstable.cli.init_db._start_admin_ui") as mock_start,
+        patch("jvstable.cli.init_db.recreate_database"),
+        patch("jvstable.cli.init_db.create_engine_from_env") as mock_engine,
+        patch("jvstable.cli.init_db.init_database_schema"),
+        patch("jvstable.cli.init_db.seed_code_masters"),
+    ):
+        mock_engine.return_value = MagicMock()
+        cli.main()
+    mock_start.assert_not_called()
+
+
+def test_init_db_archives_log_files(tmp_path: Path) -> None:
+    """init-db: logs/ 内の .log ファイルをアーカイブする."""
+    from jvstable.cli.init_db import _archive_logs
+
+    log_dir = tmp_path / "logs"
+    log_dir.mkdir()
+    (log_dir / "load-data.log").write_text("test log 1")
+    (log_dir / "admin-ui-out.log").write_text("test log 2")
+    (log_dir / "progress.json").write_text("{}")  # .log 以外はスキップ
+
+    result = _archive_logs(log_dir)
+
+    assert result["archived"] == 2
+    assert result["deleted"] == 0
+    assert not (log_dir / "load-data.log").exists()
+    assert not (log_dir / "admin-ui-out.log").exists()
+    assert (log_dir / "progress.json").exists()  # .json は残る
+    archive_dir = log_dir / "archive"
+    assert archive_dir.exists()
+    archive_files = list(archive_dir.glob("*.log"))
+    assert len(archive_files) == 2
+
+
+def test_init_db_deletes_test_log_files(tmp_path: Path) -> None:
+    """init-db: test_ プレフィックスのログは削除する."""
+    from jvstable.cli.init_db import _archive_logs
+
+    log_dir = tmp_path / "logs"
+    log_dir.mkdir()
+    (log_dir / "test_something.log").write_text("test output")
+    (log_dir / "test_another.log").write_text("test output 2")
+    (log_dir / "load-data.log").write_text("real log")
+
+    result = _archive_logs(log_dir)
+
+    assert result["deleted"] == 2
+    assert result["archived"] == 1
+    assert not (log_dir / "test_something.log").exists()
+    assert not (log_dir / "test_another.log").exists()
+    assert not (log_dir / "load-data.log").exists()  # アーカイブ済み
+    archive_files = list((log_dir / "archive").glob("*.log"))
+    assert len(archive_files) == 1
+
+
+def test_init_db_archive_logs_skips_locked_files(tmp_path: Path) -> None:
+    """init-db: ロック中のログファイルはスキップしてエラーにしない."""
+    from jvstable.cli.init_db import _archive_logs
+
+    log_dir = tmp_path / "logs"
+    log_dir.mkdir()
+    locked_file = log_dir / "locked.log"
+    locked_file.write_text("locked content")
+
+    with patch.object(Path, "rename", side_effect=OSError("locked")):
+        result = _archive_logs(log_dir)
+
+    assert result["archived"] == 0
+    assert locked_file.exists()  # 移動されずに残る
+
+
+def test_get_service_status_returns_none_without_nssm() -> None:
+    """_get_service_status: nssm 未導入時は None を返す."""
+    from jvstable.cli.init_db import _get_service_status
+
+    with patch("jvstable.cli.init_db.shutil.which", return_value=None):
+        assert _get_service_status() is None
+
+
+def test_stop_admin_ui_skips_when_not_running() -> None:
+    """_stop_admin_ui: サービスが停止中なら何もしない."""
+    from jvstable.cli.init_db import _stop_admin_ui
+
+    with patch(
+        "jvstable.cli.init_db._get_service_status", return_value="SERVICE_STOPPED"
+    ):
+        assert _stop_admin_ui() is False
+
+
+def test_stop_admin_ui_uses_elevator_on_failure() -> None:
+    """_stop_admin_ui: 直接停止に失敗したら gsudo/sudo で昇格リトライする."""
+    from jvstable.cli.init_db import _stop_admin_ui
+
+    failed = MagicMock(returncode=1, stdout="", stderr="access denied")
+    success = MagicMock(returncode=0, stdout="", stderr="")
+
+    with (
+        patch(
+            "jvstable.cli.init_db._get_service_status", return_value="SERVICE_RUNNING"
+        ),
+        patch(
+            "jvstable.cli.init_db._run_nssm", side_effect=[failed, success]
+        ) as mock_run,
+        patch("jvstable.cli.init_db._find_elevator", return_value="gsudo"),
+    ):
+        assert _stop_admin_ui() is True
+    # 2回目の呼び出しで elevator=gsudo が渡されている
+    assert mock_run.call_count == 2
+    assert mock_run.call_args_list[1][1].get("elevator") == "gsudo"
 
 
 def test_main_seed_code_masters_cmd() -> None:
@@ -437,12 +593,12 @@ def test_main_load_data_default_phases() -> None:
             "end_date": "2025-01-31",
         }
         cli.main()
-    # phase 未指定時は masters, pedigree, races, odds, mining の 5 回呼ばれる（日次更新でマスタ・血統も含む）
-    assert mock_loader.load_race_data.call_count == 5
+    # phase 未指定時は masters, pedigree, races, stats, odds, mining の 6 回呼ばれる（日次更新でマスタ・血統も含む）
+    assert mock_loader.load_race_data.call_count == 6
     phases = [
         call.kwargs.get("phase") for call in mock_loader.load_race_data.call_args_list
     ]
-    assert phases == ["masters", "pedigree", "races", "odds", "mining"]
+    assert phases == ["masters", "pedigree", "races", "stats", "odds", "mining"]
 
 
 def test_main_load_data_default_phases_with_setup() -> None:
@@ -475,12 +631,12 @@ def test_main_load_data_default_phases_with_setup() -> None:
             "end_date": "2025-12-31",
         }
         cli.main()
-    # --setup 時はマスタは別コマンドで1回だけ実行するため、phase 省略では races, odds, mining の 3 回のみ
-    assert mock_loader.load_race_data.call_count == 3
+    # --setup 時はマスタは別コマンドで1回だけ実行するため、phase 省略では races, stats, odds, mining の 4 回のみ
+    assert mock_loader.load_race_data.call_count == 4
     phases = [
         call.kwargs.get("phase") for call in mock_loader.load_race_data.call_args_list
     ]
-    assert phases == ["races", "odds", "mining"]
+    assert phases == ["races", "stats", "odds", "mining"]
 
 
 def test_cli_main_module_invokes_main() -> None:
@@ -530,7 +686,7 @@ def test_check_integrity_cmd_failures_exits(capsys: pytest.CaptureFixture[str]) 
         with pytest.raises(SystemExit, match="1"):
             cli.check_integrity_cmd()
     out, _ = capsys.readouterr()
-    assert "不整合あり" in out
+    assert "NG" in out
 
 
 def test_check_integrity_cmd_with_dates(capsys: pytest.CaptureFixture[str]) -> None:

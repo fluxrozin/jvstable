@@ -95,7 +95,7 @@ def test_race_entries_race_date_matches_races_date(db_engine) -> None:
                 SELECT r.race_date AS races_date, re.race_date AS entries_race_date
                 FROM races r
                 JOIN race_entries re ON r.race_id = re.race_id
-                WHERE r.race_id = '202505010211'
+                WHERE r.race_id = '202501290511'
             """)
         ).fetchone()
 
@@ -152,7 +152,7 @@ def test_race_entries_has_jockey_and_trainer_name(db_engine) -> None:
             text("""
                 SELECT jockey_name, trainer_name
                 FROM race_entries
-                WHERE race_id = '202505010211' AND horse_number = 1
+                WHERE race_id = '202501290511' AND horse_number = 1
             """)
         ).fetchone()
 

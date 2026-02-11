@@ -1,15 +1,25 @@
 """データ整合性チェックモジュール.
 
 DB 内部の一貫性を検証する。
-- race_entries.race_date と races.race_date の不一致検知
-- race_entries の重複検知
-- 期間別件数サマリ（日付ごとのレース数・出走馬数）
+
+**エラー（構造的不整合 — all_ok に影響）**:
+1. race_entries.race_date と races.race_date の不一致
+2. race_entries の重複
+3. 冗長フィールドの同期ずれ（course_cd/track_cd/distance/track_condition_cd）
+4. odds/payouts/odds_win_history の race_date 不一致
+
+**警告（データ品質 — all_ok に影響しない）**:
+5. 出走馬 0 頭のレース
+6. 確定成績が未登録の過去レース
+7. 状態遷移の矛盾（exception_cd と着順/is_cancelled）
+8. 孤立レコード（FK なしテーブルの参照先不在）
 
 不整合が検出された場合は error_logs テーブルに記録する。
 """
 
 from __future__ import annotations
 
+import logging
 from datetime import date
 from typing import Any
 
@@ -17,6 +27,382 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
 from jvstable.infra.error_logging import log_etl_error
+
+logger = logging.getLogger(__name__)
+
+# 各チェックで返す詳細行の上限
+_DETAIL_LIMIT = 100
+
+
+# ---------------------------------------------------------------------------
+# 個別チェック関数
+# ---------------------------------------------------------------------------
+
+
+def _check_race_date_mismatches(conn: Any) -> list[dict[str, Any]]:
+    """race_entries.race_date と races.race_date の不一致を検出する."""
+    rows = conn.execute(
+        text("""
+            SELECT re.race_id,
+                   re.race_date::text AS entries_date,
+                   r.race_date::text  AS races_date,
+                   COUNT(*)           AS mismatch_count
+            FROM race_entries re
+            JOIN races r ON re.race_id = r.race_id
+            WHERE re.race_date != r.race_date
+            GROUP BY re.race_id, re.race_date, r.race_date
+            ORDER BY re.race_id
+            LIMIT :lim
+        """),
+        {"lim": _DETAIL_LIMIT},
+    ).fetchall()
+    return [
+        {
+            "race_id": row[0],
+            "entries_date": str(row[1]),
+            "races_date": str(row[2]),
+            "count": row[3],
+        }
+        for row in rows
+    ]
+
+
+def _check_duplicate_entries(conn: Any) -> list[dict[str, Any]]:
+    """race_entries の重複（同一 race_id, horse_number, race_date）を検出する."""
+    rows = conn.execute(
+        text("""
+            SELECT race_id, horse_number, race_date::text, COUNT(*) AS cnt
+            FROM race_entries
+            GROUP BY race_id, horse_number, race_date
+            HAVING COUNT(*) > 1
+            ORDER BY race_id, horse_number
+            LIMIT :lim
+        """),
+        {"lim": _DETAIL_LIMIT},
+    ).fetchall()
+    return [
+        {
+            "race_id": row[0],
+            "horse_number": row[1],
+            "race_date": str(row[2]),
+            "count": row[3],
+        }
+        for row in rows
+    ]
+
+
+def _check_redundant_field_mismatches(conn: Any) -> list[dict[str, Any]]:
+    """冗長フィールド（course_cd/track_cd/distance/track_condition_cd）の同期ずれを検出する."""
+    rows = conn.execute(
+        text("""
+            SELECT re.race_id,
+                   re.race_date::text,
+                   COUNT(*) AS entry_count,
+                   BOOL_OR(re.course_cd IS DISTINCT FROM r.course_cd)
+                       AS course_cd_mismatch,
+                   BOOL_OR(re.track_cd IS DISTINCT FROM r.track_cd)
+                       AS track_cd_mismatch,
+                   BOOL_OR(re.distance IS DISTINCT FROM r.distance)
+                       AS distance_mismatch,
+                   BOOL_OR(re.track_condition_cd IS DISTINCT FROM r.track_condition_cd)
+                       AS condition_mismatch
+            FROM race_entries re
+            JOIN races r ON re.race_id = r.race_id
+            WHERE re.course_cd IS DISTINCT FROM r.course_cd
+               OR re.track_cd IS DISTINCT FROM r.track_cd
+               OR re.distance IS DISTINCT FROM r.distance
+               OR re.track_condition_cd IS DISTINCT FROM r.track_condition_cd
+            GROUP BY re.race_id, re.race_date
+            ORDER BY re.race_id
+            LIMIT :lim
+        """),
+        {"lim": _DETAIL_LIMIT},
+    ).fetchall()
+    return [
+        {
+            "race_id": row[0],
+            "race_date": str(row[1]),
+            "entry_count": row[2],
+            "course_cd": bool(row[3]),
+            "track_cd": bool(row[4]),
+            "distance": bool(row[5]),
+            "track_condition_cd": bool(row[6]),
+        }
+        for row in rows
+    ]
+
+
+def _check_odds_race_date_mismatches(conn: Any) -> list[dict[str, Any]]:
+    """odds/payouts/odds_win_history の race_date と races.race_date の不一致を検出する."""
+    rows = conn.execute(
+        text("""
+            (SELECT 'odds' AS source, o.race_id,
+                    o.race_date::text AS table_date,
+                    r.race_date::text AS races_date,
+                    COUNT(*) AS cnt
+             FROM odds o
+             JOIN races r ON o.race_id = r.race_id
+             WHERE o.race_date != r.race_date
+             GROUP BY o.race_id, o.race_date, r.race_date)
+            UNION ALL
+            (SELECT 'payouts', p.race_id,
+                    p.race_date::text,
+                    r.race_date::text,
+                    COUNT(*)
+             FROM payouts p
+             JOIN races r ON p.race_id = r.race_id
+             WHERE p.race_date != r.race_date
+             GROUP BY p.race_id, p.race_date, r.race_date)
+            UNION ALL
+            (SELECT 'odds_win_history', owh.race_id,
+                    owh.race_date::text,
+                    r.race_date::text,
+                    COUNT(*)
+             FROM odds_win_history owh
+             JOIN races r ON owh.race_id = r.race_id
+             WHERE owh.race_date != r.race_date
+             GROUP BY owh.race_id, owh.race_date, r.race_date)
+            ORDER BY source, race_id
+            LIMIT :lim
+        """),
+        {"lim": _DETAIL_LIMIT},
+    ).fetchall()
+    return [
+        {
+            "source": row[0],
+            "race_id": row[1],
+            "table_date": str(row[2]),
+            "races_date": str(row[3]),
+            "count": row[4],
+        }
+        for row in rows
+    ]
+
+
+def _check_races_without_entries(conn: Any) -> list[dict[str, Any]]:
+    """出走馬が 0 頭のレースを検出する.
+
+    CANCELLED レースは出走馬が登録されていなくても正常であるため除外する。
+    """
+    rows = conn.execute(
+        text("""
+            SELECT r.race_id, r.race_date::text, r.race_name
+            FROM races r
+            WHERE COALESCE(r.status, 'SCHEDULED') != 'CANCELLED'
+              AND NOT EXISTS (
+                SELECT 1 FROM race_entries re
+                WHERE re.race_id = r.race_id
+            )
+            ORDER BY r.race_date DESC
+            LIMIT :lim
+        """),
+        {"lim": _DETAIL_LIMIT},
+    ).fetchall()
+    return [
+        {
+            "race_id": row[0],
+            "race_date": str(row[1]),
+            "race_name": row[2],
+        }
+        for row in rows
+    ]
+
+
+def _check_post_data_missing(conn: Any) -> list[dict[str, Any]]:
+    """確定成績が未登録の過去レースを検出する.
+
+    出走馬が存在するが着順が 1 件も登録されていない過去レースを抽出する。
+    CANCELLED レースは成績が存在しないのが正常であるため除外する。
+    """
+    rows = conn.execute(
+        text("""
+            SELECT r.race_id, r.race_date::text,
+                   (SELECT COUNT(*) FROM race_entries re
+                    WHERE re.race_id = r.race_id) AS total_entries
+            FROM races r
+            WHERE r.race_date < CURRENT_DATE
+              AND COALESCE(r.status, 'SCHEDULED') != 'CANCELLED'
+              AND EXISTS (
+                  SELECT 1 FROM race_entries re WHERE re.race_id = r.race_id
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM race_entries re
+                  WHERE re.race_id = r.race_id
+                    AND re.post_final_position IS NOT NULL
+              )
+            ORDER BY r.race_date DESC
+            LIMIT :lim
+        """),
+        {"lim": _DETAIL_LIMIT},
+    ).fetchall()
+    return [
+        {
+            "race_id": row[0],
+            "race_date": str(row[1]),
+            "total_entries": row[2],
+        }
+        for row in rows
+    ]
+
+
+def _check_state_conflicts(conn: Any) -> list[dict[str, Any]]:
+    """状態遷移の矛盾を検出する.
+
+    - 取消/除外（exception_cd IN ('1','2','3')）なのに着順がある
+    - is_cancelled=TRUE だが exception_cd が取消系コードでない
+    """
+    rows = conn.execute(
+        text("""
+            SELECT race_id, horse_number, race_date::text,
+                   exception_cd, post_final_position, is_cancelled
+            FROM race_entries
+            WHERE
+                (exception_cd IN ('1', '2', '3')
+                 AND post_final_position IS NOT NULL)
+                OR
+                (is_cancelled = TRUE
+                 AND (exception_cd IS NULL
+                      OR exception_cd NOT IN ('1', '2', '3')))
+            ORDER BY race_date DESC, race_id, horse_number
+            LIMIT :lim
+        """),
+        {"lim": _DETAIL_LIMIT},
+    ).fetchall()
+    return [
+        {
+            "race_id": row[0],
+            "horse_number": row[1],
+            "race_date": str(row[2]),
+            "exception_cd": row[3],
+            "post_final_position": row[4],
+            "is_cancelled": row[5],
+        }
+        for row in rows
+    ]
+
+
+def _check_orphaned_records(conn: Any) -> list[dict[str, Any]]:
+    """FK なしテーブルの孤立レコードを検出する.
+
+    race_events / race_entry_snapshots が存在しない races を参照しているケース。
+    テーブルが未作成の場合はスキップする。
+    """
+    results: list[dict[str, Any]] = []
+
+    for tbl in ("race_events", "race_entry_snapshots"):
+        try:
+            rows = conn.execute(
+                text(f"""
+                    SELECT :tbl_name AS source, t.race_id, COUNT(*) AS cnt
+                    FROM {tbl} t
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM races r WHERE r.race_id = t.race_id
+                    )
+                    GROUP BY t.race_id
+                    ORDER BY t.race_id
+                    LIMIT :lim
+                """),
+                {"tbl_name": tbl, "lim": _DETAIL_LIMIT // 2},
+            ).fetchall()
+            results.extend(
+                {"source": str(row[0]), "race_id": row[1], "count": row[2]}
+                for row in rows
+            )
+        except Exception:
+            logger.debug("テーブル %s のチェックをスキップ", tbl, exc_info=True)
+            conn.rollback()
+
+    return results
+
+
+# ---------------------------------------------------------------------------
+# チェック定義
+# ---------------------------------------------------------------------------
+
+# (キー, ラベル, 関数)
+_ERROR_CHECKS: list[tuple[str, str, Any]] = [
+    (
+        "race_date_mismatches",
+        "race_entries.race_date と races.race_date の不一致",
+        _check_race_date_mismatches,
+    ),
+    (
+        "duplicate_entries",
+        "race_entries の重複",
+        _check_duplicate_entries,
+    ),
+    (
+        "redundant_field_mismatches",
+        "冗長フィールドの同期ずれ（course_cd/track_cd/distance/track_condition_cd）",
+        _check_redundant_field_mismatches,
+    ),
+    (
+        "odds_race_date_mismatches",
+        "odds/payouts/odds_win_history の race_date 不一致",
+        _check_odds_race_date_mismatches,
+    ),
+]
+
+
+def _check_unlinked_postponed(conn: Any) -> list[dict[str, Any]]:
+    """CANCELLED レースで postponed_to_date が未設定のものを検出する."""
+    rows = conn.execute(
+        text("""
+            SELECT race_id, race_date::text, course_cd, round_number,
+                   day_number, race_number
+            FROM races
+            WHERE status = 'CANCELLED'
+              AND postponed_to_date IS NULL
+            ORDER BY race_date DESC, race_id
+            LIMIT :lim
+        """),
+        {"lim": _DETAIL_LIMIT},
+    ).fetchall()
+    return [
+        {
+            "race_id": row[0],
+            "race_date": str(row[1]),
+            "course_cd": row[2],
+            "round_number": row[3],
+            "day_number": row[4],
+            "race_number": row[5],
+        }
+        for row in rows
+    ]
+
+
+_WARNING_CHECKS: list[tuple[str, str, Any]] = [
+    (
+        "races_without_entries",
+        "出走馬 0 頭のレース",
+        _check_races_without_entries,
+    ),
+    (
+        "post_data_missing",
+        "確定成績が未登録の過去レース",
+        _check_post_data_missing,
+    ),
+    (
+        "state_conflicts",
+        "状態遷移の矛盾（exception_cd と着順/is_cancelled）",
+        _check_state_conflicts,
+    ),
+    (
+        "orphaned_records",
+        "孤立レコード（参照先なし）",
+        _check_orphaned_records,
+    ),
+    (
+        "unlinked_postponed",
+        "順延リンク未設定の CANCELLED レース",
+        _check_unlinked_postponed,
+    ),
+]
+
+
+# ---------------------------------------------------------------------------
+# メイン関数
+# ---------------------------------------------------------------------------
 
 
 def check_integrity(
@@ -27,9 +413,20 @@ def check_integrity(
     """DB 内部の整合性チェックを実行する.
 
     検査項目:
+        **エラー（all_ok に影響）**:
         1. race_entries.race_date と races.race_date の不一致
         2. race_entries の重複（同一 race_id, horse_number, race_date が複数行）
-        3. 期間別件数サマリ（start_date / end_date 指定時のみ）
+        3. 冗長フィールド（course_cd/track_cd/distance/track_condition_cd）の同期ずれ
+        4. odds/payouts/odds_win_history の race_date と races.race_date の不一致
+
+        **警告（all_ok に影響しない）**:
+        5. 出走馬 0 頭のレース
+        6. 確定成績が未登録の過去レース
+        7. 状態遷移の矛盾（exception_cd と着順/is_cancelled）
+        8. 孤立レコード（FK なしテーブルの参照先不在）
+
+        **情報**:
+        9. 期間別件数サマリ（start_date / end_date 指定時のみ）
 
     Args:
         engine: SQLAlchemy エンジン
@@ -37,111 +434,146 @@ def check_integrity(
         end_date: 件数サマリの終了日（省略時はサマリをスキップ）
 
     Returns:
-        {
-            "all_ok": bool,
-            "race_date_mismatches": [...],
-            "duplicate_entries": [...],
-            "count_summary": [...] | None,  # 期間指定時のみ
-        }
+        チェック結果を格納した辞書
     """
+    checks: list[dict[str, Any]] = []
+
     with engine.connect() as conn:
-        # 2.1: race_entries.race_date と races.race_date の不一致
-        mismatches_rows = conn.execute(
-            text("""
-                SELECT re.race_id,
-                       re.race_date AS entries_date,
-                       r.race_date  AS races_date,
-                       COUNT(*)     AS mismatch_count
-                FROM race_entries re
-                JOIN races r ON re.race_id = r.race_id
-                WHERE re.race_date != r.race_date
-                GROUP BY re.race_id, re.race_date, r.race_date
-                ORDER BY re.race_id
-            """)
-        ).fetchall()
+        # --- エラー ---
+        for key, label, fn in _ERROR_CHECKS:
+            details = _safe_run(fn, conn)
+            checks.append(
+                {
+                    "key": key,
+                    "label": label,
+                    "level": "error",
+                    "count": len(details),
+                    "details": details,
+                }
+            )
 
-        race_date_mismatches = [
-            {
-                "race_id": row[0],
-                "entries_date": str(row[1]),
-                "races_date": str(row[2]),
-                "count": row[3],
-            }
-            for row in mismatches_rows
-        ]
+        # --- 警告 ---
+        for key, label, fn in _WARNING_CHECKS:
+            details = _safe_run(fn, conn)
+            checks.append(
+                {
+                    "key": key,
+                    "label": label,
+                    "level": "warning",
+                    "count": len(details),
+                    "details": details,
+                }
+            )
 
-        # 2.2: race_entries の重複
-        duplicates_rows = conn.execute(
-            text("""
-                SELECT race_id, horse_number, race_date, COUNT(*) AS cnt
-                FROM race_entries
-                GROUP BY race_id, horse_number, race_date
-                HAVING COUNT(*) > 1
-                ORDER BY race_id, horse_number
-            """)
-        ).fetchall()
-
-        duplicate_entries = [
-            {
-                "race_id": row[0],
-                "horse_number": row[1],
-                "race_date": str(row[2]),
-                "count": row[3],
-            }
-            for row in duplicates_rows
-        ]
-
-        # 3: 期間別件数サマリ
+        # 期間別件数サマリ
         count_summary: list[dict[str, Any]] | None = None
         if start_date is not None and end_date is not None:
             count_summary = _count_summary(conn, start_date, end_date)
 
-        # 不整合を error_logs に記録
-        _log_integrity_errors(conn, race_date_mismatches, duplicate_entries)
+        # error_logs に記録
+        _log_integrity_errors(conn, checks)
 
-    all_ok = len(race_date_mismatches) == 0 and len(duplicate_entries) == 0
+    errors = [c for c in checks if c["level"] == "error"]
+    all_ok = all(c["count"] == 0 for c in errors)
+    has_warnings = any(c["count"] > 0 for c in checks if c["level"] == "warning")
 
     return {
         "all_ok": all_ok,
-        "race_date_mismatches": race_date_mismatches,
-        "duplicate_entries": duplicate_entries,
+        "has_warnings": has_warnings,
+        "checks": checks,
+        # 後方互換
+        "race_date_mismatches": _find_details(checks, "race_date_mismatches"),
+        "duplicate_entries": _find_details(checks, "duplicate_entries"),
         "count_summary": count_summary,
     }
 
 
+# ---------------------------------------------------------------------------
+# ヘルパー
+# ---------------------------------------------------------------------------
+
+
+def _safe_run(
+    fn: Any,
+    conn: Any,
+) -> list[dict[str, Any]]:
+    """チェック関数を安全に実行する.
+
+    テーブル未作成等で失敗した場合はログを出力し空リストを返す。
+    """
+    try:
+        return fn(conn)
+    except Exception:
+        logger.warning(
+            "チェック %s の実行に失敗（テーブル未作成等）",
+            getattr(fn, "__name__", fn),
+            exc_info=True,
+        )
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return []
+
+
+def _find_details(checks: list[dict[str, Any]], key: str) -> list[dict[str, Any]]:
+    """checks リストから指定キーの details を取得する."""
+    for c in checks:
+        if c["key"] == key:
+            return c["details"]
+    return []
+
+
 def _log_integrity_errors(
     conn: Any,
-    race_date_mismatches: list[dict[str, Any]],
-    duplicate_entries: list[dict[str, Any]],
+    checks: list[dict[str, Any]],
 ) -> None:
     """不整合を error_logs テーブルに記録する."""
-    if race_date_mismatches:
-        race_ids = [m["race_id"] for m in race_date_mismatches[:50]]
+    for check in checks:
+        if check["count"] == 0:
+            continue
+
+        severity = "ERROR" if check["level"] == "error" else "WARNING"
+        # エラーデータ: 先頭50件の要約
+        sample = check["details"][:50]
+
+        # キーごとの error_type を決定
+        error_type_map: dict[str, str] = {
+            "race_date_mismatches": "RaceDateMismatch",
+            "duplicate_entries": "DuplicateRaceEntry",
+            "redundant_field_mismatches": "RedundantFieldMismatch",
+            "odds_race_date_mismatches": "OddsRaceDateMismatch",
+            "races_without_entries": "RacesWithoutEntries",
+            "post_data_missing": "PostDataMissing",
+            "state_conflicts": "StateConflict",
+            "orphaned_records": "OrphanedRecord",
+        }
+        error_type = error_type_map.get(check["key"], check["key"])
+
         log_etl_error(
             conn,
             process_name="check_integrity",
-            error_type="RaceDateMismatch",
-            error_message=(
-                f"race_entries.race_date と races.race_date の不一致: {len(race_date_mismatches)} 件"
-            ),
-            severity_level="ERROR",
-            source_table="race_entries",
-            error_data={"race_ids": race_ids},
+            error_type=error_type,
+            error_message=f"{check['label']}: {check['count']} 件",
+            severity_level=severity,
+            source_table=_source_table(check["key"]),
+            error_data={"sample": sample},
         )
 
-    if duplicate_entries:
-        details = [
-            f"{d['race_id']}/{d['horse_number']}" for d in duplicate_entries[:50]
-        ]
-        log_etl_error(
-            conn,
-            process_name="check_integrity",
-            error_type="DuplicateRaceEntry",
-            error_message=(f"race_entries の重複: {len(duplicate_entries)} 件"),
-            severity_level="ERROR",
-            source_table="race_entries",
-            error_data={"duplicates": details},
-        )
+
+def _source_table(key: str) -> str:
+    """チェックキーから source_table を推定する."""
+    table_map: dict[str, str] = {
+        "race_date_mismatches": "race_entries",
+        "duplicate_entries": "race_entries",
+        "redundant_field_mismatches": "race_entries",
+        "odds_race_date_mismatches": "odds",
+        "races_without_entries": "races",
+        "post_data_missing": "races",
+        "state_conflicts": "race_entries",
+        "orphaned_records": "race_events",
+    }
+    return table_map.get(key, "unknown")
 
 
 def _count_summary(
@@ -176,6 +608,11 @@ def _count_summary(
     ]
 
 
+# ---------------------------------------------------------------------------
+# 出力整形
+# ---------------------------------------------------------------------------
+
+
 def format_integrity_output(result: dict[str, Any]) -> str:
     """整合性チェック結果を文字列で整形する.
 
@@ -186,33 +623,36 @@ def format_integrity_output(result: dict[str, Any]) -> str:
         整形済み文字列
     """
     lines: list[str] = ["=== 整合性チェック結果 ==="]
+    checks: list[dict[str, Any]] = result.get("checks", [])
 
-    # race_date 不一致
-    mismatches = result.get("race_date_mismatches", [])
-    lines.append(
-        f"\n1. race_entries.race_date と races.race_date の不一致: {len(mismatches)} 件"
-    )
-    for m in mismatches[:20]:
-        lines.append(
-            f"  - race_id={m['race_id']}  entries_date={m['entries_date']}  races_date={m['races_date']}  ({m['count']} 行)"
-        )
-    if len(mismatches) > 20:
-        lines.append(f"  ... 他 {len(mismatches) - 20} 件")
+    # --- エラー ---
+    error_checks = [c for c in checks if c["level"] == "error"]
+    if error_checks:
+        lines.append("\n--- エラー ---")
+        for i, c in enumerate(error_checks, 1):
+            lines.append(f"\n{i}. {c['label']}: {c['count']} 件")
+            _append_details(lines, c)
 
-    # 重複
-    duplicates = result.get("duplicate_entries", [])
-    lines.append(f"\n2. race_entries の重複: {len(duplicates)} 件")
-    for d in duplicates[:20]:
-        lines.append(
-            f"  - race_id={d['race_id']}  horse_number={d['horse_number']}  race_date={d['race_date']}  ({d['count']} 行)"
-        )
-    if len(duplicates) > 20:
-        lines.append(f"  ... 他 {len(duplicates) - 20} 件")
+    # --- 警告 ---
+    warning_checks = [c for c in checks if c["level"] == "warning"]
+    if warning_checks:
+        start_num = len(error_checks) + 1
+        lines.append("\n--- 警告 ---")
+        for i, c in enumerate(warning_checks, start_num):
+            lines.append(f"\n{i}. {c['label']}: {c['count']} 件")
+            _append_details(lines, c)
 
+    # --- 結果 ---
     all_ok = result.get("all_ok", False)
-    lines.append(f"\n結果: {'OK（不整合なし）' if all_ok else '不整合あり'}")
+    has_warnings = result.get("has_warnings", False)
+    if all_ok and not has_warnings:
+        lines.append("\n結果: OK（不整合なし）")
+    elif all_ok and has_warnings:
+        lines.append("\n結果: OK（エラーなし、警告あり）")
+    else:
+        lines.append("\n結果: NG（エラーあり）")
 
-    # 期間別件数サマリ
+    # --- 期間別件数サマリ ---
     summary = result.get("count_summary")
     if summary is not None:
         lines.append("")
@@ -225,7 +665,85 @@ def format_integrity_output(result: dict[str, Any]) -> str:
             lines.append("  該当期間にレースデータなし")
         for row in summary:
             lines.append(
-                f"  {row['date']}  races={row['races_count']}  entries={row['entries_count']}"
+                f"  {row['date']}  races={row['races_count']}"
+                f"  entries={row['entries_count']}"
             )
 
     return "\n".join(lines)
+
+
+def _append_details(lines: list[str], check: dict[str, Any]) -> None:
+    """チェック結果の詳細行を追記する."""
+    details = check.get("details", [])
+    key = check["key"]
+    shown = 0
+    max_show = 20
+
+    for d in details[:max_show]:
+        if key == "race_date_mismatches":
+            lines.append(
+                f"  - race_id={d['race_id']}  entries={d['entries_date']}"
+                f"  races={d['races_date']}  ({d['count']} 行)"
+            )
+        elif key == "duplicate_entries":
+            lines.append(
+                f"  - race_id={d['race_id']}  horse_number={d['horse_number']}"
+                f"  race_date={d['race_date']}  ({d['count']} 行)"
+            )
+        elif key == "redundant_field_mismatches":
+            fields = []
+            if d.get("course_cd"):
+                fields.append("course_cd")
+            if d.get("track_cd"):
+                fields.append("track_cd")
+            if d.get("distance"):
+                fields.append("distance")
+            if d.get("track_condition_cd"):
+                fields.append("track_condition_cd")
+            lines.append(
+                f"  - race_id={d['race_id']}  race_date={d['race_date']}"
+                f"  ずれ: {', '.join(fields)}  ({d['entry_count']} 行)"
+            )
+        elif key == "odds_race_date_mismatches":
+            lines.append(
+                f"  - [{d['source']}] race_id={d['race_id']}"
+                f"  table={d['table_date']}  races={d['races_date']}"
+                f"  ({d['count']} 行)"
+            )
+        elif key == "races_without_entries":
+            name = d.get("race_name") or "(名称なし)"
+            lines.append(
+                f"  - race_id={d['race_id']}  race_date={d['race_date']}  {name}"
+            )
+        elif key == "post_data_missing":
+            lines.append(
+                f"  - race_id={d['race_id']}  race_date={d['race_date']}"
+                f"  出走馬={d['total_entries']}頭"
+            )
+        elif key == "state_conflicts":
+            lines.append(
+                f"  - race_id={d['race_id']}  horse_number={d['horse_number']}"
+                f"  exception_cd={d['exception_cd']}"
+                f"  post_final_position={d['post_final_position']}"
+                f"  is_cancelled={d['is_cancelled']}"
+            )
+        elif key == "orphaned_records":
+            lines.append(
+                f"  - [{d['source']}] race_id={d['race_id']}  ({d['count']} 行)"
+            )
+        elif key == "unlinked_postponed":
+            lines.append(
+                f"  - race_id={d['race_id']}  race_date={d['race_date']}"
+                f"  course={d['course_cd']} R{d['race_number']}"
+            )
+        else:
+            lines.append(f"  - {d}")
+        shown += 1
+
+    total = check["count"]
+    if total > max_show:
+        lines.append(f"  ... 他 {total - max_show} 件")
+    if total >= _DETAIL_LIMIT:
+        lines.append(
+            f"  ※ 上限 {_DETAIL_LIMIT} 件で打ち切り（実際はさらに多い可能性あり）"
+        )
