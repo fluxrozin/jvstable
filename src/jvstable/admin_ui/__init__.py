@@ -1,1 +1,1 @@
-"""JVStable 管理UI（Flask + HTMX）."""
+"""JVStable 管理UI（FastAPI + HTMX + DaisyUI）."""

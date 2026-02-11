@@ -33,7 +33,7 @@
                     </button>
                 </div>
             </div>
-            <div id="log-stats" hx-get="/api/log-stats" hx-trigger="load">
+            <div id="log-stats" hx-get="/api/log-stats" hx-trigger="load, every 5s">
                 <div class="flex items-center justify-center py-8">
                     <span class="loading loading-spinner loading-lg"></span>
                 </div>
@@ -53,7 +53,7 @@
                     更新
                 </button>
             </div>
-            <div id="progress-json" hx-get="/api/progress-json" hx-trigger="load">
+            <div id="progress-json" hx-get="/api/progress-json" hx-trigger="load, every 5s">
                 <div class="flex items-center justify-center py-8">
                     <span class="loading loading-spinner loading-lg"></span>
                 </div>
@@ -148,7 +148,7 @@
         <!-- 10秒ごとに自動更新 -->
         <div id="log-entries"
              hx-get="/api/logs"
-             hx-trigger="load, every 10s"
+             hx-trigger="load, every 5s"
              hx-include="#log-filters"
              hx-swap="innerHTML">
             <div class="flex items-center justify-center py-8">

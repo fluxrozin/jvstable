@@ -5,7 +5,7 @@
     <h1 class="text-2xl font-bold text-base-content">エラーログ</h1>
     <div id="error-logs-summary"
          hx-get="/api/error-logs-summary"
-         hx-trigger="load, every 30s">
+         hx-trigger="load, every 5s">
     </div>
 </div>
 
@@ -62,7 +62,7 @@
     <div class="card-body p-0">
         <div id="error-log-entries"
              hx-get="/api/error-logs"
-             hx-trigger="load"
+             hx-trigger="load, every 5s"
              hx-include="#error-log-filters">
             <div class="flex justify-center p-8">
                 <span class="loading loading-spinner loading-md"></span>

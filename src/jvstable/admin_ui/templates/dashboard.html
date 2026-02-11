@@ -17,7 +17,7 @@
                 更新
             </button>
         </div>
-        <div id="db-metrics" hx-get="/api/db-metrics" hx-trigger="load">
+        <div id="db-metrics" hx-get="/api/db-metrics" hx-trigger="load, every 5s">
             <div class="flex items-center justify-center py-8">
                 <span class="loading loading-spinner loading-lg"></span>
             </div>
@@ -60,7 +60,7 @@
                         更新
                     </button>
                 </div>
-                <div id="record-counts" hx-get="/api/record-counts" hx-trigger="load">
+                <div id="record-counts" hx-get="/api/record-counts" hx-trigger="load, every 5s">
                     <div class="flex items-center justify-center py-8">
                         <span class="loading loading-spinner loading-lg"></span>
                     </div>

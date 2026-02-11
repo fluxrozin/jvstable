@@ -19,19 +19,19 @@ alwaysApply: true
 
 ## 技術スタック
 
-| 区分 | 技術 |
-| --- | --- |
-| 言語 | Python 3.13（64bit）。JV-Link COM は C# ブリッジ（32bit）が処理する |
-| パッケージ管理 | **uv**（`uv run` 経由でコマンド実行） |
-| DB | PostgreSQL 18（Docker） |
-| ORM/クエリ | SQLAlchemy 2.0+（Core ベース、ORM モデルは不使用） |
-| API | FastAPI（リアルタイムデータ）、Flask（管理 UI） |
-| テスト | pytest |
-| Lint/Format | ruff |
-| 型検査 | ty |
-| COM 連携 | pywin32（`win32com.client`） |
-| スクレイピング | Playwright + BeautifulSoup |
-| マイグレーション | Alembic |
+| 区分             | 技術                                                                |
+| ---------------- | ------------------------------------------------------------------- |
+| 言語             | Python 3.13（64bit）。JV-Link COM は C# ブリッジ（32bit）が処理する |
+| パッケージ管理   | **uv**（`uv run` 経由でコマンド実行）                               |
+| DB               | PostgreSQL 18（Docker）                                             |
+| ORM/クエリ       | SQLAlchemy 2.0+（Core ベース、ORM モデルは不使用）                  |
+| API              | FastAPI（リアルタイムデータ）、Flask（管理 UI）                     |
+| テスト           | pytest                                                              |
+| Lint/Format      | ruff                                                                |
+| 型検査           | ty                                                                  |
+| COM 連携         | pywin32（`win32com.client`）                                        |
+| スクレイピング   | Playwright + BeautifulSoup                                          |
+| マイグレーション | Alembic                                                             |
 
 ## OS・実行環境
 
