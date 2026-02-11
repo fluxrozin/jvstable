@@ -59,7 +59,7 @@ function Write-Warn {
 
 function Test-NssmServiceExists {
     param([string]$Name)
-    $result = nssm status $Name 2>&1
+    $result = [string](nssm status $Name 2>&1)
     return ($result -notmatch "Can't open service")
 }
 
@@ -128,8 +128,8 @@ if (Test-NssmServiceExists $ServiceName) {
     $answer = Read-Host "  再登録するか？ (y/N)"
     if ($answer -eq "y") {
         Write-Host "  既存サービスを削除中..."
-        nssm stop $ServiceName 2>$null
-        nssm remove $ServiceName confirm
+        nssm stop $ServiceName 2>&1 | Out-Null
+        nssm remove $ServiceName confirm 2>&1 | Out-Null
     } else {
         Write-Skip "サービス登録をスキップした"
         $doInstallService = $false
@@ -137,16 +137,16 @@ if (Test-NssmServiceExists $ServiceName) {
 }
 
 if ($doInstallService) {
-    nssm install $ServiceName $VenvPython
-    nssm set $ServiceName AppParameters "-m jvstable.admin_ui.app"
-    nssm set $ServiceName AppDirectory $ProjectRoot
-    nssm set $ServiceName AppStdout (Join-Path $LogDir "admin-ui-out.log")
-    nssm set $ServiceName AppStderr (Join-Path $LogDir "admin-ui-error.log")
-    nssm set $ServiceName AppEnvironmentExtra "PYTHONIOENCODING=utf-8"
-    nssm set $ServiceName Start SERVICE_AUTO_START
-    nssm set $ServiceName AppThrottle 5000
+    nssm install $ServiceName $VenvPython 2>&1 | Out-Null
+    nssm set $ServiceName AppParameters "-m jvstable.admin_ui.app" 2>&1 | Out-Null
+    nssm set $ServiceName AppDirectory $ProjectRoot 2>&1 | Out-Null
+    nssm set $ServiceName AppStdout (Join-Path $LogDir "admin-ui-out.log") 2>&1 | Out-Null
+    nssm set $ServiceName AppStderr (Join-Path $LogDir "admin-ui-error.log") 2>&1 | Out-Null
+    nssm set $ServiceName AppEnvironmentExtra "PYTHONIOENCODING=utf-8" 2>&1 | Out-Null
+    nssm set $ServiceName Start SERVICE_AUTO_START 2>&1 | Out-Null
+    nssm set $ServiceName AppThrottle 5000 2>&1 | Out-Null
 
-    nssm start $ServiceName
+    nssm start $ServiceName 2>&1 | Out-Null
     Write-Ok "$ServiceName サービスを登録・開始した"
 }
 

@@ -43,7 +43,7 @@ Write-Host "`n--- サービス ---" -ForegroundColor Yellow
 
 $nssmCmd = Get-Command nssm -ErrorAction SilentlyContinue
 if ($nssmCmd) {
-    $status = (nssm status $ServiceName 2>&1).Trim()
+    $status = ([string](nssm status $ServiceName 2>&1)).Trim()
     if ($status -match "Can't open service") {
         Write-Host "  $ServiceName : " -NoNewline
         Write-Host "未登録" -ForegroundColor Gray
@@ -94,13 +94,18 @@ foreach ($taskName in @($TaskRealtime, $TaskMorning, $TaskNight, $TaskAudit)) {
         }
 
         # 前回実行
-        if ($info -and $info.LastRunTime -and $info.LastRunTime -ne [datetime]::MinValue) {
+        # 未実行時: LastTaskResult=267011 (SCHED_S_TASK_HAS_NOT_RUN), LastRunTime=1999-11-30
+        $hasRun = $info -and $info.LastTaskResult -ne 267011 -and
+                  $info.LastRunTime -and
+                  $info.LastRunTime -ne [datetime]::MinValue -and
+                  $info.LastRunTime.Year -gt 2000
+        if ($hasRun) {
             $lastRun = $info.LastRunTime.ToString("yyyy-MM-dd HH:mm:ss")
             $resultCode = $info.LastTaskResult
             $resultColor = if ($resultCode -eq 0) { "Green" } else { "Magenta" }
             Write-Host "    前回実行: $lastRun (結果: $resultCode)" -ForegroundColor $resultColor
         } else {
-            Write-Host "    前回実行: なし" -ForegroundColor Gray
+            Write-Host "    前回実行: 未実行" -ForegroundColor Gray
         }
 
         # 次回実行

@@ -7,7 +7,8 @@
     1. admin-ui の Windows サービス（NSSM）
     2. タスクスケジューラのタスク（realtime / morning / night / audit）
     3. NSSM 自体（オプション）
-    アプリケーション本体・DB・ログファイルは削除しない。
+    4. ログファイルの削除（オプション）
+    アプリケーション本体・DB は削除しない。
 .NOTES
     管理者権限の PowerShell で実行すること。
     詳細: docs/app/operations/07-startup-automation.md
@@ -49,7 +50,7 @@ function Test-NssmServiceExists {
     param([string]$Name)
     $nssmCmd = Get-Command nssm -ErrorAction SilentlyContinue
     if (-not $nssmCmd) { return $false }
-    $result = nssm status $Name 2>&1
+    $result = [string](nssm status $Name 2>&1)
     return ($result -notmatch "Can't open service")
 }
 
@@ -65,8 +66,9 @@ Write-Host "以下を削除する:" -ForegroundColor White
 Write-Host "  - Windows サービス: $ServiceName" -ForegroundColor White
 Write-Host "  - タスク: $TaskRealtime, $TaskMorning, $TaskNight, $TaskAudit" -ForegroundColor White
 Write-Host "  - NSSM 自体（オプション）" -ForegroundColor White
+Write-Host "  - ログファイル（オプション）" -ForegroundColor White
 Write-Host ""
-Write-Host "※ アプリケーション本体・DB・ログは削除しない" -ForegroundColor Gray
+Write-Host "※ アプリケーション本体・DB は削除しない" -ForegroundColor Gray
 Write-Host ""
 
 $confirm = Read-Host "続行するか？ (y/N)"
@@ -79,11 +81,11 @@ if ($confirm -ne "y") {
 # Step 1: NSSM サービスの停止・削除
 # ─────────────────────────────────────────────
 
-Write-Step "1/3" "NSSM サービスの削除..."
+Write-Step "1/4" "NSSM サービスの削除..."
 
 if (Test-NssmServiceExists $ServiceName) {
-    nssm stop $ServiceName 2>$null
-    nssm remove $ServiceName confirm
+    nssm stop $ServiceName 2>&1 | Out-Null
+    nssm remove $ServiceName confirm 2>&1 | Out-Null
     Write-Ok "$ServiceName サービスを削除した"
 } else {
     Write-Skip "$ServiceName サービスは存在しない（スキップ）"
@@ -93,7 +95,7 @@ if (Test-NssmServiceExists $ServiceName) {
 # Step 2: タスクスケジューラのタスク削除
 # ─────────────────────────────────────────────
 
-Write-Step "2/3" "タスクスケジューラのタスク削除..."
+Write-Step "2/4" "タスクスケジューラのタスク削除..."
 
 foreach ($taskName in @($TaskRealtime, $TaskMorning, $TaskNight, $TaskAudit)) {
     $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
@@ -109,7 +111,7 @@ foreach ($taskName in @($TaskRealtime, $TaskMorning, $TaskNight, $TaskAudit)) {
 # Step 3: NSSM 自体のアンインストール（オプション）
 # ─────────────────────────────────────────────
 
-Write-Step "3/3" "NSSM のアンインストール（オプション）..."
+Write-Step "3/4" "NSSM のアンインストール（オプション）..."
 
 $nssmCmd = Get-Command nssm -ErrorAction SilentlyContinue
 if ($nssmCmd) {
@@ -131,6 +133,40 @@ if ($nssmCmd) {
 }
 
 # ─────────────────────────────────────────────
+# Step 4: ログファイルの削除（オプション）
+# ─────────────────────────────────────────────
+
+Write-Step "4/4" "ログファイルの削除（オプション）..."
+
+$LogFiles = @(
+    "logs/admin-ui-out.log",
+    "logs/admin-ui-error.log",
+    "logs/realtime.log",
+    "logs/morning.log",
+    "logs/night.log",
+    "logs/audit.log"
+)
+
+$existingLogs = @($LogFiles | Where-Object { Test-Path $_ })
+if ($existingLogs.Count -gt 0) {
+    Write-Host "  以下のログファイルが存在する:" -ForegroundColor White
+    foreach ($log in $existingLogs) {
+        Write-Host "    - $log" -ForegroundColor White
+    }
+    $logAnswer = Read-Host "  ログファイルを削除するか？ (y/N)"
+    if ($logAnswer -eq "y") {
+        foreach ($log in $existingLogs) {
+            Remove-Item $log -ErrorAction SilentlyContinue
+        }
+        Write-Ok "ログファイルを削除した"
+    } else {
+        Write-Skip "ログファイルは残した"
+    }
+} else {
+    Write-Skip "削除対象のログファイルは存在しない（スキップ）"
+}
+
+# ─────────────────────────────────────────────
 # 完了
 # ─────────────────────────────────────────────
 
@@ -144,9 +180,6 @@ Write-Host "  admin-ui : uv run python -m jvstable.admin_ui.app" -ForegroundColo
 Write-Host "  realtime : uv run python -m jvstable.cli realtime" -ForegroundColor White
 Write-Host "  morning  : uv run python -m jvstable.cli load-data" -ForegroundColor White
 Write-Host "  night    : uv run python -m jvstable.cli load-data" -ForegroundColor White
-Write-Host ""
-Write-Host "ログファイルを削除する場合（オプション）:" -ForegroundColor Gray
-Write-Host "  Remove-Item logs/admin-ui-out.log, logs/admin-ui-error.log, logs/realtime.log, logs/morning.log, logs/night.log, logs/audit.log -ErrorAction SilentlyContinue" -ForegroundColor Gray
 
 # ─────────────────────────────────────────────
 # 検証
@@ -158,7 +191,7 @@ Write-Host "--- 検証 ---" -ForegroundColor Yellow
 # サービス確認
 $nssmCmd = Get-Command nssm -ErrorAction SilentlyContinue
 if ($nssmCmd) {
-    $result = nssm status $ServiceName 2>&1
+    $result = [string](nssm status $ServiceName 2>&1)
     if ($result -match "Can't open service") {
         Write-Ok "サービス $ServiceName : 削除済み"
     } else {
@@ -174,4 +207,12 @@ foreach ($taskName in @($TaskRealtime, $TaskMorning, $TaskNight, $TaskAudit)) {
     } else {
         Write-Host "  [WARN] タスク $taskName がまだ存在する" -ForegroundColor Red
     }
+}
+
+# ログファイル確認
+$remainingLogs = @($LogFiles | Where-Object { Test-Path $_ })
+if ($remainingLogs.Count -eq 0) {
+    Write-Ok "ログファイル : 削除済みまたは存在しない"
+} else {
+    Write-Host "  [INFO] 残存ログファイル: $($remainingLogs -join ', ')" -ForegroundColor Gray
 }

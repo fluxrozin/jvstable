@@ -22,13 +22,11 @@ dependencies = [
     "psycopg2-binary>=2.9.11",
     "pydantic>=2.12.5",
     "python-dotenv>=1.2.1",
-    "python-multipart>=0.0.6",
-    "schedule>=1.2.2",
+    "reflex>=0.8.26",
     "sqlalchemy>=2.0.46",
     "structlog>=25.5.0",
     "typing-extensions>=4.15.0",
     "uvicorn>=0.30.0",
-    "waitress>=3.0.2",
 ]
 
 [project.scripts]
@@ -69,7 +67,6 @@ dev = [
     "radon>=6.0.1",
     "rich>=14.3.1",
     "ruff>=0.14.14",
-    "sphinx>=9.1.0",
     "taskipy>=1.2.1",
     "ty>=0.0.14",
 ]
