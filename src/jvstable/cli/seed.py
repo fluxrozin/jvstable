@@ -1,4 +1,4 @@
-"""seed/apply 系コマンド（seed-code-masters, refresh-pedigree, apply-views, apply-indexes, refresh-statistics, refresh-derived）."""
+"""seed/apply 系コマンド（seed-code-masters, seed-courses, refresh-pedigree, apply-views, apply-indexes, refresh-statistics, refresh-derived）."""
 
 import logging
 from pathlib import Path
@@ -13,6 +13,7 @@ from jvstable.infra.database import (
     run_sql_file,
     seed_code_masters,
 )
+from jvstable.loaders.courses import update_courses_manual_columns
 from jvstable.orchestration.derived_columns import (
     DerivedColumnTarget,
     update_derived_column,
@@ -28,6 +29,27 @@ def seed_code_masters_cmd(log_file: str | None = None) -> None:
     engine = create_engine_from_env()
     seed_code_masters(engine)
     logger.info("code_masters シードの投入が完了しました")
+
+
+_DEFAULT_COURSES_CSV = PROJECT_ROOT / "schemas" / "seeds" / "courses_manual.csv"
+
+
+def seed_courses_cmd(
+    csv_path: str | Path | None = None,
+    log_file: str | None = None,
+) -> None:
+    """CSV ファイルからコースの手入力データ（直線距離・高低差・回転方向・フルゲート）を courses テーブルに反映する。
+
+    courses テーブルに既存のレコードに対して UPDATE を行い、
+    straight_distance, elevation_diff, rotation_direction, full_gate を設定する。
+    csv_path を省略した場合は schemas/seeds/courses_manual.csv を使用する。
+    """
+    add_log_file_handler(log_file)
+    csv_file = Path(csv_path) if csv_path else _DEFAULT_COURSES_CSV
+    logger.info("コース手入力データを投入しています: %s", csv_file)
+    engine = create_engine_from_env()
+    updated = update_courses_manual_columns(engine, csv_file)
+    logger.info("コース手入力データの投入が完了しました（%d 件更新）", updated)
 
 
 def refresh_pedigree_cmd(

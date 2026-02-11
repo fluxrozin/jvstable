@@ -14,6 +14,7 @@ from jvstable.orchestration.progress import (
     is_phase_completed,
     load_progress,
     purge_stale_entries,
+    reset_all_progress,
     save_progress_run,
 )
 
@@ -389,3 +390,62 @@ class TestPurgeStaleEntries:
             assert purge_stale_entries() == 0
             runs = load_progress()
             assert "masters_normal_2024-01-01_2024-01-31" in runs
+
+
+# =============================================================================
+# reset_all_progress
+# =============================================================================
+
+
+class TestResetAllProgress:
+    """reset_all_progress のテスト."""
+
+    def test_no_progress_file(self, tmp_path: Path) -> None:
+        """進捗ファイルが存在しない場合は 0 を返す."""
+        with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+            assert reset_all_progress() == 0
+
+    def test_empty_progress(self, tmp_path: Path) -> None:
+        """進捗が空の場合は 0 を返す."""
+        with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+            (tmp_path / "load_progress.json").write_text('{"runs": {}}')
+            assert reset_all_progress() == 0
+
+    def test_clears_all_entries(self, tmp_path: Path) -> None:
+        """全エントリが削除される."""
+        with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+            save_progress_run(
+                "masters_setup_2024-01-01_2024-01-31",
+                {
+                    "completed_at": "2024-01-31T12:00:00",
+                    "record_count_by_spec": {"UM": 100},
+                },
+            )
+            save_progress_run(
+                "races_setup_2024-01-01_2024-01-31",
+                {
+                    "completed_at": "2024-01-31T13:00:00",
+                    "record_count_by_spec": {"RA": 50},
+                },
+            )
+            assert reset_all_progress() == 2
+            runs = load_progress()
+            assert runs == {}
+
+    def test_progress_file_still_exists_after_reset(self, tmp_path: Path) -> None:
+        """リセット後もファイル自体は残る（空の runs）."""
+        with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
+            save_progress_run(
+                "masters_setup_2024-01-01_2024-01-31",
+                {
+                    "completed_at": "2024-01-31T12:00:00",
+                    "record_count_by_spec": {"UM": 1},
+                },
+            )
+            reset_all_progress()
+            path = tmp_path / "load_progress.json"
+            assert path.exists()
+            import json
+
+            data = json.loads(path.read_text(encoding="utf-8"))
+            assert data == {"runs": {}}

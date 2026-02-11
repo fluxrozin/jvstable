@@ -35,6 +35,41 @@ def _count_races_in_period(engine: Engine, start: date, end: date) -> int:
     return count or 0
 
 
+# フェーズごとの陳腐化検知用テーブル（進捗上「完了済み」でもDBにデータが無い場合はリセット）
+_PHASE_CHECK_TABLE: dict[str, str] = {
+    "races": "races",
+    "masters": "horses",
+    "pedigree": "horses",
+    "odds": "races",
+    "mining": "races",
+}
+
+
+def _is_phase_stale(engine: Engine, start: date, end: date, phase: str) -> bool:
+    """進捗上「完了済み」だが DB にデータが無い（陳腐化）場合に True を返す.
+
+    races / odds / mining は races テーブルの件数で判定する。
+    masters / pedigree は horses テーブル全件数で判定する（期間フィルタ不可のため）。
+    """
+    table = _PHASE_CHECK_TABLE.get(phase)
+    if table is None:
+        return False  # 未知のフェーズ → 安全側でスキップしない
+
+    with engine.connect() as conn:
+        if table == "races":
+            count = conn.execute(
+                text(
+                    "SELECT COUNT(*) FROM races"
+                    " WHERE race_date >= :start AND race_date <= :end"
+                ),
+                {"start": start, "end": end},
+            ).scalar()
+        else:
+            # masters / pedigree: horses テーブルの全件数で判定
+            count = conn.execute(text(f"SELECT COUNT(*) FROM {table}")).scalar()
+    return (count or 0) == 0
+
+
 def load_data(
     start_date: str | None,
     end_date: str | None,
@@ -107,29 +142,17 @@ def load_data(
                 phases_to_run = ("masters", "pedigree", "races", "odds", "mining")
             for ph in phases_to_run:
                 if not force and is_phase_completed(start, end, ph, setup):
-                    # races フェーズが「完了済み」でも DB にレースが無い場合は
+                    # 進捗上「完了済み」でも DB にデータが無い場合は
                     # 進捗ファイルが陳腐化している（DB リセット等）ため再実行する
-                    if ph == "races":
-                        race_count = _count_races_in_period(loader.engine, start, end)
-                        if race_count == 0:
-                            prog_key = get_progress_key(start, end, ph, setup)
-                            logger.warning(
-                                "フェーズ %s は進捗上「完了済み」であるが、"
-                                "DB にレースが0件のため進捗をクリアして再実行する",
-                                ph,
-                            )
-                            clear_progress_run(prog_key)
-                            # continue せずに下の load_race_data へ落ちる
-                        else:
-                            logger.info(
-                                "フェーズ %s は完了済みのためスキップ"
-                                "（期間: %s ～ %s, DB内 %s 件）",
-                                ph,
-                                start,
-                                end,
-                                race_count,
-                            )
-                            continue
+                    if _is_phase_stale(loader.engine, start, end, ph):
+                        prog_key = get_progress_key(start, end, ph, setup)
+                        logger.warning(
+                            "フェーズ %s は進捗上「完了済み」であるが、"
+                            "DB にデータが0件のため進捗をクリアして再実行する",
+                            ph,
+                        )
+                        clear_progress_run(prog_key)
+                        # continue せずに下の load_race_data へ落ちる
                     else:
                         logger.info(
                             "フェーズ %s は完了済みのためスキップ（期間: %s ～ %s）",

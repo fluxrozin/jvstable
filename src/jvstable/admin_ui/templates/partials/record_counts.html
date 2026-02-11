@@ -1,95 +1,115 @@
 {% if tables %}
 <!-- サマリカード -->
-<div class="stats stats-vertical lg:stats-horizontal shadow w-full mb-4">
-    <div class="stat">
-        <div class="stat-title">テーブル数</div>
-        <div class="stat-value text-primary">{{ summary.total_tables }}</div>
+<div class="row g-2 mb-3">
+    <div class="col">
+        <div class="card text-center">
+            <div class="card-body py-2">
+                <div class="text-muted small">テーブル数</div>
+                <div class="fs-4 fw-bold text-primary">{{ summary.total_tables }}</div>
+            </div>
+        </div>
     </div>
-    <div class="stat">
-        <div class="stat-title">総レコード数</div>
-        <div class="stat-value text-secondary">{{ "{:,}".format(summary.total_rows) }}</div>
-        <div class="stat-desc">推定値（pg_class）</div>
+    <div class="col">
+        <div class="card text-center">
+            <div class="card-body py-2">
+                <div class="text-muted small">総レコード数</div>
+                <div class="fs-4 fw-bold text-secondary">{{ "{:,}".format(summary.total_rows) }}</div>
+                <div class="text-muted text-xs">推定値（pg_class）</div>
+            </div>
+        </div>
     </div>
-    <div class="stat">
-        <div class="stat-title">総カラム数</div>
-        <div class="stat-value">{{ "{:,}".format(summary.total_columns) }}</div>
+    <div class="col">
+        <div class="card text-center">
+            <div class="card-body py-2">
+                <div class="text-muted small">総カラム数</div>
+                <div class="fs-4 fw-bold">{{ "{:,}".format(summary.total_columns) }}</div>
+            </div>
+        </div>
     </div>
-    <div class="stat">
-        <div class="stat-title">インデックス数</div>
-        <div class="stat-value">{{ "{:,}".format(summary.total_indexes) }}</div>
+    <div class="col">
+        <div class="card text-center">
+            <div class="card-body py-2">
+                <div class="text-muted small">インデックス数</div>
+                <div class="fs-4 fw-bold">{{ "{:,}".format(summary.total_indexes) }}</div>
+            </div>
+        </div>
     </div>
-    <div class="stat">
-        <div class="stat-title">DB全体サイズ</div>
-        <div class="stat-value">{{ summary.total_size }}</div>
-        {% if summary.largest_table %}
-        <div class="stat-desc">最大: {{ summary.largest_table }}</div>
-        {% endif %}
+    <div class="col">
+        <div class="card text-center">
+            <div class="card-body py-2">
+                <div class="text-muted small">DB全体サイズ</div>
+                <div class="fs-4 fw-bold">{{ summary.total_size }}</div>
+                {% if summary.largest_table %}
+                <div class="text-muted text-xs">最大: {{ summary.largest_table }}</div>
+                {% endif %}
+            </div>
+        </div>
     </div>
 </div>
 
 <!-- テーブル一覧（ソート可能） -->
-<div class="overflow-x-auto">
-    <table class="table table-xs table-pin-rows" id="table-stats">
-        <thead>
+<div class="table-responsive">
+    <table class="table table-sm table-hover" id="table-stats">
+        <thead class="table-light sticky-top">
             <tr>
-                <th class="cursor-pointer hover:bg-base-200" onclick="sortTable('table_name', 'string')" title="テーブル名（Pはパーティション親テーブル）">
+                <th class="cursor-pointer" onclick="sortTable('table_name', 'string')" title="テーブル名（Pはパーティション親テーブル）">
                     テーブル <span class="sort-icon" data-col="table_name"></span>
                 </th>
-                <th class="text-right cursor-pointer hover:bg-base-200" onclick="sortTable('row_count', 'number')" title="推定行数（pg_class.reltuples）&#10;正確な値はANALYZE後に更新される">
+                <th class="text-end cursor-pointer" onclick="sortTable('row_count', 'number')" title="推定行数（pg_class.reltuples）&#10;正確な値はANALYZE後に更新される">
                     行数 <span class="sort-icon" data-col="row_count"></span>
                 </th>
-                <th class="text-right cursor-pointer hover:bg-base-200" onclick="sortTable('column_count', 'number')" title="テーブルのカラム数">
+                <th class="text-end cursor-pointer" onclick="sortTable('column_count', 'number')" title="テーブルのカラム数">
                     列 <span class="sort-icon" data-col="column_count"></span>
                 </th>
-                <th class="text-right cursor-pointer hover:bg-base-200" onclick="sortTable('table_size_bytes', 'number')" title="テーブルサイズ（インデックス含む）&#10;pg_total_relation_size()">
+                <th class="text-end cursor-pointer" onclick="sortTable('table_size_bytes', 'number')" title="テーブルサイズ（インデックス含む）&#10;pg_total_relation_size()">
                     サイズ <span class="sort-icon" data-col="table_size_bytes"></span>
                 </th>
-                <th class="text-right cursor-pointer hover:bg-base-200" onclick="sortTable('dead_tuples', 'number')" title="デッドタプル数（n_dead_tup）&#10;UPDATE/DELETE後に残る古い行&#10;多い場合はVACUUMが必要">
+                <th class="text-end cursor-pointer" onclick="sortTable('dead_tuples', 'number')" title="デッドタプル数（n_dead_tup）&#10;UPDATE/DELETE後に残る古い行&#10;多い場合はVACUUMが必要">
                     Dead <span class="sort-icon" data-col="dead_tuples"></span>
                 </th>
-                <th class="text-right cursor-pointer hover:bg-base-200" onclick="sortTable('seq_scan', 'number')" title="シーケンススキャン回数&#10;テーブル全体を走査した回数&#10;多い場合はインデックス追加を検討">
+                <th class="text-end cursor-pointer" onclick="sortTable('seq_scan', 'number')" title="シーケンススキャン回数&#10;テーブル全体を走査した回数&#10;多い場合はインデックス追加を検討">
                     Seq <span class="sort-icon" data-col="seq_scan"></span>
                 </th>
-                <th class="text-right cursor-pointer hover:bg-base-200" onclick="sortTable('idx_scan', 'number')" title="インデックススキャン回数&#10;インデックスを使用した検索回数">
+                <th class="text-end cursor-pointer" onclick="sortTable('idx_scan', 'number')" title="インデックススキャン回数&#10;インデックスを使用した検索回数">
                     Idx <span class="sort-icon" data-col="idx_scan"></span>
                 </th>
-                <th class="text-right cursor-pointer hover:bg-base-200" onclick="sortTable('n_tup_ins', 'number')" title="累積挿入行数（n_tup_ins）&#10;テーブル作成以降のINSERT総数">
+                <th class="text-end cursor-pointer" onclick="sortTable('n_tup_ins', 'number')" title="累積挿入行数（n_tup_ins）&#10;テーブル作成以降のINSERT総数">
                     Ins <span class="sort-icon" data-col="n_tup_ins"></span>
                 </th>
-                <th class="cursor-pointer hover:bg-base-200" onclick="sortTable('last_vacuum', 'string')" title="最終VACUUM日時&#10;デッドタプルを回収し領域を再利用可能にする">
+                <th class="cursor-pointer" onclick="sortTable('last_vacuum', 'string')" title="最終VACUUM日時&#10;デッドタプルを回収し領域を再利用可能にする">
                     Vacuum <span class="sort-icon" data-col="last_vacuum"></span>
                 </th>
-                <th class="cursor-pointer hover:bg-base-200" onclick="sortTable('last_analyze', 'string')" title="最終ANALYZE日時&#10;統計情報を更新しクエリプランナーを最適化">
+                <th class="cursor-pointer" onclick="sortTable('last_analyze', 'string')" title="最終ANALYZE日時&#10;統計情報を更新しクエリプランナーを最適化">
                     Analyze <span class="sort-icon" data-col="last_analyze"></span>
                 </th>
             </tr>
         </thead>
         <tbody>
             {% for table in tables %}
-            <tr class="hover" data-row='{{ table | tojson }}'>
-                <td class="font-medium">
+            <tr data-row='{{ table | tojson }}'>
+                <td class="fw-medium">
                     {{ table.table_name }}
                     {% if table.is_partitioned %}
-                    <span class="badge badge-primary badge-xs ms-1">P</span>
+                    <span class="badge bg-primary text-xs ms-1">P</span>
                     {% endif %}
                 </td>
-                <td class="text-right font-mono">{{ "{:,}".format(table.row_count) }}</td>
-                <td class="text-right font-mono">{{ table.column_count }}</td>
-                <td class="text-right whitespace-nowrap">{{ table.table_size }}</td>
-                <td class="text-right font-mono {% if table.dead_tuples > 10000 %}text-warning{% endif %}">
+                <td class="text-end font-monospace">{{ "{:,}".format(table.row_count) }}</td>
+                <td class="text-end font-monospace">{{ table.column_count }}</td>
+                <td class="text-end text-nowrap">{{ table.table_size }}</td>
+                <td class="text-end font-monospace {% if table.dead_tuples > 10000 %}text-warning{% endif %}">
                     {{ "{:,}".format(table.dead_tuples) }}
                 </td>
-                <td class="text-right font-mono">{{ "{:,}".format(table.seq_scan) }}</td>
-                <td class="text-right font-mono">{{ "{:,}".format(table.idx_scan) }}</td>
-                <td class="text-right font-mono">{{ "{:,}".format(table.n_tup_ins) }}</td>
-                <td class="text-xs opacity-70 whitespace-nowrap">
+                <td class="text-end font-monospace">{{ "{:,}".format(table.seq_scan) }}</td>
+                <td class="text-end font-monospace">{{ "{:,}".format(table.idx_scan) }}</td>
+                <td class="text-end font-monospace">{{ "{:,}".format(table.n_tup_ins) }}</td>
+                <td class="text-xs text-muted text-nowrap">
                     {% if table.last_vacuum %}
                     {{ table.last_vacuum[:10] }}
                     {% else %}
                     <span class="opacity-50">-</span>
                     {% endif %}
                 </td>
-                <td class="text-xs opacity-70 whitespace-nowrap">
+                <td class="text-xs text-muted text-nowrap">
                     {% if table.last_analyze %}
                     {{ table.last_analyze[:10] }}
                     {% else %}
@@ -153,14 +173,14 @@
 })();
 </script>
 
-<p class="mt-2 text-xs opacity-70">
-    <span class="badge badge-primary badge-xs">P</span> パーティション親
+<p class="mt-2 text-xs text-muted">
+    <span class="badge bg-primary text-xs">P</span> パーティション親
     ・Dead=デッドタプル ・Seq=シーケンススキャン ・Idx=インデックススキャン ・Ins=累積挿入数
     ・ヘッダークリックでソート
 </p>
 {% else %}
-<div class="alert alert-error">
-    <svg xmlns="http://www.w3.org/2000/svg" class="stroke-current shrink-0 h-6 w-6" fill="none" viewBox="0 0 24 24">
+<div class="alert alert-danger d-flex align-items-center" role="alert">
+    <svg class="flex-shrink-0 me-2" xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" viewBox="0 0 24 24" stroke="currentColor">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" />
     </svg>
     <span>データを取得できませんでした。DB接続を確認してください。</span>

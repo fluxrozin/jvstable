@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import textwrap
+from decimal import Decimal
+from pathlib import Path
 from unittest.mock import MagicMock
 
 from jvstable.loaders.courses import (
@@ -9,7 +12,9 @@ from jvstable.loaders.courses import (
     _course_row_params,
     _dedupe_course_records_rows,
     _dedupe_rows_by_key,
+    _parse_manual_row,
     _record_time_to_seconds,
+    update_courses_manual_columns,
     upsert_course,
     upsert_course_records_batch,
     upsert_courses_batch,
@@ -303,3 +308,209 @@ def test_upsert_course_records_batch_success() -> None:
     ]
     upsert_course_records_batch(conn, rows)
     conn.execute.assert_called_once()
+
+
+# --- _parse_manual_row ---
+
+
+class TestParseManualRow:
+    """_parse_manual_row のテスト."""
+
+    def test_valid_full(self) -> None:
+        """必須キー + 手入力 4 カラムすべてある行を正しくパースする."""
+        row = {
+            "course_cd": "01",
+            "track_cd": "17",
+            "distance": "1000",
+            "straight_distance": "266.1",
+            "elevation_diff": "0.7",
+            "rotation_direction": "Right",
+            "full_gate": "14",
+        }
+        result = _parse_manual_row(row)
+        assert result is not None
+        assert result["course_cd"] == "01"
+        assert result["track_cd"] == "17"
+        assert result["distance"] == 1000
+        assert result["straight_distance"] == Decimal("266.1")
+        assert result["elevation_diff"] == Decimal("0.7")
+        assert result["rotation_direction"] == "Right"
+        assert result["full_gate"] == 14
+
+    def test_missing_key_returns_none(self) -> None:
+        """必須キー (course_cd, track_cd, distance) が欠けると None."""
+        assert _parse_manual_row({"track_cd": "17", "distance": "1000"}) is None
+        assert _parse_manual_row({"course_cd": "01", "distance": "1000"}) is None
+        assert _parse_manual_row({"course_cd": "01", "track_cd": "17"}) is None
+
+    def test_all_manual_empty_returns_none(self) -> None:
+        """手入力 4 カラムがすべて空のとき None を返す."""
+        row = {
+            "course_cd": "01",
+            "track_cd": "17",
+            "distance": "1000",
+            "straight_distance": "",
+            "elevation_diff": "",
+            "rotation_direction": "",
+            "full_gate": "",
+        }
+        assert _parse_manual_row(row) is None
+
+    def test_partial_manual_fields(self) -> None:
+        """手入力カラムが一部だけ埋まっている場合も正しくパースする."""
+        row = {
+            "course_cd": "01",
+            "track_cd": "17",
+            "distance": "1000",
+            "straight_distance": "266.1",
+            "elevation_diff": "",
+            "rotation_direction": "",
+            "full_gate": "",
+        }
+        result = _parse_manual_row(row)
+        assert result is not None
+        assert result["straight_distance"] == Decimal("266.1")
+        assert result["elevation_diff"] is None
+        assert result["rotation_direction"] is None
+        assert result["full_gate"] is None
+
+    def test_invalid_distance_returns_none(self) -> None:
+        """distance が数値変換できないとき None を返す."""
+        row = {
+            "course_cd": "01",
+            "track_cd": "17",
+            "distance": "abc",
+            "straight_distance": "266.1",
+        }
+        assert _parse_manual_row(row) is None
+
+    def test_invalid_decimal_becomes_none(self) -> None:
+        """straight_distance / elevation_diff が不正な値のとき None になる."""
+        row = {
+            "course_cd": "01",
+            "track_cd": "17",
+            "distance": "1000",
+            "straight_distance": "invalid",
+            "elevation_diff": "bad",
+            "rotation_direction": "Right",
+            "full_gate": "14",
+        }
+        result = _parse_manual_row(row)
+        assert result is not None
+        assert result["straight_distance"] is None
+        assert result["elevation_diff"] is None
+
+    def test_invalid_full_gate_becomes_none(self) -> None:
+        """full_gate が整数変換できないとき None になる."""
+        row = {
+            "course_cd": "01",
+            "track_cd": "17",
+            "distance": "1000",
+            "straight_distance": "",
+            "elevation_diff": "",
+            "rotation_direction": "Right",
+            "full_gate": "abc",
+        }
+        result = _parse_manual_row(row)
+        assert result is not None
+        assert result["full_gate"] is None
+
+
+# --- update_courses_manual_columns ---
+
+
+class TestUpdateCoursesManualColumns:
+    """update_courses_manual_columns のテスト."""
+
+    def test_file_not_found(self, tmp_path: Path) -> None:
+        """存在しない CSV を指定すると FileNotFoundError を送出する."""
+        engine = MagicMock()
+        import pytest
+
+        with pytest.raises(FileNotFoundError):
+            update_courses_manual_columns(engine, tmp_path / "no_such_file.csv")
+
+    def test_empty_csv(self, tmp_path: Path) -> None:
+        """ヘッダのみの CSV は 0 件で終了する."""
+        csv_file = tmp_path / "empty.csv"
+        csv_file.write_text(
+            "course_cd,track_cd,distance,straight_distance,elevation_diff,rotation_direction,full_gate\n",
+            encoding="utf-8",
+        )
+        engine = MagicMock()
+        result = update_courses_manual_columns(engine, csv_file)
+        assert result == 0
+        engine.begin.assert_not_called()
+
+    def test_all_manual_empty_skipped(self, tmp_path: Path) -> None:
+        """手入力カラムが全行で空のとき 0 件で終了する."""
+        csv_file = tmp_path / "no_manual.csv"
+        csv_file.write_text(
+            textwrap.dedent("""\
+                course_cd,track_cd,distance,straight_distance,elevation_diff,rotation_direction,full_gate
+                01,17,1000,,,,
+                01,17,1200,,,,
+            """),
+            encoding="utf-8",
+        )
+        engine = MagicMock()
+        result = update_courses_manual_columns(engine, csv_file)
+        assert result == 0
+
+    def test_valid_csv_executes_update(self, tmp_path: Path) -> None:
+        """手入力データのある CSV を渡すと UPDATE が実行される."""
+        csv_file = tmp_path / "manual.csv"
+        csv_file.write_text(
+            textwrap.dedent("""\
+                course_cd,track_cd,distance,straight_distance,elevation_diff,rotation_direction,full_gate
+                01,17,1000,266.1,0.7,Right,14
+                01,17,1200,266.1,0.7,Right,16
+            """),
+            encoding="utf-8",
+        )
+        engine = MagicMock()
+        conn = MagicMock()
+        ctx = MagicMock()
+        ctx.__enter__ = MagicMock(return_value=conn)
+        ctx.__exit__ = MagicMock(return_value=None)
+        engine.begin.return_value = ctx
+
+        # rowcount を 1 として返す
+        mock_result = MagicMock()
+        mock_result.rowcount = 1
+        conn.execute.return_value = mock_result
+
+        result = update_courses_manual_columns(engine, csv_file)
+        assert result == 2
+        assert conn.execute.call_count == 2
+
+    def test_deduplication(self, tmp_path: Path) -> None:
+        """同一キーの重複行は最後の行で上書きされ、1 回だけ UPDATE される."""
+        csv_file = tmp_path / "dup.csv"
+        csv_file.write_text(
+            textwrap.dedent("""\
+                course_cd,track_cd,distance,straight_distance,elevation_diff,rotation_direction,full_gate
+                01,17,1000,266.1,0.7,Right,14
+                01,17,1000,300.0,1.0,Left,16
+            """),
+            encoding="utf-8",
+        )
+        engine = MagicMock()
+        conn = MagicMock()
+        ctx = MagicMock()
+        ctx.__enter__ = MagicMock(return_value=conn)
+        ctx.__exit__ = MagicMock(return_value=None)
+        engine.begin.return_value = ctx
+
+        mock_result = MagicMock()
+        mock_result.rowcount = 1
+        conn.execute.return_value = mock_result
+
+        result = update_courses_manual_columns(engine, csv_file)
+        assert result == 1
+        assert conn.execute.call_count == 1
+        # 最後の行（Left, 16）のデータが使われていることを確認
+        call_args = conn.execute.call_args
+        params = call_args[0][1]
+        assert params["rotation_direction"] == "Left"
+        assert params["full_gate"] == 16

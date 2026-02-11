@@ -1,98 +1,98 @@
 {% if metrics.cache_hit_ratio is not none %}
-<div class="space-y-4">
+<div>
     <!-- キャッシュヒット率 -->
-    <div>
-        <div class="flex justify-between mb-1">
-            <span class="text-sm font-medium text-gray-700">キャッシュヒット率</span>
-            <span class="text-sm font-medium text-gray-700">{{ metrics.cache_hit_ratio }}%</span>
+    <div class="mb-3">
+        <div class="d-flex justify-content-between mb-1">
+            <span class="small fw-medium">キャッシュヒット率</span>
+            <span class="small fw-medium">{{ metrics.cache_hit_ratio }}%</span>
         </div>
-        <div class="w-full bg-gray-200 rounded-full h-2.5">
-            {% set ratio = metrics.cache_hit_ratio or 0 %}
-            {% if ratio >= 95 %}
-                {% set color = "bg-green-500" %}
-            {% elif ratio >= 90 %}
-                {% set color = "bg-yellow-400" %}
-            {% else %}
-                {% set color = "bg-red-500" %}
-            {% endif %}
-            <div class="{{ color }} h-2.5 rounded-full transition-all duration-300" style="width: {{ ratio }}%"></div>
+        {% set ratio = metrics.cache_hit_ratio or 0 %}
+        {% if ratio >= 95 %}
+            {% set color = "bg-success" %}
+        {% elif ratio >= 90 %}
+            {% set color = "bg-warning" %}
+        {% else %}
+            {% set color = "bg-danger" %}
+        {% endif %}
+        <div class="progress" style="height: 10px;">
+            <div class="progress-bar {{ color }}" style="width: {{ ratio }}%"></div>
         </div>
-        <p class="text-xs text-gray-500 mt-1">95%以上が理想（RAMの有効活用度）</p>
+        <p class="text-xs text-muted mt-1 mb-0">95%以上が理想（RAMの有効活用度）</p>
     </div>
 
     <!-- 接続使用率 -->
-    <div>
-        <div class="flex justify-between mb-1">
-            <span class="text-sm font-medium text-gray-700">接続使用率</span>
-            <span class="text-sm font-medium text-gray-700">
+    <div class="mb-3">
+        <div class="d-flex justify-content-between mb-1">
+            <span class="small fw-medium">接続使用率</span>
+            <span class="small fw-medium">
                 {{ metrics.current_connections }}/{{ metrics.max_connections }}
                 ({{ metrics.connection_ratio }}%)
             </span>
         </div>
-        <div class="w-full bg-gray-200 rounded-full h-2.5">
-            {% set ratio = metrics.connection_ratio or 0 %}
-            {% if ratio <= 50 %}
-                {% set color = "bg-green-500" %}
-            {% elif ratio <= 70 %}
-                {% set color = "bg-yellow-400" %}
-            {% else %}
-                {% set color = "bg-red-500" %}
-            {% endif %}
-            <div class="{{ color }} h-2.5 rounded-full transition-all duration-300" style="width: {{ ratio }}%"></div>
+        {% set ratio = metrics.connection_ratio or 0 %}
+        {% if ratio <= 50 %}
+            {% set color = "bg-success" %}
+        {% elif ratio <= 70 %}
+            {% set color = "bg-warning" %}
+        {% else %}
+            {% set color = "bg-danger" %}
+        {% endif %}
+        <div class="progress" style="height: 10px;">
+            <div class="progress-bar {{ color }}" style="width: {{ ratio }}%"></div>
         </div>
-        <p class="text-xs text-gray-500 mt-1">70%以下が理想（100%で接続不可）</p>
+        <p class="text-xs text-muted mt-1 mb-0">70%以下が理想（100%で接続不可）</p>
     </div>
 
     <!-- 平均クエリ時間 -->
-    <div>
-        <div class="flex justify-between mb-1">
-            <span class="text-sm font-medium text-gray-700">平均クエリ時間</span>
-            <span class="text-sm font-medium text-gray-700">
+    <div class="mb-3">
+        <div class="d-flex justify-content-between mb-1">
+            <span class="small fw-medium">平均クエリ時間</span>
+            <span class="small fw-medium">
                 {{ "%.3f"|format(metrics.avg_query_duration_sec or 0) }}秒
                 （アクティブ: {{ metrics.active_queries or 0 }}件）
             </span>
         </div>
-        <div class="w-full bg-gray-200 rounded-full h-2.5">
-            {% set duration = metrics.avg_query_duration_sec or 0 %}
-            {% set ratio = [duration / 10 * 100, 100]|min %}
-            {% if duration <= 1 %}
-                {% set color = "bg-green-500" %}
-            {% elif duration <= 5 %}
-                {% set color = "bg-yellow-400" %}
-            {% else %}
-                {% set color = "bg-red-500" %}
-            {% endif %}
-            <div class="{{ color }} h-2.5 rounded-full transition-all duration-300" style="width: {{ [ratio, 5]|max }}%"></div>
+        {% set duration = metrics.avg_query_duration_sec or 0 %}
+        {% set ratio = [duration / 10 * 100, 100]|min %}
+        {% if duration <= 1 %}
+            {% set color = "bg-success" %}
+        {% elif duration <= 5 %}
+            {% set color = "bg-warning" %}
+        {% else %}
+            {% set color = "bg-danger" %}
+        {% endif %}
+        <div class="progress" style="height: 10px;">
+            <div class="progress-bar {{ color }}" style="width: {{ [ratio, 5]|max }}%"></div>
         </div>
-        <p class="text-xs text-gray-500 mt-1">1秒以下が理想（急上昇は負荷のサイン）</p>
+        <p class="text-xs text-muted mt-1 mb-0">1秒以下が理想（急上昇は負荷のサイン）</p>
     </div>
 
     <!-- デッドタプル率 -->
-    <div>
-        <div class="flex justify-between mb-1">
-            <span class="text-sm font-medium text-gray-700">デッドタプル率</span>
-            <span class="text-sm font-medium text-gray-700">{{ metrics.dead_tuple_ratio }}%</span>
+    <div class="mb-3">
+        <div class="d-flex justify-content-between mb-1">
+            <span class="small fw-medium">デッドタプル率</span>
+            <span class="small fw-medium">{{ metrics.dead_tuple_ratio }}%</span>
         </div>
-        <div class="w-full bg-gray-200 rounded-full h-2.5">
-            {% set ratio = metrics.dead_tuple_ratio or 0 %}
-            {% if ratio <= 10 %}
-                {% set color = "bg-green-500" %}
-            {% elif ratio <= 20 %}
-                {% set color = "bg-yellow-400" %}
-            {% else %}
-                {% set color = "bg-red-500" %}
-            {% endif %}
-            <div class="{{ color }} h-2.5 rounded-full transition-all duration-300" style="width: {{ [ratio, 100]|min }}%"></div>
+        {% set ratio = metrics.dead_tuple_ratio or 0 %}
+        {% if ratio <= 10 %}
+            {% set color = "bg-success" %}
+        {% elif ratio <= 20 %}
+            {% set color = "bg-warning" %}
+        {% else %}
+            {% set color = "bg-danger" %}
+        {% endif %}
+        <div class="progress" style="height: 10px;">
+            <div class="progress-bar {{ color }}" style="width: {{ [ratio, 100]|min }}%"></div>
         </div>
-        <p class="text-xs text-gray-500 mt-1">
+        <p class="text-xs text-muted mt-1 mb-0">
             20%以下が理想（{{ "{:,}".format(metrics.total_dead_tuples or 0) }}件 / 
             {{ "{:,}".format((metrics.total_live_tuples or 0) + (metrics.total_dead_tuples or 0)) }}件）
         </p>
     </div>
 </div>
 {% else %}
-<div class="flex items-center p-4 text-sm text-red-800 bg-red-50 rounded-lg" role="alert">
-    <svg class="flex-shrink-0 inline w-4 h-4 me-3" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">
+<div class="alert alert-danger d-flex align-items-center" role="alert">
+    <svg class="flex-shrink-0 me-2" width="16" height="16" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">
         <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"></path>
     </svg>
     <span>メトリクスを取得できませんでした。DB接続を確認してください。</span>

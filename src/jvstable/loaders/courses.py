@@ -1,5 +1,9 @@
 """コース情報（courses）とコースレコード（course_records）の UPSERT（単件・バッチ）."""
 
+import csv
+import logging
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import text
@@ -7,6 +11,8 @@ from sqlalchemy.engine import Engine
 
 # Connection は begin() の戻り値（Connection 互換）
 Conn = Any
+
+logger = logging.getLogger(__name__)
 
 
 # --------------------------------------------------------------------------
@@ -230,3 +236,133 @@ def upsert_course_records_batch(conn: Conn, rows: List[Dict[str, Any]]) -> None:
         """
     )
     conn.execute(stmt, flat)
+
+
+# --------------------------------------------------------------------------
+# 手入力データ（straight_distance, elevation_diff, rotation_direction, full_gate）
+# の CSV 一括更新
+# --------------------------------------------------------------------------
+
+
+def _parse_manual_row(
+    row: Dict[str, str],
+) -> Optional[Dict[str, Any]]:
+    """CSV の 1 行を手入力カラム更新用のパラメータ辞書に変換する。
+
+    必須キー (course_cd, track_cd, distance) が不足、または
+    手入力カラムが 4 つとも空の場合は None を返す。
+    """
+    course_cd = (row.get("course_cd") or "").strip()
+    track_cd = (row.get("track_cd") or "").strip()
+    distance_raw = (row.get("distance") or "").strip()
+    if not course_cd or not track_cd or not distance_raw:
+        return None
+    try:
+        distance = int(distance_raw)
+    except (TypeError, ValueError):
+        return None
+
+    # 手入力 4 カラムのパース
+    straight_raw = (row.get("straight_distance") or "").strip()
+    elevation_raw = (row.get("elevation_diff") or "").strip()
+    rotation_raw = (row.get("rotation_direction") or "").strip()
+    full_gate_raw = (row.get("full_gate") or "").strip()
+
+    # 4 カラムすべて空なら更新不要
+    if (
+        not straight_raw
+        and not elevation_raw
+        and not rotation_raw
+        and not full_gate_raw
+    ):
+        return None
+
+    straight_distance: Optional[Decimal] = None
+    if straight_raw:
+        try:
+            straight_distance = Decimal(straight_raw)
+        except InvalidOperation:
+            pass
+
+    elevation_diff: Optional[Decimal] = None
+    if elevation_raw:
+        try:
+            elevation_diff = Decimal(elevation_raw)
+        except InvalidOperation:
+            pass
+
+    rotation_direction: Optional[str] = rotation_raw or None
+
+    full_gate: Optional[int] = None
+    if full_gate_raw:
+        try:
+            full_gate = int(full_gate_raw)
+        except (TypeError, ValueError):
+            pass
+
+    return {
+        "course_cd": course_cd,
+        "track_cd": track_cd,
+        "distance": distance,
+        "straight_distance": straight_distance,
+        "elevation_diff": elevation_diff,
+        "rotation_direction": rotation_direction,
+        "full_gate": full_gate,
+    }
+
+
+def update_courses_manual_columns(engine: Engine, csv_path: str | Path) -> int:
+    """CSV ファイルから手入力カラムを読み込み、courses テーブルを UPDATE する。
+
+    CSV は (course_cd, track_cd, distance) をキーとして既存レコードにマッチさせ、
+    straight_distance, elevation_diff, rotation_direction, full_gate を更新する。
+    対象行が courses テーブルに存在しない場合はスキップする（INSERT しない）。
+
+    Returns:
+        更新した行数。
+    """
+    csv_path = Path(csv_path)
+    if not csv_path.exists():
+        msg = f"CSV ファイルが見つからない: {csv_path}"
+        raise FileNotFoundError(msg)
+
+    rows: list[Dict[str, Any]] = []
+    with open(csv_path, encoding="utf-8-sig") as f:
+        reader = csv.DictReader(f)
+        for raw_row in reader:
+            parsed = _parse_manual_row(raw_row)
+            if parsed is not None:
+                rows.append(parsed)
+
+    if not rows:
+        logger.info("手入力データが 0 件であるため更新をスキップする")
+        return 0
+
+    # キーで重複除去（最後の出現を優先）
+    rows = _dedupe_rows_by_key(rows, ["course_cd", "track_cd", "distance"])
+
+    updated = 0
+    with engine.begin() as conn:
+        for row in rows:
+            result = conn.execute(
+                text("""
+                    UPDATE courses
+                    SET straight_distance = :straight_distance,
+                        elevation_diff    = :elevation_diff,
+                        rotation_direction = :rotation_direction,
+                        full_gate         = :full_gate,
+                        updated_at        = CURRENT_TIMESTAMP
+                    WHERE course_cd = :course_cd
+                      AND track_cd  = :track_cd
+                      AND distance  = :distance
+                """),
+                row,
+            )
+            updated += result.rowcount
+
+    logger.info(
+        "courses 手入力データ更新完了: CSV %d 件中 %d 件を更新",
+        len(rows),
+        updated,
+    )
+    return updated

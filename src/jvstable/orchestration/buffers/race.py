@@ -10,6 +10,7 @@ import logging
 import time
 from typing import Any
 
+from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -216,10 +217,18 @@ class RaceBuffer:
         if not self._pending_race_ids:
             return
 
-        # 重複race_idを除去（後勝ち：同じrace_idは最後のものを採用）
+        # 重複race_idを除去（data_division='7' 優先、それ以外は後勝ち）
         # PostgreSQLのON CONFLICT DO UPDATEは同一バッチ内の重複を許容しないため
+        # 順延レース等で同一race_idに div='7'（確定）と div='9'（番組）の両方がある場合、
+        # div='7' は実際のレース日（正しい race_date）と成績データを持つため優先する
         seen: dict[str, int] = {}
         for i, race_id in enumerate(self._pending_race_ids):
+            prev = seen.get(race_id)
+            if prev is not None:
+                prev_div = self._pending_race_params[prev].get("data_division")
+                if prev_div == "7":
+                    # 既に div='7'（確定データ）がある場合は置き換えない
+                    continue
             seen[race_id] = i
         unique_indices = sorted(seen.values())
 
@@ -243,6 +252,24 @@ class RaceBuffer:
 
         # 3. races UPSERT（バッチ）
         loaders_races.upsert_races_batch(self._conn, self._pending_race_params)
+
+        # 3.5. races.race_date を DB から取得し、race_entries 用の race_date を正規化
+        #      代替開催等で data_division ごとに month_day が異なるケースに対応
+        db_race_dates = _fetch_race_dates(self._conn, self._pending_race_ids)
+        for i, race_id in enumerate(self._pending_race_ids):
+            incoming_date = self._pending_race_params[i]["race_date"]
+            db_date = db_race_dates.get(race_id)
+            if db_date is not None and incoming_date != db_date:
+                logger.info(
+                    "race_date 正規化: race_id=%s incoming=%s → DB=%s",
+                    race_id,
+                    incoming_date,
+                    db_date,
+                )
+                # stale entries（incoming の日付で登録された古い行）を削除
+                _delete_stale_race_entries(self._conn, race_id, incoming_date)
+                # race_params の race_date を DB の値に上書き
+                self._pending_race_params[i]["race_date"] = db_date
 
         # 4. race_entries UPSERT（レースごと）
         for i, race_id in enumerate(self._pending_race_ids):
@@ -318,3 +345,32 @@ class RaceBuffer:
             self._pending_race_ids = []
             self._pending_race_params = []
             self._pending_se_lists = []
+
+
+def _fetch_race_dates(conn: Any, race_ids: list[str]) -> dict[str, str]:
+    """races テーブルから race_date を一括取得する.
+
+    Returns:
+        {race_id: "YYYY-MM-DD"} の辞書
+    """
+    if not race_ids:
+        return {}
+    rows = conn.execute(
+        text("SELECT race_id, race_date FROM races WHERE race_id = ANY(:race_ids)"),
+        {"race_ids": race_ids},
+    ).fetchall()
+    return {str(row[0]): str(row[1]) for row in rows}
+
+
+def _delete_stale_race_entries(conn: Any, race_id: str, stale_date: str) -> None:
+    """指定した race_id + race_date の race_entries を削除する.
+
+    代替開催等で race_date が変更された際に、旧日付の entries を除去する。
+    """
+    conn.execute(
+        text(
+            "DELETE FROM race_entries"
+            " WHERE race_id = :race_id AND race_date = :race_date"
+        ),
+        {"race_id": race_id, "race_date": stale_date},
+    )

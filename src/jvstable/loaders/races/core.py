@@ -408,6 +408,7 @@ def upsert_races_batch(conn: Conn, race_params_list: List[Dict[str, Any]]) -> No
                 AS t({unnest_cols})
             ) t
             ON CONFLICT (race_id) DO UPDATE SET
+                race_date = GREATEST(races.race_date, EXCLUDED.race_date),
                 data_division = CASE
                     WHEN races.data_division IN ('9', '0') THEN races.data_division
                     ELSE COALESCE(EXCLUDED.data_division, races.data_division)
@@ -590,6 +591,7 @@ def upsert_race(
                 :jv_created_date
             )
             ON CONFLICT (race_id) DO UPDATE SET
+                race_date = GREATEST(races.race_date, EXCLUDED.race_date),
                 data_division = CASE
                     WHEN races.data_division IN ('9', '0') THEN races.data_division
                     ELSE COALESCE(EXCLUDED.data_division, races.data_division)
@@ -1054,6 +1056,10 @@ def flush_race_and_entries(
             post_record_time=post_record_time,
             jv_created_date=race_data.get("jv_created_date"),
         )
+        # races UPSERT 後に DB の race_date を取得し、incoming と異なれば正規化
+        # （代替開催等で data_division ごとに month_day が異なるケースに対応）
+        actual_race_date = _resolve_race_date(c, race_id, race_date)
+
         loaders_masters.ensure_stub_masters_for_race_entries(c, se_list)
         jockey_name_map, trainer_name_map = _fetch_jockey_trainer_names_batch(
             c, se_list
@@ -1061,7 +1067,7 @@ def flush_race_and_entries(
         upsert_race_entries_batch(
             c,
             race_id,
-            race_date,
+            actual_race_date,
             course_cd,
             se_list,
             jockey_name_map=jockey_name_map,
@@ -1080,3 +1086,44 @@ def flush_race_and_entries(
         logger.error("レース+出走馬の保存に失敗: %s - %s", race_id, e)
         raise
     return race_id
+
+
+def _resolve_race_date(conn: Conn, race_id: str, incoming_date: str) -> str:
+    """races テーブルの race_date を取得し、incoming と異なれば正規化する.
+
+    代替開催等で data_division ごとに RACE_ID の month_day が異なるケースに対応。
+    races.race_date は UPSERT 時に GREATEST で最新日付が保持されるため、
+    DB の値を正とし、incoming の日付で登録された stale entries を削除する。
+
+    Args:
+        conn: DB 接続
+        race_id: 対象レース ID
+        incoming_date: incoming レコードから算出した race_date
+
+    Returns:
+        使用すべき race_date（DB の値、または incoming と同一）
+    """
+    row = conn.execute(
+        text("SELECT race_date FROM races WHERE race_id = :race_id"),
+        {"race_id": race_id},
+    ).fetchone()
+    if row is None:
+        return incoming_date
+    db_date = str(row[0])
+    if db_date == incoming_date:
+        return incoming_date
+    logger.info(
+        "race_date 正規化: race_id=%s incoming=%s → DB=%s",
+        race_id,
+        incoming_date,
+        db_date,
+    )
+    # stale entries（incoming の日付で登録された古い行）を削除
+    conn.execute(
+        text(
+            "DELETE FROM race_entries"
+            " WHERE race_id = :race_id AND race_date = :race_date"
+        ),
+        {"race_id": race_id, "race_date": incoming_date},
+    )
+    return db_date

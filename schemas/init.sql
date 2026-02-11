@@ -1015,12 +1015,24 @@ BEGIN
 END $$;
 
 -- race_entries.race_date 同期（races.race_date 更新時）
+-- 代替開催等で race_date が変更された場合、race_entries の race_date も同期する。
+-- 新旧両方の race_date で entries が存在する場合は UNIQUE 制約違反を回避するため、
+-- 重複する horse_number の旧 entries を先に削除してから残りを更新する。
 CREATE OR REPLACE FUNCTION sync_race_date()
 RETURNS TRIGGER AS $$
 BEGIN
     IF TG_OP = 'UPDATE' AND OLD.race_date IS DISTINCT FROM NEW.race_date THEN
+        -- 新しい race_date で既に entries がある horse_number は、旧 entries を削除
+        DELETE FROM race_entries
+        WHERE race_id = NEW.race_id
+          AND race_date = OLD.race_date
+          AND horse_number IN (
+              SELECT horse_number FROM race_entries
+              WHERE race_id = NEW.race_id AND race_date = NEW.race_date
+          );
+        -- 残りの旧 entries を新しい race_date に更新
         UPDATE race_entries SET race_date = NEW.race_date
-        WHERE race_id = NEW.race_id;
+        WHERE race_id = NEW.race_id AND race_date = OLD.race_date;
     END IF;
     RETURN NEW;
 END;

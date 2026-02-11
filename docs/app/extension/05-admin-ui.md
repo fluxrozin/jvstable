@@ -12,14 +12,14 @@ FastAPI + HTMX + Alpine.js による管理 UI の設計と実装を定義する�
 | ------------------- | ---------------------- | ------------------------------------------------------ |
 | バックエンド        | FastAPI                | 型安全性、自動ドキュメント、既に依存関係に含まれている |
 | インタラクティブ UI | HTMX + Alpine.js       | HTMXの軽量さを維持しつつ、Alpine.jsでより柔軟なUI      |
-| スタイル            | Tailwind CSS v4 + DaisyUI v5 | CDN 対応、追加ビルド不要。テーマは `cmyk` を使用       |
+| スタイル            | Bootstrap 5 + Bootswatch Flatly | CDN 対応、追加ビルド不要。単一フレームワークで完結      |
 | テンプレート        | Jinja2                 | FastAPIでも使用可能                                    |
 | 本番サーバー        | uvicorn                | FastAPI標準、既に依存関係に含まれている                |
 | レイアウト          | サイドナビゲーション   | 固定サイドバー + メインコンテンツ                      |
 
 ### 1.2 技術選定の背景
 
-Streamlit は pyarrow 依存が重く環境構築が煩雑になるため採用しなかった。FastAPI + HTMX + Alpine.js は依存が軽量で、どの Python 環境でも問題なく動作する。
+Streamlit は pyarrow 依存が重く環境構築が煩雑になるため採用しなかった。FastAPI + HTMX + Alpine.js は依存が軽量で、どの Python 環境でも問題なく動作する。CSS フレームワークには Bootstrap 5（Bootswatch Flatly テーマ）を採用し、レイアウトからコンポーネントまで単一体系で管理している。
 
 ---
 
@@ -248,11 +248,12 @@ NSSM（Non-Sucking Service Manager）によるサービス化設定は [07-start
 
 フロントエンドの CSS / JS は CDN から読み込むため、Node.js やビルドツールは不要である。
 
-| CDN パッケージ       | バージョン | 用途                     |
-| -------------------- | ---------- | ------------------------ |
-| DaisyUI              | v5         | UI コンポーネント + テーマ |
-| Tailwind CSS         | v4 browser | ユーティリティ CSS       |
-| HTMX                 | 1.9.x      | 部分更新                 |
+| CDN パッケージ       | バージョン | 用途                                     |
+| -------------------- | ---------- | ---------------------------------------- |
+| Bootstrap            | 5.x        | CSS フレームワーク（レイアウト + コンポーネント） |
+| Bootswatch Flatly    | 5.x        | Bootstrap テーマ                         |
+| Bootstrap JS Bundle  | 5.x        | モーダル等のインタラクティブ機能         |
+| HTMX                 | 1.9.x      | 部分更新                                 |
 | Alpine.js            | 3.x        | クライアントサイドの軽量インタラクション |
 
 ---

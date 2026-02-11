@@ -10,6 +10,7 @@ from jvstable.infra.database import (
     recreate_database,
     seed_code_masters,
 )
+from jvstable.orchestration.progress import reset_all_progress
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +47,12 @@ def init_db(
     logger.info(
         "データベーススキーマの初期化が完了しました（%.1f 秒）", time.monotonic() - t0
     )
+
+    # DB を再構築したので進捗ファイルもリセットする
+    cleared = reset_all_progress()
+    if cleared:
+        logger.info("load-data 進捗ファイルをリセットした（%d 件）", cleared)
+
     if seed_code_masters_flag:
         logger.info("code_masters シードを投入しています...")
         t1 = time.monotonic()

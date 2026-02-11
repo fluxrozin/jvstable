@@ -163,6 +163,15 @@ SELECT
 FROM staging_table;
 ```
 
+**順延レースにおける race_date の正規化**:
+
+順延（代替開催）により、同一 `race_id` で `data_division` ごとに異なる `race_date` が JV-Data から提供されることがある（例: div='9' の番組データは元日程 3/29、div='7' の確定データは実開催日 3/31）。ETL では以下の多層防御で `race_entries.race_date` と `races.race_date` の整合性を保証する。
+
+1. **races UPSERT の GREATEST**: `race_date = GREATEST(races.race_date, EXCLUDED.race_date)` により、races テーブルに常に最新の開催日を保持する（§7.1 参照）
+2. **RaceBuffer の dedup 優先**: 同一バッチ内に同じ `race_id` が複数存在する場合、`data_division='7'`（確定データ）を優先して残す。確定データは実際の開催日と成績を持つため、番組データ（div='9'）より信頼性が高い
+3. **race_date 正規化ステップ**: `RaceBuffer._commit()` および `flush_race_and_entries()` では、races UPSERT 後に DB の `race_date` を再取得し、incoming の日付と異なる場合は stale entries（旧日付で登録済みの行）を削除したうえで、正しい日付で race_entries を投入する
+4. **sync_race_date トリガー**: `races.race_date` が UPDATE された場合、DB トリガーが `race_entries.race_date` を自動的に追従更新する（`schemas/init.sql` で定義）
+
 **race_entries.jockey_name, trainer_name の同期**:
 
 `race_entries.jockey_name`と`race_entries.trainer_name`は、レース時点のスナップショットとして保持する。マスタデータ（`jockeys`, `trainers`）が更新されても、過去の`race_entries`レコードは更新しない。`fetch_jockey_trainer_names_with_cache()` でバッチ取得し、メモリキャッシュで DB アクセスを削減する。
@@ -229,12 +238,15 @@ INSERT INTO races ({cols})
 SELECT {select_list}
 FROM (SELECT * FROM unnest({unnest_args}) AS t({unnest_cols})) t
 ON CONFLICT (race_id) DO UPDATE SET
+    race_date = GREATEST(races.race_date, EXCLUDED.race_date),
     race_name = COALESCE(EXCLUDED.race_name, races.race_name),
     distance = COALESCE(EXCLUDED.distance, races.distance),
     track_cd = COALESCE(EXCLUDED.track_cd, races.track_cd),
     ...
     updated_at = CURRENT_TIMESTAMP;
 ```
+
+**race_date の GREATEST ルール**: 順延（代替開催）により同一 `race_id` で `data_division` ごとに異なる `race_date` が提供されるケースがある（例: 番組 div='9' は元日程 3/29、確定 div='7' は実開催日 3/31）。`GREATEST` を使うことで常に最新（＝実際の開催日）の日付を保持する。順延レースは必ず後日に開催されるため、大きい方の日付が正しい。
 
 ### 7.2 race_entries テーブル（unnest バッチ UPSERT）
 

@@ -1,85 +1,93 @@
 {% extends "base.html" %}
 {% block title %}ダッシュボード - JVStable Admin{% endblock %}
 {% block content %}
-<div class="mb-4">
-    <h1 class="text-2xl font-bold text-base-content">ダッシュボード</h1>
+<div class="mb-3">
+    <h1 class="fs-4 fw-bold">ダッシュボード</h1>
 </div>
 
 <!-- DBパフォーマンスメトリクス -->
-<div class="card bg-base-100 shadow-md mb-4">
+<div class="card shadow-sm mb-3">
     <div class="card-body">
-        <div class="flex items-center justify-between mb-4">
-            <h2 class="card-title">データベース健康状態</h2>
+        <div class="d-flex align-items-center justify-content-between mb-3">
+            <h2 class="card-title mb-0 fs-5">データベース健康状態</h2>
             <button type="button" 
-                    class="btn btn-outline btn-sm"
+                    class="btn btn-outline-secondary btn-sm"
                     hx-get="/api/db-metrics" hx-target="#db-metrics" hx-swap="innerHTML">
-                <span class="htmx-indicator loading loading-spinner loading-sm me-2"></span>
+                <span class="htmx-indicator spinner-border spinner-border-sm me-2" role="status"></span>
                 更新
             </button>
         </div>
         <div id="db-metrics" hx-get="/api/db-metrics" hx-trigger="load, every 5s">
-            <div class="flex items-center justify-center py-8">
-                <span class="loading loading-spinner loading-lg"></span>
+            <div class="d-flex align-items-center justify-content-center py-5">
+                <div class="spinner-border" role="status">
+                    <span class="visually-hidden">Loading...</span>
+                </div>
             </div>
         </div>
     </div>
 </div>
 
-<!-- タブ: レコードサマリ / 残留ゴースト / DBヘルス -->
-<div class="card bg-base-100 shadow-md">
+<!-- タブ: レコードサマリ / 残留ゴースト -->
+<div class="card shadow-sm">
     <div class="card-body">
         <!-- タブナビゲーション -->
-        <div role="tablist" class="tabs tabs-bordered mb-4">
-            <a role="tab" 
-               class="tab tab-active"
-               onclick="showTab('record-counts-panel', 'record-counts', '/api/record-counts')">
-                <svg class="w-4 h-4 me-2" fill="currentColor" viewBox="0 0 20 20">
-                    <path d="M3 4a1 1 0 011-1h12a1 1 0 011 1v2a1 1 0 01-1 1H4a1 1 0 01-1-1V4zM3 10a1 1 0 011-1h6a1 1 0 011 1v6a1 1 0 01-1 1H4a1 1 0 01-1-1v-6zM14 9a1 1 0 00-1 1v6a1 1 0 001 1h2a1 1 0 001-1v-6a1 1 0 00-1-1h-2z"></path>
-                </svg>
-                テーブル統計
-            </a>
-            <a role="tab" 
-               class="tab"
-               onclick="showTab('ghost-stats-panel', 'ghost-stats', '/api/ghost-stats')">
-                <svg class="w-4 h-4 me-2" fill="currentColor" viewBox="0 0 20 20">
-                    <path fill-rule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clip-rule="evenodd"></path>
-                </svg>
-                残留ゴースト
-            </a>
-        </div>
+        <ul class="nav nav-tabs mb-3" role="tablist">
+            <li class="nav-item">
+                <a class="nav-link active" role="tab"
+                   onclick="showTab('record-counts-panel', 'record-counts', '/api/record-counts')">
+                    <svg class="me-1" width="16" height="16" fill="currentColor" viewBox="0 0 20 20">
+                        <path d="M3 4a1 1 0 011-1h12a1 1 0 011 1v2a1 1 0 01-1 1H4a1 1 0 01-1-1V4zM3 10a1 1 0 011-1h6a1 1 0 011 1v6a1 1 0 01-1 1H4a1 1 0 01-1-1v-6zM14 9a1 1 0 00-1 1v6a1 1 0 001 1h2a1 1 0 001-1v-6a1 1 0 00-1-1h-2z"></path>
+                    </svg>
+                    テーブル統計
+                </a>
+            </li>
+            <li class="nav-item">
+                <a class="nav-link" role="tab"
+                   onclick="showTab('ghost-stats-panel', 'ghost-stats', '/api/ghost-stats')">
+                    <svg class="me-1" width="16" height="16" fill="currentColor" viewBox="0 0 20 20">
+                        <path fill-rule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clip-rule="evenodd"></path>
+                    </svg>
+                    残留ゴースト
+                </a>
+            </li>
+        </ul>
         
         <!-- タブコンテンツ -->
         <div>
             <!-- レコード数サマリ -->
             <div id="record-counts-panel" class="tab-panel">
-                <div class="flex items-center justify-end mb-3">
+                <div class="d-flex align-items-center justify-content-end mb-2">
                     <button type="button" 
-                            class="btn btn-outline btn-sm"
+                            class="btn btn-outline-secondary btn-sm"
                             hx-get="/api/record-counts" hx-target="#record-counts" hx-swap="innerHTML">
-                        <span class="htmx-indicator loading loading-spinner loading-sm me-2"></span>
+                        <span class="htmx-indicator spinner-border spinner-border-sm me-2" role="status"></span>
                         更新
                     </button>
                 </div>
                 <div id="record-counts" hx-get="/api/record-counts" hx-trigger="load, every 5s">
-                    <div class="flex items-center justify-center py-8">
-                        <span class="loading loading-spinner loading-lg"></span>
+                    <div class="d-flex align-items-center justify-content-center py-5">
+                        <div class="spinner-border" role="status">
+                            <span class="visually-hidden">Loading...</span>
+                        </div>
                     </div>
                 </div>
             </div>
             
             <!-- 残留ゴースト -->
-            <div id="ghost-stats-panel" class="tab-panel hidden">
-                <div class="flex items-center justify-end mb-3">
+            <div id="ghost-stats-panel" class="tab-panel d-none">
+                <div class="d-flex align-items-center justify-content-end mb-2">
                     <button type="button" 
-                            class="btn btn-outline btn-sm"
+                            class="btn btn-outline-secondary btn-sm"
                             hx-get="/api/ghost-stats" hx-target="#ghost-stats" hx-swap="innerHTML">
-                        <span class="htmx-indicator loading loading-spinner loading-sm me-2"></span>
+                        <span class="htmx-indicator spinner-border spinner-border-sm me-2" role="status"></span>
                         更新
                     </button>
                 </div>
                 <div id="ghost-stats">
-                    <div class="flex items-center justify-center py-8">
-                        <span class="loading loading-spinner loading-lg"></span>
+                    <div class="d-flex align-items-center justify-content-center py-5">
+                        <div class="spinner-border" role="status">
+                            <span class="visually-hidden">Loading...</span>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -93,13 +101,13 @@ const loadedTabs = new Set(['record-counts']);
 
 function showTab(panelId, contentId, apiUrl) {
     // すべてのタブパネルを非表示
-    document.querySelectorAll('.tab-panel').forEach(el => el.classList.add('hidden'));
+    document.querySelectorAll('.tab-panel').forEach(el => el.classList.add('d-none'));
     // すべてのタブを非アクティブに
-    document.querySelectorAll('.tab').forEach(el => el.classList.remove('tab-active'));
+    document.querySelectorAll('.nav-link').forEach(el => el.classList.remove('active'));
     // 選択されたパネルを表示
-    document.getElementById(panelId).classList.remove('hidden');
+    document.getElementById(panelId).classList.remove('d-none');
     // クリックされたタブをアクティブに
-    event.target.closest('.tab').classList.add('tab-active');
+    event.target.closest('.nav-link').classList.add('active');
     
     // 初回表示時のみHTMXリクエストをトリガー
     if (!loadedTabs.has(contentId)) {

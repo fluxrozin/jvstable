@@ -109,7 +109,49 @@ uv run python -m jvstable.cli seed-code-masters [オプション]
 
 ---
 
-## 4. apply-views
+## 4. seed-courses
+
+CSV からコースの手入力データ（直線距離・高低差・回転方向・フルゲート）を `courses` テーブルに反映する（冪等）。
+
+```bash
+uv run python -m jvstable.cli seed-courses [CSV_PATH] [オプション]
+```
+
+| 引数・オプション | 説明 |
+|------------------|------|
+| `CSV_PATH` | 手入力データの CSV ファイルパス。省略時は `schemas/seeds/courses_manual.csv` |
+| `--log-file PATH` | ログ出力先ファイル |
+
+**動作**:
+
+- CSV の `(course_cd, track_cd, distance)` をキーとして `courses` テーブルの既存レコードを検索し、`straight_distance`, `elevation_diff`, `rotation_direction`, `full_gate` の 4 カラムを UPDATE する。
+- `courses` テーブルに存在しないキー（JV-Data 未ロードのコース）はスキップされる（INSERT は行わない）。
+- 冪等な操作であり、何度実行しても同じ結果になる。
+- BOM 付き CSV（Excel 出力等）にも対応している。
+
+**CSV フォーマット**:
+
+```csv
+course_cd,track_cd,distance,straight_distance,elevation_diff,rotation_direction,full_gate
+01,17,1000,266.1,0.7,Right,14
+01,17,1200,266.1,0.7,Right,16
+```
+
+**用途**: `courses` テーブルの JV-Data 由来データには `straight_distance` 等の手入力カラムが含まれないため、本コマンドで補完する。手入力データを更新した場合は `schemas/seeds/courses_manual.csv` を編集してから再実行する。
+
+**実行例**:
+
+```bash
+# デフォルト（リポジトリ内の CSV を使用）
+uv run python -m jvstable.cli seed-courses
+
+# 外部 CSV を明示的に指定
+uv run python -m jvstable.cli seed-courses "C:\path\to\custom_courses.csv"
+```
+
+---
+
+## 5. apply-views
 
 `schemas/views.sql` を実行し、分析用ビュー・マテリアライズドビューを作成または更新する。
 
@@ -124,7 +166,7 @@ uv run python -m jvstable.cli apply-views [オプション]
 
 ---
 
-## 5. apply-indexes
+## 6. apply-indexes
 
 `schemas/indexes.sql` を実行し、検索用インデックスを作成する。load-data の後に実行すると大量ロードが高速になる。
 
@@ -141,7 +183,7 @@ uv run python -m jvstable.cli apply-indexes [オプション]
 
 ---
 
-## 6. refresh-pedigree
+## 7. refresh-pedigree
 
 `pedigree_closure` テーブルを再構築する（horses の sire_cd / dam_cd から指定世代まで閉包を生成）。実行時に **schemas/init.sql の最新プロシージャ定義を DB に適用してから** 閉包を再構築するため、既存 DB でも generation 2〜指定世代および ancestor_name が正しく入る。マスタ投入後に閉包を更新したいときや、閉包だけ再構築したいときに手動で使用する。
 
@@ -166,7 +208,7 @@ uv run python -m jvstable.cli refresh-pedigree [GENERATIONS] [オプション]
 
 ---
 
-## 7. refresh-training-race-ids
+## 8. refresh-training-race-ids
 
 `training_records.race_id` を推定で更新する。`race_id` が NULL の行について、調教日以降のその馬の最初の出走（race_entries）を対応付けして SET する。load-data の後に手動または日次バッチで実行する。
 
@@ -180,7 +222,7 @@ uv run python -m jvstable.cli refresh-training-race-ids [オプション]
 
 ---
 
-## 8. refresh-statistics
+## 9. refresh-statistics
 
 統計マテリアライズドビュー（mv_horse_statistics 等）を一括更新する。load-data や日次バッチ後に実行する（psql が使えない環境向け）。
 
@@ -194,7 +236,7 @@ uv run python -m jvstable.cli refresh-statistics [オプション]
 
 ---
 
-## 9. refresh-derived
+## 10. refresh-derived
 
 派生カラム（`interval_days`, `post_pace_position_4c_ratio`, `post_speed_figure`）を更新する。
 
@@ -237,7 +279,7 @@ uv run python -m jvstable.cli refresh-derived --target post_speed_figure
 
 ---
 
-## 10. check-stubs
+## 11. check-stubs
 
 残留ゴースト（7 日以上 is_stub=TRUE）を検知する。
 
@@ -263,7 +305,7 @@ breeders: 0 件
 
 ---
 
-## 11. check-integrity
+## 12. check-integrity
 
 DB 内部の整合性チェックを実行する。race_entries.race_date と races.race_date の不一致、および race_entries の重複（同一 race_id, horse_number, race_date が複数行）を検知する。不整合がある場合は終了コード 1 を返す。`--start-date` / `--end-date` を指定すると、期間別件数サマリ（日付ごとのレース数・出走馬数）も出力する。
 
@@ -301,7 +343,7 @@ uv run python -m jvstable.cli check-integrity [オプション]
 
 ---
 
-## 12. realtime（リアルタイム速報データ取得）
+## 13. realtime（リアルタイム速報データ取得）
 
 レース当日にオッズ・馬体重などの速報データをリアルタイムで取得する。`JVOpen`（蓄積系）ではなく `JVRTOpen`（リアルタイム系）を使用する。
 
@@ -337,7 +379,7 @@ uv run python -m jvstable.cli realtime [オプション]
 
 ---
 
-## 13. scrape（スクレイピング）
+## 14. scrape（スクレイピング）
 
 Web サイトからデータをスクレイピングする。ローカル環境（VPN なし・ブラウザ表示）と Docker 環境（NordVPN 経由）の両方に対応する。
 
@@ -345,7 +387,7 @@ Web サイトからデータをスクレイピングする。ローカル環境�
 uv run jvstable scrape [オプション]
 ```
 
-### 13.1 オプション
+### 14.1 オプション
 
 | オプション | 説明 |
 |------------|------|
@@ -368,14 +410,14 @@ uv run jvstable scrape [オプション]
 | デフォルト | 直近 7 日間の未取得分 | 日次更新（NAS タスクスケジューラ） |
 | `--setup` | 全期間の未取得分 | 初回バックフィル（手動実行） |
 
-### 13.2 取得データ
+### 14.2 取得データ
 
 | ソース | 取得内容 | 保存先 |
 |--------|---------|--------|
 | netkeiba | レース名 | `races.race_name_netkeiba` |
 | 競馬ブック | 厩舎の話（談話） | `race_entries_extra`（`discourse_evaluation`, `stable_comment_source`, `stable_comment`） |
 
-### 13.3 実行例
+### 14.3 実行例
 
 ```bash
 # --- 初回バックフィル（--setup: 全期間の未取得分） ---
@@ -397,13 +439,13 @@ uv run jvstable scrape --source keibabook --race-id 202101010101 --skip-vpn --no
 uv run jvstable scrape --source keibabook --date 2021-02-13 --skip-vpn --no-headless --session-dir ./sessions
 ```
 
-### 13.4 セッション永続化
+### 14.4 セッション永続化
 
 `--session-dir` を指定すると、ログイン後の Cookie/LocalStorage を `session.json` に保存する。次回実行時にセッションが有効であればログインをスキップし、無効であれば再ログインして保存し直す。
 
 セッション永続化が有効な場合、終了時にログアウトを行わない（ログアウトするとセッションが無効化されるため）。
 
-### 13.5 前提条件
+### 14.5 前提条件
 
 - **初回のみ**: Playwright の Chromium をインストールする。
 
@@ -417,7 +459,7 @@ uv run playwright install chromium
 
 ---
 
-## 14. Alembic（マイグレーション）
+## 15. Alembic（マイグレーション）
 
 既存 DB にスキーマ変更を適用する場合は Alembic を使用する。
 
@@ -439,11 +481,11 @@ uv run alembic history
 
 ---
 
-## 15. jvlink-bridge のビルド
+## 16. jvlink-bridge のビルド
 
 C# ブリッジ（`jvlink-bridge/`）のビルドコマンドである。JV-Link からデータを取得する場合に必要となる。
 
-### 15.1 一括ビルド（推奨）
+### 16.1 一括ビルド（推奨）
 
 ```powershell
 dotnet build jvlink-bridge -c Debug && dotnet publish jvlink-bridge -c Release
@@ -451,7 +493,7 @@ dotnet build jvlink-bridge -c Debug && dotnet publish jvlink-bridge -c Release
 
 Debug 版（開発用）と Release/publish 版（本番用・self-contained 単一ファイル）を順にビルドする。
 
-### 15.2 個別ビルド
+### 16.2 個別ビルド
 
 ```powershell
 # Debug 版のみ
@@ -461,14 +503,14 @@ dotnet build jvlink-bridge -c Debug
 dotnet publish jvlink-bridge -c Release
 ```
 
-### 15.3 出力先
+### 16.3 出力先
 
 | 構成 | 出力先 |
 |------|--------|
 | Debug | `jvlink-bridge/bin/Debug/net10.0-windows/win-x86/` |
 | Release (publish) | `jvlink-bridge/bin/Release/net10.0-windows/win-x86/publish/` |
 
-### 15.4 動作モード
+### 16.4 動作モード
 
 jvlink-bridge.exe は 2 つのモードを使用する。
 
@@ -479,7 +521,7 @@ jvlink-bridge.exe は 2 つのモードを使用する。
 
 いずれも `load-data` / `realtime` コマンドが内部的に起動するため、ユーザーが直接指定する必要はない。
 
-### 15.5 注意事項
+### 16.5 注意事項
 
 - `load-data` コマンドは **Release/publish 版を優先して使用する**。ソースを変更した場合は `dotnet publish jvlink-bridge -c Release` を必ず実行すること（`dotnet build -c Debug` だけでは本番実行に反映されない）
 - ビルド時に `jvlink-bridge.exe` がロックされてエラーになる場合は、実行中の jvlink-bridge プロセスを終了してからリビルドする
@@ -488,7 +530,7 @@ jvlink-bridge.exe は 2 つのモードを使用する。
 
 ---
 
-## 16. 共通オプション
+## 17. 共通オプション
 
 すべてのコマンドで使用できるオプション。
 
@@ -496,7 +538,7 @@ jvlink-bridge.exe は 2 つのモードを使用する。
 |------------|------|
 | `--log-file PATH` | ログ出力先ファイル（既定: `logs/jvstable.log`） |
 
-### 16.1 ログレベル
+### 17.1 ログレベル
 
 環境変数 `LOG_LEVEL` でログレベルを切り替える。
 
@@ -513,7 +555,7 @@ LOG_LEVEL=DEBUG uv run python -m jvstable.cli load-data ...
 
 ---
 
-## 17. 関連ドキュメント
+## 18. 関連ドキュメント
 
 - 初回セットアップ: [01-setup.md](01-setup.md)
 - 運用シナリオ: [03-scenarios.md](03-scenarios.md)

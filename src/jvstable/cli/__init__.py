@@ -27,6 +27,7 @@ from .seed import (
     refresh_statistics_cmd,
     refresh_training_record_race_ids_cmd,
     seed_code_masters_cmd,
+    seed_courses_cmd,
 )
 
 # Windows専用コマンド（JV-Link COM依存）
@@ -44,6 +45,7 @@ __all__ = [
     "init_db",
     "scrape",
     "seed_code_masters_cmd",
+    "seed_courses_cmd",
     "refresh_pedigree_cmd",
     "refresh_training_record_race_ids_cmd",
     "refresh_derived_cmd",
@@ -160,6 +162,28 @@ def main() -> None:
     seed_cm_parser.set_defaults(
         func=lambda args: seed_code_masters_cmd(
             log_file=getattr(args, "log_file", None)
+        ),
+    )
+
+    # seed-coursesコマンド
+    seed_courses_parser = subparsers.add_parser(
+        "seed-courses",
+        help="CSV からコースの手入力データ（直線距離・高低差・回転方向・フルゲート）を courses テーブルに反映する",
+    )
+    seed_courses_parser.add_argument(
+        "csv_path",
+        nargs="?",
+        default=None,
+        help="手入力データが含まれる CSV ファイルのパス（省略時: schemas/seeds/courses_manual.csv）",
+    )
+    seed_courses_parser.add_argument(
+        "--log-file",
+        help="ログ出力先ファイルパス",
+    )
+    seed_courses_parser.set_defaults(
+        func=lambda args: seed_courses_cmd(
+            csv_path=args.csv_path,
+            log_file=getattr(args, "log_file", None),
         ),
     )
 

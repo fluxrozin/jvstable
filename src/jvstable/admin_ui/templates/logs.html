@@ -1,61 +1,69 @@
 {% extends "base.html" %}
 {% block title %}ログ - JVStable Admin{% endblock %}
 {% block content %}
-<div class="mb-4">
-    <h1 class="text-2xl font-bold text-base-content">ログ</h1>
+<div class="mb-3">
+    <h1 class="fs-4 fw-bold">ログ</h1>
 </div>
 
-<div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
+<div class="row g-3 mb-3">
     <!-- ログ統計 -->
-    <div class="card bg-base-100 shadow-md">
-        <div class="card-body">
-            <div class="flex items-center justify-between mb-4">
-                <h2 class="card-title">ログ統計</h2>
-                <div class="flex gap-2 items-center">
-                    <select id="stats-file" name="file"
-                            class="select select-bordered select-sm"
-                            hx-get="/api/log-stats"
-                            hx-target="#log-stats"
-                            hx-include="this"
-                            hx-trigger="change">
-                        {% for f in log_files %}
-                        <option value="{{ f }}" {% if f == 'jvstable.log' %}selected{% endif %}>{{ f }}</option>
-                        {% endfor %}
-                        {% if not log_files %}
-                        <option value="" disabled selected>ログファイルなし</option>
-                        {% endif %}
-                    </select>
-                    <button type="button"
-                            class="btn btn-outline btn-sm"
-                            hx-get="/api/log-stats" hx-target="#log-stats" hx-include="#stats-file">
-                        <span class="htmx-indicator loading loading-spinner loading-sm me-2"></span>
-                        更新
-                    </button>
+    <div class="col-lg-6">
+        <div class="card shadow-sm">
+            <div class="card-body">
+                <div class="d-flex align-items-center justify-content-between mb-3">
+                    <h2 class="card-title mb-0 fs-5">ログ統計</h2>
+                    <div class="d-flex gap-2 align-items-center">
+                        <select id="stats-file" name="file"
+                                class="form-select form-select-sm" style="width: auto;"
+                                hx-get="/api/log-stats"
+                                hx-target="#log-stats"
+                                hx-include="this"
+                                hx-trigger="change">
+                            {% for f in log_files %}
+                            <option value="{{ f }}" {% if f == 'jvstable.log' %}selected{% endif %}>{{ f }}</option>
+                            {% endfor %}
+                            {% if not log_files %}
+                            <option value="" disabled selected>ログファイルなし</option>
+                            {% endif %}
+                        </select>
+                        <button type="button"
+                                class="btn btn-outline-secondary btn-sm"
+                                hx-get="/api/log-stats" hx-target="#log-stats" hx-include="#stats-file">
+                            <span class="htmx-indicator spinner-border spinner-border-sm me-2" role="status"></span>
+                            更新
+                        </button>
+                    </div>
                 </div>
-            </div>
-            <div id="log-stats" hx-get="/api/log-stats" hx-trigger="load, every 5s">
-                <div class="flex items-center justify-center py-8">
-                    <span class="loading loading-spinner loading-lg"></span>
+                <div id="log-stats" hx-get="/api/log-stats" hx-trigger="load, every 5s">
+                    <div class="d-flex align-items-center justify-content-center py-5">
+                        <div class="spinner-border" role="status">
+                            <span class="visually-hidden">Loading...</span>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
     </div>
 
     <!-- load_progress.json -->
-    <div class="card bg-base-100 shadow-md">
-        <div class="card-body">
-            <div class="flex items-center justify-between mb-4">
-                <h2 class="card-title">load_progress.json</h2>
-                <button type="button"
-                        class="btn btn-outline btn-sm"
-                        hx-get="/api/progress-json" hx-target="#progress-json" hx-swap="innerHTML">
-                    <span class="htmx-indicator loading loading-spinner loading-sm me-2"></span>
-                    更新
-                </button>
-            </div>
-            <div id="progress-json" hx-get="/api/progress-json" hx-trigger="load, every 5s">
-                <div class="flex items-center justify-center py-8">
-                    <span class="loading loading-spinner loading-lg"></span>
+    <div class="col-lg-6">
+        <div class="card shadow-sm">
+            <div class="card-body">
+                <div class="d-flex align-items-center justify-content-between mb-3">
+                    <h2 class="card-title mb-0 fs-5">load_progress.json</h2>
+                    <button type="button"
+                            class="btn btn-outline-secondary btn-sm"
+                            hx-get="/api/progress-json" hx-target="#progress-json" hx-swap="innerHTML">
+                        <span class="htmx-indicator spinner-border spinner-border-sm me-2" role="status"></span>
+                        更新
+                    </button>
+                </div>
+                <div id="progress-json" hx-get="/api/progress-json" hx-trigger="load, every 5s">
+                    <div class="d-flex align-items-center justify-content-center py-5">
+                        <div class="spinner-border" role="status">
+                            <span class="visually-hidden">Loading...</span>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -63,25 +71,25 @@
 </div>
 
 <!-- ログファイルビューワ -->
-<div class="card bg-base-100 shadow-md">
+<div class="card shadow-sm">
     <div class="card-body">
-        <div class="flex flex-col gap-3 mb-4">
-            <div class="flex items-center justify-between">
-                <h2 class="card-title">ログファイルビューワ</h2>
+        <div class="mb-3">
+            <div class="d-flex align-items-center justify-content-between mb-2">
+                <h2 class="card-title mb-0 fs-5">ログファイルビューワ</h2>
                 <button type="button"
-                        class="btn btn-outline btn-sm"
+                        class="btn btn-outline-secondary btn-sm"
                         hx-get="/api/logs" hx-target="#log-entries" hx-include="#log-filters">
-                    <span class="htmx-indicator loading loading-spinner loading-sm me-2"></span>
+                    <span class="htmx-indicator spinner-border spinner-border-sm me-2" role="status"></span>
                     更新
                 </button>
             </div>
             <!-- フィルタ群 -->
-            <div id="log-filters" class="flex flex-wrap items-center gap-4">
+            <div id="log-filters" class="d-flex flex-wrap align-items-center gap-3">
                 <!-- ファイル選択プルダウン -->
-                <div class="flex items-center gap-2">
-                    <label class="text-sm font-medium text-base-content" for="log-file">ファイル:</label>
+                <div class="d-flex align-items-center gap-2">
+                    <label class="form-label mb-0 small fw-medium" for="log-file">ファイル:</label>
                     <select id="log-file" name="file"
-                            class="select select-bordered select-sm"
+                            class="form-select form-select-sm" style="width: auto;"
                             hx-get="/api/logs"
                             hx-target="#log-entries"
                             hx-include="#log-filters"
@@ -95,64 +103,66 @@
                     </select>
                 </div>
                 <!-- レベルチェックボックス -->
-                <div class="flex items-center gap-3">
-                    <label class="text-sm font-medium text-base-content">レベル:</label>
-                    <label class="label cursor-pointer gap-1 p-0">
+                <div class="d-flex align-items-center gap-2">
+                    <label class="form-label mb-0 small fw-medium">レベル:</label>
+                    <div class="form-check form-check-inline mb-0">
                         <input type="checkbox" name="level" value="DEBUG"
-                               class="checkbox checkbox-xs log-level-cb"
+                               class="form-check-input log-level-cb" id="level-debug"
                                hx-get="/api/logs"
                                hx-target="#log-entries"
                                hx-include="#log-filters"
                                hx-trigger="change" />
-                        <span class="label-text text-xs">DEBUG</span>
-                    </label>
-                    <label class="label cursor-pointer gap-1 p-0">
+                        <label class="form-check-label text-xs" for="level-debug">DEBUG</label>
+                    </div>
+                    <div class="form-check form-check-inline mb-0">
                         <input type="checkbox" name="level" value="INFO"
-                               class="checkbox checkbox-xs checkbox-info log-level-cb"
+                               class="form-check-input log-level-cb" id="level-info"
                                hx-get="/api/logs"
                                hx-target="#log-entries"
                                hx-include="#log-filters"
                                hx-trigger="change" />
-                        <span class="label-text text-xs">INFO</span>
-                    </label>
-                    <label class="label cursor-pointer gap-1 p-0">
+                        <label class="form-check-label text-xs" for="level-info">INFO</label>
+                    </div>
+                    <div class="form-check form-check-inline mb-0">
                         <input type="checkbox" name="level" value="WARNING"
-                               class="checkbox checkbox-xs checkbox-warning log-level-cb"
+                               class="form-check-input log-level-cb" id="level-warning"
                                hx-get="/api/logs"
                                hx-target="#log-entries"
                                hx-include="#log-filters"
                                hx-trigger="change" />
-                        <span class="label-text text-xs">WARNING</span>
-                    </label>
-                    <label class="label cursor-pointer gap-1 p-0">
+                        <label class="form-check-label text-xs" for="level-warning">WARNING</label>
+                    </div>
+                    <div class="form-check form-check-inline mb-0">
                         <input type="checkbox" name="level" value="ERROR"
-                               class="checkbox checkbox-xs checkbox-error log-level-cb"
+                               class="form-check-input log-level-cb" id="level-error"
                                hx-get="/api/logs"
                                hx-target="#log-entries"
                                hx-include="#log-filters"
                                hx-trigger="change" />
-                        <span class="label-text text-xs">ERROR</span>
-                    </label>
-                    <label class="label cursor-pointer gap-1 p-0">
+                        <label class="form-check-label text-xs" for="level-error">ERROR</label>
+                    </div>
+                    <div class="form-check form-check-inline mb-0">
                         <input type="checkbox" name="level" value="CRITICAL"
-                               class="checkbox checkbox-xs checkbox-error log-level-cb"
+                               class="form-check-input log-level-cb" id="level-critical"
                                hx-get="/api/logs"
                                hx-target="#log-entries"
                                hx-include="#log-filters"
                                hx-trigger="change" />
-                        <span class="label-text text-xs">CRITICAL</span>
-                    </label>
+                        <label class="form-check-label text-xs" for="level-critical">CRITICAL</label>
+                    </div>
                 </div>
             </div>
         </div>
-        <!-- 10秒ごとに自動更新 -->
+        <!-- 5秒ごとに自動更新 -->
         <div id="log-entries"
              hx-get="/api/logs"
              hx-trigger="load, every 5s"
              hx-include="#log-filters"
              hx-swap="innerHTML">
-            <div class="flex items-center justify-center py-8">
-                <span class="loading loading-spinner loading-lg"></span>
+            <div class="d-flex align-items-center justify-content-center py-5">
+                <div class="spinner-border" role="status">
+                    <span class="visually-hidden">Loading...</span>
+                </div>
             </div>
         </div>
     </div>

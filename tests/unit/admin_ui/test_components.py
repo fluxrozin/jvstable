@@ -52,23 +52,23 @@ class TestRoutesImport:
 class TestBaseTemplate:
     """base.html テンプレートのテスト."""
 
-    def test_base_template_has_cmyk_theme(self) -> None:
-        """base.html が cmyk テーマを使用している."""
+    def test_base_template_has_bootstrap(self) -> None:
+        """base.html が Bootstrap（Bootswatch Flatly）を読み込んでいる."""
         from pathlib import Path
 
         base_html = Path("src/jvstable/admin_ui/templates/base.html").read_text(
             encoding="utf-8"
         )
-        assert 'data-theme="cmyk"' in base_html
+        assert "bootswatch" in base_html or "bootstrap" in base_html
 
-    def test_base_template_has_daisyui(self) -> None:
-        """base.html が DaisyUI を読み込んでいる."""
+    def test_base_template_has_flatly_theme(self) -> None:
+        """base.html が Flatly テーマを使用している."""
         from pathlib import Path
 
         base_html = Path("src/jvstable/admin_ui/templates/base.html").read_text(
             encoding="utf-8"
         )
-        assert "daisyui" in base_html
+        assert "flatly" in base_html
 
     def test_base_template_has_htmx(self) -> None:
         """base.html が HTMX を読み込んでいる."""
@@ -78,3 +78,21 @@ class TestBaseTemplate:
             encoding="utf-8"
         )
         assert "htmx" in base_html
+
+    def test_base_template_no_daisyui(self) -> None:
+        """base.html が DaisyUI を読み込んでいない（Bootstrap に移行済み）."""
+        from pathlib import Path
+
+        base_html = Path("src/jvstable/admin_ui/templates/base.html").read_text(
+            encoding="utf-8"
+        )
+        assert "daisyui" not in base_html
+
+    def test_base_template_no_tailwind(self) -> None:
+        """base.html が Tailwind CSS を読み込んでいない（Bootstrap に移行済み）."""
+        from pathlib import Path
+
+        base_html = Path("src/jvstable/admin_ui/templates/base.html").read_text(
+            encoding="utf-8"
+        )
+        assert "tailwindcss" not in base_html

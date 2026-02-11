@@ -1,21 +1,17 @@
 {% if summary.total == 0 %}
-<span class="badge badge-success gap-1">
-    <svg class="w-3 h-3" fill="currentColor" viewBox="0 0 20 20">
+<span class="badge bg-success d-inline-flex align-items-center gap-1">
+    <svg width="12" height="12" fill="currentColor" viewBox="0 0 20 20">
         <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"></path>
     </svg>
     未解決なし
 </span>
 {% else %}
-<div class="flex gap-2">
+<div class="d-flex gap-2">
     {% if summary.error > 0 %}
-    <span class="badge badge-error gap-1">
-        ERROR {{ summary.error }}
-    </span>
+    <span class="badge bg-danger">ERROR {{ summary.error }}</span>
     {% endif %}
     {% if summary.warning > 0 %}
-    <span class="badge badge-warning gap-1">
-        WARNING {{ summary.warning }}
-    </span>
+    <span class="badge bg-warning text-dark">WARNING {{ summary.warning }}</span>
     {% endif %}
 </div>
 {% endif %}

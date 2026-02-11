@@ -87,6 +87,29 @@ def clear_progress_run(key: str) -> None:
         logger.debug("進捗クリアスキップ: %s", e)
 
 
+def reset_all_progress() -> int:
+    """全進捗をリセットする（DB再構築時に使用）.
+
+    Returns:
+        削除したエントリ数
+    """
+    path = _PROGRESS_DIR / "load_progress.json"
+    if not path.exists():
+        return 0
+    runs = load_progress()
+    count = len(runs)
+    if count == 0:
+        return 0
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"runs": {}}, f, ensure_ascii=False, indent=2)
+        logger.info("進捗ファイルをリセットした（%d 件のエントリを削除）", count)
+    except OSError as e:
+        logger.warning("進捗ファイルのリセットに失敗: %s", e)
+        return 0
+    return count
+
+
 def is_phase_completed(
     start_date: date,
     end_date: date,

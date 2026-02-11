@@ -4,13 +4,20 @@ from __future__ import annotations
 
 import logging
 import time
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 from jvstable.core.models import ReadAndSaveOptions
+from jvstable.loaders.courses import update_courses_manual_columns
 from jvstable.loaders.races import clear_name_caches
 from jvstable.orchestration.metrics import emit_phase_metrics, format_elapsed
 from jvstable.orchestration.phase_loaders._config import LoadConfig
 from jvstable.orchestration.progress import get_progress_key, load_progress
+
+# コース手入力データ CSV のデフォルトパス
+_COURSES_MANUAL_CSV = (
+    Path(__file__).resolve().parents[4] / "schemas" / "seeds" / "courses_manual.csv"
+)
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +118,22 @@ def load_races_phase(
         "データ取得完了(phase=races, データ種別=RACE): 処理時間 %s",
         format_elapsed(elapsed),
     )
+
+    # コース手入力データ（直線距離・高低差・回転方向・フルゲート）を反映
+    if _COURSES_MANUAL_CSV.exists():
+        try:
+            updated = update_courses_manual_columns(config.engine, _COURSES_MANUAL_CSV)
+            logger.info("(phase=races) コース手入力データを反映: %d 件更新", updated)
+        except Exception:
+            logger.warning(
+                "(phase=races) コース手入力データの反映に失敗（処理は続行する）",
+                exc_info=True,
+            )
+    else:
+        logger.debug(
+            "(phase=races) コース手入力 CSV が見つからないためスキップ: %s",
+            _COURSES_MANUAL_CSV,
+        )
 
     # 処理完了後に progress から今回のレコード数を取得
     progress_runs = load_progress()

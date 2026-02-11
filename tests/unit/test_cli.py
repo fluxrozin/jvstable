@@ -93,6 +93,22 @@ def test_main_init_db_no_seed_code_masters() -> None:
     mock_seed.assert_not_called()
 
 
+def test_main_init_db_resets_progress() -> None:
+    """main init-db: DB再構築時に load_progress.json をリセットする."""
+    with (
+        patch.object(sys, "argv", ["jvstable", "init-db"]),
+        patch("jvstable.cli.init_db.recreate_database"),
+        patch("jvstable.cli.init_db.create_engine_from_env") as mock_engine,
+        patch("jvstable.cli.init_db.init_database_schema"),
+        patch("jvstable.cli.init_db.seed_code_masters"),
+        patch("jvstable.cli.init_db.reset_all_progress") as mock_reset,
+    ):
+        mock_engine.return_value = MagicMock()
+        mock_reset.return_value = 3
+        cli.main()
+    mock_reset.assert_called_once()
+
+
 def test_main_seed_code_masters_cmd() -> None:
     """main seed-code-masters: seed_code_masters を呼ぶ."""
     with (
