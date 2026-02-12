@@ -89,8 +89,8 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 **option について**: ここで述べる取得は **option=1（通常データ）** による増分取得である。`--setup` を付けない限り option=1 が使われる。詳細は [03-data-sources.md](../spec/03-data-sources.md) の「JV-Link の option 引数」を参照。
 
 ```bash
-# 例: 2025年2月4日分のみ取得
-uv run python -m jvstable.cli load-data --start-date 2025-02-04 --end-date 2025-02-04
+# 日付省略で前後3日分を取得（スケジューラ運用向き）
+uv run python -m jvstable.cli load-data
 ```
 
 #### realtime（速報系 / JVRTOpen）

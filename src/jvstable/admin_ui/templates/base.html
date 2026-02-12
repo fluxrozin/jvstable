@@ -33,8 +33,16 @@
             left: 0;
             width: 280px;
             height: 100vh;
-            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
             z-index: 1030;
+        }
+        .sidebar-body {
+            flex: 1 1 auto;
+            overflow-y: auto;
+        }
+        .sidebar-footer {
+            flex-shrink: 0;
         }
         .main-content {
             margin-left: 280px;
@@ -59,7 +67,8 @@
 
 <!-- サイドバー -->
 <aside class="sidebar bg-white border-end">
-    <div class="p-3">
+    <!-- スクロール可能なナビ領域 -->
+    <div class="sidebar-body p-3">
         <!-- ロゴ -->
         <a href="/" class="d-flex align-items-center ps-2 mb-4 text-decoration-none">
             <svg class="me-2 text-primary" width="32" height="32" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">
@@ -69,12 +78,18 @@
         </a>
         
         <!-- ナビゲーション -->
-        <nav class="nav flex-column mb-4">
+        <nav class="nav flex-column">
             <a href="/" class="nav-link d-flex align-items-center {% if current_path == '/' %}active fw-bold{% endif %}">
                 <svg class="me-2" width="20" height="20" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">
                     <path d="M10.707 2.293a1 1 0 00-1.414 0l-7 7a1 1 0 001.414 1.414L4 10.414V17a1 1 0 001 1h2a1 1 0 001-1v-2a1 1 0 011-1h2a1 1 0 011 1v2a1 1 0 001 1h2a1 1 0 001-1v-6.586l.293.293a1 1 0 001.414-1.414l-7-7z"></path>
                 </svg>
                 ダッシュボード
+            </a>
+            <a href="/entries" class="nav-link d-flex align-items-center {% if current_path.startswith('/entries') %}active fw-bold{% endif %}">
+                <svg class="me-2" width="20" height="20" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">
+                    <path fill-rule="evenodd" d="M6 2a2 2 0 00-2 2v12a2 2 0 002 2h8a2 2 0 002-2V7.414A2 2 0 0015.414 6L12 2.586A2 2 0 0010.586 2H6zm2 10a1 1 0 10-2 0v3a1 1 0 102 0v-3zm2-3a1 1 0 011 1v5a1 1 0 11-2 0v-5a1 1 0 011-1zm4-1a1 1 0 10-2 0v7a1 1 0 102 0V8z" clip-rule="evenodd"></path>
+                </svg>
+                出馬表
             </a>
             <a href="/operations" class="nav-link d-flex align-items-center {% if current_path == '/operations' %}active fw-bold{% endif %}">
                 <svg class="me-2" width="20" height="20" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">
@@ -103,42 +118,42 @@
                 ログファイル
             </a>
         </nav>
+    </div>
 
-        <!-- テーマ切替 -->
-        <div class="border-top pt-3">
-            <label class="form-label text-xs text-muted mb-1" for="theme-selector">テーマ</label>
-            <select id="theme-selector" class="form-select form-select-sm" onchange="switchTheme(this.value)">
-                <optgroup label="ライト系">
-                    <option value="cerulean">Cerulean</option>
-                    <option value="cosmo">Cosmo</option>
-                    <option value="flatly">Flatly</option>
-                    <option value="journal">Journal</option>
-                    <option value="litera">Litera</option>
-                    <option value="lumen">Lumen</option>
-                    <option value="lux">Lux</option>
-                    <option value="materia">Materia</option>
-                    <option value="minty">Minty</option>
-                    <option value="morph">Morph</option>
-                    <option value="pulse">Pulse</option>
-                    <option value="sandstone">Sandstone</option>
-                    <option value="simplex">Simplex</option>
-                    <option value="sketchy">Sketchy</option>
-                    <option value="spacelab">Spacelab</option>
-                    <option value="united">United</option>
-                    <option value="yeti">Yeti</option>
-                    <option value="zephyr">Zephyr</option>
-                </optgroup>
-                <optgroup label="ダーク系">
-                    <option value="cyborg">Cyborg</option>
-                    <option value="darkly">Darkly</option>
-                    <option value="quartz">Quartz</option>
-                    <option value="slate">Slate</option>
-                    <option value="solar">Solar</option>
-                    <option value="superhero">Superhero</option>
-                    <option value="vapor">Vapor</option>
-                </optgroup>
-            </select>
-        </div>
+    <!-- テーマ切替（サイドバー最下部に固定） -->
+    <div class="sidebar-footer border-top p-3">
+        <label class="form-label text-xs text-muted mb-1" for="theme-selector">テーマ</label>
+        <select id="theme-selector" class="form-select form-select-sm" onchange="switchTheme(this.value)">
+            <optgroup label="ライト系">
+                <option value="cerulean">Cerulean</option>
+                <option value="cosmo">Cosmo</option>
+                <option value="flatly">Flatly</option>
+                <option value="journal">Journal</option>
+                <option value="litera">Litera</option>
+                <option value="lumen">Lumen</option>
+                <option value="lux">Lux</option>
+                <option value="materia">Materia</option>
+                <option value="minty">Minty</option>
+                <option value="morph">Morph</option>
+                <option value="pulse">Pulse</option>
+                <option value="sandstone">Sandstone</option>
+                <option value="simplex">Simplex</option>
+                <option value="sketchy">Sketchy</option>
+                <option value="spacelab">Spacelab</option>
+                <option value="united">United</option>
+                <option value="yeti">Yeti</option>
+                <option value="zephyr">Zephyr</option>
+            </optgroup>
+            <optgroup label="ダーク系">
+                <option value="cyborg">Cyborg</option>
+                <option value="darkly">Darkly</option>
+                <option value="quartz">Quartz</option>
+                <option value="slate">Slate</option>
+                <option value="solar">Solar</option>
+                <option value="superhero">Superhero</option>
+                <option value="vapor">Vapor</option>
+            </optgroup>
+        </select>
     </div>
 </aside>
 

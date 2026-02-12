@@ -1,39 +1,31 @@
 {% extends "base.html" %}
 {% block title %}ダッシュボード - JVStable Admin{% endblock %}
 {% block content %}
-<div class="mb-3">
-    <h1 class="fs-4 fw-bold">ダッシュボード</h1>
+<div class="mb-3 d-flex align-items-center gap-2">
+    <h1 class="fs-4 fw-bold mb-0">ダッシュボード</h1>
+    <span id="db-status-badge"
+          hx-get="/api/db-status-badge"
+          hx-trigger="load, every 3s"
+          hx-swap="innerHTML">
+    </span>
 </div>
 
-<!-- DBパフォーマンスメトリクス -->
-<div class="card shadow-sm mb-3">
-    <div class="card-body">
-        <div class="d-flex align-items-center justify-content-between mb-3">
-            <h2 class="card-title mb-0 fs-5">データベース健康状態</h2>
-            <button type="button" 
-                    class="btn btn-outline-secondary btn-sm"
-                    hx-get="/api/db-metrics" hx-target="#db-metrics" hx-swap="innerHTML">
-                <span class="htmx-indicator spinner-border spinner-border-sm me-2" role="status"></span>
-                更新
-            </button>
-        </div>
-        <div id="db-metrics" hx-get="/api/db-metrics" hx-trigger="load, every 5s">
-            <div class="d-flex align-items-center justify-content-center py-5">
-                <div class="spinner-border" role="status">
-                    <span class="visually-hidden">Loading...</span>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-
-<!-- タブ: レコードサマリ / 残留ゴースト -->
+<!-- タブ: 健康状態 / テーブル統計 / 残留ゴースト -->
 <div class="card shadow-sm">
     <div class="card-body">
         <!-- タブナビゲーション -->
         <ul class="nav nav-tabs mb-3" role="tablist">
             <li class="nav-item">
                 <a class="nav-link active" role="tab"
+                   onclick="showTab('db-metrics-panel', 'db-metrics', '/api/db-metrics')">
+                    <svg class="me-1" width="16" height="16" fill="currentColor" viewBox="0 0 20 20">
+                        <path fill-rule="evenodd" d="M3.172 5.172a4 4 0 015.656 0L10 6.343l1.172-1.171a4 4 0 115.656 5.656L10 17.657l-6.828-6.829a4 4 0 010-5.656z" clip-rule="evenodd"></path>
+                    </svg>
+                    データベース健康状態
+                </a>
+            </li>
+            <li class="nav-item">
+                <a class="nav-link" role="tab"
                    onclick="showTab('record-counts-panel', 'record-counts', '/api/record-counts')">
                     <svg class="me-1" width="16" height="16" fill="currentColor" viewBox="0 0 20 20">
                         <path d="M3 4a1 1 0 011-1h12a1 1 0 011 1v2a1 1 0 01-1 1H4a1 1 0 01-1-1V4zM3 10a1 1 0 011-1h6a1 1 0 011 1v6a1 1 0 01-1 1H4a1 1 0 01-1-1v-6zM14 9a1 1 0 00-1 1v6a1 1 0 001 1h2a1 1 0 001-1v-6a1 1 0 00-1-1h-2z"></path>
@@ -54,8 +46,19 @@
         
         <!-- タブコンテンツ -->
         <div>
-            <!-- レコード数サマリ -->
-            <div id="record-counts-panel" class="tab-panel">
+            <!-- データベース健康状態 -->
+            <div id="db-metrics-panel" class="tab-panel">
+                <div id="db-metrics" hx-get="/api/db-metrics" hx-trigger="load, every 3s">
+                    <div class="d-flex align-items-center justify-content-center py-5">
+                        <div class="spinner-border" role="status">
+                            <span class="visually-hidden">Loading...</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- テーブル統計 -->
+            <div id="record-counts-panel" class="tab-panel d-none">
                 <div class="d-flex align-items-center justify-content-end mb-2">
                     <button type="button" 
                             class="btn btn-outline-secondary btn-sm"
@@ -64,7 +67,7 @@
                         更新
                     </button>
                 </div>
-                <div id="record-counts" hx-get="/api/record-counts" hx-trigger="load, every 5s">
+                <div id="record-counts">
                     <div class="d-flex align-items-center justify-content-center py-5">
                         <div class="spinner-border" role="status">
                             <span class="visually-hidden">Loading...</span>
@@ -96,8 +99,16 @@
 </div>
 
 <script>
-// 読み込み済みタブを追跡
-const loadedTabs = new Set(['record-counts']);
+// HTMX swap 前にツールチップを破棄（孤立ポップアップ防止）
+document.getElementById('db-metrics').addEventListener('htmx:beforeSwap', function() {
+    this.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function(el) {
+        var tip = bootstrap.Tooltip.getInstance(el);
+        if (tip) tip.dispose();
+    });
+});
+
+// 読み込み済みタブを追跡（db-metricsはhx-triggerで自動ロード）
+const loadedTabs = new Set(['db-metrics']);
 
 function showTab(panelId, contentId, apiUrl) {
     // すべてのタブパネルを非表示

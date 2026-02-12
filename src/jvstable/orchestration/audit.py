@@ -212,7 +212,9 @@ def _check_post_data_missing(conn: Any) -> list[dict[str, Any]]:
     """確定成績が未登録の過去レースを検出する.
 
     出走馬が存在するが着順が 1 件も登録されていない過去レースを抽出する。
-    CANCELLED レースは成績が存在しないのが正常であるため除外する。
+    以下のケースは成績が存在しないのが正常であるため除外する:
+    - CANCELLED レース
+    - 全出走馬が取消/除外（exception_cd IN ('1','2','3')）のレース
     """
     rows = conn.execute(
         text("""
@@ -229,6 +231,12 @@ def _check_post_data_missing(conn: Any) -> list[dict[str, Any]]:
                   SELECT 1 FROM race_entries re
                   WHERE re.race_id = r.race_id
                     AND re.post_final_position IS NOT NULL
+              )
+              -- 全出走馬が取消/除外のレースは成績なしで正常
+              AND EXISTS (
+                  SELECT 1 FROM race_entries re
+                  WHERE re.race_id = r.race_id
+                    AND COALESCE(re.exception_cd, '0') NOT IN ('1', '2', '3')
               )
             ORDER BY r.race_date DESC
             LIMIT :lim
@@ -345,15 +353,30 @@ _ERROR_CHECKS: list[tuple[str, str, Any]] = [
 
 
 def _check_unlinked_postponed(conn: Any) -> list[dict[str, Any]]:
-    """CANCELLED レースで postponed_to_date が未設定のものを検出する."""
+    """CANCELLED レースで順延先候補が存在するにもかかわらずリンクされていないものを検出する.
+
+    単純に中止されたレース（順延先候補が見つからない）は警告しない。
+    順延先候補の条件: 同一 course_cd・race_number で、中止日から 90 日以内に
+    CANCELLED でないレースが存在すること。
+    """
     rows = conn.execute(
         text("""
-            SELECT race_id, race_date::text, course_cd, round_number,
-                   day_number, race_number
-            FROM races
-            WHERE status = 'CANCELLED'
-              AND postponed_to_date IS NULL
-            ORDER BY race_date DESC, race_id
+            SELECT c.race_id, c.race_date::text, c.course_cd,
+                   c.round_number, c.day_number, c.race_number
+            FROM races c
+            WHERE c.status = 'CANCELLED'
+              AND c.postponed_to_date IS NULL
+              -- 順延先候補が存在するケースのみ警告する
+              AND EXISTS (
+                  SELECT 1 FROM races r2
+                  WHERE r2.course_cd = c.course_cd
+                    AND r2.race_number = c.race_number
+                    AND r2.status != 'CANCELLED'
+                    AND r2.race_date > c.race_date
+                    AND r2.race_date <= c.race_date + INTERVAL '90 days'
+                    AND r2.original_date IS NOT NULL
+              )
+            ORDER BY c.race_date DESC, c.race_id
             LIMIT :lim
         """),
         {"lim": _DETAIL_LIMIT},

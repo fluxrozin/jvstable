@@ -1,5 +1,21 @@
 {% if tables %}
 {# --- テーブル行レンダリング用マクロ --- #}
+{# カラム幅定義（親・子テーブル共通） #}
+{% macro col_widths() %}
+<colgroup>
+    <col style="width:28%">
+    <col style="width:9%">
+    <col style="width:4%">
+    <col style="width:8%">
+    <col style="width:9%">
+    <col style="width:8%">
+    <col style="width:8%">
+    <col style="width:8%">
+    <col style="width:9%">
+    <col style="width:9%">
+</colgroup>
+{% endmacro %}
+
 {% macro render_row(table, indent=false) %}
 <tr data-row='{{ table | tojson }}' {% if indent %}class="table-light"{% endif %}>
     <td class="fw-medium {% if indent %}ps-4{% endif %}">
@@ -12,11 +28,10 @@
         {% endif %}
         {{ table.table_name }}
         {% if table.is_partitioned %}
-        <span class="badge bg-primary text-xs ms-1" title="パーティション親テーブル（{{ table.children | length }}子）">P</span>
-        <span class="badge bg-secondary text-xs ms-1">{{ table.children | length }}子</span>
+        <span class="badge bg-primary text-xs ms-1" title="パーティション親テーブル（子テーブル {{ table.children | length }}個）">P ×{{ table.children | length }}</span>
         {% endif %}
         {% if table.parent_table_name %}
-        <span class="badge bg-info text-xs ms-1" title="親: {{ table.parent_table_name }}">子</span>
+        <span class="badge bg-info text-xs ms-1" title="親: {{ table.parent_table_name }}">C</span>
         {% endif %}
     </td>
     <td class="text-end font-monospace">{{ "{:,}".format(table.row_count) }}</td>
@@ -95,7 +110,8 @@
 
 <!-- テーブル一覧（ソート可能・パーティション折りたたみ） -->
 <div class="table-responsive">
-    <table class="table table-sm table-hover" id="table-stats">
+    <table class="table table-sm table-hover" id="table-stats" style="table-layout:fixed;">
+        {{ col_widths() }}
         <thead class="table-light sticky-top">
             <tr>
                 <th class="cursor-pointer" onclick="sortTable('table_name', 'string')" title="テーブル名（Pはパーティション親テーブル）">
@@ -138,7 +154,8 @@
             <tr class="collapse-row">
                 <td colspan="10" class="p-0 border-0">
                     <div class="collapse" id="children-{{ table.table_name }}">
-                        <table class="table table-sm table-hover mb-0">
+                        <table class="table table-sm table-hover mb-0" style="table-layout:fixed;">
+                            {{ col_widths() }}
                             <tbody>
                                 {% for child in table.children %}
                                 {{ render_row(child, indent=true) }}
@@ -176,8 +193,22 @@
         if (icon) icon.classList.toggle('open');
     };
 
-    /* ソート（トップレベル行のみ） */
+    /* ソート（トップレベル行 + ネスト内の子テーブル行） */
     let currentSort = { col: 'table_size_bytes', asc: false };
+
+    function compareRows(a, b, col, type, asc) {
+        let valA = a[col];
+        let valB = b[col];
+        if (valA === null || valA === undefined) valA = type === 'number' ? 0 : '';
+        if (valB === null || valB === undefined) valB = type === 'number' ? 0 : '';
+        let result;
+        if (type === 'number') {
+            result = valA - valB;
+        } else {
+            result = String(valA).localeCompare(String(valB));
+        }
+        return asc ? result : -result;
+    }
 
     window.sortTable = function(col, type) {
         const table = document.getElementById('table-stats');
@@ -201,25 +232,31 @@
             currentSort.asc = (col === 'table_name');
         }
 
+        /* トップレベル行をソート */
         groups.sort((a, b) => {
-            const dataA = JSON.parse(a.main.dataset.row);
-            const dataB = JSON.parse(b.main.dataset.row);
-            let valA = dataA[col];
-            let valB = dataB[col];
-            if (valA === null || valA === undefined) valA = type === 'number' ? 0 : '';
-            if (valB === null || valB === undefined) valB = type === 'number' ? 0 : '';
-            let result;
-            if (type === 'number') {
-                result = valA - valB;
-            } else {
-                result = String(valA).localeCompare(String(valB));
-            }
-            return currentSort.asc ? result : -result;
+            return compareRows(
+                JSON.parse(a.main.dataset.row),
+                JSON.parse(b.main.dataset.row),
+                col, type, currentSort.asc
+            );
         });
 
         groups.forEach(g => {
             tbody.appendChild(g.main);
             g.extra.forEach(tr => tbody.appendChild(tr));
+        });
+
+        /* ネスト内の子テーブル行もソート */
+        table.querySelectorAll('.collapse table tbody').forEach(childTbody => {
+            const rows = Array.from(childTbody.querySelectorAll('tr[data-row]'));
+            rows.sort((a, b) => {
+                return compareRows(
+                    JSON.parse(a.dataset.row),
+                    JSON.parse(b.dataset.row),
+                    col, type, currentSort.asc
+                );
+            });
+            rows.forEach(tr => childTbody.appendChild(tr));
         });
 
         document.querySelectorAll('.sort-icon').forEach(icon => {
@@ -235,8 +272,8 @@
 </script>
 
 <p class="mt-2 text-xs text-muted">
-    <span class="badge bg-primary text-xs">P</span> パーティション親（▶で子テーブル展開）
-    ・<span class="badge bg-info text-xs">子</span> パーティション子
+    <span class="badge bg-primary text-xs">P ×N</span> パーティション親（N=子テーブル数、▶で展開）
+    ・<span class="badge bg-info text-xs">C</span> パーティション子
     ・Dead=デッドタプル ・Seq=シーケンススキャン ・Idx=インデックススキャン ・Ins=累積挿入数
     ・ヘッダークリックでソート
 </p>

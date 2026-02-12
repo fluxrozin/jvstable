@@ -1,31 +1,29 @@
 {% if stats %}
-<div class="table-responsive">
-    <table class="table table-sm table-striped">
-        <thead class="table-light">
-            <tr>
-                <th>レベル</th>
-                <th class="text-end">件数</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for level, count in stats.items() %}
-            <tr>
-                <td>
-                    {% if level == 'ERROR' or level == 'CRITICAL' %}
-                    <span class="badge bg-danger">{{ level }}</span>
-                    {% elif level == 'WARNING' %}
-                    <span class="badge bg-warning text-dark">{{ level }}</span>
-                    {% elif level == 'INFO' %}
-                    <span class="badge bg-info">{{ level }}</span>
-                    {% else %}
-                    <span class="badge bg-secondary">{{ level }}</span>
-                    {% endif %}
-                </td>
-                <td class="text-end fw-medium">{{ "{:,}".format(count) }}</td>
-            </tr>
-            {% endfor %}
-        </tbody>
-    </table>
+<div class="row g-3">
+    {% for level, count in stats.items() %}
+    <div class="col">
+        <div class="border rounded p-3 h-100 text-center">
+            {% if level == 'ERROR' or level == 'CRITICAL' %}
+            <div class="text-muted text-xs text-uppercase mb-1">
+                <span class="badge bg-danger">{{ level }}</span>
+            </div>
+            {% elif level == 'WARNING' %}
+            <div class="text-muted text-xs text-uppercase mb-1">
+                <span class="badge bg-warning text-dark">{{ level }}</span>
+            </div>
+            {% elif level == 'INFO' %}
+            <div class="text-muted text-xs text-uppercase mb-1">
+                <span class="badge bg-info">{{ level }}</span>
+            </div>
+            {% else %}
+            <div class="text-muted text-xs text-uppercase mb-1">
+                <span class="badge bg-secondary">{{ level }}</span>
+            </div>
+            {% endif %}
+            <div class="fs-5 fw-bold">{{ "{:,}".format(count) }}</div>
+        </div>
+    </div>
+    {% endfor %}
 </div>
 {% else %}
 <div class="alert alert-secondary d-flex align-items-center mb-0" role="alert">

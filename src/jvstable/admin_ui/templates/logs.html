@@ -5,20 +5,51 @@
     <h1 class="fs-4 fw-bold">ログファイル</h1>
 </div>
 
-<div class="row g-3 mb-3">
-    <!-- ログ統計 -->
-    <div class="col-lg-6">
-        <div class="card shadow-sm">
-            <div class="card-body">
-                <div class="d-flex align-items-center justify-content-between mb-3">
-                    <h2 class="card-title mb-0 fs-5">ログ統計</h2>
-                    <div class="d-flex gap-2 align-items-center">
-                        <select id="stats-file" name="file"
-                                class="form-select form-select-sm" style="width: auto;"
-                                hx-get="/api/log-stats"
-                                hx-target="#log-stats"
-                                hx-include="this"
-                                hx-trigger="change">
+<!-- ログビューワ / load_progress.json タブ -->
+<style>
+    .log-line-text { white-space: pre-wrap; word-break: break-all; }
+    .no-wrap .log-line-text { white-space: pre; word-break: normal; }
+    #log-entries tr:nth-child(even) td { background-color: rgba(255,255,255,0.08); }
+</style>
+<div class="card shadow-sm">
+    <div class="card-body">
+        <!-- タブナビゲーション -->
+        <ul class="nav nav-tabs mb-3" id="log-tabs" role="tablist">
+            <li class="nav-item" role="presentation">
+                <button class="nav-link active" id="viewer-tab"
+                        data-bs-toggle="tab" data-bs-target="#viewer-pane"
+                        type="button" role="tab" aria-controls="viewer-pane" aria-selected="true">
+                    ログファイルビューワ
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link" id="progress-tab"
+                        data-bs-toggle="tab" data-bs-target="#progress-pane"
+                        type="button" role="tab" aria-controls="progress-pane" aria-selected="false">
+                    load_progress.json
+                </button>
+            </li>
+        </ul>
+        <div class="tab-content" id="log-tabs-content">
+            <!-- タブ1: ログファイルビューワ -->
+            <div class="tab-pane fade show active" id="viewer-pane" role="tabpanel" aria-labelledby="viewer-tab">
+                <!-- ログ統計（5カラムカード） -->
+                <div id="log-stats"
+                     hx-get="/api/log-stats"
+                     hx-trigger="load, refresh-all"
+                     hx-include="#global-log-file"
+                     class="mb-3">
+                    <div class="d-flex align-items-center justify-content-center py-5">
+                        <div class="spinner-border" role="status">
+                            <span class="visually-hidden">Loading...</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="mb-3">
+                    <!-- ファイル選択・フィルタ・表示設定 -->
+                    <div id="log-level-filters" class="d-flex flex-wrap align-items-center gap-2">
+                        <select id="global-log-file" name="file"
+                                class="form-select form-select-sm" style="width: auto;">
                             {% for f in log_files %}
                             <option value="{{ f }}" {% if f == 'jvstable.log' %}selected{% endif %}>{{ f }}</option>
                             {% endfor %}
@@ -26,15 +57,83 @@
                             <option value="" disabled selected>ログファイルなし</option>
                             {% endif %}
                         </select>
-                        <button type="button"
+                        <button id="global-refresh" type="button"
                                 class="btn btn-outline-secondary btn-sm"
-                                hx-get="/api/log-stats" hx-target="#log-stats" hx-include="#stats-file">
-                            <span class="htmx-indicator spinner-border spinner-border-sm me-2" role="status"></span>
+                                onclick="refreshAll()">
+                            <span class="spinner-border spinner-border-sm me-1 d-none" id="global-refresh-spinner" role="status"></span>
                             更新
                         </button>
+                        <span class="border-start ps-2 ms-1"></span>
+                        <label class="form-label mb-0 small fw-medium">レベル:</label>
+                        <div class="form-check form-check-inline mb-0">
+                            <input type="checkbox" name="level" value="DEBUG"
+                                   class="form-check-input log-level-cb" id="level-debug"
+                                   hx-get="/api/logs"
+                                   hx-target="#log-entries"
+                                   hx-include="#global-log-file, #log-level-filters"
+                                   hx-trigger="change" />
+                            <label class="form-check-label text-xs" for="level-debug">DEBUG</label>
+                        </div>
+                        <div class="form-check form-check-inline mb-0">
+                            <input type="checkbox" name="level" value="INFO"
+                                   class="form-check-input log-level-cb" id="level-info"
+                                   hx-get="/api/logs"
+                                   hx-target="#log-entries"
+                                   hx-include="#global-log-file, #log-level-filters"
+                                   hx-trigger="change" />
+                            <label class="form-check-label text-xs" for="level-info">INFO</label>
+                        </div>
+                        <div class="form-check form-check-inline mb-0">
+                            <input type="checkbox" name="level" value="WARNING"
+                                   class="form-check-input log-level-cb" id="level-warning"
+                                   hx-get="/api/logs"
+                                   hx-target="#log-entries"
+                                   hx-include="#global-log-file, #log-level-filters"
+                                   hx-trigger="change" />
+                            <label class="form-check-label text-xs" for="level-warning">WARNING</label>
+                        </div>
+                        <div class="form-check form-check-inline mb-0">
+                            <input type="checkbox" name="level" value="ERROR"
+                                   class="form-check-input log-level-cb" id="level-error"
+                                   hx-get="/api/logs"
+                                   hx-target="#log-entries"
+                                   hx-include="#global-log-file, #log-level-filters"
+                                   hx-trigger="change" />
+                            <label class="form-check-label text-xs" for="level-error">ERROR</label>
+                        </div>
+                        <div class="form-check form-check-inline mb-0">
+                            <input type="checkbox" name="level" value="CRITICAL"
+                                   class="form-check-input log-level-cb" id="level-critical"
+                                   hx-get="/api/logs"
+                                   hx-target="#log-entries"
+                                   hx-include="#global-log-file, #log-level-filters"
+                                   hx-trigger="change" />
+                            <label class="form-check-label text-xs" for="level-critical">CRITICAL</label>
+                        </div>
+                        <span class="border-start ps-2 ms-1"></span>
+                        <label class="form-label mb-0 small fw-medium">オプション:</label>
+                        <div class="form-check form-check-inline mb-0">
+                            <input type="checkbox" class="form-check-input" id="wrap-toggle" checked />
+                            <label class="form-check-label text-xs" for="wrap-toggle">行の折り返し</label>
+                        </div>
+                        <div class="d-flex align-items-center gap-1">
+                            <label class="form-label mb-0 text-xs" for="log-page-size">表示:</label>
+                            <select id="log-page-size" name="lines"
+                                    class="form-select form-select-sm py-0 text-xs" style="width: auto;">
+                                <option value="50">50行</option>
+                                <option value="100" selected>100行</option>
+                                <option value="200">200行</option>
+                                <option value="500">500行</option>
+                                <option value="1000">1000行</option>
+                            </select>
+                        </div>
                     </div>
                 </div>
-                <div id="log-stats" hx-get="/api/log-stats" hx-trigger="load, every 5s">
+                <div id="log-entries"
+                     hx-get="/api/logs"
+                     hx-trigger="load, refresh-all"
+                     hx-include="#global-log-file, #log-level-filters, #log-page-size"
+                     hx-swap="innerHTML">
                     <div class="d-flex align-items-center justify-content-center py-5">
                         <div class="spinner-border" role="status">
                             <span class="visually-hidden">Loading...</span>
@@ -42,23 +141,17 @@
                     </div>
                 </div>
             </div>
-        </div>
-    </div>
-
-    <!-- load_progress.json -->
-    <div class="col-lg-6">
-        <div class="card shadow-sm">
-            <div class="card-body">
-                <div class="d-flex align-items-center justify-content-between mb-3">
-                    <h2 class="card-title mb-0 fs-5">load_progress.json</h2>
+            <!-- タブ2: load_progress.json -->
+            <div class="tab-pane fade" id="progress-pane" role="tabpanel" aria-labelledby="progress-tab">
+                <div class="d-flex justify-content-start mb-2">
                     <button type="button"
                             class="btn btn-outline-secondary btn-sm"
                             hx-get="/api/progress-json" hx-target="#progress-json" hx-swap="innerHTML">
-                        <span class="htmx-indicator spinner-border spinner-border-sm me-2" role="status"></span>
+                        <span class="htmx-indicator spinner-border spinner-border-sm me-1" role="status"></span>
                         更新
                     </button>
                 </div>
-                <div id="progress-json" hx-get="/api/progress-json" hx-trigger="load, every 5s">
+                <div id="progress-json" hx-get="/api/progress-json" hx-trigger="load, refresh-all">
                     <div class="d-flex align-items-center justify-content-center py-5">
                         <div class="spinner-border" role="status">
                             <span class="visually-hidden">Loading...</span>
@@ -70,101 +163,83 @@
     </div>
 </div>
 
-<!-- ログファイルビューワ -->
-<div class="card shadow-sm">
-    <div class="card-body">
-        <div class="mb-3">
-            <div class="d-flex align-items-center justify-content-between mb-2">
-                <h2 class="card-title mb-0 fs-5">ログファイルビューワ</h2>
-                <button type="button"
-                        class="btn btn-outline-secondary btn-sm"
-                        hx-get="/api/logs" hx-target="#log-entries" hx-include="#log-filters">
-                    <span class="htmx-indicator spinner-border spinner-border-sm me-2" role="status"></span>
-                    更新
-                </button>
-            </div>
-            <!-- フィルタ群 -->
-            <div id="log-filters" class="d-flex flex-wrap align-items-center gap-3">
-                <!-- ファイル選択プルダウン -->
-                <div class="d-flex align-items-center gap-2">
-                    <label class="form-label mb-0 small fw-medium" for="log-file">ファイル:</label>
-                    <select id="log-file" name="file"
-                            class="form-select form-select-sm" style="width: auto;"
-                            hx-get="/api/logs"
-                            hx-target="#log-entries"
-                            hx-include="#log-filters"
-                            hx-trigger="change">
-                        {% for f in log_files %}
-                        <option value="{{ f }}" {% if f == 'jvstable.log' %}selected{% endif %}>{{ f }}</option>
-                        {% endfor %}
-                        {% if not log_files %}
-                        <option value="" disabled selected>ログファイルなし</option>
-                        {% endif %}
-                    </select>
-                </div>
-                <!-- レベルチェックボックス -->
-                <div class="d-flex align-items-center gap-2">
-                    <label class="form-label mb-0 small fw-medium">レベル:</label>
-                    <div class="form-check form-check-inline mb-0">
-                        <input type="checkbox" name="level" value="DEBUG"
-                               class="form-check-input log-level-cb" id="level-debug"
-                               hx-get="/api/logs"
-                               hx-target="#log-entries"
-                               hx-include="#log-filters"
-                               hx-trigger="change" />
-                        <label class="form-check-label text-xs" for="level-debug">DEBUG</label>
-                    </div>
-                    <div class="form-check form-check-inline mb-0">
-                        <input type="checkbox" name="level" value="INFO"
-                               class="form-check-input log-level-cb" id="level-info"
-                               hx-get="/api/logs"
-                               hx-target="#log-entries"
-                               hx-include="#log-filters"
-                               hx-trigger="change" />
-                        <label class="form-check-label text-xs" for="level-info">INFO</label>
-                    </div>
-                    <div class="form-check form-check-inline mb-0">
-                        <input type="checkbox" name="level" value="WARNING"
-                               class="form-check-input log-level-cb" id="level-warning"
-                               hx-get="/api/logs"
-                               hx-target="#log-entries"
-                               hx-include="#log-filters"
-                               hx-trigger="change" />
-                        <label class="form-check-label text-xs" for="level-warning">WARNING</label>
-                    </div>
-                    <div class="form-check form-check-inline mb-0">
-                        <input type="checkbox" name="level" value="ERROR"
-                               class="form-check-input log-level-cb" id="level-error"
-                               hx-get="/api/logs"
-                               hx-target="#log-entries"
-                               hx-include="#log-filters"
-                               hx-trigger="change" />
-                        <label class="form-check-label text-xs" for="level-error">ERROR</label>
-                    </div>
-                    <div class="form-check form-check-inline mb-0">
-                        <input type="checkbox" name="level" value="CRITICAL"
-                               class="form-check-input log-level-cb" id="level-critical"
-                               hx-get="/api/logs"
-                               hx-target="#log-entries"
-                               hx-include="#log-filters"
-                               hx-trigger="change" />
-                        <label class="form-check-label text-xs" for="level-critical">CRITICAL</label>
-                    </div>
-                </div>
-            </div>
-        </div>
-        <!-- 5秒ごとに自動更新 -->
-        <div id="log-entries"
-             hx-get="/api/logs"
-             hx-trigger="load, every 5s"
-             hx-include="#log-filters"
-             hx-swap="innerHTML">
-            <div class="d-flex align-items-center justify-content-center py-5">
-                <div class="spinner-border" role="status">
-                    <span class="visually-hidden">Loading...</span>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
+<!-- グローバル更新 & localStorage 永続化 -->
+<script>
+(function() {
+    const KEY = 'jvstable-logs-prefs';
+    const fileSelect  = document.getElementById('global-log-file');
+    const wrapToggle  = document.getElementById('wrap-toggle');
+    const logEntries  = document.getElementById('log-entries');
+    const levelCbs    = document.querySelectorAll('.log-level-cb');
+    const pageSizeSel = document.getElementById('log-page-size');
+
+    // --- 保存 ---
+    function savePrefs() {
+        const prefs = {
+            file: fileSelect.value,
+            wrap: wrapToggle.checked,
+            levels: Array.from(levelCbs).filter(cb => cb.checked).map(cb => cb.value),
+            tab: document.querySelector('#log-tabs .nav-link.active')?.id || 'viewer-tab',
+            pageSize: pageSizeSel.value,
+        };
+        localStorage.setItem(KEY, JSON.stringify(prefs));
+    }
+
+    // --- 復元 ---
+    function restorePrefs() {
+        const raw = localStorage.getItem(KEY);
+        if (!raw) return;
+        try {
+            const prefs = JSON.parse(raw);
+            // ファイル選択（選択肢に存在する場合のみ）
+            if (prefs.file && Array.from(fileSelect.options).some(o => o.value === prefs.file)) {
+                fileSelect.value = prefs.file;
+            }
+            // 折り返し
+            if (typeof prefs.wrap === 'boolean') {
+                wrapToggle.checked = prefs.wrap;
+            }
+            // レベルフィルタ
+            if (Array.isArray(prefs.levels)) {
+                levelCbs.forEach(cb => { cb.checked = prefs.levels.includes(cb.value); });
+            }
+            // アクティブタブ
+            if (prefs.tab) {
+                const tabEl = document.getElementById(prefs.tab);
+                if (tabEl) new bootstrap.Tab(tabEl).show();
+            }
+            // 表示行数
+            if (prefs.pageSize && Array.from(pageSizeSel.options).some(o => o.value === prefs.pageSize)) {
+                pageSizeSel.value = prefs.pageSize;
+            }
+        } catch (_) { /* 破損データは無視 */ }
+    }
+
+    // --- 折り返し反映 ---
+    function applyWrap() {
+        logEntries.classList.toggle('no-wrap', !wrapToggle.checked);
+    }
+
+    // --- 全セクション更新 ---
+    window.refreshAll = function() {
+        htmx.trigger('#log-stats', 'refresh-all');
+        htmx.trigger('#log-entries', 'refresh-all');
+        htmx.trigger('#progress-json', 'refresh-all');
+    };
+
+    // --- イベント登録 ---
+    fileSelect.addEventListener('change', function() { savePrefs(); refreshAll(); });
+    wrapToggle.addEventListener('change', function() { applyWrap(); savePrefs(); });
+    pageSizeSel.addEventListener('change', function() { savePrefs(); refreshAll(); });
+    levelCbs.forEach(cb => cb.addEventListener('change', savePrefs));
+    // タブ切替時も保存
+    document.querySelectorAll('#log-tabs .nav-link').forEach(tab => {
+        tab.addEventListener('shown.bs.tab', savePrefs);
+    });
+
+    // --- 初期化 ---
+    restorePrefs();
+    applyWrap();
+})();
+</script>
 {% endblock %}

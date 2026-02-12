@@ -5,6 +5,7 @@ from fastapi.responses import HTMLResponse
 
 from jvstable.admin_ui.templates_config import templates
 from jvstable.admin_ui.services.db_stats import (
+    check_db_connection,
     get_all_table_stats,
     get_database_summary,
     get_db_health,
@@ -57,6 +58,16 @@ async def api_load_progress(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(
         "partials/load_progress.html",
         {"request": request, "latest": latest},
+    )
+
+
+@router.get("/api/db-status-badge", response_class=HTMLResponse)
+async def api_db_status_badge(request: Request) -> HTMLResponse:
+    """DB接続ステータスバッジ（HTMX部分更新用）."""
+    connected = check_db_connection()
+    return templates.TemplateResponse(
+        "partials/db_status_badge.html",
+        {"request": request, "connected": connected},
     )
 
 

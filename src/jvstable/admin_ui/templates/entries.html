@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}出馬表 - JVStable Admin{% endblock %}
+{% block content %}
+<div class="mb-3">
+    <h1 class="fs-4 fw-bold">出馬表</h1>
+</div>
+
+<!-- 日付選択 -->
+<div class="card shadow-sm mb-3">
+    <div class="card-body">
+        <div class="d-flex align-items-center gap-3">
+            <label class="form-label mb-0 fw-medium" for="race_date_picker">開催日</label>
+            <input type="date" id="race_date_picker" class="form-control" style="max-width: 200px;"
+                   hx-get="/api/races-by-date"
+                   hx-target="#race-list"
+                   hx-swap="innerHTML"
+                   hx-trigger="change"
+                   hx-include="this"
+                   name="date">
+            <button type="button" class="btn btn-outline-secondary btn-sm" onclick="setToday()">今日</button>
+        </div>
+    </div>
+</div>
+
+<!-- レース一覧 -->
+<div id="race-list">
+    <div class="d-flex align-items-center justify-content-center py-5">
+        <span class="text-muted">日付を選択するとレース一覧を表示する</span>
+    </div>
+</div>
+
+<script>
+function setToday() {
+    const now = new Date();
+    const jstNow = new Date(now.getTime() + 9 * 60 * 60 * 1000);
+    const today = jstNow.toISOString().split('T')[0];
+    const picker = document.getElementById('race_date_picker');
+    picker.value = today;
+    picker.dispatchEvent(new Event('change'));
+}
+
+// ページ読み込み時に今日の日付をセットしてレースを取得
+document.addEventListener('DOMContentLoaded', function() {
+    setToday();
+});
+</script>
+{% endblock %}

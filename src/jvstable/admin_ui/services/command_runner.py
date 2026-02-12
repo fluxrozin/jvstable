@@ -106,9 +106,14 @@ def _find_jvstable_processes(*, unique_only: bool = True) -> list[dict[str, Any]
         "realtime": "realtime",
         "load-data": "load-data",
         "check-stubs": "check-stubs",
+        "check-integrity": "check-integrity",
         "refresh-statistics": "refresh-statistics",
         "refresh-derived": "refresh-derived",
         "refresh-pedigree": "refresh-pedigree",
+        "refresh-training-race-ids": "refresh-training-race-ids",
+        "seed-code-masters": "seed-code-masters",
+        "seed-courses": "seed-courses",
+        "link-postponed": "link-postponed",
         "scrape": "scrape",
     }
 
@@ -382,4 +387,227 @@ def run_refresh_derived(target: str = "all", force: bool = False) -> CommandResu
 
     except Exception as e:
         logger.exception("refresh-derived実行エラー: %s", e)
+        return CommandResult(success=False, message=f"実行エラー: {e}")
+
+
+def _run_simple_command(command_name: str) -> CommandResult:
+    """引数なしの単純なCLIコマンドを実行する汎用ランナー.
+
+    Args:
+        command_name: CLIサブコマンド名（例: "seed-courses"）
+
+    Returns:
+        コマンド実行結果
+    """
+    if is_command_running(command_name):
+        return CommandResult(
+            success=False, message=f"{command_name}は既に実行中である。"
+        )
+
+    cmd = [sys.executable, "-m", "jvstable.cli", command_name]
+    cmd_id = f"{command_name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+    started_at = datetime.now().isoformat()
+
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(_PROJECT_ROOT),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+
+        with _lock:
+            _running_processes[cmd_id] = {
+                "type": command_name,
+                "command": " ".join(cmd),
+                "process": proc,
+                "status": "running",
+                "started_at": started_at,
+            }
+
+        return CommandResult(
+            success=True,
+            message=f"{command_name}を開始した（ID: {cmd_id}）",
+            started_at=started_at,
+        )
+
+    except Exception as e:
+        logger.exception("%s実行エラー: %s", command_name, e)
+        return CommandResult(success=False, message=f"実行エラー: {e}")
+
+
+def run_seed_courses() -> CommandResult:
+    """seed-coursesコマンドを実行."""
+    return _run_simple_command("seed-courses")
+
+
+def run_refresh_training_race_ids() -> CommandResult:
+    """refresh-training-race-idsコマンドを実行."""
+    return _run_simple_command("refresh-training-race-ids")
+
+
+def run_link_postponed() -> CommandResult:
+    """link-postponedコマンドを実行."""
+    return _run_simple_command("link-postponed")
+
+
+def run_refresh_pedigree(generations: int = 4) -> CommandResult:
+    """refresh-pedigreeコマンドを実行."""
+    if is_command_running("refresh-pedigree"):
+        return CommandResult(
+            success=False, message="refresh-pedigreeは既に実行中である。"
+        )
+
+    cmd = [
+        sys.executable,
+        "-m",
+        "jvstable.cli",
+        "refresh-pedigree",
+        str(generations),
+    ]
+    cmd_id = f"refresh-pedigree_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+    started_at = datetime.now().isoformat()
+
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(_PROJECT_ROOT),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+
+        with _lock:
+            _running_processes[cmd_id] = {
+                "type": "refresh-pedigree",
+                "command": " ".join(cmd),
+                "process": proc,
+                "status": "running",
+                "started_at": started_at,
+            }
+
+        return CommandResult(
+            success=True,
+            message=f"refresh-pedigreeを開始した（ID: {cmd_id}）",
+            started_at=started_at,
+        )
+
+    except Exception as e:
+        logger.exception("refresh-pedigree実行エラー: %s", e)
+        return CommandResult(success=False, message=f"実行エラー: {e}")
+
+
+def run_seed_code_masters() -> CommandResult:
+    """seed-code-mastersコマンドを実行."""
+    return _run_simple_command("seed-code-masters")
+
+
+def run_apply_views() -> CommandResult:
+    """apply-viewsコマンドを実行."""
+    return _run_simple_command("apply-views")
+
+
+def run_apply_indexes() -> CommandResult:
+    """apply-indexesコマンドを実行."""
+    return _run_simple_command("apply-indexes")
+
+
+def run_check_integrity(
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> CommandResult:
+    """check-integrityコマンドを実行.
+
+    Args:
+        start_date: 期間別サマリの開始日（YYYY-MM-DD、オプション）
+        end_date: 期間別サマリの終了日（YYYY-MM-DD、オプション）
+
+    Returns:
+        コマンド実行結果
+    """
+    if is_command_running("check-integrity"):
+        return CommandResult(
+            success=False, message="check-integrityは既に実行中である。"
+        )
+
+    cmd = [sys.executable, "-m", "jvstable.cli", "check-integrity"]
+    if start_date:
+        cmd.extend(["--start-date", start_date])
+    if end_date:
+        cmd.extend(["--end-date", end_date])
+
+    cmd_id = f"check-integrity_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+    started_at = datetime.now().isoformat()
+
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(_PROJECT_ROOT),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+
+        with _lock:
+            _running_processes[cmd_id] = {
+                "type": "check-integrity",
+                "command": " ".join(cmd),
+                "process": proc,
+                "status": "running",
+                "started_at": started_at,
+            }
+
+        return CommandResult(
+            success=True,
+            message=f"check-integrityを開始した（ID: {cmd_id}）",
+            started_at=started_at,
+        )
+
+    except Exception as e:
+        logger.exception("check-integrity実行エラー: %s", e)
+        return CommandResult(success=False, message=f"実行エラー: {e}")
+
+
+def run_build_jvlink_bridge() -> CommandResult:
+    """jvlink-bridgeを一括ビルド（Debug + Release/publish）."""
+    if is_command_running("build-jvlink-bridge"):
+        return CommandResult(
+            success=False, message="jvlink-bridgeビルドは既に実行中である。"
+        )
+
+    # dotnet build + publish を順次実行
+    cmd_str = (
+        "dotnet build jvlink-bridge -c Debug && dotnet publish jvlink-bridge -c Release"
+    )
+    cmd_id = f"build-jvlink-bridge_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+    started_at = datetime.now().isoformat()
+
+    try:
+        proc = subprocess.Popen(
+            cmd_str,
+            shell=True,
+            cwd=str(_PROJECT_ROOT),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+
+        with _lock:
+            _running_processes[cmd_id] = {
+                "type": "build-jvlink-bridge",
+                "command": cmd_str,
+                "process": proc,
+                "status": "running",
+                "started_at": started_at,
+            }
+
+        return CommandResult(
+            success=True,
+            message=f"jvlink-bridgeビルドを開始した（ID: {cmd_id}）",
+            started_at=started_at,
+        )
+
+    except Exception as e:
+        logger.exception("jvlink-bridgeビルドエラー: %s", e)
         return CommandResult(success=False, message=f"実行エラー: {e}")

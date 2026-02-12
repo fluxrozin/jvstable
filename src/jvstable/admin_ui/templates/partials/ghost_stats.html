@@ -1,4 +1,14 @@
 {% if counts %}
+{# テーブル名の日本語マッピング #}
+{% set label_map = {
+    "horses": "競走馬",
+    "jockeys": "騎手",
+    "trainers": "調教師",
+    "owners": "馬主",
+    "breeders": "生産者"
+} %}
+
+{# 全体ステータスバッジ #}
 <div class="mb-3">
     {% if total == 0 %}
     <span class="badge bg-success d-inline-flex align-items-center">
@@ -16,24 +26,29 @@
     </span>
     {% endif %}
 </div>
-<div class="table-responsive">
-    <table class="table table-sm table-striped">
-        <thead class="table-light">
-            <tr>
-                <th>テーブル</th>
-                <th class="text-end">件数</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for table, count in counts.items() %}
-            <tr>
-                <td class="fw-medium">{{ table }}</td>
-                <td class="text-end {% if count > 0 %}text-warning fw-semibold{% endif %}">{{ count }}</td>
-            </tr>
-            {% endfor %}
-        </tbody>
-    </table>
+
+{# 5カラムのカードレイアウト #}
+<div class="row g-3">
+    {% for table, count in counts.items() %}
+    <div class="col">
+        <div class="border rounded p-3 h-100 text-center
+                    {% if count > 0 %}border-warning{% endif %}">
+            <div class="text-muted text-xs text-uppercase mb-1">
+                {{ label_map.get(table, table) }}
+            </div>
+            <div class="fs-4 fw-bold
+                        {% if count > 0 %}text-warning{% else %}text-success{% endif %}">
+                {{ "{:,}".format(count) }}
+            </div>
+            <div class="text-xs text-muted">{{ table }}</div>
+        </div>
+    </div>
+    {% endfor %}
 </div>
+
+<p class="text-xs text-muted mt-2 mb-0">
+    7日以上 <code>is_stub = TRUE</code> のまま残留しているレコード数
+</p>
 {% else %}
 <div class="alert alert-danger d-flex align-items-center" role="alert">
     <svg class="flex-shrink-0 me-2" width="16" height="16" fill="currentColor" viewBox="0 0 20 20">

@@ -46,6 +46,22 @@ def get_engine() -> Engine:
     return _engine
 
 
+def check_db_connection(engine: Engine | None = None) -> bool:
+    """DB接続可否を軽量にチェックする.
+
+    ``SELECT 1`` のみ実行するため、ポーリング向けである。
+    """
+    if engine is None:
+        engine = get_engine()
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        return True
+    except Exception:
+        logger.warning("DB接続チェック失敗")
+        return False
+
+
 def get_record_counts(engine: Engine | None = None) -> dict[str, int]:
     """主要テーブルのレコード数を取得.
 
@@ -173,13 +189,28 @@ def get_all_table_stats(engine: Engine | None = None) -> list[dict[str, Any]]:
     return _group_partition_tables(results)
 
 
+def _pretty_size(size_bytes: int) -> str:
+    """バイト数を人間が読みやすい形式に変換する."""
+    if size_bytes < 1024:
+        return f"{size_bytes} bytes"
+    units = ["kB", "MB", "GB", "TB"]
+    value = float(size_bytes)
+    for unit in units:
+        value /= 1024
+        if value < 1024 or unit == units[-1]:
+            # 10未満は小数1桁、それ以上は整数
+            if value < 10:
+                return f"{value:.1f} {unit}"
+            return f"{int(value)} {unit}"
+    return f"{size_bytes} bytes"
+
+
 def _group_partition_tables(
     tables: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """パーティション親テーブルに子テーブルをネストし、親の統計値を子の合計で上書きする.
 
-    親テーブルの pg_total_relation_size は既に子を含むためサイズはそのまま使う。
-    行数・デッドタプル・スキャン回数・挿入数は子の合計に置換する。
+    サイズ・行数・デッドタプル・スキャン回数・挿入数は子の合計に置換する。
     last_analyze / last_vacuum は子の中で最新の値を採用する。
     """
     parent_map: dict[str, dict[str, Any]] = {}
@@ -206,6 +237,8 @@ def _group_partition_tables(
         children = parent["children"]
         if children:
             parent["row_count"] = sum(c["row_count"] for c in children)
+            parent["table_size_bytes"] = sum(c["table_size_bytes"] for c in children)
+            parent["table_size"] = _pretty_size(parent["table_size_bytes"])
             parent["dead_tuples"] = sum(c["dead_tuples"] for c in children)
             parent["seq_scan"] = sum(c["seq_scan"] for c in children)
             parent["idx_scan"] = sum(c["idx_scan"] for c in children)
@@ -408,104 +441,276 @@ def get_db_health(engine: Engine | None = None) -> dict[str, Any]:
     return health
 
 
-def get_db_metrics(engine: Engine | None = None) -> dict[str, Any]:
-    """DBパフォーマンスメトリクスを取得.
+def _format_uptime(seconds: float) -> str:
+    """秒数を「Xd Xh Xm」形式に変換する."""
+    days = int(seconds // 86400)
+    hours = int((seconds % 86400) // 3600)
+    minutes = int((seconds % 3600) // 60)
+    if days > 0:
+        return f"{days}日 {hours}時間 {minutes}分"
+    if hours > 0:
+        return f"{hours}時間 {minutes}分"
+    return f"{minutes}分"
 
-    Returns:
-        キャッシュヒット率、接続率、平均クエリ時間、デッドタプル率などの情報
+
+def get_db_metrics(engine: Engine | None = None) -> dict[str, Any]:
+    """DB健康状態メトリクスを包括的に取得する.
+
+    3つの重要度レベルに分類された指標を返す:
+
+    - **レベル1（緊急）**: 接続使用率、TXID Age、レプリケーション遅延
+    - **レベル2（パフォーマンス）**: キャッシュヒット率、クエリ時間、
+      長時間クエリ、デッドタプル率、ロック待ち
+    - **レベル3（キャパシティ）**: TPS、一時ファイル、チェックポイント、
+      インデックス使用率
+
+    加えて、サマリ行（稼働時間、接続数、DBサイズ）と
+    デッドタプルTOP5・最近のオートバキューム情報を含む。
     """
     if engine is None:
         engine = get_engine()
 
     metrics: dict[str, Any] = {
-        "cache_hit_ratio": None,
-        "connection_ratio": None,
+        "connected": False,
+        # サマリ
+        "uptime_text": None,
+        "uptime_seconds": None,
+        "db_size_bytes": None,
+        "db_size_pretty": None,
         "current_connections": None,
         "max_connections": None,
+        "connection_ratio": None,
+        # レベル1 — 緊急
+        "txid_age": None,
+        "txid_age_pct": None,
+        # レベル2 — パフォーマンス
+        "cache_hit_ratio": None,
         "avg_query_duration_sec": None,
         "active_queries": None,
+        "long_running_queries": None,
         "dead_tuple_ratio": None,
         "total_dead_tuples": None,
         "total_live_tuples": None,
+        "lock_waits": None,
+        # レベル3 — キャパシティ
+        "tps": None,
+        "xact_commit": None,
+        "xact_rollback": None,
+        "rollback_ratio": None,
+        "temp_files": None,
+        "temp_bytes_pretty": None,
+        "checkpoints_timed": None,
+        "checkpoints_req": None,
+        "checkpoint_req_pct": None,
+        "index_usage_ratio": None,
+        "total_seq_scans": None,
+        "total_idx_scans": None,
+        # 補足情報
+        "dead_tuple_top5": [],
+        "recent_autovacuum": [],
     }
 
     try:
         with engine.connect() as conn:
-            # 1. キャッシュヒット率（pg_statio_user_tables）
-            result = conn.execute(
-                text(
-                    """
-                    SELECT
-                        CASE WHEN sum(heap_blks_hit) + sum(heap_blks_read) = 0 THEN 100
-                        ELSE sum(heap_blks_hit)::numeric /
-                             (sum(heap_blks_hit) + sum(heap_blks_read)) * 100
-                        END
-                    FROM pg_statio_user_tables
-                    """
-                )
-            )
-            row = result.fetchone()
-            metrics["cache_hit_ratio"] = (
-                round(float(row[0]), 2) if row and row[0] is not None else 100
-            )
+            metrics["connected"] = True
 
-            # 2. 接続率
-            result = conn.execute(
-                text(
-                    """
+            # ── Query 1: コア指標（スカラーサブクエリで一括取得） ──
+            row = conn.execute(
+                text("""
                     SELECT
-                        count(*)::float / current_setting('max_connections')::float * 100,
-                        count(*),
-                        current_setting('max_connections')::int
-                    FROM pg_stat_activity
-                    """
-                )
-            )
-            row = result.fetchone()
+                        EXTRACT(EPOCH FROM current_timestamp
+                                - pg_postmaster_start_time()),
+                        pg_database_size(current_database()),
+                        pg_size_pretty(pg_database_size(current_database())),
+                        (SELECT count(*) FROM pg_stat_activity),
+                        current_setting('max_connections')::int,
+                        (SELECT age(datfrozenxid) FROM pg_database
+                         WHERE datname = current_database()),
+                        (SELECT CASE
+                            WHEN sum(heap_blks_hit) + sum(heap_blks_read) = 0
+                            THEN 100
+                            ELSE sum(heap_blks_hit)::numeric
+                                 / (sum(heap_blks_hit) + sum(heap_blks_read))
+                                 * 100
+                            END
+                         FROM pg_statio_user_tables),
+                        (SELECT count(*) FROM pg_stat_activity
+                         WHERE state = 'active'
+                           AND query NOT LIKE 'autovacuum%%'
+                           AND pid != pg_backend_pid()),
+                        (SELECT count(*) FROM pg_stat_activity
+                         WHERE state = 'active'
+                           AND query_start < now() - interval '5 minutes'
+                           AND query NOT LIKE 'autovacuum%%'
+                           AND pid != pg_backend_pid()),
+                        (SELECT count(*) FROM pg_stat_activity
+                         WHERE wait_event_type = 'Lock'),
+                        (SELECT COALESCE(
+                            EXTRACT(EPOCH FROM avg(now() - query_start)), 0)
+                         FROM pg_stat_activity
+                         WHERE state = 'active'
+                           AND query NOT LIKE 'autovacuum%%'
+                           AND pid != pg_backend_pid()),
+                        (SELECT COALESCE(
+                            sum(n_dead_tup)::float
+                            / NULLIF(sum(n_live_tup) + sum(n_dead_tup), 0)
+                            * 100, 0)
+                         FROM pg_stat_user_tables),
+                        (SELECT COALESCE(sum(n_dead_tup), 0)
+                         FROM pg_stat_user_tables),
+                        (SELECT COALESCE(sum(n_live_tup), 0)
+                         FROM pg_stat_user_tables),
+                        (SELECT COALESCE(
+                            sum(idx_scan)::float
+                            / NULLIF(sum(idx_scan) + sum(seq_scan), 0)
+                            * 100, 0)
+                         FROM pg_stat_user_tables),
+                        (SELECT COALESCE(sum(seq_scan), 0)
+                         FROM pg_stat_user_tables),
+                        (SELECT COALESCE(sum(idx_scan), 0)
+                         FROM pg_stat_user_tables)
+                """)
+            ).fetchone()
+
             if row:
-                metrics["connection_ratio"] = round(row[0], 2)
-                metrics["current_connections"] = row[1]
-                metrics["max_connections"] = row[2]
-
-            # 3. 平均クエリ時間（アクティブなクエリのみ、autovacuum除外）
-            result = conn.execute(
-                text(
-                    """
-                    SELECT
-                        COALESCE(EXTRACT(EPOCH FROM avg(now() - query_start)), 0),
-                        count(*)
-                    FROM pg_stat_activity
-                    WHERE state = 'active'
-                        AND query NOT LIKE 'autovacuum%'
-                        AND pid != pg_backend_pid()
-                    """
+                uptime_sec = float(row[0]) if row[0] else 0
+                metrics["uptime_seconds"] = uptime_sec
+                metrics["uptime_text"] = _format_uptime(uptime_sec)
+                metrics["db_size_bytes"] = row[1]
+                metrics["db_size_pretty"] = row[2]
+                cur_conn = row[3] or 0
+                max_conn = row[4] or 1
+                metrics["current_connections"] = cur_conn
+                metrics["max_connections"] = max_conn
+                metrics["connection_ratio"] = round(cur_conn / max_conn * 100, 1)
+                txid_age = row[5] or 0
+                metrics["txid_age"] = txid_age
+                metrics["txid_age_pct"] = round(txid_age / 2_147_483_648 * 100, 2)
+                metrics["cache_hit_ratio"] = (
+                    round(float(row[6]), 2) if row[6] is not None else 100
                 )
-            )
-            row = result.fetchone()
-            if row:
-                metrics["avg_query_duration_sec"] = round(row[0], 3)
-                metrics["active_queries"] = row[1]
+                metrics["active_queries"] = row[7] or 0
+                metrics["long_running_queries"] = row[8] or 0
+                metrics["lock_waits"] = row[9] or 0
+                metrics["avg_query_duration_sec"] = (
+                    round(float(row[10]), 3) if row[10] else 0
+                )
+                metrics["dead_tuple_ratio"] = round(float(row[11]), 2)
+                metrics["total_dead_tuples"] = int(row[12])
+                metrics["total_live_tuples"] = int(row[13])
+                metrics["index_usage_ratio"] = round(float(row[14]), 1)
+                metrics["total_seq_scans"] = int(row[15])
+                metrics["total_idx_scans"] = int(row[16])
 
-            # 4. デッドタプル率
-            result = conn.execute(
-                text(
-                    """
+            # ── Query 2: pg_stat_database（TPS・一時ファイル） ──
+            row = conn.execute(
+                text("""
                     SELECT
-                        sum(n_dead_tup)::float /
-                            (sum(n_live_tup) + sum(n_dead_tup) + 1) * 100,
-                        sum(n_dead_tup),
-                        sum(n_live_tup)
+                        xact_commit,
+                        xact_rollback,
+                        temp_files,
+                        temp_bytes,
+                        pg_size_pretty(COALESCE(temp_bytes, 0)),
+                        EXTRACT(EPOCH FROM now() - stats_reset)
+                    FROM pg_stat_database
+                    WHERE datname = current_database()
+                """)
+            ).fetchone()
+
+            if row:
+                xact_commit = row[0] or 0
+                xact_rollback = row[1] or 0
+                metrics["xact_commit"] = xact_commit
+                metrics["xact_rollback"] = xact_rollback
+                total_xact = xact_commit + xact_rollback
+                if total_xact > 0:
+                    metrics["rollback_ratio"] = round(
+                        xact_rollback / total_xact * 100, 2
+                    )
+                else:
+                    metrics["rollback_ratio"] = 0
+                metrics["temp_files"] = row[2] or 0
+                metrics["temp_bytes_pretty"] = row[4]
+                stats_seconds = float(row[5]) if row[5] else None
+                elapsed = stats_seconds or (metrics["uptime_seconds"] or 1)
+                if elapsed > 0:
+                    metrics["tps"] = round(total_xact / elapsed, 1)
+
+            # ── Query 3: チェックポイント（PG17+ は pg_stat_checkpointer） ──
+            try:
+                row = conn.execute(
+                    text("""
+                        SELECT num_timed, num_requested
+                        FROM pg_stat_checkpointer
+                    """)
+                ).fetchone()
+            except Exception:
+                # PG16以前のフォールバック
+                row = conn.execute(
+                    text("""
+                        SELECT checkpoints_timed, checkpoints_req
+                        FROM pg_stat_bgwriter
+                    """)
+                ).fetchone()
+
+            if row:
+                timed = row[0] or 0
+                requested = row[1] or 0
+                metrics["checkpoints_timed"] = timed
+                metrics["checkpoints_req"] = requested
+                total_cp = timed + requested
+                metrics["checkpoint_req_pct"] = (
+                    round(requested / total_cp * 100, 1) if total_cp > 0 else 0
+                )
+
+            # ── Query 4: デッドタプル TOP5 ──
+            rows = conn.execute(
+                text("""
+                    SELECT
+                        relname,
+                        n_dead_tup,
+                        n_live_tup,
+                        CASE WHEN n_live_tup + n_dead_tup = 0 THEN 0
+                             ELSE round(
+                                 n_dead_tup::numeric
+                                 / (n_live_tup + n_dead_tup) * 100, 1)
+                        END AS ratio
                     FROM pg_stat_user_tables
-                    """
-                )
-            )
-            row = result.fetchone()
-            if row:
-                metrics["dead_tuple_ratio"] = (
-                    round(row[0], 2) if row[0] is not None else 0
-                )
-                metrics["total_dead_tuples"] = row[1] or 0
-                metrics["total_live_tuples"] = row[2] or 0
+                    WHERE n_dead_tup > 0
+                    ORDER BY n_dead_tup DESC
+                    LIMIT 5
+                """)
+            ).fetchall()
+
+            metrics["dead_tuple_top5"] = [
+                {
+                    "table": r[0],
+                    "dead": r[1],
+                    "live": r[2],
+                    "ratio": float(r[3]),
+                }
+                for r in rows
+            ]
+
+            # ── Query 5: 最近のオートバキューム TOP5 ──
+            rows = conn.execute(
+                text("""
+                    SELECT relname, last_autovacuum, autovacuum_count
+                    FROM pg_stat_user_tables
+                    WHERE last_autovacuum IS NOT NULL
+                    ORDER BY last_autovacuum DESC
+                    LIMIT 5
+                """)
+            ).fetchall()
+
+            metrics["recent_autovacuum"] = [
+                {
+                    "table": r[0],
+                    "last_run": r[1].isoformat() if r[1] else None,
+                    "count": r[2] or 0,
+                }
+                for r in rows
+            ]
 
     except Exception as e:
         logger.exception("DBメトリクス取得エラー: %s", e)

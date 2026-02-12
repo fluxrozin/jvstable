@@ -93,11 +93,19 @@ def main() -> None:
         default=True,
         help="スキーマ初期化後に code_masters のシードを投入しない（デフォルトは投入する）",
     )
+    init_parser.add_argument(
+        "-y",
+        "--yes",
+        action="store_true",
+        default=False,
+        help="確認プロンプトをスキップして即座に実行する",
+    )
     init_parser.set_defaults(
         func=lambda args: init_db(
             log_file=getattr(args, "log_file", None),
             seed_code_masters_flag=getattr(args, "seed_code_masters", True),
             recreate_database_flag=getattr(args, "recreate_database", True),
+            skip_confirm=getattr(args, "yes", False),
         )
     )
 

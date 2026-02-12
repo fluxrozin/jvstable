@@ -1,15 +1,50 @@
 {% if entries %}
-<div class="overflow-auto rounded bg-dark text-light font-monospace text-xs" style="max-height: 48rem;">
-    <table class="table table-dark table-sm mb-0" style="border-collapse: collapse;">
+<div class="overflow-auto rounded bg-dark text-light font-monospace" style="max-height: calc(100vh - 25rem);">
+    <table class="table table-dark table-sm mb-0" style="border-collapse: collapse; font-size: 0.7rem;">
         {% for lineno, text in entries %}
         <tr>
             <td class="text-end pe-3 ps-2 py-0 text-secondary border-end border-secondary align-top text-nowrap"
                 style="user-select: none; min-width: 3em;">{{ lineno if lineno > 0 else '' }}</td>
-            <td class="ps-3 pe-2 py-0" style="white-space: pre-wrap; word-break: break-all;">{{ text }}</td>
+            <td class="ps-3 pe-2 py-0 log-line-text">{{ text }}</td>
         </tr>
         {% endfor %}
     </table>
 </div>
+{% if total_pages is defined and total_pages > 1 %}
+<nav class="d-flex align-items-center justify-content-between mt-2">
+    <span class="small text-muted">
+        {{ "{:,}".format(total_lines) }}行中
+        {{ "{:,}".format((current_page - 1) * page_size + 1) }}–{{ "{:,}".format([current_page * page_size, total_lines]|min) }}行
+        （{{ current_page }} / {{ total_pages }}ページ）
+    </span>
+    <div class="btn-group btn-group-sm">
+        {% if current_page < total_pages %}
+        <button type="button" class="btn btn-outline-secondary"
+                hx-get="/api/logs"
+                hx-target="#log-entries"
+                hx-include="#global-log-file, #log-level-filters, #log-page-size"
+                hx-vals='{"page": {{ current_page + 1 }}}'
+                hx-swap="innerHTML">
+            &laquo; 古い
+        </button>
+        {% else %}
+        <button type="button" class="btn btn-outline-secondary" disabled>&laquo; 古い</button>
+        {% endif %}
+        {% if current_page > 1 %}
+        <button type="button" class="btn btn-outline-secondary"
+                hx-get="/api/logs"
+                hx-target="#log-entries"
+                hx-include="#global-log-file, #log-level-filters, #log-page-size"
+                hx-vals='{"page": {{ current_page - 1 }}}'
+                hx-swap="innerHTML">
+            新しい &raquo;
+        </button>
+        {% else %}
+        <button type="button" class="btn btn-outline-secondary" disabled>新しい &raquo;</button>
+        {% endif %}
+    </div>
+</nav>
+{% endif %}
 {% else %}
 <div class="alert alert-secondary d-flex align-items-center mb-0" role="alert">
     <svg class="flex-shrink-0 me-2" width="16" height="16" fill="currentColor" viewBox="0 0 20 20">

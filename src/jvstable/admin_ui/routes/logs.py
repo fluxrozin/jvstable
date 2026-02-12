@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from jvstable.admin_ui.services.log_reader import (
     get_log_stats,
     list_log_files,
-    read_log_tail,
+    read_log_page,
     read_progress_json,
 )
 from jvstable.admin_ui.templates_config import templates
@@ -42,12 +42,23 @@ async def api_logs(
     request: Request,
     level: Union[list[str], None] = Query(default=None),
     file: str | None = None,
+    page: int = Query(default=1, ge=1),
+    lines: int = Query(default=100, ge=10, le=1000),
 ) -> HTMLResponse:
-    """ログエントリ（HTMX部分更新用）."""
-    entries = read_log_tail(lines=100, level_filter=level, filename=file)
+    """ログエントリ（HTMX部分更新用、ページネーション対応）."""
+    result = read_log_page(
+        page=page, page_size=lines, level_filter=level, filename=file
+    )
     return templates.TemplateResponse(
         "partials/log_entries.html",
-        {"request": request, "entries": entries},
+        {
+            "request": request,
+            "entries": result["entries"],
+            "total_lines": result["total_lines"],
+            "total_pages": result["total_pages"],
+            "current_page": result["current_page"],
+            "page_size": lines,
+        },
     )
 
 

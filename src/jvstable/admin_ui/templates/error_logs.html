@@ -15,7 +15,7 @@
         <div class="d-flex flex-wrap gap-3 align-items-end">
             <div>
                 <label class="form-label mb-0 text-xs">ステータス</label>
-                <select name="resolved" class="form-select form-select-sm"
+                <select id="el-resolved" name="resolved" class="form-select form-select-sm"
                         hx-get="/api/error-logs"
                         hx-target="#error-log-entries"
                         hx-include="#error-log-filters"
@@ -27,7 +27,7 @@
             </div>
             <div>
                 <label class="form-label mb-0 text-xs">重要度</label>
-                <select name="severity" class="form-select form-select-sm"
+                <select id="el-severity" name="severity" class="form-select form-select-sm"
                         hx-get="/api/error-logs"
                         hx-target="#error-log-entries"
                         hx-include="#error-log-filters"
@@ -68,4 +68,39 @@
         </div>
     </div>
 </div>
+
+<!-- localStorage でフィルタ状態を保持 -->
+<script>
+(function() {
+    const KEY = 'jvstable-error-logs-prefs';
+    const resolvedSel = document.getElementById('el-resolved');
+    const severitySel = document.getElementById('el-severity');
+
+    function savePrefs() {
+        localStorage.setItem(KEY, JSON.stringify({
+            resolved: resolvedSel.value,
+            severity: severitySel.value,
+        }));
+    }
+
+    function restorePrefs() {
+        const raw = localStorage.getItem(KEY);
+        if (!raw) return;
+        try {
+            const prefs = JSON.parse(raw);
+            if (prefs.resolved && Array.from(resolvedSel.options).some(o => o.value === prefs.resolved)) {
+                resolvedSel.value = prefs.resolved;
+            }
+            if (prefs.severity !== undefined && Array.from(severitySel.options).some(o => o.value === prefs.severity)) {
+                severitySel.value = prefs.severity;
+            }
+        } catch (_) { /* 破損データは無視 */ }
+    }
+
+    resolvedSel.addEventListener('change', savePrefs);
+    severitySel.addEventListener('change', savePrefs);
+
+    restorePrefs();
+})();
+</script>
 {% endblock %}

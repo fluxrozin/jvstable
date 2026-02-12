@@ -1,0 +1,73 @@
+{% if courses %}
+{% for course_name, races in courses.items() %}
+<div class="card shadow-sm mb-3">
+    <div class="card-header bg-primary text-white fw-bold">
+        {{ course_name }}（{{ races | length }}レース）
+    </div>
+    <div class="accordion accordion-flush" id="accordion-{{ races[0].course_cd }}">
+        {% for race in races %}
+        <div class="accordion-item">
+            <h2 class="accordion-header">
+                <button class="accordion-button collapsed py-2" type="button"
+                        data-bs-toggle="collapse"
+                        data-bs-target="#collapse-{{ race.race_id }}"
+                        aria-expanded="false"
+                        aria-controls="collapse-{{ race.race_id }}">
+                    <div class="d-flex align-items-center gap-3 w-100 me-2" style="font-size: 0.9rem;">
+                        <span class="fw-bold" style="min-width: 35px;">{{ race.race_number }}R</span>
+                        <span class="flex-grow-1">
+                            {{ race.race_name or race.race_name_short_6 or '—' }}
+                            {% if race.grade_cd == 'A' %}
+                            <span class="badge bg-danger ms-1">G1</span>
+                            {% elif race.grade_cd == 'B' %}
+                            <span class="badge bg-warning text-dark ms-1">G2</span>
+                            {% elif race.grade_cd == 'C' %}
+                            <span class="badge bg-success ms-1">G3</span>
+                            {% elif race.grade_cd == 'D' %}
+                            <span class="badge bg-info ms-1">重賞</span>
+                            {% elif race.grade_cd == 'E' %}
+                            <span class="badge bg-secondary ms-1">OP</span>
+                            {% elif race.grade_cd == 'F' %}
+                            <span class="badge bg-secondary ms-1">L</span>
+                            {% endif %}
+                            {% if race.status == 'CANCELLED' %}
+                            <span class="badge bg-dark ms-1">中止</span>
+                            {% endif %}
+                        </span>
+                        <span class="text-muted text-xs" style="min-width: 80px;">{{ race.track_name }}</span>
+                        <span style="min-width: 55px;">{{ race.distance or '—' }}m</span>
+                        <span style="min-width: 45px;">{{ race.start_time_fmt or '—' }}</span>
+                        <span class="text-muted" style="min-width: 40px;">
+                            {% if race.starter_count %}{{ race.starter_count }}頭
+                            {% elif race.entry_count %}{{ race.entry_count }}頭
+                            {% else %}—{% endif %}
+                        </span>
+                    </div>
+                </button>
+            </h2>
+            <div id="collapse-{{ race.race_id }}" class="accordion-collapse collapse"
+                 data-bs-parent="#accordion-{{ races[0].course_cd }}">
+                <div class="accordion-body p-0"
+                     hx-get="/api/race-entries/{{ race.race_id }}"
+                     hx-trigger="intersect once"
+                     hx-swap="innerHTML">
+                    <div class="d-flex align-items-center justify-content-center py-3">
+                        <div class="spinner-border spinner-border-sm" role="status">
+                            <span class="visually-hidden">Loading...</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+{% endfor %}
+{% else %}
+<div class="alert alert-secondary d-flex align-items-center" role="alert">
+    <svg class="flex-shrink-0 me-2" width="16" height="16" fill="currentColor" viewBox="0 0 20 20">
+        <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"></path>
+    </svg>
+    <span>該当日のレースデータがない。</span>
+</div>
+{% endif %}

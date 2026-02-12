@@ -6,10 +6,19 @@ from fastapi.responses import HTMLResponse
 from jvstable.admin_ui.templates_config import templates
 from jvstable.admin_ui.services.command_runner import (
     get_running_commands,
+    run_apply_indexes,
+    run_apply_views,
+    run_build_jvlink_bridge,
+    run_check_integrity,
     run_check_stubs,
+    run_link_postponed,
     run_load_data,
     run_refresh_derived,
+    run_refresh_pedigree,
     run_refresh_statistics,
+    run_refresh_training_race_ids,
+    run_seed_code_masters,
+    run_seed_courses,
 )
 from jvstable.admin_ui.services.db_stats import get_latest_run
 
@@ -106,6 +115,106 @@ async def post_refresh_derived(
 ) -> HTMLResponse:
     """refresh-derivedを実行."""
     result = run_refresh_derived(target, force)
+    return templates.TemplateResponse(
+        "partials/command_result.html",
+        {"request": request, "result": result},
+    )
+
+
+@router.post("/operations/refresh-pedigree", response_class=HTMLResponse)
+async def post_refresh_pedigree(
+    request: Request,
+    generations: int = Form(4),
+) -> HTMLResponse:
+    """refresh-pedigreeを実行."""
+    result = run_refresh_pedigree(generations)
+    return templates.TemplateResponse(
+        "partials/command_result.html",
+        {"request": request, "result": result},
+    )
+
+
+@router.post("/operations/refresh-training-race-ids", response_class=HTMLResponse)
+async def post_refresh_training_race_ids(request: Request) -> HTMLResponse:
+    """refresh-training-race-idsを実行."""
+    result = run_refresh_training_race_ids()
+    return templates.TemplateResponse(
+        "partials/command_result.html",
+        {"request": request, "result": result},
+    )
+
+
+@router.post("/operations/seed-code-masters", response_class=HTMLResponse)
+async def post_seed_code_masters(request: Request) -> HTMLResponse:
+    """seed-code-mastersを実行."""
+    result = run_seed_code_masters()
+    return templates.TemplateResponse(
+        "partials/command_result.html",
+        {"request": request, "result": result},
+    )
+
+
+@router.post("/operations/seed-courses", response_class=HTMLResponse)
+async def post_seed_courses(request: Request) -> HTMLResponse:
+    """seed-coursesを実行."""
+    result = run_seed_courses()
+    return templates.TemplateResponse(
+        "partials/command_result.html",
+        {"request": request, "result": result},
+    )
+
+
+@router.post("/operations/check-integrity", response_class=HTMLResponse)
+async def post_check_integrity(
+    request: Request,
+    integrity_start_date: str = Form(""),
+    integrity_end_date: str = Form(""),
+) -> HTMLResponse:
+    """check-integrityを実行."""
+    result = run_check_integrity(
+        start_date=integrity_start_date or None,
+        end_date=integrity_end_date or None,
+    )
+    return templates.TemplateResponse(
+        "partials/command_result.html",
+        {"request": request, "result": result},
+    )
+
+
+@router.post("/operations/link-postponed", response_class=HTMLResponse)
+async def post_link_postponed(request: Request) -> HTMLResponse:
+    """link-postponedを実行."""
+    result = run_link_postponed()
+    return templates.TemplateResponse(
+        "partials/command_result.html",
+        {"request": request, "result": result},
+    )
+
+
+@router.post("/operations/apply-views", response_class=HTMLResponse)
+async def post_apply_views(request: Request) -> HTMLResponse:
+    """apply-viewsを実行."""
+    result = run_apply_views()
+    return templates.TemplateResponse(
+        "partials/command_result.html",
+        {"request": request, "result": result},
+    )
+
+
+@router.post("/operations/apply-indexes", response_class=HTMLResponse)
+async def post_apply_indexes(request: Request) -> HTMLResponse:
+    """apply-indexesを実行."""
+    result = run_apply_indexes()
+    return templates.TemplateResponse(
+        "partials/command_result.html",
+        {"request": request, "result": result},
+    )
+
+
+@router.post("/operations/build-jvlink-bridge", response_class=HTMLResponse)
+async def post_build_jvlink_bridge(request: Request) -> HTMLResponse:
+    """jvlink-bridgeを一括ビルド."""
+    result = run_build_jvlink_bridge()
     return templates.TemplateResponse(
         "partials/command_result.html",
         {"request": request, "result": result},

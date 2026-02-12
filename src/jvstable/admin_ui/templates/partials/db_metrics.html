@@ -1,96 +1,328 @@
-{% if metrics.cache_hit_ratio is not none %}
-<div>
-    <!-- キャッシュヒット率 -->
-    <div class="mb-3">
-        <div class="d-flex justify-content-between mb-1">
-            <span class="small fw-medium">キャッシュヒット率</span>
-            <span class="small fw-medium">{{ metrics.cache_hit_ratio }}%</span>
+{% if metrics.connected %}
+{# ===== サマリ1段目 ===== #}
+<div class="row g-3 mb-3">
+    <div class="col-md-3">
+        <div class="border rounded p-3 h-100 text-center"
+             data-bs-toggle="tooltip" data-bs-placement="bottom"
+             title="PostgreSQLサーバーが最後に起動してからの経過時間。再起動すると統計カウンタもリセットされる。">
+            <div class="text-muted text-xs text-uppercase mb-1">稼働時間</div>
+            <div class="fs-5 fw-bold">{{ metrics.uptime_text or "N/A" }}</div>
         </div>
-        {% set ratio = metrics.cache_hit_ratio or 0 %}
-        {% if ratio >= 95 %}
-            {% set color = "bg-success" %}
-        {% elif ratio >= 90 %}
-            {% set color = "bg-warning" %}
-        {% else %}
-            {% set color = "bg-danger" %}
-        {% endif %}
-        <div class="progress" style="height: 10px;">
-            <div class="progress-bar {{ color }}" style="width: {{ ratio }}%"></div>
-        </div>
-        <p class="text-xs text-muted mt-1 mb-0">95%以上が理想（RAMの有効活用度）</p>
     </div>
+    <div class="col-md-3">
+        <div class="border rounded p-3 h-100 text-center"
+             data-bs-toggle="tooltip" data-bs-placement="bottom"
+             title="現在のアクティブ接続数 / max_connections設定値。pg_stat_activityから取得。接続プールの飽和度を示す。">
+            <div class="text-muted text-xs text-uppercase mb-1">接続数</div>
+            <div class="fs-5 fw-bold">
+                {{ metrics.current_connections }}<span class="text-muted fw-normal fs-6"> / {{ metrics.max_connections }}</span>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        {% set lq = metrics.long_running_queries or 0 %}
+        <div class="border rounded p-3 h-100 text-center {% if lq > 0 %}border-danger{% endif %}"
+             data-bs-toggle="tooltip" data-bs-placement="bottom"
+             title="5分以上実行中のクエリ数（autovacuum除外）。1件以上ある場合はスロークエリ、デッドロック、またはロック競合の可能性がある。pg_stat_activityで詳細を確認すること。">
+            <div class="text-muted text-xs text-uppercase mb-1">長時間クエリ（5分超）</div>
+            <div class="fs-5 fw-bold {% if lq > 0 %}text-danger{% else %}text-success{% endif %}">{{ lq }}件</div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        {% set lw = metrics.lock_waits or 0 %}
+        <div class="border rounded p-3 h-100 text-center {% if lw > 0 %}border-danger{% endif %}"
+             data-bs-toggle="tooltip" data-bs-placement="bottom"
+             title="他のトランザクションのロック解放を待機中のプロセス数。発生時はテーブル競合やデッドロックを調査すること。pg_locks / pg_stat_activityで原因を特定できる。">
+            <div class="text-muted text-xs text-uppercase mb-1">ロック待ち</div>
+            <div class="fs-5 fw-bold {% if lw > 0 %}text-danger{% else %}text-success{% endif %}">{{ lw }}件</div>
+        </div>
+    </div>
+</div>
 
-    <!-- 接続使用率 -->
+{# ===== サマリ2段目 ===== #}
+<div class="row g-3 mb-4">
+    <div class="col-md-3">
+        <div class="border rounded p-3 h-100 text-center"
+             data-bs-toggle="tooltip" data-bs-placement="bottom"
+             title="1秒あたりのトランザクション処理件数（COMMIT + ROLLBACK）。pg_stat_databaseの累積値を経過秒数で割った平均値。負荷の全体的な指標となる。">
+            <div class="text-muted text-xs text-uppercase mb-1">TPS</div>
+            <div class="fs-5 fw-bold">{{ metrics.tps or 0 }}</div>
+            <div class="text-xs text-muted">トランザクション/秒</div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="border rounded p-3 h-100 text-center"
+             data-bs-toggle="tooltip" data-bs-placement="bottom"
+             title="全トランザクションに対するROLLBACKの割合。高い場合はアプリケーションエラー、制約違反、デッドロックの頻発を示す。通常は1%未満が理想。">
+            <div class="text-muted text-xs text-uppercase mb-1">ロールバック率</div>
+            <div class="fs-5 fw-bold">{{ metrics.rollback_ratio or 0 }}%</div>
+            <div class="text-xs text-muted">
+                {{ "{:,}".format(metrics.xact_rollback or 0) }} /
+                {{ "{:,}".format((metrics.xact_commit or 0) + (metrics.xact_rollback or 0)) }}
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="border rounded p-3 h-100 text-center"
+             data-bs-toggle="tooltip" data-bs-placement="bottom"
+             title="ソートやハッシュ結合でwork_memを超えた際にディスクに書き出されたファイル数と総量。頻発する場合はwork_memの増設を検討すること。">
+            <div class="text-muted text-xs text-uppercase mb-1">一時ファイル</div>
+            <div class="fs-5 fw-bold">{{ "{:,}".format(metrics.temp_files or 0) }}件</div>
+            <div class="text-xs text-muted">{{ metrics.temp_bytes_pretty or "0 bytes" }}</div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="border rounded p-3 h-100 text-center"
+             data-bs-toggle="tooltip" data-bs-placement="bottom"
+             title="WALデータをディスクに永続化した回数。「要求」は書き込み量がmax_wal_sizeを超えて強制発生した回数。要求の割合が高い場合はmax_wal_sizeの増設を検討すること。">
+            <div class="text-muted text-xs text-uppercase mb-1">チェックポイント</div>
+            <div class="fs-5 fw-bold">
+                {{ (metrics.checkpoints_timed or 0) + (metrics.checkpoints_req or 0) }}回
+            </div>
+            <div class="text-xs text-muted">
+                要求: {{ metrics.checkpoints_req or 0 }}
+                （{{ metrics.checkpoint_req_pct or 0 }}%）
+            </div>
+        </div>
+    </div>
+</div>
+
+{# ===== プログレスバー指標（種類順） ===== #}
+<div class="mb-4">
+    {# ── 使用率系 ── #}
+
+    {# 接続使用率 #}
     <div class="mb-3">
         <div class="d-flex justify-content-between mb-1">
-            <span class="small fw-medium">接続使用率</span>
+            <span class="small fw-medium cursor-pointer"
+                  data-bs-toggle="tooltip"
+                  title="max_connectionsに対する現在の使用率。80%を超えると接続プール不足の可能性がある。pgbouncer等のコネクションプーラー導入や、max_connectionsの増設を検討すること。">接続使用率</span>
             <span class="small fw-medium">
                 {{ metrics.current_connections }}/{{ metrics.max_connections }}
                 ({{ metrics.connection_ratio }}%)
             </span>
         </div>
-        {% set ratio = metrics.connection_ratio or 0 %}
-        {% if ratio <= 50 %}
-            {% set color = "bg-success" %}
-        {% elif ratio <= 70 %}
-            {% set color = "bg-warning" %}
-        {% else %}
-            {% set color = "bg-danger" %}
-        {% endif %}
-        <div class="progress" style="height: 10px;">
-            <div class="progress-bar {{ color }}" style="width: {{ ratio }}%"></div>
+        {% set r = metrics.connection_ratio or 0 %}
+        {% if r < 50 %}{% set color = "bg-success" %}
+        {% elif r < 80 %}{% set color = "bg-warning" %}
+        {% else %}{% set color = "bg-danger" %}{% endif %}
+        <div class="progress" style="height:8px;">
+            <div class="progress-bar {{ color }}" style="width:{{ r }}%"></div>
         </div>
-        <p class="text-xs text-muted mt-1 mb-0">70%以下が理想（100%で接続不可）</p>
+        <p class="text-xs text-muted mt-1 mb-0">80%以上で警告 — 100%で新規接続不可</p>
     </div>
 
-    <!-- 平均クエリ時間 -->
+    {# キャッシュヒット率 #}
     <div class="mb-3">
         <div class="d-flex justify-content-between mb-1">
-            <span class="small fw-medium">平均クエリ時間</span>
-            <span class="small fw-medium">
-                {{ "%.3f"|format(metrics.avg_query_duration_sec or 0) }}秒
-                （アクティブ: {{ metrics.active_queries or 0 }}件）
-            </span>
+            <span class="small fw-medium cursor-pointer"
+                  data-bs-toggle="tooltip"
+                  title="shared_buffers（RAM）からデータを読み取れた割合。低い場合はディスクI/Oが増加しパフォーマンスが低下する。shared_buffersの増設や、アクセスパターンの見直しが有効。pg_statio_user_tablesのheap_blks_hit / (hit + read)で算出。">キャッシュヒット率</span>
+            <span class="small fw-medium">{{ metrics.cache_hit_ratio }}%</span>
         </div>
-        {% set duration = metrics.avg_query_duration_sec or 0 %}
-        {% set ratio = [duration / 10 * 100, 100]|min %}
-        {% if duration <= 1 %}
-            {% set color = "bg-success" %}
-        {% elif duration <= 5 %}
-            {% set color = "bg-warning" %}
-        {% else %}
-            {% set color = "bg-danger" %}
-        {% endif %}
-        <div class="progress" style="height: 10px;">
-            <div class="progress-bar {{ color }}" style="width: {{ [ratio, 5]|max }}%"></div>
+        {% set r = metrics.cache_hit_ratio or 0 %}
+        {% if r >= 99 %}{% set color = "bg-success" %}
+        {% elif r >= 95 %}{% set color = "bg-info" %}
+        {% elif r >= 90 %}{% set color = "bg-warning" %}
+        {% else %}{% set color = "bg-danger" %}{% endif %}
+        <div class="progress" style="height:8px;">
+            <div class="progress-bar {{ color }}" style="width:{{ r }}%"></div>
         </div>
-        <p class="text-xs text-muted mt-1 mb-0">1秒以下が理想（急上昇は負荷のサイン）</p>
+        <p class="text-xs text-muted mt-1 mb-0">95%以上が理想（99%以上で優秀）</p>
     </div>
 
-    <!-- デッドタプル率 -->
+    {# インデックス使用率 #}
     <div class="mb-3">
         <div class="d-flex justify-content-between mb-1">
-            <span class="small fw-medium">デッドタプル率</span>
-            <span class="small fw-medium">{{ metrics.dead_tuple_ratio }}%</span>
+            <span class="small fw-medium cursor-pointer"
+                  data-bs-toggle="tooltip"
+                  title="全テーブルスキャンのうちインデックスが使用された割合。低い場合はWHERE句やJOIN条件に対応するインデックスが不足している。pg_stat_user_tablesのidx_scan / (idx_scan + seq_scan)で算出。">インデックス使用率</span>
+            <span class="small fw-medium">{{ metrics.index_usage_ratio or 0 }}%</span>
         </div>
-        {% set ratio = metrics.dead_tuple_ratio or 0 %}
-        {% if ratio <= 10 %}
-            {% set color = "bg-success" %}
-        {% elif ratio <= 20 %}
-            {% set color = "bg-warning" %}
-        {% else %}
-            {% set color = "bg-danger" %}
-        {% endif %}
-        <div class="progress" style="height: 10px;">
-            <div class="progress-bar {{ color }}" style="width: {{ [ratio, 100]|min }}%"></div>
+        {% set r = metrics.index_usage_ratio or 0 %}
+        {% if r >= 95 %}{% set color = "bg-success" %}
+        {% elif r >= 80 %}{% set color = "bg-info" %}
+        {% elif r >= 50 %}{% set color = "bg-warning" %}
+        {% else %}{% set color = "bg-danger" %}{% endif %}
+        <div class="progress" style="height:8px;">
+            <div class="progress-bar {{ color }}" style="width:{{ r }}%"></div>
         </div>
         <p class="text-xs text-muted mt-1 mb-0">
-            20%以下が理想（{{ "{:,}".format(metrics.total_dead_tuples or 0) }}件 / 
+            Seq Scan: {{ "{:,}".format(metrics.total_seq_scans or 0) }}回 /
+            Idx Scan: {{ "{:,}".format(metrics.total_idx_scans or 0) }}回
+            — Seq Scan 多発時はインデックス追加を検討
+        </p>
+    </div>
+
+    {# ── パフォーマンス系 ── #}
+
+    {# 平均クエリ実行時間 #}
+    <div class="mb-3">
+        <div class="d-flex justify-content-between mb-1">
+            <span class="small fw-medium cursor-pointer"
+                  data-bs-toggle="tooltip"
+                  title="現在アクティブなクエリの平均実行時間（autovacuum除外）。pg_stat_activityのquery_startからの経過秒数で算出。通常時の値と比較して急上昇していないか確認すること。">平均クエリ実行時間</span>
+            <span class="small fw-medium">
+                {{ "%.3f"|format(metrics.avg_query_duration_sec or 0) }}秒
+                <span class="text-muted">（アクティブ: {{ metrics.active_queries or 0 }}件）</span>
+            </span>
+        </div>
+        {% set d = metrics.avg_query_duration_sec or 0 %}
+        {% set bar_w = [d / 10 * 100, 100]|min %}
+        {% if d <= 1 %}{% set color = "bg-success" %}
+        {% elif d <= 5 %}{% set color = "bg-warning" %}
+        {% else %}{% set color = "bg-danger" %}{% endif %}
+        <div class="progress" style="height:8px;">
+            <div class="progress-bar {{ color }}" style="width:{{ [bar_w, 3]|max }}%"></div>
+        </div>
+        <p class="text-xs text-muted mt-1 mb-0">1秒以下が理想 — 急上昇は負荷のサイン</p>
+    </div>
+
+    {# デッドタプル率 #}
+    <div class="mb-3">
+        <div class="d-flex justify-content-between mb-1">
+            <span class="small fw-medium cursor-pointer"
+                  data-bs-toggle="tooltip"
+                  title="UPDATE/DELETEで発生した不要行（デッドタプル）の割合。autovacuumが定期的に回収するが、高い場合はVACUUM設定（autovacuum_vacuum_threshold等）の見直しや手動VACUUMを検討すること。放置するとテーブル膨張（Bloat）の原因になる。">デッドタプル率</span>
+            <span class="small fw-medium">{{ metrics.dead_tuple_ratio }}%</span>
+        </div>
+        {% set r = metrics.dead_tuple_ratio or 0 %}
+        {% if r <= 10 %}{% set color = "bg-success" %}
+        {% elif r <= 20 %}{% set color = "bg-warning" %}
+        {% else %}{% set color = "bg-danger" %}{% endif %}
+        <div class="progress" style="height:8px;">
+            <div class="progress-bar {{ color }}" style="width:{{ [r, 100]|min }}%"></div>
+        </div>
+        <p class="text-xs text-muted mt-1 mb-0">
+            10〜20%以下が理想
+            （{{ "{:,}".format(metrics.total_dead_tuples or 0) }}件 /
             {{ "{:,}".format((metrics.total_live_tuples or 0) + (metrics.total_dead_tuples or 0)) }}件）
         </p>
     </div>
+
+    {# ── システム系 ── #}
+
+    {# TXID Age #}
+    <div class="mb-0">
+        <div class="d-flex justify-content-between mb-1">
+            <span class="small fw-medium cursor-pointer"
+                  data-bs-toggle="tooltip"
+                  title="トランザクションIDの消費量。PostgreSQLは32bitのTXIDを使用し、約21億（2^31）に達するとラップアラウンドが発生してDBが読み取り専用になる。VACUUMがTXIDを凍結して回収する。1.5億を超えたらautovacuum_freeze_max_ageの設定と実行状況を確認すること。">TXID Age（トランザクションID消費率）</span>
+            <span class="small fw-medium">
+                {{ "{:,}".format(metrics.txid_age or 0) }}
+                ({{ metrics.txid_age_pct }}%)
+            </span>
+        </div>
+        {% set age = metrics.txid_age or 0 %}
+        {% if age < 100000000 %}{% set color = "bg-success" %}
+        {% elif age < 150000000 %}{% set color = "bg-warning" %}
+        {% else %}{% set color = "bg-danger" %}{% endif %}
+        <div class="progress" style="height:8px;">
+            <div class="progress-bar {{ color }}" style="width:{{ [metrics.txid_age_pct or 0, 100]|min }}%"></div>
+        </div>
+        <p class="text-xs text-muted mt-1 mb-0">
+            1.5億以上で警告 — 21億でラップアラウンド（読み取り専用化）
+        </p>
+    </div>
 </div>
+
+{# ===== 補足: デッドタプルTOP5 & オートバキューム履歴 ===== #}
+<div class="row g-3">
+    {# デッドタプル TOP5 #}
+    <div class="col-md-6">
+        <h6 class="fw-bold small mb-2 cursor-pointer"
+            data-bs-toggle="tooltip"
+            title="デッドタプル（不要行）が多いテーブルの上位5件。割合が高いテーブルはBloat（膨張）している可能性がある。VACUUM FULLやpg_repackでテーブルを再構築して領域を回収できる。">デッドタプル TOP5</h6>
+        {% if metrics.dead_tuple_top5 %}
+        <div class="table-responsive">
+            <table class="table table-sm table-striped mb-0 small">
+                <thead>
+                    <tr>
+                        <th>テーブル</th>
+                        <th class="text-end"
+                            data-bs-toggle="tooltip" title="pg_stat_user_tables.n_dead_tupの値。VACUUMで回収されるまで残り続ける不要行の数。">デッド</th>
+                        <th class="text-end"
+                            data-bs-toggle="tooltip" title="デッドタプル / (ライブ + デッド) × 100。20%を超えるテーブルは要注意。">割合</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for t in metrics.dead_tuple_top5 %}
+                    <tr>
+                        <td class="text-truncate" style="max-width:160px;">{{ t.table }}</td>
+                        <td class="text-end">{{ "{:,}".format(t.dead) }}</td>
+                        <td class="text-end">
+                            {% if t.ratio > 20 %}
+                                <span class="text-danger fw-bold">{{ t.ratio }}%</span>
+                            {% elif t.ratio > 10 %}
+                                <span class="text-warning fw-bold">{{ t.ratio }}%</span>
+                            {% else %}
+                                {{ t.ratio }}%
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+            <p class="text-muted small mb-0">デッドタプルなし</p>
+        {% endif %}
+    </div>
+
+    {# オートバキューム履歴 #}
+    <div class="col-md-6">
+        <h6 class="fw-bold small mb-2 cursor-pointer"
+            data-bs-toggle="tooltip"
+            title="PostgreSQLのautovacuumデーモンが最近処理したテーブル。デッドタプルの回収とトランザクションIDの凍結を自動的に行う。長期間実行されていないテーブルがあればautovacuum設定を確認すること。">最近のオートバキューム</h6>
+        {% if metrics.recent_autovacuum %}
+        <div class="table-responsive">
+            <table class="table table-sm table-striped mb-0 small">
+                <thead>
+                    <tr>
+                        <th>テーブル</th>
+                        <th class="text-end"
+                            data-bs-toggle="tooltip" title="autovacuumが最後にこのテーブルを処理した日時。長期間更新されていない場合はautovacuumの設定を確認すること。">最終実行</th>
+                        <th class="text-end"
+                            data-bs-toggle="tooltip" title="サーバー起動以降（または統計リセット以降）にautovacuumが実行された累計回数。">累計</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for av in metrics.recent_autovacuum %}
+                    <tr>
+                        <td class="text-truncate" style="max-width:160px;">{{ av.table }}</td>
+                        <td class="text-end text-nowrap">
+                            {% if av.last_run %}
+                                {{ av.last_run[:16].replace("T", " ") }}
+                            {% else %}
+                                -
+                            {% endif %}
+                        </td>
+                        <td class="text-end">{{ av.count }}回</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+            <p class="text-muted small mb-0">実行履歴なし</p>
+        {% endif %}
+    </div>
+</div>
+
+{# ツールチップ初期化（HTMX swap後に毎回実行） #}
+<script>
+(function() {
+    // swap で孤立したツールチップポップアップを強制除去
+    document.querySelectorAll('body > .tooltip').forEach(function(el) { el.remove(); });
+    // 新しい要素にツールチップを初期化
+    document.querySelectorAll('#db-metrics [data-bs-toggle="tooltip"]').forEach(function(el) {
+        new bootstrap.Tooltip(el);
+    });
+})();
+</script>
+
 {% else %}
+{# DB接続失敗時 #}
 <div class="alert alert-danger d-flex align-items-center" role="alert">
     <svg class="flex-shrink-0 me-2" width="16" height="16" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">
         <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"></path>

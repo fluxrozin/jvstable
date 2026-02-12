@@ -130,6 +130,34 @@ def _start_admin_ui() -> None:
 
 
 # ---------------------------------------------------------------------------
+# ログハンドラの一時切り離し / 再接続
+# ---------------------------------------------------------------------------
+
+
+def _detach_file_handlers() -> int:
+    """ルートロガーの FileHandler をすべて切り離して閉じる.
+
+    アーカイブ時に Windows のファイルロックを解放するために使用する。
+
+    Returns:
+        切り離したハンドラの件数。
+    """
+    root = logging.getLogger()
+    detached = 0
+    for h in list(root.handlers):
+        if isinstance(h, logging.FileHandler):
+            h.close()
+            root.removeHandler(h)
+            detached += 1
+    return detached
+
+
+def _reattach_log_file_handler() -> None:
+    """既定のログファイルに FileHandler を再追加する."""
+    add_log_file_handler(None)
+
+
+# ---------------------------------------------------------------------------
 # ログアーカイブ
 # ---------------------------------------------------------------------------
 
@@ -174,11 +202,37 @@ def _archive_logs(log_dir: Path) -> dict[str, int]:
 # ---------------------------------------------------------------------------
 
 
+def _confirm_destructive_action(*, recreate_database_flag: bool) -> bool:
+    """破壊的操作の確認プロンプトを表示する.
+
+    Returns:
+        ユーザーが承認したら True、拒否したら False。
+    """
+    if recreate_database_flag:
+        msg = (
+            "データベースを DROP して再作成する。"
+            "既存のテーブル・データはすべて削除される。"
+        )
+    else:
+        msg = (
+            "public スキーマ内の MV/VIEW/TABLE を DROP して再作成する。"
+            "既存のデータはすべて削除される。"
+        )
+    print(f"\n⚠ {msg}")
+    try:
+        answer = input("続行する？ [y/N]: ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
+    return answer in ("y", "yes")
+
+
 def init_db(
     log_file: str | None = None,
     seed_code_masters_flag: bool = True,
     *,
     recreate_database_flag: bool = True,
+    skip_confirm: bool = False,
 ) -> None:
     """データベーススキーマを初期化.
 
@@ -187,7 +241,15 @@ def init_db(
     --no-recreate-database を付けると、DB はそのままで public 内の MV/VIEW/TABLE を DROP してから init.sql を実行する（権限が無い場合や他接続を切らずに済ませたい場合に使用）。
 
     デフォルトでスキーマ初期化後に code_masters のシードを投入する。--no-seed-code-masters で投入しない。
+    --yes (-y) で確認プロンプトをスキップする。
     """
+    if not skip_confirm:
+        if not _confirm_destructive_action(
+            recreate_database_flag=recreate_database_flag,
+        ):
+            print("中止した。")
+            return
+
     add_log_file_handler(log_file)
 
     # admin-ui サービスを停止（ログファイルのロック解放）
@@ -247,8 +309,14 @@ def _init_db_core(
             )
 
     # ログファイルを整理する（test_ は削除、それ以外はアーカイブ）
+    # init-db 自身の FileHandler が jvstable.log をロックしているため、
+    # アーカイブ前に一時的に外し、完了後に再追加する
     log_dir = Path("logs")
-    log_result = _archive_logs(log_dir)
+    detached = _detach_file_handlers()
+    try:
+        log_result = _archive_logs(log_dir)
+    finally:
+        _reattach_log_file_handler()
     if log_result["archived"] or log_result["deleted"]:
         parts: list[str] = []
         if log_result["archived"]:
@@ -258,6 +326,8 @@ def _init_db_core(
         if log_result["deleted"]:
             parts.append(f"削除 {log_result['deleted']} 件")
         logger.info("ログファイルを整理した（%s）", "、".join(parts))
+    elif detached:
+        logger.debug("ログファイルハンドラを %d 件 再接続した", detached)
 
     if seed_code_masters_flag:
         logger.info("code_masters シードを投入しています...")
