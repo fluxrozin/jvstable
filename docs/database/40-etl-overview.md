@@ -216,12 +216,14 @@ GROUP BY re.race_id, re.race_date, r.race_date;
 | **odds** | O1（単複枠確定値）・O2〜O4 | 発売中 | 単勝・複勝・枠連・馬連・ワイド・馬単の**確定値（事後情報）**を格納。 |
 | **payouts** | HR | レース後 | `payout_amount`, `popularity` はレース確定後でないと入らない。 |
 | **races.post_ticket_pools** | H1, H6 | 確定後 | 券種別プール合計・返還は H1/H6 の HyoTotal から投入。 |
+| **race_entry_stats** | CK | レース後 | 出走別着度数。SNAP（旧フォーマット）→ SNPN（新フォーマット）の 2 段階で取得。2004 年以降のデータのみ提供。races テーブルに存在しない race_id のレコードは SQL レベルで除外される。 |
 | **training_records** | HC, WC | 毎日 | 調教日・タイム等は HC/WC 受信時に投入。 |
 
 ### 運用上のポイント（全テーブル共通）
 
 - **事後情報（post_ 付き）が null**: レース終了後の RA/SE がまだ来ていない。→ レース日以降の日付で再取得する。
 - **マスタ連携で null（jockey_name, trainer_name, owner_cd 等）**: KS, CH, BN, UM 等を **SE より先に** ロードするか、同一バッチ内でマスタを先に取り込む。
+- **出走別着度数（CK）が null**: SNAP/SNPN ストリームがまだ実行されていない。→ `--phase stats` で取得する。CK データは 2004 年以降のデータのみ提供される。
 - **オッズ・払戻・票数**: odds には単勝・複勝・枠連・馬連・ワイド・馬単の確定値（O1 単複枠＋O2〜O4）を投入。O1 時系列は odds_win_history。HR は payouts。H1/H6 の HyoTotal は races.post_ticket_pools に投入。O5/O6 はパースせず読み飛ばす。
 - **派生フィールド（interval_days, post_speed_figure, post_pace_position_4c_ratio 等）**: データロード完了後に Python の `derived_columns.py` で一括計算・更新する。日次更新または手動ロードのたびに実行される。DB 側のプロシージャは使用しない。詳細は [50-ml-features.md](50-ml-features.md) および [02-architecture.md](../app/spec/02-architecture.md) を参照すること。
 

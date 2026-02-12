@@ -29,7 +29,7 @@ JRA-VAN Data Lab. SDK（JV-Link）および補完的な外部ソースから競�
 |------|------|
 | データソース（主） | JV-Link (JV-Data) を一次ソースとする |
 | データソース（副） | JV-Data に存在しない特定項目の Web スクレイピング（将来拡張） |
-| 対象レコード種別 | **蓄積系**: RA, SE, UM, KS, CH, BN, BR, CS, O1〜O4, HR, H1, HC, WC, DM, TM 等。**速報系**: O1, H1, WH, WE, AV, JC, TC, CC 等 |
+| 対象レコード種別 | **蓄積系**: RA, SE, UM, KS, CH, BN, BR, CS, CK, O1〜O4, HR, H1, HC, WC, DM, TM 等。**速報系**: O1, H1, WH, WE, AV, JC, TC, CC 等 |
 | 保存先 | PostgreSQL（`docs/database` のスキーマ）。接続情報は環境変数で指定 |
 | 実行環境 | Windows + Python 3.13（64bit）。JV-Link COM は C# ブリッジ（32bit）が処理する |
 | リアルタイム運用 | 開催当日のオッズ・票数・変更情報の時系列取得（インターバル実行） |
@@ -64,7 +64,7 @@ JRA-VAN Data Lab. SDK（JV-Link）および補完的な外部ソースから競�
 |------|------|
 | 機能 | 指定期間のレース・出走馬・マスタ・オッズ等を JV-Link から取得し、DB に保存 |
 | 実行方法 | `uv run jvstable load-data --start-date YYYY-MM-DD --end-date YYYY-MM-DD [オプション]` |
-| phase | `--phase` 省略時は一連実行（--setup でないときは masters → pedigree → races → odds → mining。--setup 時は races → odds → mining のみ）。`--phase masters/pedigree/races/odds/mining` で単体指定可能 |
+| phase | `--phase` 省略時は一連実行（--setup でないときは masters → pedigree → races → stats → odds → mining。--setup 時は races → stats → odds → mining のみ）。`--phase masters/pedigree/races/stats/odds/mining` で単体指定可能 |
 | --setup | option=4（セットアップ）で 1986 年以降の全履歴を一括取得 |
 | --courses | 競馬場コードをカンマ区切りで指定（例: `--courses 01,05`） |
 | 受け入れ条件 | 指定期間のデータが races / race_entries / odds 等に冪等に保存される |
@@ -93,6 +93,7 @@ JRA-VAN Data Lab. SDK（JV-Link）および補完的な外部ソースから競�
 | マスタ（masters） | UM, KS, CH, BN, BR, RC | horses, jockeys, trainers, owners, breeders, race_records |
 | 血統（pedigree） | HN | breeding_horses |
 | レース（races） | RA, SE, CS, HC, WC, DM, TM, JG | races, race_entries, courses, training_records, dm/tm_mining_predictions |
+| 出走別着度数（stats） | CK | race_entry_stats |
 | オッズ・払戻（odds） | O1〜O4, HR, H1, H6 | odds, odds_win_history, payouts, races.post_ticket_pools |
 | マイニング予想（mining） | DM, TM | dm_mining_predictions, tm_mining_predictions |
 

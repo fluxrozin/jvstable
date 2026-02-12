@@ -12,7 +12,7 @@ JVStable の代表的な運用シナリオと実行手順を説明する。
 
 1. **マスタを最初に実行**（騎手名・調教師名の冗長化に必要）
 2. **繁殖馬マスタを取得**（血統データの完全性に必要）
-3. **レース → オッズ → マイニング** の順
+3. **レース → 出走別着度数 → オッズ → マイニング** の順（`--setup` 時の一連実行）
 4. **インデックスを作成**（データ投入後に実行すると高速）
 
 ### 1.2 実行コマンド
@@ -24,7 +24,7 @@ uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 1986-
 # 2. 繁殖馬マスタを取得（BLDN/HN → breeding_horses）
 uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 2099-12-31 --phase pedigree --setup
 
-# 3. レース・オッズ・マイニングを一連で取得
+# 3. レース・出走別着度数・オッズ・マイニングを一連で取得
 uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 2025-12-31 --setup
 
 # 4. インデックスを作成（データ投入後に実行すると高速）
@@ -70,7 +70,7 @@ uv run python -m jvstable.cli refresh-pedigree 5
 
 `--start-date` と `--end-date` で指定した範囲をそのまま JV-Link に渡し、その範囲のデータを取得する。同じ範囲を何度実行しても、指定範囲全体を再取得する（冪等）。
 
-**日次更新ではマスタ・血統の増分も更新対象とする**。`--phase` を省略した場合、**--setup でないとき**は **masters → pedigree → races → odds → mining** の順で一連実行され、マスタの差分（DIFF→DIFN）・血統（BLDN/HN）・レース・オッズ・マイニングが取り込まれる。**--setup のとき**（初回構築の3本目）はマスタ・血統は含めず **races → odds → mining** のみ実行される（マスタ・血統は別コマンドで1回だけ取得する）。
+**日次更新ではマスタ・血統の増分も更新対象とする**。`--phase` を省略した場合、**--setup でないとき**は **masters → pedigree → races → stats → odds → mining** の順で一連実行され、マスタの差分（DIFF→DIFN）・血統（BLDN/HN）・レース・出走別着度数（CK）・オッズ・マイニングが取り込まれる。**--setup のとき**（初回構築の3本目）はマスタ・血統は含めず **races → stats → odds → mining** のみ実行される（マスタ・血統は別コマンドで1回だけ取得する）。
 
 **注意**: マスタ（horses, jockeys, trainers 等）は更新されるが、既に投入済みの race_entries の冗長化フィールド（jockey_name, trainer_name）は更新されない。これは DB 設計の仕様であり、race_entries は INSERT 時点のスナップショットを保持する。
 

@@ -92,7 +92,7 @@ JV-Link COM の呼び出しは **C# アプリケーション（`jvlink-bridge/`�
 
 ### ETL パイプライン（`orchestration/`）
 
-- データロードは 5 フェーズで実行される: `masters`, `races`, `odds`, `mining`, `pedigree`
+- データロードは 6 フェーズで実行される: `masters`, `pedigree`, `races`, `stats`, `odds`, `mining`
 - **バッチダンプ方式**: 各フェーズは `JRAVanAPI.dump_data()` で JSONL ファイルを生成し、`DumpFileIterator` を `run_read_loop()` の `record_iter` に渡して読み取り・パース・ロードを実行する
 - バッファ（`orchestration/buffers/`）でバッチ処理を行い、DB ラウンドトリップを削減する
 - 進捗追跡により中断からの再開が可能である

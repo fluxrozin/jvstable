@@ -19,9 +19,10 @@ JV-Dataの各レコード種別に対するETL処理の詳細を定義する。�
 11. [マイニング予想（DM, TM）](#11-マイニング予想dm-tm)
 12. [除外情報（JG）](#12-除外情報jg)
 13. [速報系レコード（WH, WE, AV, JC, TC, CC）](#13-速報系レコードwh-we-av-jc-tc-cc)
-14. [変更情報の取り込みフロー](#14-変更情報の取り込みフロー)
-15. [スナップショット生成ポリシー](#15-スナップショット生成ポリシー)
-16. [地方・海外データの欠損対応](#16-地方海外データの欠損対応)
+14. [出走別着度数（CK）](#14-出走別着度数ck)
+15. [変更情報の取り込みフロー](#15-変更情報の取り込みフロー)
+16. [スナップショット生成ポリシー](#16-スナップショット生成ポリシー)
+17. [地方・海外データの欠損対応](#17-地方海外データの欠損対応)
 
 ---
 
@@ -39,6 +40,7 @@ JV-Link API → parse_record() → Handler → Buffer → Loader → Database
 |:------:|:-----------------|:---------|:---------|
 | **masters** | UM, KS, CH, BN, BR, RC | `handle_master_record()` | `MasterBuffer` |
 | **races** | RA, SE, CS, HC(skip), WC(skip), DM, TM | `handle_race_record()` 等 | `RaceBuffer`, `CoursesBuffer`, `MiningBuffer` |
+| **stats** | CK | `handle_stats_record()` | `StatsBuffer` |
 | **odds** | O1-O4, HR, H1, H6, WH/WE/AV/JC/TC/CC(option=2), DM/TM(option=2) | `handle_odds_record()` 等 | `OddsBuffer` |
 | **mining** | DM, TM | `handle_mining_record()` | `MiningBuffer` |
 | **pedigree** | HN | `handle_breeding_record()` | `BreedingBuffer` |
@@ -48,6 +50,7 @@ JV-Link API → parse_record() → Handler → Buffer → Loader → Database
 - **phase=races**: O1-O6, HR, H1, H6, WF をスキップ。RACE ストリーム内の CS/HC/WC もスキップ（COMM/SLOP/WOOD で取り込むため）
 - **phase=odds**: BR, BN, KS, CH, UM, CS, HC, WC, RA, SE, WF, JG をスキップ
 - **phase=masters**: UM, KS, CH, BN, BR, RC 以外をスキップ
+- **phase=stats**: CK のみ処理、他はすべてスキップ
 - **phase=pedigree**: HN のみ処理、他はすべてスキップ
 
 ### バッチサイズ定数（`orchestration/constants.py`）
@@ -60,11 +63,14 @@ JV-Link API → parse_record() → Handler → Buffer → Loader → Database
 | `ODDS_BATCH_SIZE` | 10000 | オッズ一括投入のバッチサイズ |
 | `ODDS_COMMIT_EVERY_BATCHES` | 10 | オッズコミット間隔（バッチ回数） |
 | `ODDS_PARALLEL_THRESHOLD` | 5000 | オッズ並列処理の閾値（行数） |
-| `ODDS_PARALLEL_MAX_WORKERS` | 4 | オッズ並列ワーカー数上限 |
+| `ODDS_PARALLEL_MAX_WORKERS` | 1 | オッズ並列ワーカー数上限（デッドロック回避のため 1 に設定） |
+| `ODDS_USE_COPY_STRATEGY` | True | COPY 戦略の有効化フラグ |
 | `MINING_BATCH_UPSERT_SIZE` | 200 | マイニングバッチ UPSERT の1回あたり件数 |
 | `BREEDING_BATCH_UPSERT_SIZE` | 200 | 血統バッチ UPSERT の1回あたり件数 |
 | `BREEDING_BATCH_COMMIT_SIZE` | 1000 | 血統コミット間隔 |
-| `JV_GETS_BUFFER_SIZE` | 110000 | JVGets バッファサイズ（H6対応） |
+| `STATS_BATCH_UPSERT_SIZE` | 2000 | 出走別着度数バッチ UPSERT の1回あたり件数（COPY 戦略） |
+| `STATS_BATCH_COMMIT_SIZE` | 5000 | 出走別着度数コミット間隔 |
+| `JV_READ_BUFFER_SIZE` | 110000 | JVRead バッファサイズ（H6対応） |
 
 ---
 
@@ -645,7 +651,47 @@ JV-Link API → parse_record() → Handler → Buffer → Loader → Database
 
 ---
 
-## 14. 変更情報の取り込みフロー
+## 14. 出走別着度数（CK）
+
+**レコードID**: `CK`
+**構造体**: `JV_CK_UMA`
+**提供タイミング**: レース後
+**ストリーム**: SNAP（旧フォーマット）→ SNPN（新フォーマット）
+**ハンドラ**: `handle_stats_record()`
+**バッファ**: `StatsBuffer`
+**ローダー**: `upsert_race_entry_stats_batch()`（`loaders/stats.py`）
+
+**ETL設計**:
+
+- DIFF/DIFN と同じ 2 段階取得方式で CK レコードを取得する
+  - 第 1 段階: SNAP で CK を取得（旧フォーマット、6864 バイト）
+  - 第 2 段階: SNPN で CK を取得（新フォーマット、6870 バイト。Upsert で上書き）
+- 差分は生産者セクション（BreederCode 8→6, BreederName_Co 72→70, BreederName 72→70 で合計 −6 バイト）のみ
+- CK データは **2004 年以降のデータのみ** 提供される
+- COPY FROM STDIN → ステージングテーブル → INSERT ON CONFLICT（WHERE EXISTS）方式で高速投入
+- races テーブルに存在しない `race_id` は SQL レベルで除外される（FK 違反が発生しない）
+- ウォーターマークベースの増分取得（masters/pedigree と同様）
+
+**投入先テーブル**: `race_entry_stats`
+
+| パース元フィールド | DBカラム | 備考 |
+|:--|:--|:--|
+| race_id | `race_id` | レースID（12桁） |
+| horse_cd | `horse_cd` | 馬コード |
+| race_date | `race_date` | レース日付（パーティションキー） |
+| horse_finish_* | `horse_finish_*` | 馬の着度数統計（JSONB） |
+| jockey_cd | `jockey_cd` | 騎手コード |
+| jockey_year_* / jockey_career_* | `jockey_year_*` / `jockey_career_*` | 騎手年度・通算成績（JSONB） |
+| trainer_cd | `trainer_cd` | 調教師コード |
+| trainer_year_* / trainer_career_* | `trainer_year_*` / `trainer_career_*` | 調教師年度・通算成績（JSONB） |
+| owner_cd | `owner_cd` | 馬主コード |
+| owner_year_* / owner_career_* | `owner_year_*` / `owner_career_*` | 馬主年度・通算成績（JSONB） |
+| breeder_cd | `breeder_cd` | 生産者コード |
+| breeder_year_* / breeder_career_* | `breeder_year_*` / `breeder_career_*` | 生産者年度・通算成績（JSONB） |
+
+---
+
+## 15. 変更情報の取り込みフロー
 
 JV-Dataから配信される「変更通知」を受信した際の、`race_events` へのログ記録とメインテーブル (`races`, `race_entries`) の更新ロジックを定義する。
 
@@ -702,7 +748,7 @@ WHERE race_id = [RaceID];
 
 ---
 
-## 15. スナップショット生成ポリシー
+## 16. スナップショット生成ポリシー
 
 予測AIの学習用に、レース直前（確定前）とレース確定後の状態を`race_entry_snapshots`に保存する。
 
@@ -746,7 +792,7 @@ COMMIT;
 
 ---
 
-## 16. 地方・海外データの欠損対応
+## 17. 地方・海外データの欠損対応
 
 地方交流戦や海外競馬データ取り込み時は、JV-Dataのキー体系や補助データに欠損が生じる。以下の方針でNULL許容・緩和運用を行う。
 

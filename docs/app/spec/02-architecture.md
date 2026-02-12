@@ -23,7 +23,7 @@
                                         ▼
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │  PhaseLoader (orchestration/phase_loaders/*.py)                              │
-│  フェーズ固有のストリーム管理（DIFF/DIFN/RACE/MING/BLDN の open/close）        │
+│  フェーズ固有のストリーム管理（DIFF/DIFN/RACE/SNAP/SNPN/MING/BLDN の open/close）│
 └─────────────────────────────────────────────────────────────────────────────┘
                                         │
                                         ▼
@@ -72,11 +72,11 @@
 
 | モジュール | 責務 |
 |------------|------|
-| `cli/` | コマンド解析パッケージ。init-db / load-data / seed-code-masters / check-stubs / check-integrity / realtime / scrape / apply-views / apply-indexes / refresh-pedigree / refresh-training-race-ids / refresh-statistics / refresh-derived の振り分け、日付・オプション検証、ログファイル設定。load-data / realtime は Windows 専用（JV-Link COM 依存） |
-| `infra/` | 基盤モジュールパッケージ。`jra_api`（C# ブリッジ経由の JV-Link ラッパー）、`database`（環境変数からの接続、エンジン作成、スキーマ初期化、watermark 管理）、`dump_reader`（JSONL ダンプファイル読み取り）、`error_logging`（error_logs テーブルへのエラー記録） |
+| `cli/` | コマンド解析パッケージ。init-db / load-data / seed-code-masters / seed-courses / check-stubs / check-integrity / link-postponed / realtime / scrape / apply-views / apply-indexes / refresh-pedigree / refresh-training-race-ids / refresh-statistics / refresh-derived の振り分け、日付・オプション検証、ログファイル設定。load-data / realtime は Windows 専用（JV-Link COM 依存） |
+| `infra/` | 基盤モジュールパッケージ。`jra_api`（C# ブリッジ経由の JV-Link ラッパー）、`database`（環境変数からの接続、エンジン作成、スキーマ初期化、watermark 管理）、`dump_manager`（ダンプファイル管理・リトライ）、`dump_reader`（JSONL ダンプファイル読み取り）、`error_logging`（error_logs テーブルへのエラー記録） |
 | `core/` | `retry`（リトライ付き実行）、`models`（データモデル）、`types`（型定義） |
 | `data_loader` | 期間・競馬場・phase に基づく取得オーケストレーション、fromtime/watermark 計算、レース存在キャッシュ |
-| `parsers/` | JV-Data パーサパッケージ。`parse_record` ディスパッチャを提供。種別ごとにサブモジュール: `races`, `masters`, `training`, `courses`, `odds`, `mining`, `breeding`, `schedule`, `speed_report` |
+| `parsers/` | JV-Data パーサパッケージ。`parse_record` ディスパッチャを提供。種別ごとにサブモジュール: `races`, `masters`, `training`, `courses`, `odds`, `mining`, `breeding`, `schedule`, `speed_report`, `stats` |
 | `admin_ui/` | FastAPI + HTMX + Alpine.js による管理 UI。ダッシュボード・データ運用・ログ閲覧・エラーログ管理。詳細は [../extension/05-admin-ui.md](../extension/05-admin-ui.md) 参照 |
 | `scraping/` | Web スクレイピングモジュール。Playwright + BeautifulSoup による netkeiba / 競馬ブックの取得。詳細は [../extension/01-scraping-overview.md](../extension/01-scraping-overview.md) 参照 |
 
@@ -86,7 +86,7 @@ DataLoader から抽出された責務別モジュール群。
 
 | モジュール | 責務 |
 |------------|------|
-| `orchestration.phase_loaders/` | フェーズ別ストリーム管理。サブモジュール: `masters`（DIFF/DIFN）、`pedigree`（BLDN/HN）、`races`（RACE+補助ストリーム）、`odds`（RACE再オープン）、`mining`（MING） |
+| `orchestration.phase_loaders/` | フェーズ別ストリーム管理。サブモジュール: `masters`（DIFF/DIFN）、`pedigree`（BLDN/HN）、`races`（RACE+補助ストリーム）、`stats`（SNAP/SNPN → CK）、`odds`（RACE再オープン）、`mining`（MING） |
 | `orchestration.read_loop` | JV-Link ストリームの読み取りループ。リターンコード処理、レコードスキップ、レジューム |
 | `orchestration.phases/` | `PhaseContext`（バッファ・統計管理）と `handle_*_record`（レコード種別ごとの処理）を提供 |
 | `orchestration.buffers/` | バッファ管理パッケージ。一覧は 2.2.1 参照 |
@@ -107,6 +107,7 @@ DataLoader から抽出された責務別モジュール群。
 | MasterBuffer | マスタ（BR/BN/KS/CH/UM/RC） | 種別ごと500件で UPSERT、1,000件でコミット |
 | OddsBuffer | オッズ・払戻・票数（O1〜O4/HR/H1/H6） | 5,000件以上で並列フラッシュ、10バッチごとにコミット |
 | MiningBuffer | マイニング予想（DM/TM） | 200件でバッチ UPSERT |
+| StatsBuffer | 出走別着度数（CK） | 2,000件で COPY UPSERT、5,000件でコミット |
 | BreedingBuffer | 繁殖馬（HN） | 200件で UPSERT、1,000件でコミット |
 | TrainingBuffer | 調教記録（HC/WC） | バッチ処理 |
 | CoursesBuffer | コース情報（CS） | バッチ処理 |
@@ -121,6 +122,7 @@ DataLoader から抽出された責務別モジュール群。
 | `loaders.odds` | オッズ・単勝時系列・払戻・票数のバッチ UPSERT |
 | `loaders.mining` | データマイニング予想（DM/TM）の UPSERT |
 | `loaders.courses` | コース情報（CS）とコースレコード（RC）の UPSERT |
+| `loaders.stats` | 出走別着度数（CK）の COPY UPSERT（race_entry_stats） |
 | `loaders.training` | 調教記録（HC/WC）の UPSERT |
 | `loaders.speed_report` | 速報系レコード（WH/WE/AV/JC/TC/CC）の UPDATE |
 
@@ -269,34 +271,37 @@ Python 側の `_find_bridge_exe()` は以下の優先順位で実行ファイル
 
 ## 5. ETL 設計
 
-### 5.1 5フェーズ処理
+### 5.1 6フェーズ処理
 
-ETL はデータ種別と依存関係に応じて **5 つのフェーズ**に分割し、順序どおりに実行する。
+ETL はデータ種別と依存関係に応じて **6 つのフェーズ**に分割し、順序どおりに実行する。
 
 | 順序 | フェーズ | ストリーム | 対象レコード | 投入先テーブル |
 |:---:|---------|-----------|-------------|--------------|
 | 1 | **masters** | DIFF → DIFN | UM, KS, CH, BN, BR, RC | horses, jockeys, trainers, owners, breeders, race_records |
 | 2 | **pedigree** | BLDN | HN | breeding_horses |
 | 3 | **races** | RACE (+COMM/SLOP/WOOD) | RA, SE, CS, HC, WC, DM, TM, JG | races, race_entries, courses, training_records, dm/tm_mining_predictions |
-| 4 | **odds** | RACE（再オープン） | O1〜O4, HR, H1, H6 | odds, odds_win_history, payouts, races.post_ticket_pools |
-| 5 | **mining** | MING | DM, TM | dm_mining_predictions, tm_mining_predictions |
+| 4 | **stats** | SNAP → SNPN | CK | race_entry_stats |
+| 5 | **odds** | RACE（再オープン） | O1〜O4, HR, H1, H6 | odds, odds_win_history, payouts, races.post_ticket_pools |
+| 6 | **mining** | MING | DM, TM | dm_mining_predictions, tm_mining_predictions |
 
 ### 5.2 フェーズ依存関係
 
 ```text
-masters ──→ races ──→ odds
-  │                     │
-  └──→ pedigree         └──→ mining（独立）
+masters ──→ races ──→ stats ──→ odds
+  │                                │
+  └──→ pedigree                    └──→ mining（独立）
 ```
 
 - **masters → races**: マスタデータ（馬・騎手・調教師等）が先に存在しないと、races フェーズで FK 制約エラーが発生する。ゴーストレコード（スタブ）で暫定回避するが、マスタを先にロードすることで騎手名・調教師名の冗長フィールドが正しく同期される。
+- **races → stats**: stats（出走別着度数）は `race_id` で races を参照するため、レース行が先に存在する必要がある。races テーブルに存在しない `race_id` の CK レコードは SQL レベルで除外される。
 - **races → odds**: odds / payouts は `race_id` で races を参照するため、レース行が先に存在する必要がある。JV-Data のストリーム内で「RA が必ず O1 より先に来る」とは限らないため、フェーズを分割して順序を保証する。
 - **pedigree**: masters と同じウォーターマークベースの増分取得だが、独立した BLDN ストリームを使用する。masters フェーズの後に実行する。
+- **stats**: SNAP → SNPN の 2 段階取得方式で CK レコードを取得する。DIFF/DIFN と同じパターンである。CK データは 2004 年以降のデータのみ提供される。masters/pedigree と同様にウォーターマークベースの増分取得を行う。
 - **mining**: MING ストリームを使用する独立フェーズ。`race_id` の存在を事前チェックし、存在しないレースのマイニング予想はスキップする。
 
 ### 5.3 ウォーターマークベースの増分取得
 
-masters フェーズと pedigree フェーズは、`etl_watermarks` テーブルで管理するウォーターマーク（最終取得タイムスタンプ）を使用して増分取得を行う。
+masters フェーズ、pedigree フェーズ、stats フェーズは、`etl_watermarks` テーブルで管理するウォーターマーク（最終取得タイムスタンプ）を使用して増分取得を行う。
 
 - **初回取得**: `fromtime = "19860101000000"`（1986年1月1日、JRA-VAN データの最古日付）
 - **増分取得**: 前回取得完了時の UTC タイムスタンプを `fromtime` として使用
@@ -315,6 +320,7 @@ set_etl_watermark(engine, phase="masters", watermark=now_utc_str)
 | JVOpen option | `4`（セットアップ） | `1`（通常） |
 | 用途 | 初回データ投入・大量データ取得 | 日次増分更新 |
 | masters/pedigree fromtime | `"19860101000000"` | ウォーターマーク値 |
+| stats fromtime | `"20040101000000"`（CK は 2004 年以降のみ） | ウォーターマーク値 |
 | races/odds | 指定日付範囲 | 指定日付範囲 |
 
 ### 5.5 トランザクション方針
@@ -326,6 +332,7 @@ set_etl_watermark(engine, phase="masters", watermark=now_utc_str)
 | RaceBuffer | 20レースごとにバッチコミット | スタブ作成→名前取得→UPSERT→冗長同期を一括処理 |
 | MasterBuffer | 1,000件ごとにコミット | 種別ごとに独立バッファ。単一コネクション |
 | OddsBuffer | 10バッチごとにコミット | 5,000件以上で `ThreadPoolExecutor` 並列フラッシュ。複数コネクション |
+| StatsBuffer | 5,000件ごとにコミット | COPY → INSERT ON CONFLICT（WHERE EXISTS で FK 未存在行を除外）。単一コネクション |
 | MiningBuffer | 200件でバッチ UPSERT | race_id の存在を事前チェック |
 | BreedingBuffer | 1,000件ごとにコミット | 単一コネクション |
 
@@ -352,6 +359,8 @@ set_etl_watermark(engine, phase="masters", watermark=now_utc_str)
 | `MINING_BATCH_UPSERT_SIZE` | 200 | マイニングフェーズのバッチ UPSERT サイズ |
 | `BREEDING_BATCH_COMMIT_SIZE` | 1,000 | 繁殖馬フェーズのコミット間隔 |
 | `BREEDING_BATCH_UPSERT_SIZE` | 200 | 繁殖馬フェーズのバッチ UPSERT サイズ |
+| `STATS_BATCH_COMMIT_SIZE` | 5,000 | 出走別着度数フェーズのコミット間隔 |
+| `STATS_BATCH_UPSERT_SIZE` | 2,000 | 出走別着度数フェーズのバッチ UPSERT サイズ（COPY 戦略） |
 | `JV_READ_BUFFER_SIZE` | 110,000 | JVRead バッファサイズ（H6 最大 102,890 バイト対応） |
 
 ### 5.7 リードループ
@@ -375,6 +384,7 @@ set_etl_watermark(engine, phase="masters", watermark=now_utc_str)
 | `handle_mining_record()` | DM, TM | MiningBuffer に追加 |
 | `handle_training_record()` | HC, WC | TrainingBuffer に追加 |
 | `handle_courses_record()` | CS | CoursesBuffer に追加 |
+| `handle_stats_record()` | CK | StatsBuffer に追加 |
 | `handle_breeding_record()` | HN | BreedingBuffer に追加 |
 | `handle_jg_record()` | JG | race_entries の `exception_cd` と `is_cancelled` を直接更新 |
 | `handle_speed_report_record()` | WH, WE, AV, JC, TC, CC | races / race_entries を直接更新（option=2 のみ） |

@@ -13,7 +13,7 @@
 | ファイル | 内容 |
 |----------|------|
 | [spec/01-product.md](spec/01-product.md) | ビジョン・スコープ・機能一覧・非機能要件・受け入れ条件 |
-| [spec/02-architecture.md](spec/02-architecture.md) | レイヤー・モジュール・ETL 設計（5フェーズ処理・オーケストレーション・進捗管理・派生カラム） |
+| [spec/02-architecture.md](spec/02-architecture.md) | レイヤー・モジュール・ETL 設計（6フェーズ処理・オーケストレーション・進捗管理・派生カラム） |
 | [spec/03-data-sources.md](spec/03-data-sources.md) | データソース（JV-Link 正本・option/phase・増分・スクレイピング） |
 | [spec/04-quality-testing.md](spec/04-quality-testing.md) | 品質目標・テスト戦略・検証項目・ミニマムデータセット |
 | [spec/10-realtime-command.md](spec/10-realtime-command.md) | リアルタイム速報データ取得コマンドの設計 |

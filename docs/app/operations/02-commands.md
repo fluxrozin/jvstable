@@ -63,7 +63,7 @@ uv run python -m jvstable.cli load-data [オプション]
 |------------|------|
 | `--start-date` | 取得開始日（YYYY-MM-DD）。省略時は実行日の3日前 |
 | `--end-date` | 取得終了日（YYYY-MM-DD）。省略時は実行日の3日後 |
-| `--phase` | 取得対象（masters / races / odds / mining / **pedigree**）。省略時は一連実行（--setup でないときは masters → pedigree → races → odds → mining。--setup 時は races → odds → mining のみ）。**pedigree** は BLDN ストリームで繁殖馬マスタ（HN）を取得し breeding_horses に投入する（4・5 代閉包用）。**注意**: 個別指定時は `masters → pedigree → races → odds → mining` の順序を守ること。特に odds フェーズは races テーブルに存在する race_id のみを対象とするため、races フェーズの後に実行する必要がある。 |
+| `--phase` | 取得対象（masters / races / stats / odds / mining / **pedigree**）。省略時は一連実行（--setup でないときは masters → pedigree → races → stats → odds → mining。--setup 時は races → stats → odds → mining のみ）。**stats** は SNAP → SNPN ストリームで CK（出走別着度数）を取得し race_entry_stats に投入する（2004 年以降のデータのみ提供）。**pedigree** は BLDN ストリームで繁殖馬マスタ（HN）を取得し breeding_horses に投入する（4・5 代閉包用）。**注意**: 個別指定時は `masters → pedigree → races → stats → odds → mining` の順序を守ること。特に stats / odds / mining フェーズは races テーブルに存在する race_id を前提とするため、races フェーズの後に実行する必要がある。 |
 | `--setup` | option=4（セットアップ）で取得。初回構築時に使用 |
 | `--force` | 完了済みフェーズもスキップせず再実行する |
 | `--courses` | 競馬場コードをカンマ区切りで指定（例: `01,05`） |
@@ -93,11 +93,14 @@ uv run python -m jvstable.cli load-data
 # 初回構築（マスタ）
 uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 1986-01-01 --phase masters --setup
 
-# 初回構築（レース・オッズ・マイニング）
+# 初回構築（レース・出走別着度数・オッズ・マイニング）
 uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 2025-12-31 --setup
 
 # 通常更新
 uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-12-31
+
+# 出走別着度数のみ（CK → race_entry_stats。2004 年以降のデータのみ提供）
+uv run python -m jvstable.cli load-data --start-date 2004-01-01 --end-date 2025-12-31 --phase stats --setup
 
 # 血統（BLDN/HN → breeding_horses）。4・5 代閉包を埋める前に実行する。
 uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 2099-12-31 --phase pedigree --setup

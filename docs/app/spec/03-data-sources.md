@@ -64,17 +64,18 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 
 | phase | 取得対象 | データ種別 | 保存先 |
 |-------|---------|-----------|--------|
-| **省略** | 一連実行。--setup でないときは masters → pedigree → races → odds → mining。--setup 時は races → odds → mining のみ（マスタ・血統は別コマンドで1回だけ） | - | - |
+| **省略** | 一連実行。--setup でないときは masters → pedigree → races → stats → odds → mining。--setup 時は races → stats → odds → mining のみ（マスタ・血統は別コマンドで1回だけ） | - | - |
 | **masters** | マスタ（DIFF → DIFN） | UM, KS, CH, BN, BR | horses, jockeys, trainers, owners, breeders |
 | **pedigree** | 血統（BLDN） | HN | breeding_horses |
 | **races** | レース・出走馬 | RA, SE, CS, HC, WC | races, race_entries, courses, training_records |
+| **stats** | 出走別着度数（SNAP → SNPN） | CK | race_entry_stats |
 | **odds** | オッズ・払戻・票数 | O1〜O4, HR, H1, H6 | odds, odds_win_history, payouts |
 | **mining** | マイニング予想 | DM, TM | dm_mining_predictions, tm_mining_predictions |
 
 ### 3.1 推奨する実行順序
 
 1. **masters** を最初に実行（騎手名・調教師名の冗長化に必要）
-2. **masters** → **pedigree** → **races** → **odds** → **mining** の順（`--phase` 省略で一連実行される）
+2. **masters** → **pedigree** → **races** → **stats** → **odds** → **mining** の順（`--phase` 省略で一連実行される）
 
 ---
 
