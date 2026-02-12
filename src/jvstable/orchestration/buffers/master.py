@@ -16,6 +16,7 @@ from jvstable.exceptions import DatabaseConnectionError
 from jvstable.infra.error_logging import log_etl_error
 from jvstable.loaders import courses as loaders_courses
 from jvstable.loaders import masters as loaders_masters
+from jvstable.orchestration.buffers._base import tune_etl_session
 from jvstable.orchestration.constants import (
     MASTER_BATCH_COMMIT_SIZE,
     MASTER_BATCH_UPSERT_SIZE,
@@ -71,6 +72,7 @@ class MasterBuffer:
             try:
                 self._conn = self.engine.connect()
                 self._trans = self._conn.begin()
+                tune_etl_session(self._conn)
             except SQLAlchemyError as e:
                 self._conn_failed = True
                 host = getattr(self.engine.url, "host", "?")

@@ -443,37 +443,46 @@ CREATE TABLE tm_mining_predictions (
 
 ## 8. etl_watermarks（増分取得用水準）
 
-masters / pedigree フェーズで、次回差分取得の起点とする「最終取得日時」を保持するためのメタデータテーブルである。
+全フェーズの「最終取得日時」を保持するためのメタデータテーブルである。masters / pedigree / stats では次回差分取得の fromtime として使用し、races / odds / mining では運用監視（各フェーズがいつ最後に正常終了したか）の目的で記録する。
 
 ### 用途
 
 - **phase=masters**: DIFF/DIFN の差分取得の起点。JV-Link の fromtime に渡す「マスタデータ最終取得日時」を格納する。マスタデータはレース日付に依存しないため、CLI の `--start-date` は使用せず、常に watermark または 1986 年固定値を fromtime とする。
+- **phase=races**: レースフェーズの最終取得日時を記録する。races は `--start-date`/`--end-date` で日付範囲を指定するため、fromtime としては使用しないが、運用監視用に記録する。
+- **phase=odds**: オッズフェーズの最終取得日時を記録する。races と同様、運用監視用に記録する。
+- **phase=mining**: マイニングフェーズの最終取得日時を記録する。races と同様、運用監視用に記録する。
 - **phase=pedigree**: BLDN/HN の差分取得の起点。JV-Link の fromtime に渡す「繁殖馬マスタ最終取得日時」を格納する。
+- **phase=stats**: SNAP/SNPN の差分取得の起点。JV-Link の fromtime に渡す「出走別着度数最終取得日時」を格納する。
 
 ### 設計方針
 
-- 水準の保存先: DB の新規テーブル `etl_watermarks` に保持する（進捗 JSON には持たない）。
-- masters 用: `phase = 'masters'` の行の `last_fetched_at` を、`load-data --phase masters` の正常終了時に更新する。
-- pedigree 用: `phase = 'pedigree'` の行の `last_fetched_at` を、`load-data --phase pedigree` の正常終了時に更新する。
+- 水準の保存先: DB の `etl_watermarks` テーブルに保持する（進捗 JSON には持たない）。
+- 全フェーズ共通: `load-data --phase <phase>` の正常終了時に `last_fetched_at` を UPSERT する。
+- masters / pedigree / stats: 次回実行時に watermark が存在すれば差分取得の fromtime として使用する。
+- races / odds / mining: 日付範囲指定のため fromtime としては使用しないが、最終取得日時として記録する。
 
 ### テーブル定義
 
 ```sql
 CREATE TABLE etl_watermarks (
-    phase VARCHAR(20) NOT NULL PRIMARY KEY,   -- 'masters', 'pedigree' 等。load-data の --phase と対応
+    phase VARCHAR(20) NOT NULL PRIMARY KEY,   -- 'masters', 'races', 'odds', 'mining', 'pedigree', 'stats'。load-data の --phase と対応
     last_fetched_at TIMESTAMP WITH TIME ZONE NOT NULL,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 ```
 
-- **phase**: `load-data --phase` の値と一致させる。現状は `masters` および `pedigree` を格納する。
+- **phase**: `load-data --phase` の値と一致させる。全 6 フェーズ（`masters`, `races`, `odds`, `mining`, `pedigree`, `stats`）を格納する。
 - **last_fetched_at**: 当該 phase で JV-Link からデータを取得した際の「取得終了時点」。JV-Link の fromtime は YYYYMMDDhhmmss 形式のため、保存時は TIMESTAMP WITH TIME ZONE に変換して格納する。
 - **updated_at**: 行を更新した時刻。
 
 ### 更新タイミング
 
 - **masters**: `load-data --phase masters`（DIFF/DIFN 両ストリーム処理後）を **正常終了**したときに、その実行の終了時刻で `last_fetched_at` を UPSERT する。初回は行が存在しないため INSERT、2 回目以降は UPDATE とする。次回実行時に watermark が存在すれば差分取得の fromtime として使用し、存在しなければ 1986 年からの全件取得となる。
+- **races**: `load-data --phase races`（RACE ストリーム処理後）を **正常終了**したときに、その実行の終了時刻で `last_fetched_at` を UPSERT する。
+- **odds**: `load-data --phase odds`（RACE ストリーム処理後）を **正常終了**したときに、その実行の終了時刻で `last_fetched_at` を UPSERT する。
+- **mining**: `load-data --phase mining`（MING ストリーム処理後）を **正常終了**したときに、その実行の終了時刻で `last_fetched_at` を UPSERT する。
 - **pedigree**: `load-data --phase pedigree`（BLDN ストリーム処理後）を **正常終了**したときに、その実行の終了時刻で `last_fetched_at` を UPSERT する。次回実行時に watermark が存在すれば差分取得の fromtime として使用し、存在しなければ 1986 年からの全件取得となる。
+- **stats**: `load-data --phase stats`（SNAP/SNPN ストリーム処理後）を **正常終了**したときに、その実行の終了時刻で `last_fetched_at` を UPSERT する。次回実行時に watermark が存在すれば差分取得の fromtime として使用し、存在しなければ 1986 年からの全件取得となる。
 
 ### 参照
 

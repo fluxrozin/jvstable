@@ -39,7 +39,14 @@ def _run_nssm(
 ) -> subprocess.CompletedProcess[str]:
     """nssm コマンドを実行する。elevator が指定されていれば昇格して実行する."""
     cmd: list[str] = [elevator, "nssm", *args] if elevator else ["nssm", *args]
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    return subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=30,
+    )
 
 
 def _get_service_status() -> str | None:

@@ -17,6 +17,7 @@ from jvstable.exceptions import DatabaseConnectionError
 from jvstable.infra.error_logging import log_etl_error
 from jvstable.loaders import masters as loaders_masters
 from jvstable.loaders import races as loaders_races
+from jvstable.orchestration.buffers._base import tune_etl_session
 from jvstable.orchestration.constants import RACES_BATCH_COMMIT_SIZE
 
 logger = logging.getLogger(__name__)
@@ -154,6 +155,7 @@ class RaceBuffer:
                 try:
                     self._conn = self.engine.connect()
                     self._trans = self._conn.begin()
+                    tune_etl_session(self._conn)
                 except SQLAlchemyError as e:
                     self._conn_failed = True
                     host = getattr(self.engine.url, "host", "?")

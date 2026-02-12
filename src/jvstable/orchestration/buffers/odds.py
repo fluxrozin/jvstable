@@ -16,6 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from jvstable.exceptions import DatabaseConnectionError
 from jvstable.infra.error_logging import log_etl_error
 from jvstable.loaders import odds as loaders_odds
+from jvstable.orchestration.buffers._base import tune_etl_session
 from jvstable.orchestration.constants import (
     ODDS_BATCH_SIZE,
     ODDS_COMMIT_EVERY_BATCHES,
@@ -78,6 +79,7 @@ class OddsBuffer:
             try:
                 c = self.engine.connect()
                 t = c.begin()
+                tune_etl_session(c)
             except SQLAlchemyError as e:
                 self._conn_failed = True
                 host = getattr(self.engine.url, "host", "?")

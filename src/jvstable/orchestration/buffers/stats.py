@@ -6,15 +6,16 @@ SNAP/SNPN ストリームの CK をバッファリングし、一定件数ごと
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
-from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from jvstable.exceptions import DatabaseConnectionError
 from jvstable.infra.error_logging import log_etl_error
 from jvstable.loaders.stats import upsert_race_entry_stats_batch
+from jvstable.orchestration.buffers._base import tune_etl_session
 from jvstable.orchestration.constants import (
     STATS_BATCH_COMMIT_SIZE,
     STATS_BATCH_UPSERT_SIZE,
@@ -43,6 +44,7 @@ class StatsBuffer:
         self._total_count = 0
         self._uncommitted_count = 0
         self._total_fk_skipped = 0
+        self._db_elapsed_total = 0.0
         self._conn_failed = False
 
     def add(self, record: dict[str, Any]) -> None:
@@ -62,14 +64,8 @@ class StatsBuffer:
         if self._conn is None:
             try:
                 self._conn = self.engine.connect()
-                # ETL バルクロード用セッションチューニング
-                # - synchronous_commit=off: WAL の同期書き込みを省略（2〜5 倍高速化）
-                #   クラッシュ時に直近の数百ミリ秒のコミットが失われる可能性があるが、
-                #   ETL はウォーターマークで再実行可能なため許容する
-                # - work_mem: ソート・ハッシュ操作のメモリを増やす
-                self._conn.execute(text("SET synchronous_commit = off"))
-                self._conn.execute(text("SET work_mem = '128MB'"))
                 self._trans = self._conn.begin()
+                tune_etl_session(self._conn)
             except SQLAlchemyError as e:
                 self._conn_failed = True
                 host = getattr(self.engine.url, "host", "?")
@@ -89,40 +85,44 @@ class StatsBuffer:
         if not self._buffer:
             return
         self._ensure_conn()
+        t_start = time.monotonic()
         flushed = 0
         fk_skipped = 0
         try:
-            flushed, fk_skipped = upsert_race_entry_stats_batch(
-                self._conn, self._buffer
-            )
-        except IntegrityError:
-            # 安全弁: WHERE EXISTS で防げなかった予期しない FK 違反
-            logger.warning(
-                "CK バッチ UPSERT で予期しない IntegrityError → 1 件ずつリトライ"
-            )
-            if self._trans is not None:
-                self._trans.rollback()
-            self._trans = self._conn.begin()
-            skipped = 0
-            inserted = 0
-            for rec in self._buffer:
-                try:
-                    ins, _ = upsert_race_entry_stats_batch(
-                        self._conn, [rec], use_copy=False
-                    )
-                    inserted += ins
-                except IntegrityError:
-                    if self._trans is not None:
-                        self._trans.rollback()
-                    self._trans = self._conn.begin()
-                    skipped += 1
-            flushed = inserted
-            fk_skipped = skipped
-        self._total_count += flushed
-        self._uncommitted_count += flushed
-        self._total_fk_skipped += fk_skipped
-        self._buffer.clear()
-        self._maybe_commit()
+            try:
+                flushed, fk_skipped = upsert_race_entry_stats_batch(
+                    self._conn, self._buffer
+                )
+            except IntegrityError:
+                # 安全弁: WHERE EXISTS で防げなかった予期しない FK 違反
+                logger.warning(
+                    "CK バッチ UPSERT で予期しない IntegrityError → 1 件ずつリトライ"
+                )
+                if self._trans is not None:
+                    self._trans.rollback()
+                self._trans = self._conn.begin()
+                skipped = 0
+                inserted = 0
+                for rec in self._buffer:
+                    try:
+                        ins, _ = upsert_race_entry_stats_batch(
+                            self._conn, [rec], use_copy=False
+                        )
+                        inserted += ins
+                    except IntegrityError:
+                        if self._trans is not None:
+                            self._trans.rollback()
+                        self._trans = self._conn.begin()
+                        skipped += 1
+                flushed = inserted
+                fk_skipped = skipped
+            self._total_count += flushed
+            self._uncommitted_count += flushed
+            self._total_fk_skipped += fk_skipped
+            self._buffer.clear()
+            self._maybe_commit()
+        finally:
+            self._db_elapsed_total += time.monotonic() - t_start
 
     def _maybe_commit(self) -> None:
         """未コミット件数が閾値に達したらコミットする.
@@ -190,3 +190,8 @@ class StatsBuffer:
     def total_fk_skipped(self) -> int:
         """FK 違反でスキップした総件数."""
         return self._total_fk_skipped
+
+    @property
+    def db_elapsed_total(self) -> float:
+        """DB 書き込みに費やした合計時間（秒）."""
+        return self._db_elapsed_total

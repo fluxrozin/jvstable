@@ -656,10 +656,12 @@ CREATE TABLE IF NOT EXISTS breeding_horses (
 -- 検索用インデックスは schemas/indexes.sql を参照（README: init.sql にはインデックス定義を含めない）
 
 -- 4.4 race_entries_extra（出走馬追加情報）
+-- race_entries と 1:1 対応。race_date で同一パーティション戦略を共有する
 CREATE TABLE IF NOT EXISTS race_entries_extra (
-    id SERIAL PRIMARY KEY,
+    id SERIAL,
     race_id VARCHAR(12) NOT NULL,
     horse_number INTEGER NOT NULL,
+    race_date DATE NOT NULL,                 -- パーティションキー（races.race_date から冗長化。race_entries と同一）
     stable_comment TEXT,
     stable_comment_source VARCHAR(20),
     stable_comment_date DATE,
@@ -668,8 +670,19 @@ CREATE TABLE IF NOT EXISTS race_entries_extra (
     training_analysis TEXT,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT uk_race_entries_extra_unique UNIQUE (race_id, horse_number),
+    PRIMARY KEY (id, race_date),
+    CONSTRAINT uk_race_entries_extra_unique UNIQUE (race_id, horse_number, race_date),
     CONSTRAINT fk_race_entries_extra_race_id FOREIGN KEY (race_id) REFERENCES races(race_id)
+) PARTITION BY RANGE (race_date);
+-- パーティション（pg_partman による自動管理）
+SELECT partman.create_parent(
+    p_parent_table => 'public.race_entries_extra',
+    p_control => 'race_date',
+    p_interval => '1 year',
+    p_premake => 2,
+    p_start_partition => '1986-01-01',
+    p_default_table => true,
+    p_jobmon => false
 );
 
 -- 4.5 race_events（レース変更イベントログ）

@@ -398,7 +398,7 @@ def parse_hr(data: bytes) -> Optional[dict[str, Any]]:
 
     JV_HR_PAY: PayTansyo[3] at 103+13*i, PayFukusyo[5] at 142+13*i, etc.
     """
-    if len(data) < 720:
+    if len(data) < 719:
         return None
     header = RECORD_ID.from_bytes(data, 0)
     if header.record_spec != "HR":

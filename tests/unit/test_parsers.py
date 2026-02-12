@@ -950,7 +950,7 @@ def test_parse_o2_minimal() -> None:
 
 def test_parse_hr_minimal() -> None:
     """parse_hr: 最小限の HR で race_id / rows（払戻種別・馬番・金額）が取れる."""
-    # HR: 720 bytes 以上。PayTansyo[3] at 0-based 102+13*i（JVData_Struct 1-based 103+13*i）
+    # HR: 719 bytes 以上（仕様上のレコード長）。PayTansyo[3] at 0-based 102+13*i（JVData_Struct 1-based 103+13*i）
     # PAY_INFO1: Umaban 2, Pay 9, Ninki 2
     base = bytearray(720)
     base[0:2] = b"HR"

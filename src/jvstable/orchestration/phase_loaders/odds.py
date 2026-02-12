@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import logging
 import time
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from sqlalchemy import text
 
 from jvstable.core.models import ReadAndSaveOptions
+from jvstable.infra.database import set_etl_watermark
 from jvstable.loaders.odds import flush_missing_race_id_summary
 from jvstable.orchestration.metrics import emit_phase_metrics, format_elapsed
 from jvstable.orchestration.phase_loaders._config import LoadConfig
@@ -122,6 +124,11 @@ def load_odds_phase(
         "データ取得完了(phase=odds, データ種別=RACE): 処理時間 %s",
         format_elapsed(elapsed),
     )
+
+    # etl_watermarks を更新（最終取得日時の記録）
+    with config.engine.begin() as conn:
+        set_etl_watermark(conn, "odds", datetime.now(timezone.utc))
+    logger.debug("etl_watermarks(phase=odds)を更新しました")
 
     # 処理完了後に progress から今回のレコード数を取得
     progress_runs = load_progress()

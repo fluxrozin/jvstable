@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import logging
 import time
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from jvstable.core.models import ReadAndSaveOptions
+from jvstable.infra.database import set_etl_watermark
 from jvstable.infra.dump_manager import cleanup_dump, make_dump_path
 from jvstable.infra.dump_reader import is_dump_complete, result_from_dump_file
 from jvstable.loaders.mining import (
@@ -131,6 +133,11 @@ def load_mining_phase(
         raise
 
     flush_mining_missing()
+
+    # etl_watermarks を更新（最終取得日時の記録）
+    with config.engine.begin() as conn:
+        set_etl_watermark(conn, "mining", datetime.now(timezone.utc))
+    logger.debug("etl_watermarks(phase=mining)を更新しました")
 
     elapsed = time.monotonic() - started_at
     return emit_phase_metrics(

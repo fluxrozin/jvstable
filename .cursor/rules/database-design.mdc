@@ -210,6 +210,7 @@ alwaysApply: true
 **パーティショニング対象（pg_partman 管理、1986年〜）**:
 
 - `race_entries`: 年単位（`race_date`カラム）
+- `race_entries_extra`: 年単位（`race_date`カラム）
 - `odds`: 年単位（`race_date`カラム）
 - `odds_win_history`: 年単位（`race_date`カラム）
 - `payouts`: 年単位（`race_date`カラム）

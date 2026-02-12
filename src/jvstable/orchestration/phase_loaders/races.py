@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import logging
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 from jvstable.core.models import ReadAndSaveOptions
+from jvstable.infra.database import set_etl_watermark
 from jvstable.loaders.courses import update_courses_manual_columns
 from jvstable.loaders.races import clear_name_caches
 from jvstable.orchestration.metrics import emit_phase_metrics, format_elapsed
@@ -134,6 +136,11 @@ def load_races_phase(
             "(phase=races) コース手入力 CSV が見つからないためスキップ: %s",
             _COURSES_MANUAL_CSV,
         )
+
+    # etl_watermarks を更新（最終取得日時の記録）
+    with config.engine.begin() as conn:
+        set_etl_watermark(conn, "races", datetime.now(timezone.utc))
+    logger.debug("etl_watermarks(phase=races)を更新しました")
 
     # 処理完了後に progress から今回のレコード数を取得
     progress_runs = load_progress()

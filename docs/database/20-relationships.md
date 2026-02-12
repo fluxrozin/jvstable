@@ -157,12 +157,12 @@ race_id VARCHAR(12) NOT NULL REFERENCES races(race_id)
 
 ### 設定しない外部キー制約
 
-| テーブル | フィールド | 参照先 | 理由 |
-|---------|-----------|--------|------|
-| `horses` | `sire_cd`, `dam_cd` 等 | `horses.horse_cd` | 自己参照による初期ロード時の循環参照回避のため |
-| `race_events` | `race_id` | `races.race_id` | イベントログの疎結合設計（後述） |
-| `race_entry_snapshots` | `race_id` | `races.race_id` | スナップショット履歴の疎結合設計（後述） |
-| `breeding_horses` | `horse_cd` | `horses.horse_cd` | コード体系が異なる場合があるため（繁殖登録番号 vs 血統登録番号） |
+| テーブル               | フィールド             | 参照先            | 理由                                                             |
+| ---------------------- | ---------------------- | ----------------- | ---------------------------------------------------------------- |
+| `horses`               | `sire_cd`, `dam_cd` 等 | `horses.horse_cd` | 自己参照による初期ロード時の循環参照回避のため                   |
+| `race_events`          | `race_id`              | `races.race_id`   | イベントログの疎結合設計（後述）                                 |
+| `race_entry_snapshots` | `race_id`              | `races.race_id`   | スナップショット履歴の疎結合設計（後述）                         |
+| `breeding_horses`      | `horse_cd`             | `horses.horse_cd` | コード体系が異なる場合があるため（繁殖登録番号 vs 血統登録番号） |
 
 **`race_events` / `race_entry_snapshots` に FK を設定しない理由**:
 
@@ -329,15 +329,15 @@ stateDiagram-v2
 
 ### 状態ごとのカラム値定義
 
-| 状態 | exception_cd | post_final_position | post_time | 定義の理由 |
-|------|--------------|---------------------|-----------|-----------|
-| **正常完走** | 0 | 1〜18 | 数値 | 正常な計測値が存在する |
-| **降着** | 0 | 変更後順位 | 数値 | 完走しており、タイムは有効 |
-| **出走取消** | 1 | NULL | NULL | 走っていないため値は存在しない |
-| **発走除外** | 2 | NULL | NULL | 同上 |
-| **競走除外** | 3 | NULL | NULL | レース直前に除外された |
-| **競走中止** | 4 | NULL | NULL | ゴールしていない |
-| **失格** | 5 | NULL | NULL | 記録が剥奪された |
+| 状態         | exception_cd | post_final_position | post_time | 定義の理由                     |
+| ------------ | ------------ | ------------------- | --------- | ------------------------------ |
+| **正常完走** | 0            | 1〜18               | 数値      | 正常な計測値が存在する         |
+| **降着**     | 0            | 変更後順位          | 数値      | 完走しており、タイムは有効     |
+| **出走取消** | 1            | NULL                | NULL      | 走っていないため値は存在しない |
+| **発走除外** | 2            | NULL                | NULL      | 同上                           |
+| **競走除外** | 3            | NULL                | NULL      | レース直前に除外された         |
+| **競走中止** | 4            | NULL                | NULL      | ゴールしていない               |
+| **失格**     | 5            | NULL                | NULL      | 記録が剥奪された               |
 
 ---
 
@@ -378,13 +378,13 @@ ORDER BY created_at ASC;
 
 ### データ品質メトリクス
 
-| メトリクス名 | 定義 | 目標値 | 閾値（警告） |
-|------------|------|--------|------------|
-| データ完全性率 | 必須フィールドがNULLでない割合 | ≥ 99.5% | < 99.0% |
-| ゴーストレコード率 | is_stub=TRUEの割合 | ≤ 0.5% | > 1.0% |
-| 残留ゴースト率 | 7日以上経過したゴーストの割合 | ≤ 5.0% | > 10.0% |
-| データ整合性率 | FK制約違反がない割合 | = 100% | < 99.9% |
-| 冗長フィールド同期率 | race_date同期率 | = 100% | < 99.9% |
+| メトリクス名         | 定義                           | 目標値  | 閾値（警告） |
+| -------------------- | ------------------------------ | ------- | ------------ |
+| データ完全性率       | 必須フィールドがNULLでない割合 | ≥ 99.5% | < 99.0%      |
+| ゴーストレコード率   | is_stub=TRUEの割合             | ≤ 0.5%  | > 1.0%       |
+| 残留ゴースト率       | 7日以上経過したゴーストの割合  | ≤ 5.0%  | > 10.0%      |
+| データ整合性率       | FK制約違反がない割合           | = 100%  | < 99.9%      |
+| 冗長フィールド同期率 | race_date同期率                | = 100%  | < 99.9%      |
 
 ---
 
@@ -404,15 +404,15 @@ ORDER BY created_at ASC;
 
 ```sql
 -- レース番号（1-14R）
-ALTER TABLE races ADD CONSTRAINT chk_race_number 
+ALTER TABLE races ADD CONSTRAINT chk_race_number
 CHECK (race_number >= 1 AND race_number <= 14);
 
 -- グレードコード（JV-Data コード表 2003）
-ALTER TABLE races ADD CONSTRAINT chk_grade_cd 
+ALTER TABLE races ADD CONSTRAINT chk_grade_cd
 CHECK (grade_cd IS NULL OR grade_cd IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' '));
 
 -- グレードコード変更前（同上）
-ALTER TABLE races ADD CONSTRAINT chk_grade_cd_before 
+ALTER TABLE races ADD CONSTRAINT chk_grade_cd_before
 CHECK (grade_cd_before IS NULL OR grade_cd_before IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' '));
 ```
 
@@ -422,39 +422,39 @@ CHECK (grade_cd_before IS NULL OR grade_cd_before IN ('A', 'B', 'C', 'D', 'E', '
 
 ```sql
 -- 着順（1-18着）
-ALTER TABLE race_entries ADD CONSTRAINT chk_post_final_position 
+ALTER TABLE race_entries ADD CONSTRAINT chk_post_final_position
 CHECK (post_final_position IS NULL OR (post_final_position >= 1 AND post_final_position <= 18));
 
 -- 馬番（1-18番、NULL=仮登録）
-ALTER TABLE race_entries ADD CONSTRAINT chk_horse_number 
+ALTER TABLE race_entries ADD CONSTRAINT chk_horse_number
 CHECK (horse_number IS NULL OR (horse_number >= 1 AND horse_number <= 18));
 
 -- 枠番（1-8枠）
-ALTER TABLE race_entries ADD CONSTRAINT chk_bracket_number 
+ALTER TABLE race_entries ADD CONSTRAINT chk_bracket_number
 CHECK (bracket_number IS NULL OR (bracket_number >= 1 AND bracket_number <= 8));
 
 -- 負担重量（40.0-80.0kg、単位0.5kg）
-ALTER TABLE race_entries ADD CONSTRAINT chk_impost_weight 
+ALTER TABLE race_entries ADD CONSTRAINT chk_impost_weight
 CHECK (impost_weight IS NULL OR (impost_weight >= 40.0 AND impost_weight <= 80.0));
 
 -- 馬体重（300-700kg）
-ALTER TABLE race_entries ADD CONSTRAINT chk_body_weight 
+ALTER TABLE race_entries ADD CONSTRAINT chk_body_weight
 CHECK (body_weight IS NULL OR (body_weight >= 300 AND body_weight <= 700));
 
 -- 同着区分
-ALTER TABLE race_entries ADD CONSTRAINT chk_post_dead_heat_type 
+ALTER TABLE race_entries ADD CONSTRAINT chk_post_dead_heat_type
 CHECK (post_dead_heat_type IS NULL OR post_dead_heat_type IN ('0', '1'));
 
 -- 同着頭数
-ALTER TABLE race_entries ADD CONSTRAINT chk_post_dead_heat_count 
+ALTER TABLE race_entries ADD CONSTRAINT chk_post_dead_heat_count
 CHECK (post_dead_heat_count IS NULL OR (post_dead_heat_count >= 0 AND post_dead_heat_count <= 2));
 
 -- レコード更新区分
-ALTER TABLE race_entries ADD CONSTRAINT chk_post_record_update_type 
+ALTER TABLE race_entries ADD CONSTRAINT chk_post_record_update_type
 CHECK (post_record_update_type IS NULL OR post_record_update_type IN ('0', '1', '2'));
 
 -- 距離（400-6000m。芝〜障害を許容。例: 中山障害4250m）
-ALTER TABLE race_entries ADD CONSTRAINT chk_distance 
+ALTER TABLE race_entries ADD CONSTRAINT chk_distance
 CHECK (distance IS NULL OR (distance >= 400 AND distance <= 6000));
 ```
 
@@ -464,7 +464,7 @@ CHECK (distance IS NULL OR (distance >= 400 AND distance <= 6000));
 
 ```sql
 -- ステータス
-ALTER TABLE horses ADD CONSTRAINT chk_horses_status 
+ALTER TABLE horses ADD CONSTRAINT chk_horses_status
 CHECK (status IS NULL OR status IN ('active', 'retired', 'deceased', 'deleted'));
 ```
 
@@ -474,7 +474,7 @@ CHECK (status IS NULL OR status IN ('active', 'retired', 'deceased', 'deleted'))
 
 ```sql
 -- レコード種別（1: コースレコード, 2: タイムレコード）
-ALTER TABLE course_records ADD CONSTRAINT chk_course_records_record_category 
+ALTER TABLE course_records ADD CONSTRAINT chk_course_records_record_category
 CHECK (record_category IN ('1', '2'));
 ```
 
@@ -484,19 +484,19 @@ CHECK (record_category IN ('1', '2'));
 
 ```sql
 -- レースの一意性
-ALTER TABLE races ADD CONSTRAINT uk_races_unique 
+ALTER TABLE races ADD CONSTRAINT uk_races_unique
 UNIQUE (year, month_day, course_cd, round_number, day_number, race_number);
 
 -- 出走馬の一意性
-ALTER TABLE race_entries ADD CONSTRAINT uk_race_entries_unique 
+ALTER TABLE race_entries ADD CONSTRAINT uk_race_entries_unique
 UNIQUE (race_id, horse_number, race_date);
 
--- 出走馬追加情報の一意性
-ALTER TABLE race_entries_extra ADD CONSTRAINT uk_race_entries_extra_unique 
-UNIQUE (race_id, horse_number);
+-- 出走馬追加情報の一意性（パーティションキー race_date を含む）
+ALTER TABLE race_entries_extra ADD CONSTRAINT uk_race_entries_extra_unique
+UNIQUE (race_id, horse_number, race_date);
 
 -- 出走馬スナップショットの一意性
-ALTER TABLE race_entry_snapshots ADD CONSTRAINT uk_race_entry_snapshots 
+ALTER TABLE race_entry_snapshots ADD CONSTRAINT uk_race_entry_snapshots
 UNIQUE (race_id, horse_number, snapshot_timing, snapshot_time);
 
 -- オッズの一意性（パーティションキー含む）
@@ -531,18 +531,18 @@ CREATE UNIQUE INDEX idx_race_entries_tentative ON race_entries (race_id, horse_c
 
 ### 8.1 トリガー一覧表
 
-| トリガー名 | テーブル | タイミング | 目的 | 関数名 |
-|-----------|---------|----------|------|--------|
-| `trg_update_descendant_pedigree` | `horses` | AFTER UPDATE（`horse_name`変更時） | 血統名称の更新伝播 | `update_descendant_pedigree()` |
-| `trg_ensure_jockey_exists_before_insert` | `race_entries` | BEFORE INSERT OR UPDATE | ゴーストレコード作成（騎手） | `ensure_jockey_exists()` |
-| `trg_ensure_trainer_exists_before_insert` | `race_entries` | BEFORE INSERT OR UPDATE | ゴーストレコード作成（調教師） | `ensure_trainer_exists()` |
-| `trg_ensure_owner_exists_before_insert` | `race_entries` | BEFORE INSERT OR UPDATE | ゴーストレコード作成（馬主） | `ensure_owner_exists()` |
-| `trg_ensure_horse_exists_before_insert` | `race_entries` | BEFORE INSERT OR UPDATE | ゴーストレコード作成（馬） | `ensure_horse_exists()` |
+| トリガー名                                | テーブル       | タイミング                         | 目的                           | 関数名                         |
+| ----------------------------------------- | -------------- | ---------------------------------- | ------------------------------ | ------------------------------ |
+| `trg_update_descendant_pedigree`          | `horses`       | AFTER UPDATE（`horse_name`変更時） | 血統名称の更新伝播             | `update_descendant_pedigree()` |
+| `trg_ensure_jockey_exists_before_insert`  | `race_entries` | BEFORE INSERT OR UPDATE            | ゴーストレコード作成（騎手）   | `ensure_jockey_exists()`       |
+| `trg_ensure_trainer_exists_before_insert` | `race_entries` | BEFORE INSERT OR UPDATE            | ゴーストレコード作成（調教師） | `ensure_trainer_exists()`      |
+| `trg_ensure_owner_exists_before_insert`   | `race_entries` | BEFORE INSERT OR UPDATE            | ゴーストレコード作成（馬主）   | `ensure_owner_exists()`        |
+| `trg_ensure_horse_exists_before_insert`   | `race_entries` | BEFORE INSERT OR UPDATE            | ゴーストレコード作成（馬）     | `ensure_horse_exists()`        |
 
 ### 8.2 ユーティリティ関数（トリガー未使用）
 
-| 関数名 | 目的 | 備考 |
-|--------|------|------|
+| 関数名                       | 目的                         | 備考                                                         |
+| ---------------------------- | ---------------------------- | ------------------------------------------------------------ |
 | `update_updated_at_column()` | `updated_at`カラムの自動更新 | 汎用関数として定義済み。必要に応じてトリガーに接続可能である |
 
 ### 8.3 トリガー詳細
@@ -581,10 +581,10 @@ CREATE UNIQUE INDEX idx_race_entries_tentative ON race_entries (race_id, horse_c
 
 ### 9.1 一覧表
 
-| プロシージャ名 | 目的 | 呼び出し方 |
-|---------------|------|-----------|
-| `refresh_training_record_race_ids()` | 調教記録と対応するレースの紐付け | `CALL refresh_training_record_race_ids()` |
-| `refresh_pedigree_closure(p_max_generation)` | 血統閉包テーブルの再構築 | `CALL refresh_pedigree_closure(4)` |
+| プロシージャ名                               | 目的                             | 呼び出し方                                |
+| -------------------------------------------- | -------------------------------- | ----------------------------------------- |
+| `refresh_training_record_race_ids()`         | 調教記録と対応するレースの紐付け | `CALL refresh_training_record_race_ids()` |
+| `refresh_pedigree_closure(p_max_generation)` | 血統閉包テーブルの再構築         | `CALL refresh_pedigree_closure(4)`        |
 
 ### 9.2 詳細
 

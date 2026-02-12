@@ -9,19 +9,19 @@
 - [レース系テーブル定義](#レース系テーブル定義)
   - [目次](#目次)
   - [1. races（レース情報）](#1-racesレース情報)
-  - [2. race\_entries（出走馬情報）](#2-race_entries出走馬情報)
-    - [post\_ticket\_pools（券種別プール情報）のデータ構造](#post_ticket_pools券種別プール情報のデータ構造)
-    - [賞金の単位（post\_prize\_money 等）](#賞金の単位post_prize_money-等)
-    - [race\_dateの同期メカニズム](#race_dateの同期メカニズム)
-    - [post\_winner\_info（1着馬(相手馬)情報）のデータ構造](#post_winner_info1着馬相手馬情報のデータ構造)
+  - [2. race_entries（出走馬情報）](#2-race_entries出走馬情報)
+    - [post_ticket_pools（券種別プール情報）のデータ構造](#post_ticket_pools券種別プール情報のデータ構造)
+    - [賞金の単位（post_prize_money 等）](#賞金の単位post_prize_money-等)
+    - [race_dateの同期メカニズム](#race_dateの同期メカニズム)
+    - [post_winner_info（1着馬(相手馬)情報）のデータ構造](#post_winner_info1着馬相手馬情報のデータ構造)
     - [ゴーストレコード作成トリガー](#ゴーストレコード作成トリガー)
     - [パーティショニング管理](#パーティショニング管理)
     - [入線順位と確定着順の仕様](#入線順位と確定着順の仕様)
-  - [3. race\_entries\_extra（出走馬追加情報）](#3-race_entries_extra出走馬追加情報)
+  - [3. race_entries_extra（出走馬追加情報）](#3-race_entries_extra出走馬追加情報)
     - [結合VIEW](#結合view)
-  - [4. race\_events（レース変更イベントログ）](#4-race_eventsレース変更イベントログ)
+  - [4. race_events（レース変更イベントログ）](#4-race_eventsレース変更イベントログ)
     - [イベント種別とペイロード構造](#イベント種別とペイロード構造)
-  - [5. race\_entry\_snapshots（出走馬スナップショット履歴）](#5-race_entry_snapshots出走馬スナップショット履歴)
+  - [5. race_entry_snapshots（出走馬スナップショット履歴）](#5-race_entry_snapshots出走馬スナップショット履歴)
     - [利用方針](#利用方針)
 
 ---
@@ -33,7 +33,7 @@ JV_RA_RACE構造体（レース詳細フォーマット仕様1272バイト）に
 ```sql
 CREATE TABLE races (
     race_id VARCHAR(12) PRIMARY KEY,  -- YYYYMMDDJJRR形式（年+月日+場コード+レース番号）
-    
+
     -- ============================================
     -- 識別・開催情報（RACE_ID / レコードヘッダー）
     -- ============================================
@@ -53,7 +53,7 @@ CREATE TABLE races (
     weight_class_cd VARCHAR(1),        -- 重量種別コード（RACE_JYOKEN.JyuryoCD）
     eligibility_codes JSONB,             -- 競走条件コード（RACE_JYOKEN.JyokenCD 5要素、各3バイト）
     graded_race_info JSONB,            -- 重賞情報（TokuNum+Nkai から生成）
-    
+
     -- レース名（RACE_INFO）
     race_name VARCHAR(200),            -- レース名本題（Hondai）
     race_name_sub VARCHAR(200),        -- レース名副題（Fukudai）
@@ -73,7 +73,7 @@ CREATE TABLE races (
     track_cd VARCHAR(2),               -- トラックコード
     course_type_cd VARCHAR(2),         -- コース区分コード
     eligibility_name VARCHAR(60),        -- 競走条件名称（地方競馬時等）
-    
+
     -- 変更前（コース・発走時刻）
     distance_before INTEGER,           -- 変更前距離
     track_cd_before VARCHAR(2),        -- 変更前トラックコード
@@ -83,7 +83,7 @@ CREATE TABLE races (
     start_time_before VARCHAR(4),      -- 変更前発走時刻
     entry_count INTEGER,               -- 登録頭数
     starter_count INTEGER,             -- 出走頭数
-    
+
     -- 天候・馬場状態（TENKO_BABA_INFO）
     weather_cd VARCHAR(1),             -- 天候コード
     track_condition_cd VARCHAR(1),    -- 芝馬場状態コード
@@ -91,7 +91,7 @@ CREATE TABLE races (
     weather_cd_before VARCHAR(1),      -- 変更前天候コード
     track_condition_cd_before VARCHAR(1),
     track_moisture_before VARCHAR(1),
-    
+
     -- ============================================
     -- 事後情報（post_プレフィックス）
     -- ============================================
@@ -111,12 +111,12 @@ CREATE TABLE races (
     post_record_type VARCHAR(1),      -- そのコースの現在のコースレコード区分（参照用）。course_records から投入
     post_record_time VARCHAR(4),      -- そのコースの現在のコースレコードタイム（参照用）。course_records から投入
     post_ticket_pools JSONB,          -- 券種別プール・返還票数（H1/H6 の HyoTotal、単位: 円）
-    
+
     -- メタデータ
     jv_created_date DATE,                -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    
+
     CONSTRAINT uk_races_unique UNIQUE (year, month_day, course_cd, round_number, day_number, race_number),
     CONSTRAINT chk_race_number CHECK (race_number >= 1 AND race_number <= 14),
     CONSTRAINT chk_grade_cd CHECK (grade_cd IS NULL OR grade_cd IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' ')),
@@ -140,18 +140,18 @@ CREATE TABLE race_entries (
     race_date DATE NOT NULL,             -- パーティションキー（races.race_date から冗長化）
     interval_days INTEGER,               -- 前走からの日数（データロード時に Python で一括計算）
     data_division VARCHAR(1),              -- データ区分（1:出走馬名表 2:出馬表 3-7:速報〜成績 9:中止 0:削除）
-    
+
     -- 検索用非正規化カラム（races から同期）
     course_cd VARCHAR(2),                -- 競馬場コード（コード表2000）
     track_cd VARCHAR(2),                  -- トラックコード（コード表2009）
     distance INTEGER,                    -- 距離（メートル）
     track_condition_cd VARCHAR(1),       -- 馬場状態コード（コード表2010）
-    
+
     -- 注意: race_name_*フィールドは冗長化していない
     -- 理由: 出馬表取得時には通常racesテーブルとのJOINが必要であり、
     --       レース名は頻繁に変更されることはないため、冗長化によるメリットが少ない
     --       レース名が必要な場合は、racesテーブルとのJOINで取得する
-    
+
     -- ============================================
     -- 事前情報
     -- ============================================
@@ -164,7 +164,7 @@ CREATE TABLE race_entries (
     coat_color_cd VARCHAR(2),            -- 毛色コード（コード表2203）
     horse_symbol_cd VARCHAR(2),           -- 馬記号コード（コード表2204）
     region_cd VARCHAR(1),                -- 東西所属コード（コード表2301）
-    
+
     -- 騎手・調教師情報
     jockey_cd VARCHAR(5),                 -- 騎手コード。jockeys.jockey_cd を参照
     jockey_name VARCHAR(34),             -- 騎手名（スナップショット、jockeys から冗長化）
@@ -178,7 +178,7 @@ CREATE TABLE race_entries (
     trainer_short_name VARCHAR(8),      -- 調教師名略称（全角4文字）
     owner_cd VARCHAR(6),                 -- 馬主コード。owners.owner_cd を参照
     owner_name VARCHAR(64),              -- 馬主名（法人格無、全角32文字相当）
-    
+
     -- 装具・負担重量
     clothing_info VARCHAR(60),            -- 服色標示（勝負服の色・模様、レーシングプログラム記載）
     blinker VARCHAR(1),                  -- ブリンカー使用区分（0:未使用 1:使用）
@@ -187,11 +187,11 @@ CREATE TABLE race_entries (
     body_weight INTEGER,                 -- 馬体重（単位: kg。999:計量不能、000:出走取消）
     weight_diff_sign VARCHAR(1),         -- 馬体重増減符号（+:増加 -:減少 スペース:その他）
     weight_diff INTEGER,                 -- 馬体重増減差（単位: kg。999:計量不能 000:前差なし）
-    
+
     -- 出走取消・競走除外
     is_cancelled BOOLEAN DEFAULT FALSE,  -- 出走取消フラグ（exception_cd から導出可能）
     exception_cd VARCHAR(1) DEFAULT '0',  -- 異常区分コード（取消・除外・中止・失格、コード表2101）
-    
+
     -- マイニング情報（DM/TM等、別レコード由来・確定値）
     post_dm_type VARCHAR(1),                  -- マイニング区分（1:前日 2:当日 3:直前）。レース確定後の確定値
     post_dm_time VARCHAR(5),                   -- マイニング予想走破タイム（9分99秒99形式）。レース確定後の確定値
@@ -199,12 +199,12 @@ CREATE TABLE race_entries (
     post_dm_error_plus VARCHAR(4),             -- マイニング予想誤差(信頼度)＋（99秒99で設定）。レース確定後の確定値
     post_dm_error_minus VARCHAR(4),            -- マイニング予想誤差(信頼度)－（99秒99で設定）。レース確定後の確定値
     running_style_type VARCHAR(1),        -- 今回レース脚質判定（1:逃 2:先 3:差 4:追 0:初期値）
-    
+
     -- オッズ・人気
     odds DECIMAL(10, 2),                  -- 単勝オッズ（999.9倍。出走取消時は初期値）
     popularity INTEGER,                   -- 単勝人気順（出走取消時は初期値）
     odds_anomaly VARCHAR(10),             -- オッズ異常検知結果（'drop':急落, 'surge':急騰, NULL:正常）
-    
+
     -- ============================================
     -- 事後情報（post_プレフィックス）
     -- ============================================
@@ -235,22 +235,22 @@ CREATE TABLE race_entries (
     post_speed_figure_nishida DECIMAL(5, 1), -- 西田式スピード指数（外部取得・https://jiro8.sakura.ne.jp/ からスクレイピング）
     post_rating_keiba_book DECIMAL(4, 1), -- 競馬ブックレイティング（外部取得・スクレイピング、0.0～100.0）
     post_pace_position_4c_ratio DECIMAL(4, 3), -- 4コーナー順位の相対位置比（派生・データロード時に Python で一括計算、ML用）
-    
+
     -- メタデータ
     jv_created_date DATE,                                            -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,  -- レコード作成日時
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,   -- レコード更新日時
-    
+
     PRIMARY KEY (id, race_date),
     CONSTRAINT uk_race_entries_unique UNIQUE (race_id, horse_number, race_date),
-    
+
     -- 外部キー制約
     CONSTRAINT fk_race_entries_race_id FOREIGN KEY (race_id) REFERENCES races(race_id),
     CONSTRAINT fk_race_entries_horse_cd FOREIGN KEY (horse_cd) REFERENCES horses(horse_cd),
     CONSTRAINT fk_race_entries_jockey_cd FOREIGN KEY (jockey_cd) REFERENCES jockeys(jockey_cd),
     CONSTRAINT fk_race_entries_trainer_cd FOREIGN KEY (trainer_cd) REFERENCES trainers(trainer_cd),
     CONSTRAINT fk_race_entries_owner_cd FOREIGN KEY (owner_cd) REFERENCES owners(owner_cd),
-    
+
     -- チェック制約
     CONSTRAINT chk_post_final_position CHECK (post_final_position IS NULL OR (post_final_position >= 1 AND post_final_position <= 18)),
     CONSTRAINT chk_horse_number CHECK (horse_number IS NULL OR (horse_number >= 1 AND horse_number <= 18)),
@@ -274,27 +274,27 @@ H1（全賭式票数）と H6（3連単票数）の HyoTotal をマージし、1
 
 ```json
 {
-  "win":              { "total": 12345600, "refund": 0 },
-  "place":            { "total": 23456700, "refund": 0 },
+  "win": { "total": 12345600, "refund": 0 },
+  "place": { "total": 23456700, "refund": 0 },
   "quinella_bracket": { "total": 34567800, "refund": 0 },
-  "quinella":         { "total": 45678900, "refund": 0 },
-  "wide":             { "total": 56789000, "refund": 100000 },
-  "exacta":           { "total": 67890100, "refund": 0 },
-  "trio":             { "total": 78901200, "refund": 0 },
-  "trifecta":         { "total": 89012300, "refund": 0 }
+  "quinella": { "total": 45678900, "refund": 0 },
+  "wide": { "total": 56789000, "refund": 100000 },
+  "exacta": { "total": 67890100, "refund": 0 },
+  "trio": { "total": 78901200, "refund": 0 },
+  "trifecta": { "total": 89012300, "refund": 0 }
 }
 ```
 
-| キー | 券種 | ソース |
-|------|------|--------|
-| `win` | 単勝 | H1 |
-| `place` | 複勝 | H1 |
-| `quinella_bracket` | 枠連 | H1 |
-| `quinella` | 馬連 | H1 |
-| `wide` | ワイド | H1 |
-| `exacta` | 馬単 | H1 |
-| `trio` | 3連複 | H1 |
-| `trifecta` | 3連単 | H6 |
+| キー               | 券種   | ソース |
+| ------------------ | ------ | ------ |
+| `win`              | 単勝   | H1     |
+| `place`            | 複勝   | H1     |
+| `quinella_bracket` | 枠連   | H1     |
+| `quinella`         | 馬連   | H1     |
+| `wide`             | ワイド | H1     |
+| `exacta`           | 馬単   | H1     |
+| `trio`             | 3連複  | H1     |
+| `trifecta`         | 3連単  | H6     |
 
 - **total**: 合計売上金額（円）
 - **refund**: 返還金額（円）。出走取消等がない場合は 0
@@ -306,10 +306,10 @@ H1（全賭式票数）と H6（3連単票数）の HyoTotal をマージし、1
 
 JV-Data の賞金は **百円単位**（本賞金・付加賞金・獲得賞金いずれも）で格納されている。DB には **円単位** で統一して保存する。
 
-| 項目 | JV-Data | DB（本設計） | ETL 変換 |
-|------|---------|--------------|----------|
-| 単位 | 百円 | 円 | 格納時に ×100 |
-| 理由 | 他システム・表示・集計との統一。DECIMAL(12,0) で億円まで表現可能。 | | |
+| 項目 | JV-Data                                                            | DB（本設計） | ETL 変換      |
+| ---- | ------------------------------------------------------------------ | ------------ | ------------- |
+| 単位 | 百円                                                               | 円           | 格納時に ×100 |
+| 理由 | 他システム・表示・集計との統一。DECIMAL(12,0) で億円まで表現可能。 |              |               |
 
 - **races.post_prize_money**（JSONB）: 着順別本賞金配列。各要素を円で格納する（ETL で百円→円に変換）。
 - **race_entries.post_prize_money**: 獲得本賞金（円）。
@@ -403,14 +403,14 @@ SELECT partman.create_parent(
 
 ### 入線順位と確定着順の仕様
 
-| ケース | is_cancelled | exception_cd | post_finish_order | post_final_position | 状態の解釈 |
-|--------|--------------|--------------|-------------------|---------------------|-----------|
-| 正常 | FALSE | '0' | 1 | 1 | 正常に完走 |
-| 取消 | TRUE | '1' | NULL | NULL | 出走取消（返還対象） |
-| 除外 | TRUE | '2','3' | NULL | NULL | 発走除外・競走除外 |
-| 降着 | FALSE | '0' | 1 | 4 | 能力は1位相当だが結果は4着 |
-| 失格 | FALSE | '5' | 1 | NULL | 1位入線だが失格 |
-| 中止 | FALSE | '4' | NULL | NULL | 競走中止（ゴールせず） |
+| ケース | is_cancelled | exception_cd | post_finish_order | post_final_position | 状態の解釈                 |
+| ------ | ------------ | ------------ | ----------------- | ------------------- | -------------------------- |
+| 正常   | FALSE        | '0'          | 1                 | 1                   | 正常に完走                 |
+| 取消   | TRUE         | '1'          | NULL              | NULL                | 出走取消（返還対象）       |
+| 除外   | TRUE         | '2','3'      | NULL              | NULL                | 発走除外・競走除外         |
+| 降着   | FALSE        | '0'          | 1                 | 4                   | 能力は1位相当だが結果は4着 |
+| 失格   | FALSE        | '5'          | 1                 | NULL                | 1位入線だが失格            |
+| 中止   | FALSE        | '4'          | NULL              | NULL                | 競走中止（ゴールせず）     |
 
 → 参照: [20-relationships.md#レース出走状態の遷移](20-relationships.md#レース出走状態の遷移)
 
@@ -418,40 +418,62 @@ SELECT partman.create_parent(
 
 ## 3. race_entries_extra（出走馬追加情報）
 
-使用頻度の低い情報を分離し、テーブルスキャン時のI/O効率を向上させる。
+使用頻度の低い情報を分離し、テーブルスキャン時のI/O効率を向上させる。`race_entries` と 1:1 対応し、同一の `race_date` パーティション戦略を共有する。
 
 ```sql
 CREATE TABLE race_entries_extra (
-    id SERIAL PRIMARY KEY,                -- 主キー（サロゲート）
+    id SERIAL,                            -- 主キー（サロゲート）。パーティションのため race_date と複合
     race_id VARCHAR(12) NOT NULL,         -- レース識別子（YYYYMMDDJJRR形式）。races.race_id を参照。race_entries と race_id + horse_number で結合
     horse_number INTEGER NOT NULL,       -- 馬番。race_entries と結合するキー
-    
+    race_date DATE NOT NULL,             -- パーティションキー（races.race_date から冗長化。race_entries と同一）
+
     -- 厩舎コメント（使用頻度が低い長文のため race_entries から分離）
     stable_comment TEXT,                 -- 厩舎コメント（調教コメント等の自由文。長文テキスト）
     stable_comment_source VARCHAR(20),   -- 厩舎コメントの出典（例: 調教映像、記者コメント、外部API等）
     stable_comment_date DATE,            -- 厩舎コメントの日付（取得日または発表日）
     discourse_evaluation VARCHAR(20),    -- 談話評価（関係者談話に基づく評価。スクレイピングで取得）
-    
+
     -- 調教情報（スクレイピングで取得）
     training_brief TEXT,                 -- 調教短評（調教内容の短い評価テキスト）
     training_analysis TEXT,              -- 調教解説（調教内容の詳細な解説テキスト）
-    
+
     -- メタデータ
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,  -- レコード作成日時
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,  -- レコード更新日時
-    
-    CONSTRAINT uk_race_entries_extra_unique UNIQUE (race_id, horse_number),
+
+    PRIMARY KEY (id, race_date),
+    CONSTRAINT uk_race_entries_extra_unique UNIQUE (race_id, horse_number, race_date),
     FOREIGN KEY (race_id) REFERENCES races(race_id)
-);
+) PARTITION BY RANGE (race_date);
+
+-- パーティション定義は [14-partitions.md](14-partitions.md) を参照。DDL は schemas/init.sql を正本とする。
 ```
 
 **インデックス定義**: `schemas/indexes.sql` を参照。
+
+### パーティショニング管理
+
+`race_entries_extra` テーブルは `race_entries` と同一の年単位パーティション（`race_date`）で管理される。`pg_partman` 拡張を使用して自動管理される。
+
+**pg_partman 設定例**:
+
+```sql
+SELECT partman.create_parent(
+    p_parent_table => 'public.race_entries_extra',
+    p_control => 'race_date',
+    p_interval => '1 year',
+    p_premake => 2,
+    p_start_partition => '1986-01-01',
+    p_default_table => true,
+    p_jobmon => false
+);
+```
 
 ### 結合VIEW
 
 ```sql
 CREATE VIEW v_race_entries_full AS
-SELECT 
+SELECT
     re.*,
     rex.stable_comment,
     rex.stable_comment_source,
@@ -460,7 +482,7 @@ SELECT
     rex.training_brief,
     rex.training_analysis
 FROM race_entries re
-LEFT JOIN race_entries_extra rex 
+LEFT JOIN race_entries_extra rex
     ON re.race_id = rex.race_id AND re.horse_number = rex.horse_number;
 ```
 
@@ -477,9 +499,9 @@ CREATE TABLE race_events (
     event_type VARCHAR(20) NOT NULL,    -- 'WEATHER', 'JOCKEY_CHANGE', 'WEIGHT', 'CANCEL', 'COURSE_CHANGE'
     happened_at TIMESTAMP WITH TIME ZONE NOT NULL,
     payload JSONB NOT NULL,
-    
+
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    
+
     PRIMARY KEY (id, happened_at)
 ) PARTITION BY RANGE (happened_at);
 
@@ -490,13 +512,13 @@ CREATE TABLE race_events (
 
 ### イベント種別とペイロード構造
 
-| イベント種別 | JV-Data | ペイロード例 | 分析用途 |
-|-------------|---------|-------------|---------|
-| WEATHER | JV_WE_WEATHER | `{"weather_cd": "3", "turf_cond": "2"}` | 天候変化によるオッズ変動分析 |
-| JOCKEY_CHANGE | JV_JC_INFO | `{"horse_no": 5, "old": "01088", "new": "05339"}` | 騎手変更直後の人気変動検知 |
-| CANCEL | JV_AV_INFO | `{"horse_no": 3, "reason": "疾病", "type": "出走取消"}` | 有力馬取消による票数流出先分析 |
-| WEIGHT | JV_WH_BATAIJYU | `[{"horse": 1, "weight": 480, "diff": +2}]` | 馬体重発表後のオッズ急変分析 |
-| COURSE_CHANGE | JV_TC_INFO | `{"type": "TIME", "old": "1530", "new": "1540"}` | 発走遅延時の影響分析 |
+| イベント種別  | JV-Data        | ペイロード例                                            | 分析用途                       |
+| ------------- | -------------- | ------------------------------------------------------- | ------------------------------ |
+| WEATHER       | JV_WE_WEATHER  | `{"weather_cd": "3", "turf_cond": "2"}`                 | 天候変化によるオッズ変動分析   |
+| JOCKEY_CHANGE | JV_JC_INFO     | `{"horse_no": 5, "old": "01088", "new": "05339"}`       | 騎手変更直後の人気変動検知     |
+| CANCEL        | JV_AV_INFO     | `{"horse_no": 3, "reason": "疾病", "type": "出走取消"}` | 有力馬取消による票数流出先分析 |
+| WEIGHT        | JV_WH_BATAIJYU | `[{"horse": 1, "weight": 480, "diff": +2}]`             | 馬体重発表後のオッズ急変分析   |
+| COURSE_CHANGE | JV_TC_INFO     | `{"type": "TIME", "old": "1530", "new": "1540"}`        | 発走遅延時の影響分析           |
 
 ---
 
@@ -512,9 +534,9 @@ CREATE TABLE race_entry_snapshots (
     snapshot_timing VARCHAR(12) NOT NULL,  -- 'pre_race', 'post_race'
     snapshot_time TIMESTAMP WITH TIME ZONE NOT NULL,
     payload JSONB NOT NULL,
-    
+
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    
+
     CONSTRAINT uk_race_entry_snapshots UNIQUE (race_id, horse_number, snapshot_timing, snapshot_time),
     PRIMARY KEY (id, snapshot_time)
 ) PARTITION BY RANGE (snapshot_time);

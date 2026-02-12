@@ -228,6 +228,9 @@ class PhaseContext:
             logger.exception("出走別着度数バッファのクローズに失敗しました")
             raise
         finally:
+            self.db_elapsed_total += (
+                self.stats_buf.db_elapsed_total if self.stats_buf else 0.0
+            )
             self.stats_buf = None
 
     def close_race_stream(self) -> None:

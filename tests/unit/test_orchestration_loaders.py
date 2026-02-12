@@ -7,6 +7,9 @@ from unittest.mock import MagicMock, patch
 
 from jvstable.orchestration.phase_loaders._config import ExecutionContext, LoadConfig
 from jvstable.orchestration.phase_loaders.masters import load_masters_phase
+from jvstable.orchestration.phase_loaders.mining import load_mining_phase
+from jvstable.orchestration.phase_loaders.odds import load_odds_phase
+from jvstable.orchestration.phase_loaders.races import load_races_phase
 from tests.helpers import make_dump_result
 
 
@@ -214,3 +217,117 @@ def test_load_masters_phase_falls_back_to_1986() -> None:
     assert calls[0].kwargs["fromtime"] == "19860101000000"
     assert calls[1].kwargs["dataspec"] == "DIFN"
     assert calls[1].kwargs["fromtime"] == "19860101000000"
+
+
+# --- races フェーズ ---
+
+
+def test_load_races_phase_updates_watermark() -> None:
+    """races フェーズ完了時に etl_watermarks が更新される."""
+    engine = MagicMock()
+    api = MagicMock()
+
+    config = LoadConfig(
+        engine=engine,
+        api=api,
+        start_date=date(2024, 1, 1),
+        end_date=date(2024, 1, 31),
+        phase="races",
+        fromtime="20231231000000",
+        option=1,
+    )
+
+    with (
+        patch(
+            "jvstable.orchestration.phase_loaders.races.load_progress",
+            return_value={},
+        ),
+        patch(
+            "jvstable.orchestration.phase_loaders.races.set_etl_watermark",
+        ) as mock_watermark,
+    ):
+        load_races_phase(
+            config, 0.0, readcount=0, downloadcount=0, lastfiletimestamp=""
+        )
+
+    mock_watermark.assert_called_once()
+    args = mock_watermark.call_args[0]
+    assert args[1] == "races"  # phase
+
+
+# --- odds フェーズ ---
+
+
+def test_load_odds_phase_updates_watermark() -> None:
+    """odds フェーズ完了時に etl_watermarks が更新される."""
+    engine = MagicMock()
+    api = MagicMock()
+
+    config = LoadConfig(
+        engine=engine,
+        api=api,
+        start_date=date(2024, 1, 1),
+        end_date=date(2024, 1, 31),
+        phase="odds",
+        fromtime="20231231000000",
+        option=1,
+    )
+
+    with (
+        patch(
+            "jvstable.orchestration.phase_loaders.odds.load_progress",
+            return_value={},
+        ),
+        patch(
+            "jvstable.orchestration.phase_loaders.odds.set_etl_watermark",
+        ) as mock_watermark,
+        patch(
+            "jvstable.orchestration.phase_loaders.odds.flush_missing_race_id_summary",
+        ),
+    ):
+        load_odds_phase(config, 0.0, readcount=0, downloadcount=0, lastfiletimestamp="")
+
+    mock_watermark.assert_called_once()
+    args = mock_watermark.call_args[0]
+    assert args[1] == "odds"  # phase
+
+
+# --- mining フェーズ ---
+
+
+def test_load_mining_phase_updates_watermark() -> None:
+    """mining フェーズ完了時に etl_watermarks が更新される."""
+    engine = MagicMock()
+    api = MagicMock()
+    api.dump_data.return_value = make_dump_result(return_code=0, read_count=0)
+
+    config = LoadConfig(
+        engine=engine,
+        api=api,
+        start_date=date(2024, 1, 1),
+        end_date=date(2024, 1, 31),
+        phase="mining",
+        fromtime="20231231000000",
+        option=1,
+    )
+
+    with (
+        patch(
+            "jvstable.orchestration.phase_loaders.mining.load_progress",
+            return_value={},
+        ),
+        patch(
+            "jvstable.orchestration.phase_loaders.mining.set_etl_watermark",
+        ) as mock_watermark,
+        patch(
+            "jvstable.orchestration.phase_loaders.mining.cleanup_dump",
+        ),
+        patch(
+            "jvstable.orchestration.phase_loaders.mining.flush_mining_missing",
+        ),
+    ):
+        load_mining_phase(config, 0.0)
+
+    mock_watermark.assert_called_once()
+    args = mock_watermark.call_args[0]
+    assert args[1] == "mining"  # phase

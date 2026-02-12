@@ -135,7 +135,8 @@ def _get_dates_missing_race_names(*, setup: bool = False) -> list[date]:
 def _save_danwa_to_db(entries: list[DanwaEntry]) -> int:
     """スクレイピングした談話を race_entries_extra テーブルに保存する.
 
-    UPSERT で (race_id, horse_number) の一意制約に基づき挿入または更新する。
+    UPSERT で (race_id, horse_number, race_date) の一意制約に基づき挿入または更新する。
+    race_date は races テーブルから取得する（冗長化フィールドの同期ルール）。
 
     Args:
         entries: 談話エントリーのリスト
@@ -158,12 +159,15 @@ def _save_danwa_to_db(entries: list[DanwaEntry]) -> int:
             result = conn.execute(
                 text(
                     "INSERT INTO race_entries_extra "
-                    "  (race_id, horse_number, discourse_evaluation,"
+                    "  (race_id, horse_number, race_date,"
+                    "   discourse_evaluation,"
                     "   stable_comment_source, stable_comment) "
                     "VALUES "
-                    "  (:race_id, :horse_number, :discourse_evaluation,"
+                    "  (:race_id, :horse_number,"
+                    "   (SELECT race_date FROM races WHERE race_id = :race_id),"
+                    "   :discourse_evaluation,"
                     "   :stable_comment_source, :stable_comment) "
-                    "ON CONFLICT (race_id, horse_number) DO UPDATE SET "
+                    "ON CONFLICT (race_id, horse_number, race_date) DO UPDATE SET "
                     "  discourse_evaluation = EXCLUDED.discourse_evaluation,"
                     "  stable_comment_source = EXCLUDED.stable_comment_source,"
                     "  stable_comment = EXCLUDED.stable_comment"
