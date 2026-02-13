@@ -107,8 +107,7 @@
 | post_last_3f_time (DECIMAL), post_last_4f_time | ✅ | SE から投入 |
 | post_winner_horse_cd, post_winner_info (JSONB), post_time_diff_sec, post_record_update_type | ✅ | SE パーサで取得し投入 |
 | post_speed_figure (DECIMAL) | 📐 派生 | `refresh-derived` CLI → `update_post_speed_figure()` で一括計算（50-ml-features 定義） |
-| post_speed_figure_nishida (DECIMAL(5,1)) | 🌐 スクレイピング | 西田式スピード指数。JV-Data に該当フィールドなし。外部サイトからスクレイピングで取得 |
-| post_rating_keiba_book (DECIMAL(4,1)) | 🌐 スクレイピング | 競馬ブックレイティング。JV-Data に該当フィールドなし。`scrape --source keibabook` で投入 |
+| post_speed_figure_nishida (DECIMAL(6,2)) | 🌐 スクレイピング | 西田式スピード指数。JV-Data に該当フィールドなし。外部サイトからスクレイピングで取得 |
 | post_pace_position_4c_ratio (DECIMAL) | 📐 派生 | `refresh-derived` CLI → `update_post_pace_position_4c_ratio()` で一括計算（50-ml-features 定義） |
 | jv_created_date (DATE) | ✅ | パーサで JV-Data ヘッダから取得し投入 |
 | created_at, updated_at | ✅ | DEFAULT / ON CONFLICT |
@@ -328,7 +327,7 @@
 - **速報更新**: `body_weight` 等は WH、`jockey_cd` 等は JC、`exception_cd`/`is_cancelled` は AV で更新
 - **派生カラム**: `interval_days`, `post_speed_figure`, `post_pace_position_4c_ratio` は `refresh-derived` CLI で一括計算（`orchestration/derived_columns.py`）
 - **リアルタイム**: `odds_anomaly` は `realtime` コマンドでのみ投入
-- **スクレイピング**: `post_speed_figure_nishida`, `post_rating_keiba_book` は外部サイトからスクレイピングで補完
+- **スクレイピング**: `post_speed_figure_nishida` は外部サイトからスクレイピングで補完
 
 ### 3. courses
 
@@ -382,11 +381,10 @@
 | 1 | races | weather_cd_before, track_condition_cd_before, track_moisture_before | ⏱ 速報時のみ | WE 取得フローで投入済み。過去分はスクレイピングが必要 |
 | 2 | races | race_name_netkeiba | 🌐 スクレイピング | `scrape` CLI で投入。実装済み |
 | 3 | race_entries | post_speed_figure_nishida | 🌐 スクレイピング | 西田式スピード指数。外部サイトからスクレイピング |
-| 4 | race_entries | post_rating_keiba_book | 🌐 スクレイピング | 競馬ブックレイティング。`scrape --source keibabook` で投入 |
-| 5 | race_entries | odds_anomaly | 🔄 リアルタイム | `realtime` コマンドでのみ投入 |
-| 6 | courses | course_name, straight_distance, elevation_diff, rotation_direction, full_gate | 📄 設計のみ | Phase 2 で外部データから補完 |
-| 7 | training_records | evaluation_rank, training_comment | ⚠️ 未投入 | JV 構造体に該当なし。外部データ（スクレイピング）で補完が必要 |
-| 8 | training_records | race_id | 📐 プロシージャ | `refresh_training_record_race_ids()` で推定更新。実装済み |
+| 4 | race_entries | odds_anomaly | 🔄 リアルタイム | `realtime` コマンドでのみ投入 |
+| 5 | courses | course_name, straight_distance, elevation_diff, rotation_direction, full_gate | 📄 設計のみ | Phase 2 で外部データから補完 |
+| 6 | training_records | evaluation_rank, training_comment | ⚠️ 未投入 | JV 構造体に該当なし。外部データ（スクレイピング）で補完が必要 |
+| 7 | training_records | race_id | 📐 プロシージャ | `refresh_training_record_race_ids()` で推定更新。実装済み |
 
 ---
 

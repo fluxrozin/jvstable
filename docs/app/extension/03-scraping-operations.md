@@ -58,6 +58,50 @@ uv run playwright install chromium
 
 NordVPN 経由でスクレイピングを実行する。詳細は [02-scraping-architecture.md](02-scraping-architecture.md) 参照。
 
+#### 前提条件
+
+- Docker および Docker Compose がインストール済みであること
+- `.env` ファイルに必要な環境変数が設定済みであること（`.env.example` を参照）
+
+必須の環境変数は以下の通りである。
+
+| 環境変数 | 説明 |
+|---------|------|
+| `NORDVPN_TOKEN` | NordVPN のアクセストークン |
+| `NETKEIBA_USERNAME` / `NETKEIBA_PASSWORD` | netkeiba のログイン情報 |
+| `KEIBABOOK_USERNAME` / `KEIBABOOK_PASSWORD` | 競馬ブックのログイン情報 |
+| `DB_USER` / `DB_PASSWORD` / `DB_NAME` | PostgreSQL の接続情報 |
+
+#### イメージのビルド
+
+`Dockerfile.scraper` を使用してイメージをビルドする。ビルドコンテキストはプロジェクトルートである。
+
+```bash
+# scraper イメージをビルド（初回または Dockerfile・ソースコード変更時）
+docker-compose build scraper
+```
+
+ビルドの主な処理内容は以下の通りである。
+
+1. **ベースイメージ**: Ubuntu 24.04
+2. **NordVPN CLI** のインストール（iptables を legacy モードに切り替え）
+3. **Playwright の依存ライブラリ**（libnss3, libgbm1 等）のインストール
+4. **uv** のインストール（astral-sh 公式イメージからコピー）
+5. **Python 依存関係**のインストール（`uv sync --no-dev` で `uv.lock` に基づく再現性を確保）
+6. **Playwright Chromium** のインストール（`playwright install chromium`）
+
+ソースコード（`src/`）や依存関係（`pyproject.toml`, `uv.lock`）を変更した場合は再ビルドが必要である。Docker のレイヤーキャッシュにより、依存関係に変更がなければ `uv sync` 以降のステップはキャッシュが効く。
+
+#### コンテナの実行
+
+`docker-compose run` でコンテナを起動する。コンテナは `entrypoint.sh` により以下の手順で初期化される。
+
+1. TUN デバイスの確認・作成
+2. NordVPN デーモンの起動と待機
+3. ネットワーク診断（疎通確認）
+4. NordVPN 設定（OpenVPN TCP モード、ファイアウォール無効化）
+5. アプリケーション（`python3 -m jvstable.cli.scrape`）の実行
+
 ```bash
 # 日次（デフォルト: ±3日の未取得分）
 docker-compose run --rm scraper
@@ -67,6 +111,24 @@ docker-compose run --rm -e SCRAPE_SETUP=1 scraper
 
 # 特定のソースのみ実行
 docker-compose run --rm -e SCRAPE_SOURCE=netkeiba scraper
+```
+
+#### コンテナの設定
+
+`docker-compose.yml` の `scraper` サービスには以下の設定が含まれている。
+
+| 設定 | 値 | 理由 |
+|------|-----|------|
+| `cap_add` | `NET_ADMIN`, `NET_RAW`, `SYS_MODULE` | NordVPN が iptables・TUN デバイスを操作するため |
+| `sysctls` | `net.ipv6.conf.all.disable_ipv6=0` | NordVPN の IPv6 対応 |
+| `devices` | `/dev/net/tun` | VPN トンネルデバイス |
+| `restart` | `no` | ワンショット実行（タスクスケジューラから起動） |
+
+ボリュームマウントにより、ログとセッションファイルがホスト側に永続化される。
+
+```text
+./logs      → /app/logs       （実行ログ）
+./sessions  → /app/sessions   （セッションファイル）
 ```
 
 ### 2.3 NAS タスクスケジューラでの定期実行（日次）
@@ -118,33 +180,28 @@ docker-compose run --rm scraper >> /volume1/docker/jvstable/logs/scraper-cron.lo
 | `--session-dir DIR` | セッション保存先ディレクトリ | 環境変数 `BROWSER_STORAGE_STATE_DIR` |
 | `--date YYYY-MM-DD` | 指定日のデータを取得する（省略時は DB の未取得分を自動検出） | なし（自動検出） |
 | `--race-id RACE_ID` | 指定レース（12桁）の談話を取得する。`--source keibabook` と併用推奨 | なし |
-| `--setup` | 全期間の未取得分を対象とする（初回バックフィル用） | `false`（±3日のみ） |
+| `--setup` | 全期間を対象とする（初回バックフィル用） | `false`（±3日のみ） |
+| `--force` / `--no-force` | 既取得分も含めて再取得し上書きする（既定: **有効**）。`--no-force` で未取得分のみに限定 | `true`（強制上書き） |
 | `--log-file PATH` | ログ出力先ファイル | なし |
 
-**取得対象の優先順位**: `--race-id` > `--date` > 自動検出（`--setup` の有無で対象範囲が変わる）。
+**取得対象の優先順位**: `--race-id` > `--date` > 自動検出（`--setup` / `--no-force` の有無で対象範囲が変わる）。
+
+**デフォルト動作（強制上書き）**: スクレイピングデータは外部サイト側で更新されることがあるため、デフォルトで強制上書きモード（`--force`）が有効である。対象範囲内の全レースを再取得し、最新の値で上書きする。DB 書き込みは UPSERT/UPDATE であるため、再取得は安全である。`--no-force` を指定すると旧来の「未取得分のみ」動作に戻る。Docker 環境では環境変数 `SCRAPE_NO_FORCE=1` で無効化できる。
 
 ### 2.5 使用例
 
+#### ローカル実行
+
+ローカル環境では `--skip-vpn` で VPN をスキップし、`--no-headless` でブラウザを表示して目視確認できる。`--session-dir` でセッションを永続化すると再ログインを省略できる。
+
 ```powershell
-# --- 初回バックフィル（--setup: 全期間の未取得分） ---
-
-# 全サイトの全未取得分を一括取得（Docker）
-docker-compose run --rm -e SCRAPE_SETUP=1 scraper
-
-# ローカルで初回バックフィル
-uv run jvstable scrape --setup --skip-vpn --session-dir ./sessions
-
-# --- 日次（デフォルト: ±3日の未取得分） ---
-
-# 日次更新（Docker / NAS タスクスケジューラから実行）
-docker-compose run --rm scraper
-
-# ローカルで日次更新
+# 日次更新（±3日、強制上書き有効 — デフォルト）
 uv run jvstable scrape --skip-vpn --session-dir ./sessions
 
-# --- 指定日・指定レース ---
+# 初回バックフィル（全期間）
+uv run jvstable scrape --setup --skip-vpn --session-dir ./sessions
 
-# 指定日のレース名だけ取得（ローカル開発）
+# 指定日のレース名を取得（netkeiba のみ、ブラウザ表示）
 uv run jvstable scrape --source netkeiba --date 2021-06-12 --skip-vpn --no-headless
 
 # 競馬ブック：特定レースの談話を取得
@@ -152,6 +209,39 @@ uv run jvstable scrape --source keibabook --race-id 202101010101 --skip-vpn --no
 
 # 競馬ブック：指定日の全レースの談話を取得
 uv run jvstable scrape --source keibabook --date 2021-02-13 --skip-vpn --no-headless --session-dir ./sessions
+
+# 未取得分のみ（リクエスト数を抑えたい場合）
+uv run jvstable scrape --no-force --skip-vpn --session-dir ./sessions
+
+# 全期間の未取得分のみ
+uv run jvstable scrape --setup --no-force --skip-vpn --session-dir ./sessions
+```
+
+#### Docker コンテナ実行
+
+Docker 環境では環境変数で動作モードを制御する。CLI オプションとの対応は以下の通りである。
+
+| CLI オプション | 環境変数 |
+|---------------|---------|
+| `--setup` | `SCRAPE_SETUP=1` |
+| `--no-force` | `SCRAPE_NO_FORCE=1` |
+| `--source` | `SCRAPE_SOURCE=netkeiba` 等 |
+
+```bash
+# 日次更新（±3日、強制上書き有効 — デフォルト）
+docker-compose run --rm scraper
+
+# 初回バックフィル（全期間）
+docker-compose run --rm -e SCRAPE_SETUP=1 scraper
+
+# 特定のソースのみ実行
+docker-compose run --rm -e SCRAPE_SOURCE=netkeiba scraper
+
+# 未取得分のみ（リクエスト数を抑えたい場合）
+docker-compose run --rm -e SCRAPE_NO_FORCE=1 scraper
+
+# 全期間の未取得分のみ
+docker-compose run --rm -e SCRAPE_SETUP=1 -e SCRAPE_NO_FORCE=1 scraper
 ```
 
 ---
@@ -298,6 +388,7 @@ SCRAPE_METRICS {"source": "netkeiba", "fetched": 100, "errors": 2, "elapsed_sec"
 | `SCRAPE_SOURCE` | 対象サイト（Docker 用） | `all` |
 | `SCRAPE_RATE_LIMIT_SEC` | レート制限秒数（Docker 用） | `2` |
 | `SCRAPE_SETUP` | `1` / `true` で全期間を対象とする（Docker 用、初回バックフィル） | なし（±3日） |
+| `SCRAPE_NO_FORCE` | `1` / `true` で未取得分のみに限定する（Docker 用）。デフォルトは強制上書き | なし（強制上書き） |
 
 ---
 

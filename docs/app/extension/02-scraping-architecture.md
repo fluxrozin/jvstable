@@ -306,7 +306,7 @@ JV-Data のレース名は正式名称（「3歳以上1勝クラス」等）だ�
 
 ### 6.2 データソース
 
-netkeiba のレース一覧ページ（公開ページ、ログイン不要）からレース名を取得する。
+netkeiba のレース一覧ページ（公開ページ、ログイン不要）からレース名を取得する。ログイン不要のページであるが、ログイン状態で取得する。
 
 ```text
 URL: https://race.netkeiba.com/top/race_list.html?kaisai_date=YYYYMMDD
@@ -340,17 +340,23 @@ HTML 構造（`#RaceTopRace` 内）:
    初回（--setup）:
      SELECT DISTINCT race_date FROM races
      WHERE race_name_netkeiba IS NULL
+     ORDER BY race_date DESC
 
-2. 日付ごとにスクレイピング
+2. 日付ごとにスクレイピング（日付の新しい順から古い順に処理する）
    GET race_list.html?kaisai_date=YYYYMMDD
    → #RaceTopRace 内の a[href*="race_id="] を解析
-   → (race_id, race_name) のペアを抽出
+   → (netkeiba_race_id, race_name) のペアを抽出
 
-3. DB 更新
+3. race_id 変換
+   netkeiba で得た netkeiba_race_id は netkeiba 形式であるため、
+   v_race_external_ids ビューを用いて JV-Link 形式の race_id に変換する
+   （ビュー側で CANCELLED 除外済みのため、利用側での追加フィルタは不要）
+
+4. DB 更新
    UPDATE races SET race_name_netkeiba = :race_name
    WHERE race_id = :race_id
 
-4. 次の日付へ（ランダム遅延 1.0〜3.0 秒）
+5. 次の日付へ（ランダム遅延 1.0〜3.0 秒）
 ```
 
 ### 6.4 冪等性と耐障害性
@@ -359,6 +365,7 @@ HTML 構造（`#RaceTopRace` 内）:
 - **部分補完**: 1 日 12 レース中 1 件でも NULL なら、その日を再スクレイピング
 - **耐障害性**: 1 日分の取得失敗でも全体を停止せず、ログに記録して次の日付へ進む
 - **重複排除**: ページ内の同一 `race_id` リンクは `seen_ids` で除外
+- **ページ不存在**: HTTP ステータス 400 以上（404 Not Found 等）の場合は空リストを返し、警告ログを記録して次の日付へ進む。0 件取得の場合も警告ログを出力する
 
 ### 6.5 保存先
 
@@ -399,15 +406,17 @@ HTML 構造（`#RaceTopRace` 内）:
 | 09 | 阪神 | 01 |
 | 10 | 小倉 | 03 |
 
-変換は `race_id_to_keibabook()` 関数（`keibabook.py`）で行う。DB には JV-Data 形式の race_id を保存し、競馬ブックへのアクセス時のみ変換する。
+実際の変換は `v_race_external_ids` ビューを用いて、`race_id` から `keibabook_race_id` を取得する。DB には JV-Data 形式の race_id を保存し、競馬ブックへのアクセス時のみ変換する。
 
 ### 7.3 データソース
 
-競馬ブックの談話ページ（会員限定）からデータを取得する。
+競馬ブックの 3 種類のページ（いずれも会員限定）からデータを取得する。
+
+#### 7.3.1 談話ページ
 
 ```text
-URL: https://s.keibabook.co.jp/cyuou/danwa/0/{kb_race_id}
-（kb_race_id は競馬ブック形式に変換済みの ID）
+URL: https://s.keibabook.co.jp/cyuou/danwa/0/{keibabook_race_id}
+（keibabook_race_id は v_race_external_ids ビューで取得した競馬ブック形式の ID）
 ```
 
 HTML 構造（`<table class="default danwa">` 内）:
@@ -429,31 +438,79 @@ HTML 構造（`<table class="default danwa">` 内）:
 
 - 馬番 — 馬情報行の 2 列目
 - 評価記号 — 談話テキストの先頭文字（◎○▲△× 等）→ `discourse_evaluation`
-- コメント出典 — 【】で囲まれた部分（例: 矢野助手）→ `stable_comment_source`
-- コメント本文 — 【】の後ろの文章 → `stable_comment`
+- コメント出典 — テキスト内の「師」「助手」で終わる単語を抽出（例: `矢野助手`, `斎藤誠師`）→ `stable_comment_source`
+  - 【矢野助手】形式（括弧内）と「斎藤誠師――」形式（本文中）の両方に対応する
+- コメント本文 — 元のテキスト全体を変更せずに保持 → `stable_comment`
+
+#### 7.3.2 調教ページ
+
+```text
+URL: https://s.keibabook.co.jp/cyuou/cyokyo/0/{keibabook_race_id}
+（keibabook_race_id は談話ページと同一の ID を使用）
+```
+
+HTML 構造:
+
+```html
+<tr>
+  <td class="waku"><p class="waku1">1</p></td>
+  <td class="umaban">1</td>                          <!-- 馬番 -->
+  <td class="kbamei"><a href="/db/uma/0936331">ルパヴィヨン</a></td>
+  <td class="tanpyo">一息入るも上々</td>                  <!-- 短評 -->
+  <td class="yajirusi"><span class="kakusuji2keta">→</span></td>
+</tr>
+<tr>
+  <td colspan="5">
+    <!-- 調教タイム等（省略） -->
+    <div class="semekaisetu">
+      <span class="semekaisetu-title">攻め解説</span>
+      <p>スピード感のある走り。あとは滞在で落ち着きがあれば</p>
+    </div>
+  </td>
+</tr>
+```
+
+- 馬番 — `td.umaban` のテキスト
+- 短評 — `td.tanpyo` のテキスト → `training_brief`
+- 攻め解説 — `div.semekaisetu > p` のテキスト → `training_analysis`
 
 ### 7.4 処理フロー
 
 ```text
 1. 取得対象の決定（優先順位: --race-id > --date > 自動検出）
-   a. --race-id: 指定レースのみ（JV-Data 形式）
-   b. --date:    指定日の全 race_id を DB から取得
+   いずれの場合も v_race_external_ids ビュー経由で
+   (race_id, keibabook_race_id) のペアを取得する。
+   a. --race-id: 指定 race_id のビュー検索（非中央競馬は対象外）
+   b. --date:    指定日のビュー全件取得
    c. 自動検出（対象範囲は --setup の有無で変わる）:
-      race_entries の頭数と race_entries_extra の件数が不一致の race_id を検出
+      race_entries の頭数と race_entries_extra の件数が不一致の race_id を
+      ビューと JOIN して検出
       日次（デフォルト）: ±3 日間の不完全なレース
       初回（--setup）:   全期間の不完全なレース
 
-2. レースごとにスクレイピング
-   race_id_to_keibabook() で JV-Data → 競馬ブック形式に変換
-   GET /cyuou/danwa/0/{kb_race_id}
-   → <table class="danwa"> をパース
-   → 馬番ごとに (discourse_evaluation, stable_comment_source, stable_comment) を抽出
+2. ビューから取得した keibabook_race_id を用いてスクレイピング
+   （ビュー側で CANCELLED 除外・JRA 中央競馬フィルタ済み）
 
-3. DB 保存（UPSERT）
-   INSERT INTO race_entries_extra ... ON CONFLICT (race_id, horse_number) DO UPDATE SET ...
-   → stable_comment_date は取得日（CURRENT_DATE）を設定
+3. レースごとにスクレイピング（談話 + 調教の 2 ページ）
 
-4. 次のレースへ（ランダム遅延 1.0〜3.0 秒）
+   3a. 談話ページ
+       GET /cyuou/danwa/0/{keibabook_race_id}
+       → <table class="danwa"> をパース
+       → 馬番ごとに (discourse_evaluation, stable_comment_source, stable_comment) を抽出
+
+   3b. 調教ページ
+       GET /cyuou/cyokyo/0/{keibabook_race_id}
+       → td.umaban で馬番、td.tanpyo で短評、div.semekaisetu > p で攻め解説を抽出
+       → 馬番ごとに (training_brief, training_analysis) を抽出
+
+4. DB 保存（UPSERT）
+   race_entries_extra:
+     INSERT INTO race_entries_extra ... ON CONFLICT (race_id, horse_number) DO UPDATE SET ...
+     → 談話カラム（discourse_evaluation, stable_comment_source, stable_comment, stable_comment_date）
+     → 調教カラム（training_brief, training_analysis）
+     → stable_comment_date は取得日（CURRENT_DATE）を設定
+
+5. 次のレースへ（ランダム遅延 1.0〜3.0 秒）
 ```
 
 ### 7.5 冪等性と耐障害性
@@ -461,6 +518,8 @@ HTML 構造（`<table class="default danwa">` 内）:
 - **冪等**: UPSERT により同一 `(race_id, horse_number)` への再実行は上書き更新になる
 - **不完全検出**: `race_entries`（出走馬）の頭数と `race_entries_extra`（談話）の件数を比較し、件数が一致しないレースを対象とする
 - **耐障害性**: 1 レース分の取得失敗でも全体を停止せず、ログに記録して次のレースへ進む
+- **ページ不存在**: HTTP ステータス 400 以上（404 Not Found 等）の場合は空リストを返し、警告ログを記録して次のレースへ進む。談話テーブル（`<table class="danwa">`）、調教データ（`td.umaban`）が見つからない場合も同様に警告ログを出力して空リストを返す
+- **部分取得**: 談話・調教の 2 ページは独立して取得する。一部が失敗しても他の結果は保存する
 
 ### 7.6 保存先
 
@@ -470,12 +529,95 @@ HTML 構造（`<table class="default danwa">` 内）:
 | `race_entries_extra` | `stable_comment_source` | `VARCHAR(20)` | コメント出典（例: 矢野助手、中舘師） |
 | `race_entries_extra` | `stable_comment` | `TEXT` | コメント本文 |
 | `race_entries_extra` | `stable_comment_date` | `DATE` | 取得日 |
+| `race_entries_extra` | `training_brief` | `TEXT` | 調教短評（例: 一息入るも上々） |
+| `race_entries_extra` | `training_analysis` | `TEXT` | 攻め解説（例: スピード感のある走り。…） |
 
 ---
 
-## 8. メリット・デメリット
+## 8. スピード指数スクレイピング（競馬新聞＆スピード指数）
 
-### 8.1 メリット
+### 8.1 概要
+
+西田式スピード指数を [競馬新聞＆スピード指数](https://jiro8.sakura.ne.jp/) から取得し、`race_entries.post_speed_figure_nishida` カラムに保存する。ログイン不要の公開サイトである。
+
+### 8.2 データソース
+
+```text
+URL: https://jiro8.sakura.ne.jp/index.php?code={nishida_race_id}
+（nishida_race_id は v_race_external_ids ビューで取得した 10 桁の ID）
+```
+
+HTML 構造（`table.c1` 内）:
+
+```html
+<!-- 2行目: 馬番（馬番が大きい順に右から左へ並ぶ） -->
+<tr>
+  <td class="c22">16</td>
+  <td class="c32">15</td>
+  <!-- ... -->
+  <td class="c22">2</td>
+  <td class="c32">1</td>
+  <td class="c57">馬番</td>
+</tr>
+
+<!-- 17行目: スピード指数（馬番と同じ順序で並ぶ。ラベルは空） -->
+<tr>
+  <td class="c27">64.42</td>
+  <td class="c37">72.38</td>
+  <!-- ... -->
+  <td class="c27">75.84</td>
+  <td class="c37">62.96</td>
+  <td nowrap="" class="c53"></td>
+</tr>
+```
+
+- `table.c1` の 2 行目（`馬番` ラベル行）で馬番の並び順を取得する
+- 17 行目（1-indexed）の各 `<td>` がスピード指数値である（ラベル列は空）
+- 馬番は大きい順（降順）に並んでおり、最後の `<td>` はラベル列（テキストなし）である
+- 2 行目の馬番と 17 行目のスピード指数を位置で対応付けて取得する
+
+### 8.3 処理フロー
+
+```text
+1. 取得対象の決定
+   レース名・談話と同様の優先順位（--race-id > --date > 自動検出）
+
+2. race_id 変換
+   v_race_external_ids ビューで race_id → nishida_race_id に変換
+   （ビュー側で CANCELLED 除外・JRA 中央競馬フィルタ済み）
+
+3. レースごとにスクレイピング
+   GET https://jiro8.sakura.ne.jp/index.php?code={nishida_race_id}
+   → table.c1 の 2 行目から馬番一覧を取得
+   → table.c1 の 17 行目からスピード指数を取得
+   → 馬番ごとに (post_speed_figure_nishida) を抽出
+
+4. DB 保存
+   UPDATE race_entries SET post_speed_figure_nishida = :speed_figure
+   WHERE race_id = :race_id AND horse_number = :horse_number
+
+5. 次のレースへ（ランダム遅延 1.0〜3.0 秒）
+```
+
+### 8.4 冪等性と耐障害性
+
+- **冪等**: UPDATE による上書きのため、同一レースへの再実行は最新値で更新される
+- **耐障害性**: 1 レース分の取得失敗でも全体を停止せず、ログに記録して次のレースへ進む
+- **ページ不存在**: HTTP ステータス 400 以上の場合やテーブルが見つからない場合は空リストを返し、警告ログを記録して次のレースへ進む
+- **フォールバック検出**: 存在しないレースIDを指定した場合、サイトは別レースのページを表示する（404 を返さない）。HTML 取得後に `<nobr>` タグ内の「{回次}回{会場名}{日次}日 {レース番号}R」を `nishida_race_id` と照合し、不一致の場合は空リストを返して次のレースへ進む（`_verify_race_identity()`）
+- **データ未登録**: スピード指数が空（レース前など）の場合はスキップする
+
+### 8.5 保存先
+
+| テーブル | カラム | 型 | 説明 |
+|---------|--------|-----|------|
+| `race_entries` | `post_speed_figure_nishida` | `DECIMAL(6,2)` | 西田式スピード指数（例: 78.38） |
+
+---
+
+## 9. メリット・デメリット
+
+### 9.1 メリット
 
 | 項目 | 説明 |
 |------|------|
@@ -486,7 +628,7 @@ HTML 構造（`<table class="default danwa">` 内）:
 | **再現性** | Docker イメージで環境を固定化 |
 | **スケーラビリティ** | 必要に応じて複数コンテナで並列実行可能 |
 
-### 8.2 デメリット・注意事項
+### 9.2 デメリット・注意事項
 
 | 項目 | 説明 | 対策 |
 |------|------|------|
@@ -497,15 +639,15 @@ HTML 構造（`<table class="default danwa">` 内）:
 
 ---
 
-## 9. セキュリティ考慮事項
+## 10. セキュリティ考慮事項
 
-### 9.1 認証情報の管理
+### 10.1 認証情報の管理
 
 - NordVPN 認証情報は環境変数で管理
 - スクレイピング対象サイトの認証情報も環境変数で管理
 - `.env` ファイルを gitignore に追加（設定済み）
 
-### 9.2 ネットワークセキュリティ
+### 10.2 ネットワークセキュリティ
 
 - スクレイピングコンテナは PostgreSQL にのみ接続可能
 - 外部への接続は NordVPN 経由で保護
@@ -513,7 +655,7 @@ HTML 構造（`<table class="default danwa">` 内）:
 
 ---
 
-## 10. 関連ドキュメント
+## 11. 関連ドキュメント
 
 - 概要: [01-scraping-overview.md](01-scraping-overview.md)
 - 運用: [03-scraping-operations.md](03-scraping-operations.md)

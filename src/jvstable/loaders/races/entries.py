@@ -203,8 +203,12 @@ def _fetch_jockey_trainer_names_batch(
 
 
 def _post_time_to_sec(post_time: Optional[str]) -> Optional[float]:
-    """走破タイム post_time（9分99秒9形式・4桁）を秒単位に変換する。不正時は None。"""
+    """走破タイム post_time（9分99秒9形式・4桁）を秒単位に変換する。不正・未走時は None。"""
     if not post_time or len(post_time) != 4 or not post_time.isdigit():
+        return None
+    # JV-Data は未走レース（将来日）の post_time を "0000" で送信する。
+    # 走破タイム 0 秒は物理的にあり得ないため None とする。
+    if post_time == "0000":
         return None
     try:
         minutes = int(post_time[0])

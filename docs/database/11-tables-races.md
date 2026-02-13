@@ -232,8 +232,7 @@ CREATE TABLE race_entries (
     post_time_diff_sec DECIMAL(4, 1),    -- 1着馬とのタイム差（秒。符号付き。自身1着時は2着馬との差）
     post_record_update_type VARCHAR(1),  -- レコード更新区分（0:初期値、1:基準タイム、2:コースレコード）
     post_speed_figure DECIMAL(5, 1),     -- 簡易スピード指数（派生・データロード時に Python で一括計算、50-ml-features）
-    post_speed_figure_nishida DECIMAL(5, 1), -- 西田式スピード指数（外部取得・https://jiro8.sakura.ne.jp/ からスクレイピング）
-    post_rating_keiba_book DECIMAL(4, 1), -- 競馬ブックレイティング（外部取得・スクレイピング、0.0～100.0）
+    post_speed_figure_nishida DECIMAL(6, 2), -- 西田式スピード指数（外部取得・https://jiro8.sakura.ne.jp/ からスクレイピング）
     post_pace_position_4c_ratio DECIMAL(4, 3), -- 4コーナー順位の相対位置比（派生・データロード時に Python で一括計算、ML用）
 
     -- メタデータ

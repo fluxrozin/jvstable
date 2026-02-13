@@ -435,7 +435,7 @@ def main() -> None:
     )
     scrape_parser.add_argument(
         "--source",
-        choices=["all", "netkeiba", "keibabook"],
+        choices=["all", "netkeiba", "keibabook", "nishida"],
         default="all",
         help="スクレイピング対象（既定: all）",
     )
@@ -469,7 +469,7 @@ def main() -> None:
         "--race-id",
         dest="race_id",
         default=None,
-        help="指定レースの談話を取得する（12桁のレースID）。--source keibabook と併用推奨",
+        help="指定レースのデータを取得する（12桁のレースID）。--source と併用推奨",
     )
     scrape_parser.add_argument(
         "--setup",
@@ -477,8 +477,15 @@ def main() -> None:
         help="DB 内の全未取得分を対象とする（初回バックフィル用）。省略時は直近 7 日間のみ対象",
     )
     scrape_parser.add_argument(
+        "--force",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="既取得分も含めて再取得し上書きする（既定: 有効）。--no-force で未取得分のみに限定",
+    )
+    scrape_parser.add_argument(
         "--log-file",
-        help="ログ出力先ファイルパス",
+        default="logs/scrape.log",
+        help="ログ出力先ファイルパス（既定: logs/scrape.log）",
     )
     scrape_parser.set_defaults(
         func=lambda args: scrape(
@@ -491,6 +498,7 @@ def main() -> None:
             target_date=getattr(args, "date", None),
             race_id=getattr(args, "race_id", None),
             setup=getattr(args, "setup", False),
+            force=getattr(args, "force", False),
         ),
     )
 

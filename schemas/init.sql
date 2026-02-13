@@ -377,8 +377,7 @@ CREATE TABLE IF NOT EXISTS race_entries (
     post_time_diff_sec DECIMAL(4, 1),
     post_record_update_type VARCHAR(1),
     post_speed_figure DECIMAL(5, 1),
-    post_speed_figure_nishida DECIMAL(5, 1), -- 西田式スピード指数（外部スクレイピング）
-    post_rating_keiba_book DECIMAL(4, 1),
+    post_speed_figure_nishida DECIMAL(6, 2), -- 西田式スピード指数（外部スクレイピング）
     post_pace_position_4c_ratio DECIMAL(4, 3),
     jv_created_date DATE,          -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,

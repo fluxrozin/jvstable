@@ -270,9 +270,22 @@ KEIBABOOK_PROFILE = SiteProfile(
     internal_referrer="https://s.keibabook.co.jp/",
 )
 
+NISHIDA_PROFILE = SiteProfile(
+    name="nishida",
+    device_type=DeviceType.DESKTOP,
+    fingerprints=_DESKTOP_FINGERPRINTS,
+    entry_referrers=(
+        "https://www.google.com/",
+        "https://www.google.co.jp/",
+        "https://search.yahoo.co.jp/",
+    ),
+    internal_referrer="https://jiro8.sakura.ne.jp/",
+)
+
 _PROFILES: dict[str, SiteProfile] = {
     "netkeiba": NETKEIBA_PROFILE,
     "keibabook": KEIBABOOK_PROFILE,
+    "nishida": NISHIDA_PROFILE,
 }
 
 
@@ -280,7 +293,7 @@ def get_profile(site_name: str) -> SiteProfile:
     """サイト名からプロファイルを取得する.
 
     Args:
-        site_name: サイト名（``netkeiba`` / ``keibabook``）
+        site_name: サイト名（``netkeiba`` / ``keibabook`` / ``nishida``）
 
     Returns:
         対応する SiteProfile

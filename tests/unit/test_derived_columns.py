@@ -84,6 +84,13 @@ class TestUpdatePostSpeedFigure:
         sql_text = str(call_args[0][0])
         assert "post_speed_figure IS NULL" not in sql_text
 
+    def test_sql_excludes_zero_post_time_sec(self, mock_engine: MagicMock) -> None:
+        """SQL に post_time_sec > 0 ガードが含まれる（未走レース除外）."""
+        update_post_speed_figure(mock_engine, force=False)
+        call_args = mock_engine.begin().__enter__().execute.call_args
+        sql_text = str(call_args[0][0])
+        assert "post_time_sec > 0" in sql_text
+
 
 class TestUpdateAllDerivedColumns:
     """update_all_derived_columns のテスト."""

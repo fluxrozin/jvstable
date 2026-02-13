@@ -72,10 +72,12 @@ class LoginResult:
 class RaceNameEntry:
     """レース名エントリー.
 
-    1 つのレースに対応する race_id とレース名のペア。
+    1 つのレースに対応する netkeiba_race_id とレース名のペア。
+    netkeiba_race_id は netkeiba 形式（YYYY + 場コード + 回次 + 日次 + R番号、12桁）である。
+    DB 更新時に v_race_external_ids ビューで JV-Link 形式の race_id に変換する。
     """
 
-    race_id: str
+    netkeiba_race_id: str
     race_name: str
 
 
@@ -385,15 +387,15 @@ class NetkeibaScraper:
         """指定日のレース一覧ページからレース名を取得する.
 
         ``race_list.html?kaisai_date=YYYYMMDD`` にアクセスし、
-        各レースの ``race_id`` と ``ItemTitle`` を抽出する。
+        各レースの ``netkeiba_race_id`` と ``ItemTitle`` を抽出する。
 
-        ログイン不要（公開ページ）。
+        ログイン不要の公開ページであるが、ログイン状態で取得する。
 
         Args:
             target_date: 取得対象の開催日
 
         Returns:
-            レース名エントリーのリスト
+            レース名エントリーのリスト（netkeiba 形式の race_id を含む）
         """
         date_str = target_date.strftime("%Y%m%d")
         url = NETKEIBA_RACE_LIST_URL.format(date=date_str)
@@ -434,25 +436,29 @@ class NetkeibaScraper:
             if m is None:
                 continue
 
-            race_id = m.group(1)
+            netkeiba_race_id = m.group(1)
 
             # 同一ページ内で重複するリンクを除外
-            if race_id in seen_ids:
+            if netkeiba_race_id in seen_ids:
                 continue
-            seen_ids.add(race_id)
+            seen_ids.add(netkeiba_race_id)
 
             # ItemTitle からレース名を取得
             title_el = await link.query_selector("span.ItemTitle")
             if title_el is None:
-                logger.debug("ItemTitle が見つからない: race_id=%s", race_id)
+                logger.debug(
+                    "ItemTitle が見つからない: netkeiba_race_id=%s", netkeiba_race_id
+                )
                 continue
 
             race_name = (await title_el.text_content() or "").strip()
             if not race_name:
-                logger.debug("レース名が空: race_id=%s", race_id)
+                logger.debug("レース名が空: netkeiba_race_id=%s", netkeiba_race_id)
                 continue
 
-            entries.append(RaceNameEntry(race_id=race_id, race_name=race_name))
+            entries.append(
+                RaceNameEntry(netkeiba_race_id=netkeiba_race_id, race_name=race_name)
+            )
 
         if not entries:
             logger.warning("レース名が 0 件: date=%s, url=%s", date_str, url)

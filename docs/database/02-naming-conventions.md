@@ -341,8 +341,7 @@ $$ LANGUAGE plpgsql IMMUTABLE;
 | `Fukasyokin`         | `post_prize_money_additional`          | 獲得付加賞金（DECIMAL(12,0)、ETLで×100）。※ `races.post_prize_money_additional` は着順別配列で JSONB                                                                                                 |
 | （派生）             | `post_time_diff_sec`                   | 勝ち馬とのタイム差（DECIMAL(4,1)）                                                                                                                                                                   |
 | （派生）             | `post_speed_figure`                    | 簡易スピード指数（DECIMAL(5,1)）                                                                                                                                                                     |
-| （外部）             | `post_speed_figure_nishida`            | 西田式スピード指数（DECIMAL(5,1)、https://jiro8.sakura.ne.jp/ からスクレイピング）                                                                                                                   |
-| （外部）             | `post_rating_keiba_book`               | 競馬ブックレイティング（DECIMAL(4,1)、0.0～100.0）                                                                                                                                                   |
+| （外部）             | `post_speed_figure_nishida`            | 西田式スピード指数（DECIMAL(6,2)、https://jiro8.sakura.ne.jp/ からスクレイピング）                                                                                                                   |
 
 **冗長化カラム（`races`テーブルから同期）**:
 

@@ -617,7 +617,7 @@ def refresh_realtime(race_id: str | None = None) -> dict:
 
 ### 8.4 netkeiba形式からJVRTOpen key形式への変換
 
-`--race-id` オプションで指定された ID が netkeiba 形式（YYYYJJKKDDRR）の場合、DB を参照して JVRTOpen の key 形式に変換する。JVStable の race_id は YYYYMMDDJJRR 形式であり、JVRTOpen key と同一であるため、race_id がそのまま指定された場合は変換不要である。
+`--race-id` オプションで指定された ID が netkeiba 形式（YYYYJJKKDDRR）の場合、`v_race_external_ids` ビューを参照して JVRTOpen の key 形式（= JV-Data の `race_id`）に変換する。JVStable の race_id は YYYYMMDDJJRR 形式であり、JVRTOpen key と同一であるため、race_id がそのまま指定された場合は変換不要である。
 
 ```
 JVStable race_id / JVRTOpen key: YYYYMMDDJJRR（年月日+競馬場+レース番号）
@@ -626,26 +626,28 @@ netkeiba形式:                    YYYYJJKKDDRR（年+競馬場+回次+日次+�
 
 ```python
 def netkeiba_to_jvlink_key(conn, netkeiba_id: str) -> str | None:
-    """netkeiba形式のrace_idをJVRTOpenのkey形式に変換.
-    
+    """netkeiba形式のrace_idをJVRTOpenのkey形式（= JV-Data race_id）に変換.
+
+    v_race_external_ids ビューを使用して netkeiba 形式から
+    JV-Data の race_id（YYYYMMDDJJRR）を取得する。
+    JVRTOpen の key は race_id と同一形式である。
+
     Args:
         conn: DBコネクション
         netkeiba_id: netkeiba形式のrace_id（例: 202605010211）
-    
+
     Returns:
-        JVRTOpenのkey形式（例: 202602010511）、見つからない場合はNone
+        JVRTOpenのkey形式（= race_id、例: 202602010511）、見つからない場合はNone
     """
-    result = conn.execute(text("""
-        SELECT race_date, course_cd, race_number FROM races
-        WHERE race_id = :race_id
-    """), {"race_id": netkeiba_id})
+    result = conn.execute(
+        text(
+            "SELECT race_id FROM v_race_external_ids "
+            "WHERE netkeiba_race_id = :netkeiba_id"
+        ),
+        {"netkeiba_id": netkeiba_id},
+    )
     row = result.fetchone()
-    if row:
-        date_str = row[0].strftime("%Y%m%d")
-        course_cd = row[1]
-        race_num = f"{row[2]:02d}"
-        return f"{date_str}{course_cd}{race_num}"
-    return None
+    return row[0] if row else None
 ```
 
 ---

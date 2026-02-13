@@ -49,8 +49,8 @@ JV-Data と外部データで同一項目が存在する場合、**JV-Data を�
 | サイト | URL | 対象項目 | 状態 |
 |--------|-----|---------|------|
 | netkeiba | <https://www.netkeiba.com/> | レース名 | **実装済み** |
-| 競馬ブック | <https://s.keibabook.co.jp/> | 厩舎コメント・談話評価 | **実装済み** |
-| 競馬新聞&スピード指数 | <https://jiro8.sakura.ne.jp/> | 西田式スピード指数 | 未実装 |
+| 競馬ブック | <https://s.keibabook.co.jp/> | 厩舎コメント・談話評価・調教・レーティング | **実装済み** |
+| 競馬新聞&スピード指数 | <https://jiro8.sakura.ne.jp/> | 西田式スピード指数 | **実装済み** |
 
 ### 3.2 実装済みの取得項目
 
@@ -67,15 +67,14 @@ JV-Data と外部データで同一項目が存在する場合、**JV-Data を�
 | stable_comment | 厩舎コメント | `race_entries_extra.stable_comment` |
 | stable_comment_source | コメント出典 | `race_entries_extra.stable_comment_source` |
 | discourse_evaluation | 談話評価記号（◎○▲△× 等） | `race_entries_extra.discourse_evaluation` |
+| training_brief | 調教短評 | `race_entries_extra.training_brief` |
+| training_analysis | 調教解説 | `race_entries_extra.training_analysis` |
 
-### 3.3 未実装の取得項目
+#### 競馬新聞&スピード指数由来データ
 
-| 項目 | 説明 | 保存先（予定） | 出典 |
-|------|------|---------------|------|
-| training_brief | 調教短評 | `race_entries_extra.training_brief` | 競馬ブック |
-| training_analysis | 調教解説 | `race_entries_extra.training_analysis` | 競馬ブック |
-| post_rating_keiba_book | 競馬ブックレイティング | `race_entries.post_rating_keiba_book` | 競馬ブック |
-| post_speed_figure_nishida | 西田式スピード指数 | `race_entries.post_speed_figure_nishida` | 競馬新聞&スピード指数 |
+| 項目 | 説明 | 保存先 |
+|------|------|--------|
+| post_speed_figure_nishida | 西田式スピード指数 | `race_entries.post_speed_figure_nishida` |
 
 ### 3.4 URL パターン
 
@@ -86,17 +85,36 @@ https://race.netkeiba.com/top/race_list.html?kaisai_date={YYYYMMDD}
 # 競馬ブック: 厩舎の話（会員限定）
 https://s.keibabook.co.jp/cyuou/danwa/0/{race_id_keibabook}
 
-# 競馬ブック: 調教（未実装）
+# 競馬ブック: 調教
 https://s.keibabook.co.jp/cyuou/cyokyo/0/{race_id_keibabook}
 
-# 競馬ブック: レイティング（未実装）
-https://s.keibabook.co.jp/cyuou/rating/0/{race_id_keibabook}
-
-# 競馬新聞&スピード指数（未実装）
-https://jiro8.sakura.ne.jp/index.php?code={code}
+# 競馬新聞&スピード指数
+https://jiro8.sakura.ne.jp/index.php?code={nishida_race_id}
 ```
 
-### 3.5 データ辞書
+### 3.5 レースID変換
+
+各サイトは JVStable の `race_id`（YYYYMMDDJJRR）とは異なるID体系を使用する。`v_race_external_ids` ビュー（`schemas/views.sql`）で一括変換する。
+
+| サイト | カラム名 | 形式 | 桁数 | 例（1回東京4日12R） |
+|---|---|---|---|---|
+| JVStable | `race_id` | YYYYMMDDJJRR | 12 | `202602100512` |
+| netkeiba | `netkeiba_race_id` | YYYYJJKKDDRR | 12 | `202605010412` |
+| 競馬新聞&SI | `nishida_race_id` | YYJJKKDDRR | 10 | `2605010412` |
+| 競馬ブック | `keibabook_race_id` | YYYYKKPPDDRR | 12 | `202601040412` |
+
+```sql
+-- 使用例: 特定日の全レースの外部サイトIDを取得
+SELECT race_id, netkeiba_race_id, keibabook_race_id, nishida_race_id
+FROM v_race_external_ids
+WHERE race_date = '2026-02-10';
+```
+
+ビューは JRA中央競馬のみ（`course_cd` '01'〜'10'）かつ CANCELLED 除外済みであるため、利用側での追加フィルタは不要である。
+
+設計詳細は [docs/database/30-views-analysis.md §6](../../database/30-views-analysis.md) を参照。
+
+### 3.6 データ辞書
 
 | カラム | テーブル | 型 | NULL | 出典 | 状態 |
 |--------|---------|-----|------|------|------|
@@ -105,10 +123,9 @@ https://jiro8.sakura.ne.jp/index.php?code={code}
 | stable_comment_source | race_entries_extra | VARCHAR(20) | 可 | 競馬ブック | 実装済み |
 | discourse_evaluation | race_entries_extra | VARCHAR(20) | 可 | 競馬ブック | 実装済み |
 | stable_comment_date | race_entries_extra | DATE | 可 | 競馬ブック | 実装済み |
-| training_brief | race_entries_extra | TEXT | 可 | 競馬ブック | 未実装 |
-| training_analysis | race_entries_extra | TEXT | 可 | 競馬ブック | 未実装 |
-| post_speed_figure_nishida | race_entries | DECIMAL(5,1) | 可 | 競馬新聞&スピード指数 | 未実装 |
-| post_rating_keiba_book | race_entries | DECIMAL(4,1) | 可 | 競馬ブック | 未実装 |
+| training_brief | race_entries_extra | TEXT | 可 | 競馬ブック | 実装済み |
+| training_analysis | race_entries_extra | TEXT | 可 | 競馬ブック | 実装済み |
+| post_speed_figure_nishida | race_entries | DECIMAL(6,2) | 可 | 競馬新聞&スピード指数 | 実装済み |
 
 ---
 

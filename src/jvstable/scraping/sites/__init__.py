@@ -1,12 +1,15 @@
 """サイト固有のスクレイパー."""
 
-from .keibabook import DanwaEntry, KeibabookScraper, race_id_to_keibabook
+from .keibabook import DanwaEntry, KeibabookScraper, TrainingEntry
 from .netkeiba import NetkeibaScraper, RaceNameEntry
+from .nishida import NishidaScraper, SpeedFigureEntry
 
 __all__ = [
     "DanwaEntry",
     "KeibabookScraper",
     "NetkeibaScraper",
+    "NishidaScraper",
     "RaceNameEntry",
-    "race_id_to_keibabook",
+    "SpeedFigureEntry",
+    "TrainingEntry",
 ]

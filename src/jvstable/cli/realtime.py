@@ -848,29 +848,28 @@ def _detect_and_save_anomalies(conn: Connection, race_id: str) -> None:
 
 
 def netkeiba_to_jvlink_key(conn: Connection, netkeiba_id: str) -> str | None:
-    """netkeiba形式のrace_idをJVRTOpenのkey形式に変換.
+    """netkeiba形式のrace_idをJVRTOpenのkey形式（= JV-Data race_id）に変換.
+
+    v_race_external_ids ビューを使用して netkeiba 形式から
+    JV-Data の race_id（YYYYMMDDJJRR）を取得する。
+    JVRTOpen の key は race_id と同一形式である。
 
     Args:
         conn: DBコネクション
         netkeiba_id: netkeiba形式のrace_id（例: 202605010211）
 
     Returns:
-        JVRTOpenのkey形式（例: 202602010511）、見つからない場合はNone
+        JVRTOpenのkey形式（= race_id、例: 202602010511）、見つからない場合はNone
     """
     result = conn.execute(
-        text("""
-            SELECT race_date, course_cd, race_number FROM races
-            WHERE race_id = :race_id
-        """),
-        {"race_id": netkeiba_id},
+        text(
+            "SELECT race_id FROM v_race_external_ids "
+            "WHERE netkeiba_race_id = :netkeiba_id"
+        ),
+        {"netkeiba_id": netkeiba_id},
     )
     row = result.fetchone()
-    if row:
-        date_str = row[0].strftime("%Y%m%d")
-        course_cd = row[1]
-        race_num = f"{row[2]:02d}"
-        return f"{date_str}{course_cd}{race_num}"
-    return None
+    return row[0] if row else None
 
 
 def get_today_courses(conn: Connection, target_date: date) -> list[str]:

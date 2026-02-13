@@ -246,10 +246,10 @@ class TestNetkeibaToJvlinkKey:
     """netkeiba_to_jvlink_key のテスト."""
 
     def test_netkeiba_to_jvlink_key_success(self) -> None:
-        """正常に変換できる."""
+        """v_race_external_ids ビュー経由で正常に変換できる."""
         conn = MagicMock()
-        # MagicMockではなく実際のタプルを使用
-        row = (date(2024, 5, 1), "05", 11)
+        # ビューから race_id を返すモック
+        row = ("202405010511",)
         result = MagicMock()
         result.fetchone.return_value = row
         conn.execute.return_value = result
@@ -259,6 +259,11 @@ class TestNetkeibaToJvlinkKey:
 
         assert jvlink_key == "202405010511"
         conn.execute.assert_called_once()
+        # ビューの netkeiba_race_id で検索していることを確認
+        call_args = conn.execute.call_args
+        sql_text = str(call_args[0][0])
+        assert "v_race_external_ids" in sql_text
+        assert "netkeiba_race_id" in sql_text
 
     def test_netkeiba_to_jvlink_key_not_found(self) -> None:
         """レースが見つからない場合はNoneを返す."""

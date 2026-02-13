@@ -469,42 +469,49 @@ uv run jvstable scrape [オプション]
 
 | オプション | 説明 |
 |------------|------|
-| `--source SOURCE` | 対象サイト（`all` / `netkeiba` / `keibabook`）。既定: `all` |
+| `--source SOURCE` | 対象サイト（`all` / `netkeiba` / `keibabook` / `nishida`）。既定: `all` |
 | `--rate-limit SEC` | リクエスト間の待機秒数。既定: `2.0` |
 | `--skip-vpn` | VPN 接続をスキップする（ローカル開発時に使用） |
 | `--no-headless` | ブラウザを表示する（ログイン挙動の目視確認用） |
 | `--session-dir DIR` | セッション保存先ディレクトリ。指定すると Cookie を保存し、次回はログインをスキップ。省略時は環境変数 `BROWSER_STORAGE_STATE_DIR` を参照 |
 | `--date YYYY-MM-DD` | 指定日のデータを取得する。省略時は DB の未取得分を自動検出 |
-| `--race-id RACE_ID` | 指定レース（12桁）の談話を取得する。`--source keibabook` と併用推奨 |
+| `--race-id RACE_ID` | 指定レース（12桁）のデータを取得する。`--source` と併用推奨 |
 | `--setup` | DB 内の全未取得分を対象とする（初回バックフィル用）。省略時は直近 7 日間のみ対象 |
+| `--force` / `--no-force` | 既取得分も含めて再取得し上書きする（既定: **有効**）。`--no-force` で未取得分のみに限定 |
 | `--log-file PATH` | ログ出力先ファイル |
 
-**取得対象の優先順位**: `--race-id` > `--date` > 自動検出（`--setup` の有無で対象範囲が変わる）。
+**取得対象の優先順位**: `--race-id` > `--date` > 自動検出（`--setup` / `--no-force` の有無で対象範囲が変わる）。
 
-**モード**: `load-data` と同様に、初回バックフィル（`--setup`）と日次更新（デフォルト）を使い分ける。
+**モード**: `load-data` と同様に、初回バックフィル（`--setup`）と日次更新（デフォルト）を使い分ける。デフォルトで強制上書きが有効であるため、対象範囲内の全レースを再取得する。`--no-force` で未取得分のみに限定可能。
 
 | モード | 対象範囲 | 用途 |
 |--------|---------|------|
-| デフォルト | 直近 7 日間の未取得分 | 日次更新（NAS タスクスケジューラ） |
-| `--setup` | 全期間の未取得分 | 初回バックフィル（手動実行） |
+| デフォルト | 直近 7 日間の全レース（上書き） | 日次更新（NAS タスクスケジューラ） |
+| `--no-force` | 直近 7 日間の未取得分のみ | リクエスト数を抑えたい場合 |
+| `--setup` | 全期間の全レース（上書き） | 初回バックフィル（手動実行） |
+| `--setup --no-force` | 全期間の未取得分のみ | 初回バックフィルでリクエスト数を抑えたい場合 |
 
 ### 15.2 取得データ
 
-| ソース | 取得内容 | 保存先 |
-|--------|---------|--------|
-| netkeiba | レース名 | `races.race_name_netkeiba` |
-| 競馬ブック | 厩舎の話（談話） | `race_entries_extra`（`discourse_evaluation`, `stable_comment_source`, `stable_comment`） |
+| ソース | 取得内容 | 保存先 | 状態 |
+|--------|---------|--------|------|
+| netkeiba | レース名 | `races.race_name_netkeiba` | 実装済み |
+| 競馬ブック | 厩舎の話（談話） | `race_entries_extra`（`discourse_evaluation`, `stable_comment_source`, `stable_comment`） | 実装済み |
+| 競馬ブック | 調教短評・攻め解説 | `race_entries_extra`（`training_brief`, `training_analysis`） | 実装済み |
+| 競馬新聞&SI | 西田式スピード指数 | `race_entries.post_speed_figure_nishida` | 実装済み |
+
+**レースID変換**: 各外部サイトの race_id は JVStable の `race_id`（YYYYMMDDJJRR）と異なるため、`v_race_external_ids` ビューで変換する。ビューは JRA 中央競馬のみ・CANCELLED 除外済みのため、利用側での追加フィルタは不要である。詳細は [../../database/30-views-analysis.md §6](../../database/30-views-analysis.md) を参照。
 
 ### 15.3 実行例
 
 ```bash
-# --- 初回バックフィル（--setup: 全期間の未取得分） ---
-uv run jvstable scrape --setup --skip-vpn --session-dir ./sessions
-docker-compose run --rm -e SCRAPE_SETUP=1 scraper
-
-# --- 日次更新（デフォルト: ±3日の未取得分） ---
+# --- 日次更新（デフォルト: ±3日、強制上書き有効） ---
 uv run jvstable scrape --skip-vpn --session-dir ./sessions
 docker-compose run --rm scraper
+
+# --- 初回バックフィル（--setup: 全期間） ---
+uv run jvstable scrape --setup --skip-vpn --session-dir ./sessions
+docker-compose run --rm -e SCRAPE_SETUP=1 scraper
 
 # --- 指定日・指定レース ---
 # ローカル開発（ブラウザ表示、VPN なし）
@@ -515,6 +522,17 @@ uv run jvstable scrape --source keibabook --race-id 202101010101 --skip-vpn --no
 
 # 競馬ブック：指定日の全レースの談話を取得
 uv run jvstable scrape --source keibabook --date 2021-02-13 --skip-vpn --no-headless --session-dir ./sessions
+
+# スピード指数：指定日の全レースのスピード指数を取得
+uv run jvstable scrape --source nishida --date 2021-02-13 --skip-vpn --no-headless
+
+# --- 未取得分のみ（--no-force: リクエスト数を抑えたい場合） ---
+uv run jvstable scrape --no-force --skip-vpn --session-dir ./sessions
+docker-compose run --rm -e SCRAPE_NO_FORCE=1 scraper
+
+# 全期間の未取得分のみ
+uv run jvstable scrape --setup --no-force --skip-vpn --session-dir ./sessions
+docker-compose run --rm -e SCRAPE_SETUP=1 -e SCRAPE_NO_FORCE=1 scraper
 ```
 
 ### 15.4 セッション永続化

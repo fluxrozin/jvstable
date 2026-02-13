@@ -284,6 +284,66 @@ WHERE winner.post_final_position IS NOT NULL
   AND loser.post_final_position IS NOT NULL;
 
 -- =============================================================================
+-- 5.5 外部サイト用レースID変換VIEW
+-- =============================================================================
+-- races テーブルの既存カラム（year, course_cd, round_number, day_number, race_number）
+-- から各外部サイトのレースIDを計算する。
+-- スクレイピング時の正引き（race_id → 外部サイトID）を主な用途とする。
+--
+-- 対象: JRA中央競馬のみ（course_cd '01'〜'10'）。
+--   地方競馬（A8, G0 等）は round_number/day_number が '00' であり、
+--   外部サイトのID体系が異なるため対象外とする。
+--
+-- 各サイトのID形式:
+--   netkeiba:      YYYY + 場コード + 回次 + 日次 + R番号（12桁）
+--   競馬新聞&SI:   YY + 場コード + 回次 + 日次 + R番号（10桁）= netkeiba の下10桁
+--   競馬ブック:    YYYY + 回次 + KB場コード + 日次 + R番号（12桁）※独自の場コード体系
+--
+-- フィルタ:
+--   1. JRA中央競馬のみ（course_cd '01'〜'10'）
+--   2. CANCELLED（順延元の中止レコード）を除外
+--   順延が発生した場合、順延元と順延先で同じ外部IDが生成されるため、
+--   中止レコードをビューレベルで除外し、1外部ID=1レコードを保証する。
+--   CANCELLED レコードの情報が必要な場合は races テーブルを直接参照すること。
+
+DROP VIEW IF EXISTS v_race_external_ids;
+CREATE VIEW v_race_external_ids AS
+SELECT
+    race_id,
+    race_date,
+
+    -- netkeiba形式: YYYY + 場コード + 回次 + 日次 + R番号（12桁）
+    year || course_cd || round_number || day_number
+        || LPAD(race_number::text, 2, '0')
+        AS netkeiba_race_id,
+
+    -- 競馬新聞&スピード指数形式: YY + 場コード + 回次 + 日次 + R番号（10桁）
+    RIGHT(year, 2) || course_cd || round_number || day_number
+        || LPAD(race_number::text, 2, '0')
+        AS nishida_race_id,
+
+    -- 競馬ブック形式: YYYY + 回次 + KB場コード + 日次 + R番号（12桁）
+    year || round_number
+        || CASE course_cd
+            WHEN '01' THEN '08'  -- 札幌
+            WHEN '02' THEN '09'  -- 函館
+            WHEN '03' THEN '06'  -- 福島
+            WHEN '04' THEN '07'  -- 新潟
+            WHEN '05' THEN '04'  -- 東京
+            WHEN '06' THEN '05'  -- 中山
+            WHEN '07' THEN '02'  -- 中京
+            WHEN '08' THEN '00'  -- 京都
+            WHEN '09' THEN '01'  -- 阪神
+            WHEN '10' THEN '03'  -- 小倉
+            ELSE NULL
+           END
+        || day_number || LPAD(race_number::text, 2, '0')
+        AS keibabook_race_id
+FROM races
+WHERE course_cd IN ('01','02','03','04','05','06','07','08','09','10')
+  AND status <> 'CANCELLED';
+
+-- =============================================================================
 -- 6. 統計マテリアライズドビュー
 -- =============================================================================
 -- 統計データはrace_entriesテーブルから集計可能なため、マテリアライズドビューとして実装する。
@@ -697,7 +757,6 @@ SELECT
     re.post_last_3f_time,
     re.post_speed_figure,
     re.post_speed_figure_nishida,
-    re.post_rating_keiba_book,
     re.post_pace_position_4c_ratio,
     re.post_dm_time,
     re.post_dm_rank,

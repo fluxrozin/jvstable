@@ -162,6 +162,7 @@ def update_post_speed_figure(engine: Engine, *, force: bool = False) -> int:
                 WHERE re.race_id = r.race_id
                   {null_condition}
                   AND re.post_time_sec IS NOT NULL
+                  AND re.post_time_sec > 0
             """)
         )
         rowcount = result.rowcount or 0

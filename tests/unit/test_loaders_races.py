@@ -48,6 +48,11 @@ def test_post_time_to_sec_valid() -> None:
     assert _post_time_to_sec("1357") == 95.7
 
 
+def test_post_time_to_sec_zero_returns_none() -> None:
+    """_post_time_to_sec: 未走レースの "0000" は None を返す."""
+    assert _post_time_to_sec("0000") is None
+
+
 def test_post_time_to_sec_invalid() -> None:
     """_post_time_to_sec: 不正な値は None を返す."""
     assert _post_time_to_sec(None) is None

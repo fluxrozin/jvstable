@@ -2,7 +2,7 @@
 
 本ドキュメントでは、機械学習に活用するための数値型フィールドへの変換、派生特徴量の計算、統計マテリアライズドビュー、および分析用VIEWについて定義する。
 
-**運用方針**: 数値変換（post_time_sec, post_time_diff_sec, post_margin_length）は **ETL 時**（パーサー / loaders/races/entries.py）で計算・投入する。派生フィールド（interval_days, post_pace_position_4c_ratio, post_speed_figure）は **データロード完了後** に `orchestration/derived_columns.py` で一括更新する。統計マテリアライズドビュー（mv_horse_statistics 等）は `refresh_all_statistics()` プロシージャで一括更新する。`post_speed_figure_nishida`・`post_rating_keiba_book` はスクレイピングで外部取得する。
+**運用方針**: 数値変換（post_time_sec, post_time_diff_sec, post_margin_length）は **ETL 時**（パーサー / loaders/races/entries.py）で計算・投入する。派生フィールド（interval_days, post_pace_position_4c_ratio, post_speed_figure）は **データロード完了後** に `orchestration/derived_columns.py` で一括更新する。統計マテリアライズドビュー（mv_horse_statistics 等）は `refresh_all_statistics()` プロシージャで一括更新する。`post_speed_figure_nishida` はスクレイピングで外部取得する。
 
 ---
 
@@ -93,7 +93,7 @@ JV-Data の着差コードは **3桁**（コード表 2102）である。実装�
 
 ## 2. 機械学習用派生フィールドの計算
 
-**運用**: `interval_days`, `post_pace_position_4c_ratio`, `post_speed_figure` は、データロード完了後に `orchestration/derived_columns.py`（`update_interval_days`, `update_post_pace_position_4c_ratio`, `update_post_speed_figure`）で一括更新する。CLI コマンド `refresh-derived` で実行可能。`post_speed_figure_nishida`・`post_rating_keiba_book` はスクレイピングで外部取得するため、ここでは扱わない。以下は計算ロジックの定義および参考（SQL）である。
+**運用**: `interval_days`, `post_pace_position_4c_ratio`, `post_speed_figure` は、データロード完了後に `orchestration/derived_columns.py`（`update_interval_days`, `update_post_pace_position_4c_ratio`, `update_post_speed_figure`）で一括更新する。CLI コマンド `refresh-derived` で実行可能。`post_speed_figure_nishida` はスクレイピングで外部取得するため、ここでは扱わない。以下は計算ロジックの定義および参考（SQL）である。
 
 ### interval_days（前走からの間隔）
 
@@ -206,14 +206,6 @@ WHERE re.race_id = r.race_id
 
 **MLでの利用**: 前走以前の指数を特徴量として利用する。`horse_cd + race_date DESC` で前走データを取得する際に、JOINなしで直接参照できる。簡易スピード指数（`post_speed_figure`）と比較して、馬場差・斤量の補正が精密であるため、より正確な能力比較が可能である。
 
-### post_rating_keiba_book（競馬ブックレイティング）
-
-競馬ブックが発行するレイティング（0.0～100.0）を格納する。レースごとの馬のパフォーマンスを数値化した外部指数であり、JV-Data には含まれない。
-
-**データ投入**: 競馬ブックからのスクレイピングで取得する。`scrape --source keibabook` で投入する。
-
-**MLでの利用**: 前走以前のレイティングを特徴量として利用する。`horse_cd + race_date DESC` で前走データを取得する際に、JOINなしで直接参照できる。
-
 ---
 
 ## 3. 派生フィールド更新のスケジュール
@@ -227,7 +219,6 @@ WHERE re.race_id = r.race_id
 | `post_pace_position_4c_ratio` | race_entries | データロード完了後 | `orchestration/derived_columns.py` の `update_post_pace_position_4c_ratio` |
 | `post_speed_figure` | race_entries | データロード完了後 | `orchestration/derived_columns.py` の `update_post_speed_figure` |
 | `post_speed_figure_nishida` | race_entries | スクレイピング時 | https://jiro8.sakura.ne.jp/ から外部取得 |
-| `post_rating_keiba_book` | race_entries | スクレイピング時 | `scrape --source keibabook` で外部投入 |
 | 統計マテリアライズドビュー | mv_* | 手動 / 定期実行 | `refresh_all_statistics()` プロシージャ（CLI: `refresh-statistics`） |
 
 ---
@@ -500,7 +491,6 @@ Graph Neural Networks（GNN）や Embedding（Node2Vec等）の学習データ�
 | `post_margin_length` (DECIMAL) | 着差を馬身単位で保持、数値比較可能 |
 | `post_speed_figure` (DECIMAL) | 簡易スピード指数を事後情報として保持（`orchestration/derived_columns.py` で一括計算） |
 | `post_speed_figure_nishida` (DECIMAL) | 西田式スピード指数を事後情報として保持（外部スクレイピングで取得、https://jiro8.sakura.ne.jp/） |
-| `post_rating_keiba_book` (DECIMAL) | 競馬ブックレイティングを事後情報として保持（外部スクレイピングで取得、0.0～100.0） |
 | `post_pace_position_4c_ratio` (DECIMAL) | 4コーナー順位率を事後情報として保持（`orchestration/derived_columns.py` で一括計算） |
 | `interval_days` (INTEGER) | 前走間隔を事前に計算して保持（`orchestration/derived_columns.py` で一括計算） |
 

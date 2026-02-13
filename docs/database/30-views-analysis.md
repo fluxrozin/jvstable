@@ -10,6 +10,8 @@
 2. [前走データフィルタリングVIEW](#2-前走データフィルタリングview)
 3. [出馬表+血統データ取得用VIEW](#3-出馬表血統データ取得用view)
 4. [Deep Learning用シーケンスVIEW](#4-deep-learning用シーケンスview)
+5. [出走馬総合特徴量VIEW（LightGBM向け）](#5-出走馬総合特徴量viewlightgbm向け)
+6. [外部サイト用レースID変換VIEW](#6-外部サイト用レースid変換view)
 
 ---
 
@@ -304,6 +306,111 @@ WHERE race_id = :race_id;
 | 7 | `v_graph_human_edges` | VIEW | [31-views-graph.md](31-views-graph.md) §2 | 人脈グラフエッジ |
 | 8 | `v_graph_hetero_edges` | VIEW | [31-views-graph.md](31-views-graph.md) §3 | 異質グラフエッジ |
 | 9 | `v_graph_competition_edges` | VIEW | [31-views-graph.md](31-views-graph.md) §4 | 競走関係グラフエッジ |
+| 10 | `v_race_external_ids` | VIEW | 本ドキュメント §6 | 外部サイト用レースID変換 |
+
+---
+
+## 6. 外部サイト用レースID変換VIEW
+
+各外部サイト（netkeiba、競馬ブック、競馬新聞&スピード指数）のレースID形式は JVStable の `race_id`（YYYYMMDDJJRR）とは異なるため、`races` テーブルの既存カラムから各サイトのIDを計算するビューである。スクレイピング時の正引き（`race_id` → 外部サイトID）を主な用途とする。
+
+**対象**: JRA中央競馬のみ（`course_cd` '01'〜'10'）。地方競馬（A8, G0 等）は `round_number`/`day_number` が '00' であり外部サイトのID体系が異なるため対象外とする。
+
+**各サイトのID形式:**
+
+| サイト | 形式 | 桁数 | 構成 |
+|---|---|---|---|
+| JVStable (`race_id`) | YYYYMMDDJJRR | 12 | 年+月日+場コード+R番号 |
+| netkeiba | YYYYJJKKDDRR | 12 | 年+場コード+回次+日次+R番号 |
+| 競馬新聞&SI | YYJJKKDDRR | 10 | 年(下2桁)+場コード+回次+日次+R番号 |
+| 競馬ブック | YYYYKKPPDDRR | 12 | 年+回次+KB場コード+日次+R番号 |
+
+**競馬ブックの場コード対応表:**
+
+| JV-Data course_cd | 競馬場 | 競馬ブック場コード |
+|---|---|---|
+| 01 | 札幌 | 08 |
+| 02 | 函館 | 09 |
+| 03 | 福島 | 06 |
+| 04 | 新潟 | 07 |
+| 05 | 東京 | 04 |
+| 06 | 中山 | 05 |
+| 07 | 中京 | 02 |
+| 08 | 京都 | 00 |
+| 09 | 阪神 | 01 |
+| 10 | 小倉 | 03 |
+
+```sql
+DROP VIEW IF EXISTS v_race_external_ids;
+CREATE VIEW v_race_external_ids AS
+SELECT
+    race_id,
+    race_date,
+    -- netkeiba形式: YYYY + 場コード + 回次 + 日次 + R番号（12桁）
+    year || course_cd || round_number || day_number
+        || LPAD(race_number::text, 2, '0')
+        AS netkeiba_race_id,
+    -- 競馬新聞&スピード指数形式: YY + 場コード + 回次 + 日次 + R番号（10桁）
+    RIGHT(year, 2) || course_cd || round_number || day_number
+        || LPAD(race_number::text, 2, '0')
+        AS nishida_race_id,
+    -- 競馬ブック形式: YYYY + 回次 + KB場コード + 日次 + R番号（12桁）
+    year || round_number
+        || CASE course_cd
+            WHEN '01' THEN '08'  -- 札幌
+            WHEN '02' THEN '09'  -- 函館
+            WHEN '03' THEN '06'  -- 福島
+            WHEN '04' THEN '07'  -- 新潟
+            WHEN '05' THEN '04'  -- 東京
+            WHEN '06' THEN '05'  -- 中山
+            WHEN '07' THEN '02'  -- 中京
+            WHEN '08' THEN '00'  -- 京都
+            WHEN '09' THEN '01'  -- 阪神
+            WHEN '10' THEN '03'  -- 小倉
+            ELSE NULL
+           END
+        || day_number || LPAD(race_number::text, 2, '0')
+        AS keibabook_race_id
+FROM races
+WHERE course_cd IN ('01','02','03','04','05','06','07','08','09','10')
+  AND status <> 'CANCELLED';
+```
+
+**フィルタ済みの内容:**
+
+- **JRA中央競馬のみ**: `course_cd` '01'〜'10'。地方競馬（A8, G0 等）は `round_number`/`day_number` が '00' で外部サイトのID体系が異なるため除外
+- **CANCELLED 除外**: 順延元の中止レコードを除外し、1外部ID = 1レコードを保証。CANCELLED レコードの情報が必要な場合は `races` テーブルを直接参照すること
+
+**使用例:**
+
+```sql
+-- 正引き: race_id → 各サイトID
+SELECT * FROM v_race_external_ids WHERE race_id = '202602100512';
+
+-- 逆引き: netkeiba形式 → race_id
+SELECT race_id FROM v_race_external_ids
+WHERE netkeiba_race_id = '202605010412';
+
+-- 特定日の全レースの外部ID一覧
+SELECT race_id, netkeiba_race_id, keibabook_race_id, nishida_race_id
+FROM v_race_external_ids
+WHERE race_date = '2026-02-10';
+```
+
+**利用箇所:**
+
+| モジュール | 用途 | 使用カラム |
+|---|---|---|
+| `cli/scrape.py` | 談話対象レースの取得・競馬ブック URL 構築 | `keibabook_race_id` |
+| `cli/scrape.py` | netkeiba レース名の逆引き保存 | `netkeiba_race_id` |
+| `cli/realtime.py` | netkeiba 形式 → JVRTOpen key 変換 | `netkeiba_race_id` → `race_id` |
+| `api.py` | オンデマンドリアルタイム取得の ID 変換 | `netkeiba_race_id` → `race_id` |
+
+**パフォーマンス特性:**
+
+- `races` テーブルのみを参照する軽量なビューである（JOIN なし）
+- 正引きは `race_id` の主キーインデックスが使用される
+- 逆引きは `uk_races_unique` ユニーク制約（`year`, `month_day`, `course_cd`, `round_number`, `day_number`, `race_number`）が利用可能であるが、ビューの計算列に対して直接インデックスは効かないため、頻繁な逆引きが必要な場合はカラム分解による直接検索を推奨する
 
 ---
 

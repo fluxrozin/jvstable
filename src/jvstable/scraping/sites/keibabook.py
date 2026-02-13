@@ -12,6 +12,7 @@ import os
 import random
 import re
 from dataclasses import dataclass
+from datetime import date
 from typing import TYPE_CHECKING
 
 from bs4 import BeautifulSoup
@@ -19,6 +20,7 @@ from bs4 import BeautifulSoup
 from ..browser import BrowserManager, wait_and_click, wait_and_fill
 
 if TYPE_CHECKING:
+    from bs4 import Tag
     from playwright.async_api import Page
 
 logger = logging.getLogger(__name__)
@@ -29,7 +31,7 @@ KEIBABOOK_BASE_URL = "https://s.keibabook.co.jp"
 KEIBABOOK_LOGIN_URL = "https://s.keibabook.co.jp/login/login"
 KEIBABOOK_MYPAGE_URL = "https://s.keibabook.co.jp/mypage/top"
 KEIBABOOK_DANWA_URL = "https://s.keibabook.co.jp/cyuou/danwa/0/{kb_race_id}"
-
+KEIBABOOK_CYOKYO_URL = "https://s.keibabook.co.jp/cyuou/cyokyo/0/{kb_race_id}"
 # -----------------------------------------------------------------------
 # JV-Data race_id ↔ 競馬ブック race_id 変換
 # -----------------------------------------------------------------------
@@ -100,15 +102,203 @@ def race_id_to_keibabook(
     return f"{yyyy}{round_number}{kb_place}{day_number}{race_no}"
 
 
-# 談話テキストのパース用正規表現
-# 先頭記号（◎○▲△×☆★◇♦●▼ 等）、【出典】、本文
-_RE_DANWA = re.compile(
-    r"^([◎○▲△×☆★◇♦●▼\u25A0-\u25FF]?)"  # 先頭の評価記号（0 or 1 文字）
-    r"[^\u3010]*"  # 馬名（【 の手前まで読み飛ばす）
-    r"\u3010(.+?)\u3011"  # 【出典】
-    r"(.+)$",  # 本文
-    re.DOTALL,
-)
+# 出典抽出用正規表現（「師」「助手」で終わる単語）
+# 【矢野助手】形式と「斎藤誠師――」形式の両方に対応する
+_RE_SOURCE = re.compile(r"([^\s\u3000\u3010\u3011]+(?:師|助手))")
+
+# 先頭評価記号の文字セット
+# 競馬紙で使用される記号と、見た目が同一の Unicode バリアントを網羅する
+_EVAL_SYMBOLS: frozenset[str] = frozenset("◎○〇◉▲△▼▽×✕✖☆★●◆◇♦■□")
+
+# 競馬ブックの既知評価記号体系（厩舎の話における馬の状態評価）
+# 談話の評価記号はレース予想の印（本命・対抗等）ではなく、
+# 馬の仕上がり・状態に対する評価を表す。
+# この集合外の記号（テキスト・SVG 問わず）が検出された場合は warning を出力する。
+_KNOWN_KB_EVALS: frozenset[str] = frozenset("◎◉○▲△×☆")
+
+# Unicode バリアントを正規形に変換するマップ
+# DB に保存する際は正規形に統一し、クエリの一貫性を保つ
+_EVAL_NORMALIZE: dict[str, str] = {
+    "\u3007": "○",  # 〇 IDEOGRAPHIC NUMBER ZERO → ○ WHITE CIRCLE (U+25CB)
+    "\u2715": "×",  # ✕ MULTIPLICATION X          → × MULTIPLICATION SIGN (U+00D7)
+    "\u2716": "×",  # ✖ HEAVY MULTIPLICATION X    → × MULTIPLICATION SIGN (U+00D7)
+}
+
+
+def _is_eval_symbol(ch: str) -> bool:
+    """先頭文字が評価記号かどうか判定する.
+
+    明示的な記号セットに加え、Geometric Shapes ブロック (U+25A0–U+25FF) を
+    フォールバックとしてカバーする。
+
+    Args:
+        ch: 判定対象の 1 文字
+
+    Returns:
+        評価記号の場合は True
+    """
+    if ch in _EVAL_SYMBOLS:
+        return True
+    # Geometric Shapes (U+25A0-U+25FF) — ◎○●▲△▼◆◇ 等
+    return "\u25a0" <= ch <= "\u25ff"
+
+
+def _normalize_eval_symbol(ch: str) -> str:
+    """評価記号を正規形に変換する.
+
+    見た目が同一でも Unicode コードポイントが異なるバリアント
+    （例: 〇 U+3007 と ○ U+25CB）を正規形に統一する。
+    変換マップにないものはそのまま返す。
+
+    Args:
+        ch: 評価記号（1 文字）
+
+    Returns:
+        正規化された評価記号
+    """
+    return _EVAL_NORMALIZE.get(ch, ch)
+
+
+# -----------------------------------------------------------------------
+# SVG 評価記号の分類
+# -----------------------------------------------------------------------
+# 競馬ブックでは評価記号をインライン SVG で描画する場合がある。
+# get_text() では SVG が除去されるため、図形構成から記号を推定する。
+
+
+def _parse_svg_fill_classes(svg_tag: Tag) -> dict[str, bool]:
+    """SVG 内の ``<style>`` ブロックからクラス別の fill 有無を解析する.
+
+    例::
+
+        <style>.st0{fill:none;...} .st1{fill:#111;...}</style>
+        → {"st0": False, "st1": True}
+
+    Args:
+        svg_tag: SVG の Tag オブジェクト
+
+    Returns:
+        {クラス名: fill がある (True) / fill:none (False)} のマッピング
+    """
+    style_tag = svg_tag.find("style")
+    if style_tag is None:
+        return {}
+
+    css_text = style_tag.get_text()
+    fill_map: dict[str, bool] = {}
+    for m in re.finditer(r"\.(\w+)\s*\{([^}]*)\}", css_text):
+        cls_name, props = m.group(1), m.group(2).replace(" ", "")
+        if "fill:none" in props:
+            fill_map[cls_name] = False
+        elif "fill:" in props:
+            fill_map[cls_name] = True
+    return fill_map
+
+
+def _svg_element_has_fill(element: Tag, fill_map: dict[str, bool]) -> bool:
+    """SVG 図形要素に塗りつぶし（fill）があるか判定する.
+
+    判定優先順位: インライン style → fill 属性 → CSS クラス → デフォルト（あり）。
+
+    Args:
+        element: SVG 図形要素（circle, polygon 等）
+        fill_map: :func:`_parse_svg_fill_classes` の戻り値
+
+    Returns:
+        fill がある場合は True
+    """
+    # インライン style
+    style_val = element.get("style")
+    style = str(style_val).replace(" ", "") if style_val else ""
+    if "fill:none" in style:
+        return False
+    if "fill:" in style:
+        return True
+
+    # fill 属性
+    fill_val = element.get("fill")
+    if fill_val:
+        return str(fill_val).lower() != "none"
+
+    # CSS クラス
+    class_val = element.get("class")
+    if class_val is None:
+        classes: list[str] = []
+    elif isinstance(class_val, str):
+        classes = class_val.split()
+    else:
+        classes = list(class_val)
+    for cls in classes:
+        if cls in fill_map:
+            return fill_map[cls]
+
+    # SVG デフォルト: fill="black"（塗りつぶしあり）
+    return True
+
+
+def _classify_svg_eval(svg_tag: Tag) -> str | None:
+    """SVG 要素を馬の状態評価記号に変換する.
+
+    競馬ブックの「厩舎の話」では評価記号をインライン SVG で
+    描画する場合がある。SVG 内の図形要素の構成から対応する
+    評価記号を推定する。
+
+    .. note::
+
+        評価記号は馬の仕上がり・状態に対する評価であり、
+        レース予想の印（本命・対抗等）ではない。
+
+    対応パターン:
+
+    - circle × 2 以上（両方輪郭）→ ◎（状態最良）
+    - circle × 2 以上（外輪 + 内塗り）→ ◉（◎ と ○ の中間）
+    - circle × 1（塗りなし）→ ○（良好）
+    - circle × 1（塗りあり）→ ●
+    - line × 2 以上（交差）→ ×（不安あり）
+    - polygon（塗りなし）→ △
+    - polygon（塗りあり）→ ▲
+    - path（塗りなし）→ ☆
+    - path（塗りあり）→ ★
+
+    Args:
+        svg_tag: BeautifulSoup の SVG Tag オブジェクト
+
+    Returns:
+        推定される評価記号、判定不能な場合は None
+    """
+    fill_map = _parse_svg_fill_classes(svg_tag)
+
+    circles = svg_tag.find_all("circle")
+    polygons = svg_tag.find_all("polygon")
+    lines = svg_tag.find_all("line")
+    paths = svg_tag.find_all("path")
+
+    # 二重丸系: 2 つ以上の circle
+    # fill パターンで ◎（両方輪郭）と ◉（外輪 + 内塗り）を区別する
+    if len(circles) >= 2:
+        # 内側（最後の circle）が塗りつぶしかどうかで判定
+        inner = circles[-1]
+        if _svg_element_has_fill(inner, fill_map):
+            return "◉"  # 外輪 + 内塗り（◎ と ○ の中間の状態評価）
+        return "◎"  # 両方輪郭（最高評価）
+
+    # ○ / ●: 単一丸
+    if len(circles) == 1:
+        return "●" if _svg_element_has_fill(circles[0], fill_map) else "○"
+
+    # ×: 2 本以上の line が交差
+    if len(lines) >= 2:
+        return "×"
+
+    # ▲ / △: polygon（三角形）
+    if polygons:
+        return "▲" if _svg_element_has_fill(polygons[0], fill_map) else "△"
+
+    # ★ / ☆: path ベースの図形
+    if paths:
+        return "★" if _svg_element_has_fill(paths[0], fill_map) else "☆"
+
+    return None
 
 
 @dataclass
@@ -148,6 +338,10 @@ class DanwaEntry:
     """厩舎の話（談話）エントリー.
 
     1 頭分の談話データ。race_entries_extra テーブルに保存する。
+
+    ``discourse_evaluation`` はレース予想の印（本命・対抗等）ではなく、
+    厩舎関係者が語る **馬の仕上がり・状態に対する評価** である。
+    ◎ が最も良い状態、× が不安あり、といった意味合いになる。
     """
 
     race_id: str
@@ -155,35 +349,63 @@ class DanwaEntry:
     discourse_evaluation: str | None
     stable_comment_source: str | None
     stable_comment: str | None
+    stable_comment_date: date | None = None
+
+
+@dataclass
+class TrainingEntry:
+    """調教データエントリー.
+
+    1 頭分の調教短評＋攻め解説。race_entries_extra テーブルに保存する。
+    """
+
+    race_id: str
+    horse_number: int
+    training_brief: str | None
+    training_analysis: str | None
 
 
 def _parse_danwa_text(text: str) -> tuple[str | None, str | None, str | None]:
     """談話テキストを評価記号・出典・コメントに分解する.
 
-    例: ``○ローラズウィシュ【矢野助手】大型で叩いた上積みは…``
-    → (``"○"``, ``"矢野助手"``, ``"大型で叩いた上積みは…"``)
+    評価記号は馬の **仕上がり・状態** に対する評価であり、
+    レース予想の印（本命・対抗等）ではない点に注意する。
+
+    出典は「師」「助手」で終わる単語から抽出する。
+    コメント本文は元のテキスト全体を変更せずに保持する。
+
+    例1（【】形式）::
+
+        ○ローラズウィシュ【矢野助手】大型で叩いた上積みは…
+        → ("○", "矢野助手", "○ローラズウィシュ【矢野助手】大型で叩いた上積みは…")
+
+    例2（師/助手形式）::
+
+        ○メタルスピード(相手なりに)
+        斎藤誠師――東京はいいイメージがないので京都へ。…
+        → ("○", "斎藤誠師", "○メタルスピード(相手なりに)\\n　斎藤誠師――東京は…")
 
     Args:
         text: 談話テキスト（<p> 内のテキスト）
 
     Returns:
         (discourse_evaluation, stable_comment_source, stable_comment)
-        パースできない場合は ``(None, None, text)``
+        stable_comment は常に元のテキスト全体を保持する。
+        テキストが空の場合は ``(None, None, None)`` を返す。
     """
     text = text.strip()
     if not text:
         return None, None, None
 
-    m = _RE_DANWA.match(text)
-    if m is None:
-        # 【】が含まれないケース → コメント全体を stable_comment に
-        return None, None, text
+    # 先頭の評価記号を抽出（Unicode バリアントは正規形に変換）
+    evaluation = _normalize_eval_symbol(text[0]) if _is_eval_symbol(text[0]) else None
 
-    evaluation = m.group(1) or None
-    source = m.group(2).strip()
-    comment = m.group(3).strip()
+    # 出典を抽出（「師」「助手」で終わる単語）
+    source_match = _RE_SOURCE.search(text)
+    source = source_match.group(1) if source_match else None
 
-    return evaluation, source, comment
+    # コメント本文は元のテキスト全体を保持
+    return evaluation, source, text
 
 
 class KeibabookScraper:
@@ -494,22 +716,25 @@ class KeibabookScraper:
     # 厩舎の話（談話）スクレイピング
     # -----------------------------------------------------------------
 
-    async def scrape_danwa(self, race_id: str) -> list[DanwaEntry]:
+    async def scrape_danwa(
+        self, race_id: str, keibabook_race_id: str
+    ) -> list[DanwaEntry]:
         """指定レースの「厩舎の話」ページから談話を取得する.
 
-        JV-Data の race_id を競馬ブック形式に変換してアクセスし、
         ``<table class="default danwa">`` をパースして
         馬番ごとの談話データを返す。
 
         返却される DanwaEntry の race_id は JV-Data 形式（DB 保存用）である。
 
         Args:
-            race_id: JV-Data 形式のレースID（12桁）
+            race_id: JV-Data 形式のレースID（12桁、DB 保存用）
+            keibabook_race_id: 競馬ブック形式のレースID（12桁、URL 構築用）。
+                v_race_external_ids ビューから取得すること。
 
         Returns:
             談話エントリーのリスト
         """
-        kb_race_id = race_id_to_keibabook(race_id)
+        kb_race_id = keibabook_race_id
         url = KEIBABOOK_DANWA_URL.format(kb_race_id=kb_race_id)
 
         if self._page is None:
@@ -518,7 +743,7 @@ class KeibabookScraper:
         logger.info("厩舎の話を取得: %s (race_id=%s → kb=%s)", url, race_id, kb_race_id)
         response = await self._page.goto(
             url,
-            wait_until="domcontentloaded",
+            wait_until="load",
             referer=self._internal_referrer,
         )
         await self._wait_rate_limit()
@@ -533,9 +758,177 @@ class KeibabookScraper:
             )
             return []
 
+        # JS による動的レンダリングを待機（タイムアウトしても処理を続行）
+        try:
+            await self._page.wait_for_selector(
+                "td.danwa, table.danwa",
+                timeout=5000,
+            )
+        except Exception:
+            logger.debug(
+                "談話セレクタの待機がタイムアウト: race_id=%s（データ未掲載の可能性）",
+                race_id,
+            )
+
         html = await self._page.content()
         # DanwaEntry には JV-Data の race_id を格納する（DB 保存時のキー）
         return self._parse_danwa_html(race_id, html)
+
+    # -----------------------------------------------------------------
+    # 調教スクレイピング
+    # -----------------------------------------------------------------
+
+    async def scrape_training(
+        self, race_id: str, keibabook_race_id: str
+    ) -> list[TrainingEntry]:
+        """指定レースの調教ページから短評・攻め解説を取得する.
+
+        Args:
+            race_id: JV-Data 形式のレースID（12桁、DB 保存用）
+            keibabook_race_id: 競馬ブック形式のレースID（12桁、URL 構築用）。
+                v_race_external_ids ビューから取得すること。
+
+        Returns:
+            調教エントリーのリスト
+        """
+        url = KEIBABOOK_CYOKYO_URL.format(kb_race_id=keibabook_race_id)
+
+        if self._page is None:
+            self._page = await self.browser.new_page(stealth=True)
+
+        logger.info(
+            "調教データを取得: %s (race_id=%s → kb=%s)",
+            url,
+            race_id,
+            keibabook_race_id,
+        )
+        response = await self._page.goto(
+            url,
+            wait_until="load",
+            referer=self._internal_referrer,
+        )
+        await self._wait_rate_limit()
+
+        if response is not None and response.status >= 400:
+            logger.warning(
+                "調教ページが取得できない (HTTP %d): race_id=%s, url=%s",
+                response.status,
+                race_id,
+                url,
+            )
+            return []
+
+        # JS による動的レンダリングを待機（タイムアウトしても処理を続行）
+        try:
+            await self._page.wait_for_selector(
+                "td.tanpyo, table.cyokyo",
+                timeout=5000,
+            )
+        except Exception:
+            logger.debug(
+                "調教セレクタの待機がタイムアウト: race_id=%s（データ未掲載の可能性）",
+                race_id,
+            )
+
+        html = await self._page.content()
+        return self._parse_training_html(race_id, html)
+
+    @staticmethod
+    def _parse_training_html(race_id: str, html: str) -> list[TrainingEntry]:
+        """調教ページの HTML をパースして TrainingEntry のリストを返す.
+
+        テーブル構造:
+        - ``<tr>`` 内の ``<td class="umaban">`` で馬番を取得
+        - 同じ ``<tr>`` 内の ``<td class="tanpyo">`` で短評を取得
+        - 次の ``<tr>`` 内の ``<div class="semekaisetu"> <p>`` で攻め解説を取得
+
+        Args:
+            race_id: レースID（JV-Data 形式）
+            html: ページ HTML
+
+        Returns:
+            TrainingEntry のリスト
+        """
+        soup = BeautifulSoup(html, "lxml")
+
+        # 「指定されたページは存在しません」→ データ提供前
+        not_found_p = soup.find("p", string=lambda t: t and "存在しません" in t)
+        if not_found_p is not None:
+            logger.info("調教データ未提供: race_id=%s", race_id)
+            return []
+
+        # 馬番＋短評を馬情報行から取得
+        entries: list[TrainingEntry] = []
+        current_horse_number: int | None = None
+        current_brief: str | None = None
+
+        for tr in soup.find_all("tr"):
+            # 馬番の検出
+            umaban_td = tr.find("td", class_="umaban")
+            if umaban_td is not None:
+                umaban_text = umaban_td.get_text(strip=True)
+                if umaban_text.isdigit():
+                    # 前の馬のエントリーを保存（攻め解説なし）
+                    if current_horse_number is not None:
+                        entries.append(
+                            TrainingEntry(
+                                race_id=race_id,
+                                horse_number=current_horse_number,
+                                training_brief=current_brief,
+                                training_analysis=None,
+                            )
+                        )
+                    current_horse_number = int(umaban_text)
+                    # 同行の短評
+                    tanpyo_td = tr.find("td", class_="tanpyo")
+                    current_brief = (
+                        tanpyo_td.get_text(strip=True) if tanpyo_td else None
+                    )
+                continue
+
+            # 攻め解説行の検出（馬番行の直後）
+            semekaisetu_div = tr.find("div", class_="semekaisetu")
+            if semekaisetu_div is not None and current_horse_number is not None:
+                p_tag = semekaisetu_div.find("p")
+                analysis = p_tag.get_text(strip=True) if p_tag else None
+
+                entries.append(
+                    TrainingEntry(
+                        race_id=race_id,
+                        horse_number=current_horse_number,
+                        training_brief=current_brief,
+                        training_analysis=analysis,
+                    )
+                )
+                current_horse_number = None
+                current_brief = None
+
+        # 最後の馬のエントリーを保存（攻め解説がなかった場合）
+        if current_horse_number is not None:
+            entries.append(
+                TrainingEntry(
+                    race_id=race_id,
+                    horse_number=current_horse_number,
+                    training_brief=current_brief,
+                    training_analysis=None,
+                )
+            )
+
+        if not entries:
+            logger.warning("調教データが 0 件: race_id=%s", race_id)
+        else:
+            brief_count = sum(1 for e in entries if e.training_brief)
+            analysis_count = sum(1 for e in entries if e.training_analysis)
+            logger.info(
+                "調教データを取得: race_id=%s (短評=%d/%d件, 攻め解説=%d/%d件)",
+                race_id,
+                brief_count,
+                len(entries),
+                analysis_count,
+                len(entries),
+            )
+
+        return entries
 
     @staticmethod
     def _parse_danwa_html(race_id: str, html: str) -> list[DanwaEntry]:
@@ -554,6 +947,13 @@ class KeibabookScraper:
             DanwaEntry のリスト
         """
         soup = BeautifulSoup(html, "lxml")
+
+        # 「指定されたページは存在しません」→ データ提供前
+        not_found_p = soup.find("p", string=lambda t: t and "存在しません" in t)
+        if not_found_p is not None:
+            logger.info("談話データ未提供: race_id=%s", race_id)
+            return []
+
         table = soup.find("table", class_="danwa")
         if table is None:
             logger.warning("談話テーブルが見つからない: race_id=%s", race_id)
@@ -572,12 +972,47 @@ class KeibabookScraper:
                     continue
 
                 p_tag = danwa_td.find("p")
-                raw_text = (p_tag.get_text() if p_tag else danwa_td.get_text()).strip()
+                container = p_tag if p_tag else danwa_td
+
+                # SVG 評価記号の検出
+                svg_eval: str | None = None
+                svg_tag = container.find("svg")
+                if svg_tag is not None:
+                    svg_eval = _classify_svg_eval(svg_tag)
+                    if svg_eval:
+                        logger.debug(
+                            "SVG 評価記号を検出: %s (馬番=%d)",
+                            svg_eval,
+                            current_horse_number,
+                        )
+                    else:
+                        logger.warning(
+                            "未分類の SVG 評価記号: 馬番=%d, race_id=%s",
+                            current_horse_number,
+                            race_id,
+                        )
+
+                raw_text = container.get_text().strip()
                 if not raw_text:
                     current_horse_number = None
                     continue
 
                 evaluation, source, comment = _parse_danwa_text(raw_text)
+
+                # テキストから評価記号が取れず SVG から取れた場合は SVG を採用
+                if evaluation is None and svg_eval is not None:
+                    evaluation = svg_eval
+
+                # 既知の評価記号体系に含まれない記号を検出した場合は警告
+                if evaluation is not None and evaluation not in _KNOWN_KB_EVALS:
+                    logger.warning(
+                        "既知の評価記号体系外の記号を検出: %r (U+%04X)"
+                        " 馬番=%d, race_id=%s",
+                        evaluation,
+                        ord(evaluation),
+                        current_horse_number,
+                        race_id,
+                    )
 
                 entries.append(
                     DanwaEntry(
@@ -586,6 +1021,7 @@ class KeibabookScraper:
                         discourse_evaluation=evaluation,
                         stable_comment_source=source,
                         stable_comment=comment,
+                        stable_comment_date=date.today(),
                     )
                 )
                 current_horse_number = None
@@ -600,7 +1036,19 @@ class KeibabookScraper:
         if not entries:
             logger.warning("談話が 0 件: race_id=%s", race_id)
         else:
-            logger.info("談話を %d 件取得: race_id=%s", len(entries), race_id)
+            comment_count = sum(1 for e in entries if e.stable_comment)
+            source_count = sum(1 for e in entries if e.stable_comment_source)
+            eval_count = sum(1 for e in entries if e.discourse_evaluation)
+            logger.info(
+                "談話を取得: race_id=%s (コメント=%d/%d件, 出典=%d/%d件, 評価=%d/%d件)",
+                race_id,
+                comment_count,
+                len(entries),
+                source_count,
+                len(entries),
+                eval_count,
+                len(entries),
+            )
 
         return entries
 
