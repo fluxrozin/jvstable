@@ -85,6 +85,7 @@ class StatsBuffer:
         if not self._buffer:
             return
         self._ensure_conn()
+        assert self._conn is not None  # _ensure_conn で保証
         t_start = time.monotonic()
         flushed = 0
         fk_skipped = 0

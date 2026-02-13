@@ -36,8 +36,8 @@ class TestLogReader:
             result = log_reader.list_log_files()
         assert result == []
 
-    def test_read_log_tail(self, tmp_path: Path) -> None:
-        """ログファイルの末尾を返す."""
+    def test_read_log_page(self, tmp_path: Path) -> None:
+        """ログファイルをページネーション付きで読み込む."""
         from jvstable.admin_ui.services import log_reader
 
         log_file = tmp_path / "test.log"
@@ -45,10 +45,10 @@ class TestLogReader:
         log_file.write_text("\n".join(lines) + "\n")
 
         with patch.object(log_reader, "LOGS_DIR", tmp_path):
-            result = log_reader.read_log_tail(lines=5, filename="test.log")
-        assert len(result) == 5
+            result = log_reader.read_log_page(page_size=5, filename="test.log")
+        assert len(result["entries"]) == 5
 
-    def test_read_log_tail_with_level_filter(self, tmp_path: Path) -> None:
+    def test_read_log_page_with_level_filter(self, tmp_path: Path) -> None:
         """ログレベルフィルタが動作する."""
         from jvstable.admin_ui.services import log_reader
 
@@ -60,10 +60,10 @@ class TestLogReader:
         )
 
         with patch.object(log_reader, "LOGS_DIR", tmp_path):
-            result = log_reader.read_log_tail(
-                lines=10, level_filter="ERROR", filename="test.log"
+            result = log_reader.read_log_page(
+                page_size=10, level_filter="ERROR", filename="test.log"
             )
-        assert len(result) == 1
+        assert len(result["entries"]) == 1
 
     def test_read_progress_json(self, tmp_path: Path) -> None:
         """load_progress.json の内容を読み込む."""

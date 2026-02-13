@@ -706,6 +706,7 @@ async def _run_scraping(
     race_id: str | None = None,
     setup: bool = False,
     force: bool = True,
+    vpn_rotate_interval: int = 20,
 ) -> int:
     """スクレイピングを非同期で実行する.
 
@@ -713,8 +714,9 @@ async def _run_scraping(
     処理を以下の 3 フェーズに分離する:
 
     1. **DB 読み取り（VPN 接続前）** — スクレイピング対象の日付・レース ID を取得
-    2. **VPN 接続 + スクレイピング** — データをメモリに収集（DB アクセスなし）
-    3. **DB 書き込み（VPN 切断後）** — 収集したデータを一括保存
+    2. **VPN 接続 + スクレイピング** — データを JSONL ファイルに逐次書き出し
+       （DB アクセスなし）。一定ラウンドごとに VPN サーバーをローテーションする。
+    3. **DB 書き込み（VPN 切断後）** — JSONL ファイルを読み込んで一括保存
 
     サイトごとに専用の BrowserManager を作成し、
     User-Agent・viewport をサイト種別（PC/モバイル）に合わせて最適化する。
@@ -730,6 +732,8 @@ async def _run_scraping(
         setup: True の場合は全期間を対象とする（初回バックフィル用）
         force: True の場合は既取得分も含めて再取得し上書きする（既定: True）。
                False にすると未取得分のみ対象とする。
+        vpn_rotate_interval: VPN サーバーをローテーションするラウンド間隔。
+                             0 以下の場合はローテーションしない。
 
     Returns:
         終了コード（0: 成功, 1: 失敗）
@@ -801,20 +805,21 @@ async def _run_scraping(
     #   - netkeiba: 1 日分（1 ページ → 複数レース名）
     #   - keibabook: 1 レース分（談話 + 調教 = 2 ページ）
     #   - nishida: 1 レース分（1 ページ）
+    #
+    # 収集データはメモリに溜めず JSONL ファイルに逐次書き出す。
+    # プロセス異常終了時でも書き込み済みデータは保持される。
     # ==================================================================
     from contextlib import AsyncExitStack
 
     from jvstable.scraping.browser import BrowserManager
+    from jvstable.scraping.checkpoint import ScrapeCheckpoint
     from jvstable.scraping.sites import (
         KeibabookScraper,
         NetkeibaScraper,
         NishidaScraper,
     )
 
-    race_name_entries: list[RaceNameEntry] = []
-    danwa_entries: list[DanwaEntry] = []
-    training_entries: list[TrainingEntry] = []
-    speed_figure_entries: list[SpeedFigureEntry] = []
+    checkpoint = ScrapeCheckpoint()
     vpn = None
 
     if not skip_vpn:
@@ -836,6 +841,8 @@ async def _run_scraping(
         parts.append(f"keibabook={len(keibabook_targets)}レース")
     if nishida_targets:
         parts.append(f"nishida={len(nishida_targets)}レース")
+    if vpn is not None and vpn_rotate_interval > 0:
+        parts.append(f"VPNローテーション={vpn_rotate_interval}ラウンド毎")
     logger.info("スクレイピング開始（ラウンドロビン）: %s", ", ".join(parts))
 
     try:
@@ -913,7 +920,7 @@ async def _run_scraping(
                     entries = await _collect_netkeiba_race_names(
                         netkeiba_scraper, chunk
                     )
-                    race_name_entries.extend(entries)
+                    checkpoint.append_race_names(entries)
                     ni += 1
                     progress = True
 
@@ -921,9 +928,9 @@ async def _run_scraping(
                 if keibabook_scraper is not None and ki < len(keibabook_targets):
                     chunk = keibabook_targets[ki : ki + 1]
                     d = await _collect_keibabook_danwa(keibabook_scraper, chunk)
-                    danwa_entries.extend(d)
+                    checkpoint.append_danwa(d)
                     t = await _collect_keibabook_training(keibabook_scraper, chunk)
-                    training_entries.extend(t)
+                    checkpoint.append_training(t)
                     ki += 1
                     progress = True
 
@@ -933,7 +940,7 @@ async def _run_scraping(
                     entries = await _collect_nishida_speed_figure(
                         nishida_scraper, chunk
                     )
-                    speed_figure_entries.extend(entries)
+                    checkpoint.append_speed_figure(entries)
                     si += 1
                     progress = True
 
@@ -941,9 +948,12 @@ async def _run_scraping(
                     break
 
                 if round_num % 10 == 0:
+                    counts = checkpoint.counts()
+                    counts_str = ", ".join(f"{k}={v}" for k, v in counts.items())
                     logger.info(
                         "ラウンドロビン進捗: %d/%d "
-                        "(netkeiba=%d/%d, keibabook=%d/%d, nishida=%d/%d)",
+                        "(netkeiba=%d/%d, keibabook=%d/%d, nishida=%d/%d) "
+                        "[JSONL: %s]",
                         round_num,
                         total_rounds,
                         ni,
@@ -952,11 +962,37 @@ async def _run_scraping(
                         len(keibabook_targets) if keibabook_scraper else 0,
                         si,
                         len(nishida_targets) if nishida_scraper else 0,
+                        counts_str or "0",
                     )
+
+                # VPN サーバーローテーション
+                if (
+                    vpn is not None
+                    and vpn_rotate_interval > 0
+                    and round_num % vpn_rotate_interval == 0
+                ):
+                    logger.info(
+                        "VPN サーバーローテーション（%d ラウンド経過）",
+                        round_num,
+                    )
+                    new_status = vpn.rotate_server()
+                    if new_status.connected:
+                        logger.info(
+                            "VPN ローテーション完了: server=%s, ip=%s",
+                            new_status.server,
+                            new_status.ip,
+                        )
+                    else:
+                        logger.warning(
+                            "VPN ローテーション後の接続に失敗 — "
+                            "スクレイピングを中断し DB 書き込みへ進む"
+                        )
+                        break
 
     except Exception as e:
         logger.exception("スクレイピング中にエラー: %s", e)
-        # スクレイピング途中で失敗しても、収集済みデータは Phase 3 で保存を試みる
+        # スクレイピング途中で失敗しても、JSONL 書き込み済みデータは
+        # Phase 3 で DB に保存する
 
     finally:
         # NordVPN切断
@@ -965,21 +1001,34 @@ async def _run_scraping(
 
     # ==================================================================
     # Phase 3: DB 書き込み（VPN 切断後）
+    #
+    # JSONL チェックポイントファイルからデータを読み込み、DB に保存する。
+    # 保存完了後にチェックポイントファイルを削除する。
     # ==================================================================
     try:
+        race_name_entries = checkpoint.load_race_names()
         if race_name_entries:
             _save_race_names_to_db(race_name_entries)
 
+        danwa_entries = checkpoint.load_danwa()
         if danwa_entries:
             _save_danwa_to_db(danwa_entries)
 
+        training_entries = checkpoint.load_training()
         if training_entries:
             _save_training_to_db(training_entries)
 
+        speed_figure_entries = checkpoint.load_speed_figure()
         if speed_figure_entries:
             _save_speed_figure_to_db(speed_figure_entries)
+
+        checkpoint.cleanup()
     except Exception as e:
         logger.exception("DB 書き込み中にエラー: %s", e)
+        logger.info(
+            "チェックポイントファイルを保持: %s（手動リカバリ用）",
+            checkpoint.base_dir,
+        )
         return 1
 
     logger.info("スクレイピング完了")
@@ -997,6 +1046,7 @@ def scrape(
     race_id: str | None = None,
     setup: bool = False,
     force: bool = True,
+    vpn_rotate_interval: int = 20,
 ) -> int:
     """スクレイピングを実行する.
 
@@ -1013,6 +1063,8 @@ def scrape(
                False の場合は直近 7 日間のみ対象とする（日次更新用）。
         force: True（既定）の場合は既取得分も含めて再取得し上書きする。
                False にすると未取得分のみ対象とする（``--no-force``）。
+        vpn_rotate_interval: VPN サーバーをローテーションするラウンド間隔。
+                             0 以下の場合はローテーションしない。
 
     Returns:
         終了コード（0: 成功, 1: 失敗）
@@ -1043,6 +1095,7 @@ def scrape(
             race_id,
             setup,
             force,
+            vpn_rotate_interval,
         )
     )
 
@@ -1060,6 +1113,7 @@ def main() -> int:
     setup = os.environ.get("SCRAPE_SETUP", "").lower() in ("1", "true", "yes")
     # force はデフォルト有効。SCRAPE_NO_FORCE=1 で無効化（未取得分のみ対象）
     force = os.environ.get("SCRAPE_NO_FORCE", "").lower() not in ("1", "true", "yes")
+    vpn_rotate_interval = int(os.environ.get("SCRAPE_VPN_ROTATE_INTERVAL", "20"))
 
     return scrape(
         source=source,
@@ -1068,6 +1122,7 @@ def main() -> int:
         skip_vpn=skip_vpn,
         setup=setup,
         force=force,
+        vpn_rotate_interval=vpn_rotate_interval,
     )
 
 

@@ -9,15 +9,18 @@ from typing import Literal
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-from jvstable.cli._common import DAYS_10_YEARS, add_log_file_handler
+from jvstable.cli._common import DAYS_10_YEARS, PROJECT_ROOT, add_log_file_handler
 from jvstable.data_loader import DataLoader
 from jvstable.exceptions import DatabaseConnectionError
+from jvstable.infra.database import refresh_all_statistics, run_sql_file
 from jvstable.orchestration.metrics import METRICS_PREFIX
 from jvstable.orchestration.progress import (
     clear_progress_run,
     get_progress_key,
     is_phase_completed,
 )
+
+_VIEWS_SQL = PROJECT_ROOT / "schemas" / "views.sql"
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +72,36 @@ def _is_phase_stale(engine: Engine, start: date, end: date, phase: str) -> bool:
             # masters / pedigree: horses テーブルの全件数で判定
             count = conn.execute(text(f"SELECT COUNT(*) FROM {table}")).scalar()
     return (count or 0) == 0
+
+
+def _apply_views_and_refresh_statistics(engine: Engine) -> None:
+    """ビュー定義の適用と統計マテリアライズドビューの更新を順に実行する.
+
+    mining フェーズ完了後に自動呼び出しされる。
+    各ステップは独立して try/except し、一方が失敗しても他方は実行する。
+    """
+    # 1. apply-views: ビュー・MV 定義を作成/更新（DDL）
+    logger.info("ビュー定義を適用しています: %s", _VIEWS_SQL)
+    try:
+        run_sql_file(engine, _VIEWS_SQL)
+        logger.info("ビュー定義の適用が完了した")
+    except Exception:
+        logger.warning(
+            "ビュー定義の適用に失敗した（統計 MV の更新はスキップする）",
+            exc_info=True,
+        )
+        return
+
+    # 2. refresh-statistics: MV データを最新化（REFRESH MATERIALIZED VIEW）
+    logger.info("統計マテリアライズドビューを更新しています...")
+    try:
+        refresh_all_statistics(engine)
+        logger.info("統計マテリアライズドビューの更新が完了した")
+    except Exception:
+        logger.warning(
+            "統計マテリアライズドビューの更新に失敗した",
+            exc_info=True,
+        )
 
 
 def load_data(
@@ -218,6 +251,11 @@ def load_data(
             "end_date": str(end),
         }
         logger.info("%s%s", METRICS_PREFIX, json.dumps(run_summary, ensure_ascii=False))
+
+        # mining フェーズ完了後: apply-views → refresh-statistics を自動実行
+        executed_phases = {p["phase"] for p in phase_results}
+        if "mining" in executed_phases:
+            _apply_views_and_refresh_statistics(loader.engine)
     except DatabaseConnectionError as e:
         logger.error("%s", e)
         raise SystemExit(1) from e

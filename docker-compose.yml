@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.postgres
-    image: jvstable-postgres:18.1
+    image: jvstable-postgres:18.2
     container_name: jvstable-postgres
     restart: always
     shm_size: '512m'

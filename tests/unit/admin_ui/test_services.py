@@ -529,32 +529,49 @@ class TestDbStatsExtended:
         cm.__exit__ = MagicMock(return_value=False)
         mock_engine.connect.return_value = cm
 
-        # キャッシュヒット率
+        # Query 1: 17 列の単一行（row[0]〜row[16]）
+        query1_data = {
+            0: 3600.0,  # uptime (秒)
+            1: 1024000,  # db_size_bytes
+            2: "1000 kB",  # db_size_pretty
+            3: 10,  # current_connections
+            4: 20,  # max_connections
+            5: 5000,  # txid_age
+            6: 95.5,  # cache_hit_ratio
+            7: 2,  # active_queries
+            8: 0,  # long_running_queries
+            9: 0,  # lock_waits
+            10: 0.123,  # avg_query_duration_sec
+            11: 2.5,  # dead_tuple_ratio
+            12: 100,  # total_dead_tuples
+            13: 3900,  # total_live_tuples
+            14: 80.0,  # index_usage_ratio
+            15: 500,  # total_seq_scans
+            16: 2000,  # total_idx_scans
+        }
         mock_row1 = MagicMock()
-        mock_row1.__getitem__.side_effect = lambda i: 95.5 if i == 0 else None
+        mock_row1.__getitem__.side_effect = lambda i: query1_data[i]
+        mock_row1.__bool__ = MagicMock(return_value=True)
 
-        # 接続率
+        # Query 2: pg_stat_database（6 列）
+        query2_data = {0: 1000, 1: 5, 2: 3, 3: 4096, 4: "4 kB", 5: 3600.0}
         mock_row2 = MagicMock()
-        mock_row2.__getitem__.side_effect = lambda i: {
-            0: 50.0,
-            1: 10,
-            2: 20,
-        }[i]
+        mock_row2.__getitem__.side_effect = lambda i: query2_data[i]
+        mock_row2.__bool__ = MagicMock(return_value=True)
 
-        # 平均クエリ時間
+        # Query 3: チェックポイント（2 列）
+        query3_data = {0: 50, 1: 3}
         mock_row3 = MagicMock()
-        mock_row3.__getitem__.side_effect = lambda i: {
-            0: 0.123,
-            1: 5,
-        }[i]
+        mock_row3.__getitem__.side_effect = lambda i: query3_data[i]
+        mock_row3.__bool__ = MagicMock(return_value=True)
 
-        # デッドタプル率
-        mock_row4 = MagicMock()
-        mock_row4.__getitem__.side_effect = lambda i: {
-            0: 2.5,
-            1: 100,
-            2: 3900,
-        }[i]
+        # Query 4: デッドタプル TOP5（fetchall）
+        mock_result4 = MagicMock()
+        mock_result4.fetchall.return_value = []
+
+        # Query 5: 最近のオートバキューム TOP5（fetchall）
+        mock_result5 = MagicMock()
+        mock_result5.fetchall.return_value = []
 
         mock_result1 = MagicMock()
         mock_result1.fetchone.return_value = mock_row1
@@ -562,14 +579,13 @@ class TestDbStatsExtended:
         mock_result2.fetchone.return_value = mock_row2
         mock_result3 = MagicMock()
         mock_result3.fetchone.return_value = mock_row3
-        mock_result4 = MagicMock()
-        mock_result4.fetchone.return_value = mock_row4
 
         mock_conn.execute.side_effect = [
             mock_result1,
             mock_result2,
             mock_result3,
             mock_result4,
+            mock_result5,
         ]
 
         result = db_stats.get_db_metrics(engine=mock_engine)
@@ -578,6 +594,8 @@ class TestDbStatsExtended:
         assert result["connection_ratio"] == 50.0
         assert result["current_connections"] == 10
         assert result["max_connections"] == 20
+        assert result["dead_tuple_ratio"] == 2.5
+        assert result["avg_query_duration_sec"] == 0.123
 
     def test_get_latest_run_with_data(self, tmp_path: Path) -> None:
         """最新のload-data実行情報を取得（データあり）."""

@@ -1,4 +1,5 @@
 """jiro8.sakura.ne.jp の table.c1 の HTML 構造を解析する一時スクリプト。"""
+
 from __future__ import annotations
 
 import urllib.request
@@ -46,7 +47,25 @@ def main() -> None:
         cells = tr.find_all(["td", "th"])
         cell_texts = [c.get_text(strip=True) for c in cells]
         if "馬番" in text and any(
-            c in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"]
+            c
+            in [
+                "1",
+                "2",
+                "3",
+                "4",
+                "5",
+                "6",
+                "7",
+                "8",
+                "9",
+                "10",
+                "11",
+                "12",
+                "13",
+                "14",
+                "15",
+                "16",
+            ]
             for c in cell_texts
         ):
             horse_row_idx_all = i
@@ -63,7 +82,25 @@ def main() -> None:
         cells = tr.find_all(["td", "th"])
         cell_texts = [c.get_text(strip=True) for c in cells]
         if "馬番" in text and any(
-            c in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"]
+            c
+            in [
+                "1",
+                "2",
+                "3",
+                "4",
+                "5",
+                "6",
+                "7",
+                "8",
+                "9",
+                "10",
+                "11",
+                "12",
+                "13",
+                "14",
+                "15",
+                "16",
+            ]
             for c in cell_texts
         ):
             horse_row_idx_direct = i

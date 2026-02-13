@@ -852,7 +852,10 @@ class KeibabookScraper:
         soup = BeautifulSoup(html, "lxml")
 
         # 「指定されたページは存在しません」→ データ提供前
-        not_found_p = soup.find("p", string=lambda t: t and "存在しません" in t)
+        not_found_p = next(
+            (p for p in soup.find_all("p") if p.string and "存在しません" in p.string),
+            None,
+        )
         if not_found_p is not None:
             logger.info("調教データ未提供: race_id=%s", race_id)
             return []
@@ -949,7 +952,10 @@ class KeibabookScraper:
         soup = BeautifulSoup(html, "lxml")
 
         # 「指定されたページは存在しません」→ データ提供前
-        not_found_p = soup.find("p", string=lambda t: t and "存在しません" in t)
+        not_found_p = next(
+            (p for p in soup.find_all("p") if p.string and "存在しません" in p.string),
+            None,
+        )
         if not_found_p is not None:
             logger.info("談話データ未提供: race_id=%s", race_id)
             return []

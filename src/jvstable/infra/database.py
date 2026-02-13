@@ -254,8 +254,15 @@ def _get_public_relations_by_kind(conn: Connection, relkind: str) -> list[str]:
 
 
 def _get_public_base_tables(conn: Connection) -> list[str]:
-    """DB に存在する public 内の全ベーステーブル名を返す（定義リストに依存せず pg_class から取得。パーティション子は除く）。"""
-    return _get_public_relations_by_kind(conn, "r")
+    """DB に存在する public 内の全ベーステーブル名を返す.
+
+    定義リストに依存せず pg_class から取得する。
+    通常テーブル (relkind='r') とパーティション親テーブル (relkind='p') の
+    両方を含む。パーティション子テーブルは親の CASCADE で削除されるため除外する。
+    """
+    regular = _get_public_relations_by_kind(conn, "r")
+    partitioned = _get_public_relations_by_kind(conn, "p")
+    return regular + partitioned
 
 
 def _get_public_materialized_views(conn: Connection) -> list[str]:

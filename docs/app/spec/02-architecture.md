@@ -284,6 +284,8 @@ ETL はデータ種別と依存関係に応じて **6 つのフェーズ**に分
 | 5 | **odds** | RACE（再オープン） | O1〜O4, HR, H1, H6 | odds, odds_win_history, payouts, races.post_ticket_pools |
 | 6 | **mining** | MING | DM, TM | dm_mining_predictions, tm_mining_predictions |
 
+mining フェーズ完了後、自動的に **apply-views**（ビュー・MV 定義の作成/更新）→ **refresh-statistics**（統計 MV のデータ最新化）が順に実行される。
+
 ### 5.2 フェーズ依存関係
 
 ```text
@@ -450,7 +452,7 @@ last_file_index_difn = progress.get_resume_file_index("DIFN")
 
 ## 7. 派生カラム計算
 
-races フェーズ完了後、`orchestration/derived_columns.py` で派生カラムを一括計算・更新する。DB 側のプロシージャは使用しない。
+`orchestration/derived_columns.py` で派生カラムを一括計算・更新する。DB 側のプロシージャは使用しない。load-data では自動実行されないため、`refresh-derived` コマンドで手動実行する。
 
 ### 7.1 計算対象カラム
 

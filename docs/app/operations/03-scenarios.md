@@ -25,10 +25,14 @@ uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 1986-
 uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 2099-12-31 --phase pedigree --setup
 
 # 3. レース・出走別着度数・オッズ・マイニングを一連で取得
+#    mining フェーズ完了後、apply-views → refresh-statistics が自動実行される
 uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 2025-12-31 --setup
 
 # 4. インデックスを作成（データ投入後に実行すると高速）
 uv run python -m jvstable.cli apply-indexes
+
+# 5. 派生カラムを更新（interval_days, post_speed_figure 等）
+uv run python -m jvstable.cli refresh-derived
 ```
 
 ### 1.3 注意事項
@@ -36,6 +40,8 @@ uv run python -m jvstable.cli apply-indexes
 - **10 年を超える期間は分割実行を推奨**（例: 10 年ずつ）
 - `--setup` で option=4（セットアップ）を使用し、保持期間制限を避ける
 - マスタ・繁殖馬マスタは 1 回実行すればよい
+- **apply-views と refresh-statistics は mining フェーズ完了時に自動実行される**ため、手動実行は不要である
+- **refresh-derived は自動実行されない**ため、初回構築後に手動で実行する
 
 ### 1.4 所要時間の目安
 
@@ -71,6 +77,8 @@ uv run python -m jvstable.cli refresh-pedigree 5
 `--start-date` と `--end-date` で指定した範囲をそのまま JV-Link に渡し、その範囲のデータを取得する。同じ範囲を何度実行しても、指定範囲全体を再取得する（冪等）。
 
 **日次更新ではマスタ・血統の増分も更新対象とする**。`--phase` を省略した場合、**--setup でないとき**は **masters → pedigree → races → stats → odds → mining** の順で一連実行され、マスタの差分（DIFF→DIFN）・血統（BLDN/HN）・レース・出走別着度数（CK）・オッズ・マイニングが取り込まれる。**--setup のとき**（初回構築の3本目）はマスタ・血統は含めず **races → stats → odds → mining** のみ実行される（マスタ・血統は別コマンドで1回だけ取得する）。
+
+mining フェーズ完了後、**apply-views**（ビュー定義の作成/更新）→ **refresh-statistics**（統計 MV のデータ最新化）が自動実行される。
 
 **注意**: マスタ（horses, jockeys, trainers 等）は更新されるが、既に投入済みの race_entries の冗長化フィールド（jockey_name, trainer_name）は更新されない。これは DB 設計の仕様であり、race_entries は INSERT 時点のスナップショットを保持する。
 

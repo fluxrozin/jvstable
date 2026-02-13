@@ -34,7 +34,7 @@ def test_main_help_prints_usage(capsys: pytest.CaptureFixture[str]) -> None:
 def test_main_init_db_calls_recreate_and_init_database_schema() -> None:
     """main init-db: デフォルトで recreate_database を呼び、init_database_schema(reset_data=False) と seed_code_masters を呼ぶ."""
     with (
-        patch.object(sys, "argv", ["jvstable", "init-db"]),
+        patch.object(sys, "argv", ["jvstable", "init-db", "-y"]),
         patch("jvstable.cli.init_db._stop_admin_ui", return_value=False),
         patch("jvstable.cli.init_db.recreate_database") as mock_recreate,
         patch("jvstable.cli.init_db.create_engine_from_env") as mock_engine,
@@ -53,7 +53,9 @@ def test_main_init_db_calls_recreate_and_init_database_schema() -> None:
 def test_main_init_db_no_recreate_database_uses_drop_objects() -> None:
     """main init-db --no-recreate-database: recreate_database は呼ばず、init_database_schema(reset_data=True) を呼ぶ."""
     with (
-        patch.object(sys, "argv", ["jvstable", "init-db", "--no-recreate-database"]),
+        patch.object(
+            sys, "argv", ["jvstable", "init-db", "--no-recreate-database", "-y"]
+        ),
         patch("jvstable.cli.init_db._stop_admin_ui", return_value=False),
         patch("jvstable.cli.init_db.recreate_database") as mock_recreate,
         patch("jvstable.cli.init_db.create_engine_from_env") as mock_engine,
@@ -71,7 +73,7 @@ def test_main_init_db_no_recreate_database_uses_drop_objects() -> None:
 def test_main_init_db_seed_code_masters_by_default() -> None:
     """main init-db: デフォルトで seed_code_masters を呼ぶ."""
     with (
-        patch.object(sys, "argv", ["jvstable", "init-db"]),
+        patch.object(sys, "argv", ["jvstable", "init-db", "-y"]),
         patch("jvstable.cli.init_db._stop_admin_ui", return_value=False),
         patch("jvstable.cli.init_db.recreate_database"),
         patch("jvstable.cli.init_db.create_engine_from_env") as mock_engine,
@@ -86,7 +88,9 @@ def test_main_init_db_seed_code_masters_by_default() -> None:
 def test_main_init_db_no_seed_code_masters() -> None:
     """main init-db --no-seed-code-masters: seed_code_masters を呼ばない."""
     with (
-        patch.object(sys, "argv", ["jvstable", "init-db", "--no-seed-code-masters"]),
+        patch.object(
+            sys, "argv", ["jvstable", "init-db", "--no-seed-code-masters", "-y"]
+        ),
         patch("jvstable.cli.init_db._stop_admin_ui", return_value=False),
         patch("jvstable.cli.init_db.recreate_database"),
         patch("jvstable.cli.init_db.create_engine_from_env") as mock_engine,
@@ -101,7 +105,7 @@ def test_main_init_db_no_seed_code_masters() -> None:
 def test_main_init_db_resets_progress() -> None:
     """main init-db: DB再構築時に load_progress.json をリセットする."""
     with (
-        patch.object(sys, "argv", ["jvstable", "init-db"]),
+        patch.object(sys, "argv", ["jvstable", "init-db", "-y"]),
         patch("jvstable.cli.init_db._stop_admin_ui", return_value=False),
         patch("jvstable.cli.init_db.recreate_database"),
         patch("jvstable.cli.init_db.create_engine_from_env") as mock_engine,
@@ -118,7 +122,7 @@ def test_main_init_db_resets_progress() -> None:
 def test_init_db_stops_and_restarts_admin_ui() -> None:
     """init-db: admin-ui サービスを停止し、処理後に再開する."""
     with (
-        patch.object(sys, "argv", ["jvstable", "init-db"]),
+        patch.object(sys, "argv", ["jvstable", "init-db", "-y"]),
         patch("jvstable.cli.init_db._stop_admin_ui", return_value=True) as mock_stop,
         patch("jvstable.cli.init_db._start_admin_ui") as mock_start,
         patch("jvstable.cli.init_db.recreate_database"),
@@ -145,14 +149,14 @@ def test_init_db_restarts_admin_ui_on_error() -> None:
         with pytest.raises(RuntimeError, match="DB error"):
             from jvstable.cli.init_db import init_db
 
-            init_db()
+            init_db(skip_confirm=True)
     mock_start.assert_called_once()
 
 
 def test_init_db_skips_restart_when_not_stopped() -> None:
     """init-db: admin-ui を停止しなかった場合は再開もしない."""
     with (
-        patch.object(sys, "argv", ["jvstable", "init-db"]),
+        patch.object(sys, "argv", ["jvstable", "init-db", "-y"]),
         patch("jvstable.cli.init_db._stop_admin_ui", return_value=False),
         patch("jvstable.cli.init_db._start_admin_ui") as mock_start,
         patch("jvstable.cli.init_db.recreate_database"),

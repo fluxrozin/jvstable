@@ -114,6 +114,17 @@ load-data 実行後、以下の形式でメトリクスがログに出力され�
 METRICS {"event": "run_summary", "elapsed_sec": 123.45, "phases": ["races", "odds"], "record_count_by_spec": {"RA": 100, "SE": 1500, "O1": 200}}
 ```
 
+### 2.5 mining フェーズ後の自動後処理
+
+mining フェーズが実行された場合（一連実行・`--phase mining` いずれも対象）、メトリクス出力後に以下を自動実行する。
+
+1. **apply-views**: `schemas/views.sql` を実行し、分析用ビュー・マテリアライズドビュー（MV）の定義を作成/更新する（DDL）
+2. **refresh-statistics**: 統計マテリアライズドビュー（`mv_horse_statistics` 等）のデータを最新化する（`REFRESH MATERIALIZED VIEW CONCURRENTLY`）
+
+手動で `apply-views` / `refresh-statistics` を実行する必要はない（mining フェーズを含む load-data の完了時に自動で行われるため）。ただし、ビュー定義のみを更新したい場合や、特定のタイミングで MV をリフレッシュしたい場合は、個別コマンドも引き続き使用可能である。
+
+いずれかのステップが失敗してもパイプライン全体は正常終了する（警告ログを出力して続行する）。apply-views が失敗した場合は refresh-statistics もスキップされる（MV 定義が不完全な状態でのリフレッシュを防ぐため）。
+
 ---
 
 ## 3. seed-code-masters
@@ -191,6 +202,8 @@ uv run python -m jvstable.cli apply-views [オプション]
 | `--file PATH` | 実行する SQL ファイルのパス（省略時は `schemas/views.sql`） |
 | `--log-file PATH` | ログ出力先ファイル |
 
+> **注**: load-data の mining フェーズ完了後に自動実行される（§2.5 参照）。ビュー定義のみを手動で更新したい場合は本コマンドを個別実行する。
+
 ---
 
 ## 6. apply-indexes
@@ -251,7 +264,7 @@ uv run python -m jvstable.cli refresh-training-race-ids [オプション]
 
 ## 9. refresh-statistics
 
-統計マテリアライズドビュー（mv_horse_statistics 等）を一括更新する。load-data や日次バッチ後に実行する（psql が使えない環境向け）。
+統計マテリアライズドビュー（mv_horse_statistics 等）を一括更新する。
 
 ```bash
 uv run python -m jvstable.cli refresh-statistics [オプション]
@@ -260,6 +273,8 @@ uv run python -m jvstable.cli refresh-statistics [オプション]
 | オプション | 説明 |
 |------------|------|
 | `--log-file PATH` | ログ出力先ファイル |
+
+> **注**: load-data の mining フェーズ完了後に自動実行される（§2.5 参照）。特定のタイミングで MV をリフレッシュしたい場合は本コマンドを個別実行する。
 
 ---
 
@@ -288,7 +303,7 @@ uv run python -m jvstable.cli refresh-derived [オプション]
 
 **用途**:
 
-- **通常**: load-data（phase=races）完了時に自動実行されるため、手動実行は不要である
+- **増分更新**: load-data 後に手動実行し、新規投入分の派生カラムを計算する（自動実行はされない）
 - **再計算**: 元データが訂正された場合や、計算ロジック変更後に `--force` で全件再計算する
 
 **例**:

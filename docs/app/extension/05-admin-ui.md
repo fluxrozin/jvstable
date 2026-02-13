@@ -46,14 +46,23 @@ Streamlit は pyarrow 依存が重く環境構築が煩雑になるため採用�
 
 ### 2.2 データ運用（/operations）
 
-| 機能                    | 説明                                               | オプション                                                                         |
-| ----------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| load-data 実行          | JV-Data ロードを実行                               | 期間・phase・--setup                                                               |
-| check-stubs 実行        | ゴースト検知を実行                                 | -                                                                                  |
-| refresh-statistics 実行 | MV 更新を実行                                      | -                                                                                  |
-| refresh-derived 実行    | 派生カラム更新を実行                               | target（all/interval_days/post_pace_position_4c_ratio/post_speed_figure）・--force |
-| 実行中コマンド          | 実行状態を 5 秒ごとに自動更新（UI/CLI 両方を検出） | -                                                                                  |
-| 最新ロード情報          | load_progress.json を 10 秒ごとに自動更新          | -                                                                                  |
+| 機能                          | 説明                                               | オプション                                                                         |
+| ----------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| load-data 実行                | JV-Data ロードを実行                               | 期間・phase・--setup                                                               |
+| check-stubs 実行              | ゴースト検知を実行                                 | -                                                                                  |
+| check-integrity 実行          | DB 整合性チェックを実行                            | -                                                                                  |
+| refresh-statistics 実行       | MV 更新を実行                                      | -                                                                                  |
+| refresh-derived 実行          | 派生カラム更新を実行                               | target（all/interval_days/post_pace_position_4c_ratio/post_speed_figure）・--force |
+| refresh-pedigree 実行         | pedigree_closure テーブルを再構築                   | generations（3/4/5）                                                               |
+| refresh-training-race-ids 実行 | training_records.race_id を推定で更新              | -                                                                                  |
+| seed-code-masters 実行        | code_masters シードを投入                          | -                                                                                  |
+| seed-courses 実行             | コース手入力データを反映                           | -                                                                                  |
+| link-postponed 実行           | 順延レースのリンクを一括設定                       | -                                                                                  |
+| apply-views 実行              | ビュー・MV 定義を作成/更新                         | -                                                                                  |
+| apply-indexes 実行            | 検索用インデックスを作成                           | -                                                                                  |
+| build-jvlink-bridge 実行      | C# ブリッジをビルド                                | -                                                                                  |
+| 実行中コマンド                | 実行状態を 5 秒ごとに自動更新（UI/CLI 両方を検出） | -                                                                                  |
+| 最新ロード情報                | load_progress.json を 10 秒ごとに自動更新          | -                                                                                  |
 
 ### 2.3 ログ（/logs）
 
@@ -91,14 +100,23 @@ HTMX による部分更新用の内部 API。
 
 ### 3.2 データ運用
 
-| エンドポイント                   | メソッド | 説明                    |
-| -------------------------------- | -------- | ----------------------- |
-| `/api/running-commands`          | GET      | 実行中コマンド一覧      |
-| `/api/latest-run`                | GET      | 最新ロード情報          |
-| `/operations/load-data`          | POST     | load-data 実行          |
-| `/operations/check-stubs`        | POST     | check-stubs 実行        |
-| `/operations/refresh-statistics` | POST     | refresh-statistics 実行 |
-| `/operations/refresh-derived`    | POST     | refresh-derived 実行    |
+| エンドポイント                           | メソッド | 説明                          |
+| ---------------------------------------- | -------- | ----------------------------- |
+| `/api/running-commands`                  | GET      | 実行中コマンド一覧            |
+| `/api/latest-run`                        | GET      | 最新ロード情報                |
+| `/operations/load-data`                  | POST     | load-data 実行                |
+| `/operations/check-stubs`                | POST     | check-stubs 実行              |
+| `/operations/check-integrity`            | POST     | check-integrity 実行          |
+| `/operations/refresh-statistics`         | POST     | refresh-statistics 実行       |
+| `/operations/refresh-derived`            | POST     | refresh-derived 実行          |
+| `/operations/refresh-pedigree`           | POST     | refresh-pedigree 実行         |
+| `/operations/refresh-training-race-ids`  | POST     | refresh-training-race-ids 実行 |
+| `/operations/seed-code-masters`          | POST     | seed-code-masters 実行        |
+| `/operations/seed-courses`               | POST     | seed-courses 実行             |
+| `/operations/link-postponed`             | POST     | link-postponed 実行           |
+| `/operations/apply-views`                | POST     | apply-views 実行              |
+| `/operations/apply-indexes`              | POST     | apply-indexes 実行            |
+| `/operations/build-jvlink-bridge`        | POST     | jvlink-bridge ビルド実行      |
 
 ### 3.3 ログ
 

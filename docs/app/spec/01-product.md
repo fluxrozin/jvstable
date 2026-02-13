@@ -28,7 +28,7 @@ JRA-VAN Data Lab. SDK（JV-Link）および補完的な外部ソースから競�
 | 項目 | 内容 |
 |------|------|
 | データソース（主） | JV-Link (JV-Data) を一次ソースとする |
-| データソース（副） | JV-Data に存在しない特定項目の Web スクレイピング（将来拡張） |
+| データソース（副） | JV-Data に存在しない特定項目の Web スクレイピング（netkeiba・競馬ブック・競馬新聞&SI） |
 | 対象レコード種別 | **蓄積系**: RA, SE, UM, KS, CH, BN, BR, CS, CK, O1〜O4, HR, H1, HC, WC, DM, TM 等。**速報系**: O1, H1, WH, WE, AV, JC, TC, CC 等 |
 | 保存先 | PostgreSQL（`docs/database` のスキーマ）。接続情報は環境変数で指定 |
 | 実行環境 | Windows + Python 3.13（64bit）。JV-Link COM は C# ブリッジ（32bit）が処理する |
@@ -101,13 +101,15 @@ JRA-VAN Data Lab. SDK（JV-Link）および補完的な外部ソースから競�
 
 | コマンド | 説明 |
 |----------|------|
-| `apply-views` | `schemas/views.sql` を実行し、分析用ビュー・マテリアライズドビューを作成・更新する |
+| `apply-views` | `schemas/views.sql` を実行し、分析用ビュー・マテリアライズドビューを作成・更新する。mining フェーズ後に自動実行される |
 | `apply-indexes` | `schemas/indexes.sql` を実行し、検索用インデックスを作成する |
+| `seed-courses` | CSV からコースの手入力データ（直線距離・高低差等）を courses テーブルに反映する。races フェーズ後に自動実行される |
 | `refresh-pedigree` | `pedigree_closure` テーブルを再構築する（3〜5 代まで指定可能） |
 | `refresh-training-race-ids` | `training_records.race_id` を推定で更新する |
-| `refresh-statistics` | 統計マテリアライズドビュー（mv_horse_statistics 等）を一括更新する |
+| `refresh-statistics` | 統計マテリアライズドビュー（mv_horse_statistics 等）を一括更新する。mining フェーズ後に自動実行される |
 | `refresh-derived` | 派生カラム（`interval_days`, `post_speed_figure` 等）を更新する |
 | `check-integrity` | DB 内部の整合性チェック（race_date 不一致・重複検知）を実行する |
+| `link-postponed` | 順延レースの `postponed_to_date` / `original_date` を一括設定する |
 
 ### 3.7 リアルタイム速報取得（realtime）
 
@@ -124,8 +126,8 @@ JRA-VAN Data Lab. SDK（JV-Link）および補完的な外部ソースから競�
 |------|------|
 | 機能 | JV-Data に存在しない項目を Web サイトからスクレイピングで補完する |
 | 実行方法 | `uv run jvstable scrape [オプション]` |
-| 対象サイト | netkeiba（レース名）、競馬ブック（厩舎の話・談話） |
-| 保存先 | `races.race_name_netkeiba`、`race_entries_extra` |
+| 対象サイト | netkeiba（レース名）、競馬ブック（厩舎の話・談話・調教短評）、競馬新聞&SI（西田式スピード指数） |
+| 保存先 | `races.race_name_netkeiba`、`race_entries_extra`、`race_entries.post_speed_figure_nishida` |
 
 コマンドの詳細オプションは [../operations/02-commands.md](../operations/02-commands.md) を参照する。
 

@@ -16,7 +16,7 @@
 #     POSTGRES_USER が postgres 以外の環境で動作しない。
 #     pg_partman は pg_jobmon なしで正常に動作する。
 
-FROM postgres:18.1
+FROM postgres:18.2
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \

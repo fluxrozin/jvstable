@@ -118,20 +118,27 @@ def test_init_db_creates_required_foreign_keys(db_engine) -> None:
     """
     init_database_schema(db_engine)
 
+    expected_fks = {
+        "fk_race_entries_race_id",
+        "fk_race_entries_horse_cd",
+        "fk_race_entries_jockey_cd",
+        "fk_race_entries_trainer_cd",
+        "fk_race_entries_owner_cd",
+    }
     with db_engine.connect() as conn:
         result = conn.execute(
             text("""
                 SELECT conname
                 FROM pg_constraint
                 WHERE contype = 'f'
-                  AND conrelid::regclass::text LIKE 'race_entries%'
+                  AND conname LIKE 'fk_race_entries_%'
             """)
         )
         fk_names = {row[0] for row in result}
 
-    # race_entries に FK が存在することを確認（パーティションに継承される）
-    # FK 名は PostgreSQL が自動生成するため、存在有無のみ確認
-    assert len(fk_names) >= 1, "race_entries に外部キー制約が存在すること"
+    # race_entries（親テーブルまたはパーティション）に FK が存在することを確認
+    missing = expected_fks - fk_names
+    assert not missing, f"race_entries に外部キー制約が不足: {missing}"
 
 
 @pytest.mark.integration
