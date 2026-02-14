@@ -183,7 +183,10 @@ def load_data(
                     "mining",
                 )
             for ph in phases_to_run:
-                if not force and is_phase_completed(start, end, ph, setup):
+                # セットアップモードのみ完了済みフェーズをスキップする。
+                # 通常モード（日次更新）では JV-Link の fromtime が差分取得を
+                # 担保するため、常にフェーズを実行する（新データがなければ即完了）。
+                if not force and setup and is_phase_completed(start, end, ph, setup):
                     # 進捗上「完了済み」でも DB にデータが無い場合は
                     # 進捗ファイルが陳腐化している（DB リセット等）ため再実行する
                     if _is_phase_stale(loader.engine, start, end, ph):

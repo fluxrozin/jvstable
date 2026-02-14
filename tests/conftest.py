@@ -2,20 +2,44 @@
 
 from __future__ import annotations
 
+import functools
 import importlib
 import logging
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
+# xdist 並列実行時に init_database_schema を直列化するためのロックファイル。
+# pg_partman によるパーティション大量作成が PostgreSQL の共有ロックテーブルを
+# 圧迫するため、同時に 1 ワーカーだけが init_database_schema を実行できるようにする。
+_SCHEMA_INIT_LOCK = Path(tempfile.gettempdir()) / "jvstable_init_schema.lock"
+
 
 def pytest_configure(config: pytest.Config) -> None:
-    """integration マーカーを登録."""
+    """integration マーカーを登録し、xdist ワーカーでは init_database_schema を直列化する."""
     config.addinivalue_line(
         "markers",
         "integration: 結合テスト（PostgreSQL 接続が必要、DB 未設定時はスキップ）",
     )
+
+    # xdist ワーカープロセスでのみパッチを適用する
+    # （コントローラープロセスや -n 0 では workerinput が存在しない）
+    if hasattr(config, "workerinput"):
+        import filelock
+
+        from jvstable.infra import database as db_mod
+
+        original_init = db_mod.init_database_schema
+        lock = filelock.FileLock(_SCHEMA_INIT_LOCK, timeout=600)
+
+        @functools.wraps(original_init)
+        def _serialized_init(*args: object, **kwargs: object) -> None:
+            with lock:
+                original_init(*args, **kwargs)
+
+        db_mod.init_database_schema = _serialized_init  # type: ignore[assignment]
 
 
 # add_log_file_handler をインポートしている CLI モジュール一覧。
@@ -74,15 +98,35 @@ def _no_real_progress_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path)
 
 
+def _xdist_suffix(worker_id: str) -> str:
+    """xdist ワーカー ID から DB サフィックスを返す.
+
+    シリアル実行（``-n 0`` またはオプション未指定）の場合 ``worker_id`` は
+    ``"master"`` となるため、空文字（従来どおり _test のみ）を返す。
+    並列実行の場合は ``"gw0"``, ``"gw1"`` 等の値が渡されるため、
+    それをそのままサフィックスに使用する。
+    """
+    if worker_id == "master":
+        return ""
+    return worker_id
+
+
 @pytest.fixture(scope="session")
-def db_engine():
+def db_engine(worker_id: str):
     """
     結合テスト用 DB エンジン.
 
-    テスト開始前にテスト用 DB を自動作成し、終了後に自動削除する。
-    本番用 DB 名（DB_NAME）に _test を付けた DB を使用する。
+    テンプレート DB 方式でワーカーごとに独立した DB を作成する。
+    テンプレート DB（スキーマ初期化済み）は最初のワーカーが作成し、
+    PostgreSQL アドバイザリロックで排他制御する。
+    各ワーカーは ``CREATE DATABASE ... TEMPLATE`` でテンプレートをコピーする
+    ことで、高コストな init_database_schema を 1 回だけに抑える。
+
+    xdist 並列実行時: jvstable_db_test_gw0, jvstable_db_test_gw1, ...
+    シリアル実行時: jvstable_db_test（従来どおり）
     postgres への接続に失敗した場合はスキップする。
     """
+    suffix = _xdist_suffix(worker_id)
     engine = None
     try:
         from sqlalchemy import text
@@ -90,11 +134,24 @@ def db_engine():
         from jvstable.infra.database import (
             create_engine_from_env_for_test,
             create_test_database,
+            create_test_database_from_template,
             drop_test_database,
+            ensure_test_template_db,
         )
 
-        create_test_database()
-        engine = create_engine_from_env_for_test()
+        if suffix:
+            # 並列実行: テンプレート DB を使用
+            template_name = ensure_test_template_db()
+            create_test_database_from_template(suffix, template_name)
+            engine = create_engine_from_env_for_test(suffix)
+        else:
+            # シリアル実行: 従来どおり
+            create_test_database()
+            engine = create_engine_from_env_for_test()
+            from jvstable.infra.database import init_database_schema
+
+            init_database_schema(engine)
+
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
         yield engine
@@ -106,8 +163,6 @@ def db_engine():
         if engine is not None:
             engine.dispose()
         try:
-            from jvstable.infra.database import drop_test_database
-
-            drop_test_database()
+            drop_test_database(suffix)
         except Exception:
             pass

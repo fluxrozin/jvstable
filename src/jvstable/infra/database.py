@@ -99,31 +99,44 @@ def create_engine_from_env(database: str | None = None) -> Engine:
     return engine
 
 
-def get_test_database_name() -> str:
-    """結合テスト用の DB 名を返す（本番用 DB 名 + _test）."""
+def get_test_database_name(suffix: str = "") -> str:
+    """結合テスト用の DB 名を返す（本番用 DB 名 + _test + suffix）.
+
+    Args:
+        suffix: xdist ワーカー ID 等の追加サフィックス。
+            空文字の場合は ``{DB_NAME}_test``、
+            値がある場合は ``{DB_NAME}_test_{suffix}`` となる。
+    """
     db_name = os.getenv("DB_NAME", "jvstable_db")
-    return f"{db_name}_test"
+    base = f"{db_name}_test"
+    return f"{base}_{suffix}" if suffix else base
 
 
-def create_engine_from_env_for_test() -> Engine:
+def create_engine_from_env_for_test(suffix: str = "") -> Engine:
     """結合テスト用のデータベースエンジンを作成.
 
-    本番・開発用 DB 名（DB_NAME）に _test を付けた DB に接続する（例: jvstable_db_test）。
+    本番・開発用 DB 名（DB_NAME）に _test（+ suffix）を付けた DB に接続する。
+
+    Args:
+        suffix: xdist ワーカー ID 等の追加サフィックス。
     """
-    return create_engine_from_env(database=get_test_database_name())
+    return create_engine_from_env(database=get_test_database_name(suffix))
 
 
-def create_test_database() -> None:
+def create_test_database(suffix: str = "") -> None:
     """結合テスト用の DB を自動作成する.
 
     postgres に接続し、既存なら DROP してから CREATE する。
     テスト実行前に conftest から呼ぶ。
+
+    Args:
+        suffix: xdist ワーカー ID 等の追加サフィックス。
     """
     host = os.getenv("DB_HOST", "localhost")
     port = int(os.getenv("DB_PORT", "5432"))
     user = os.getenv("DB_USER", "myuser")
     password = os.getenv("DB_PASSWORD", "mypassword")
-    test_db = get_test_database_name()
+    test_db = get_test_database_name(suffix)
     engine = create_engine(
         get_db_connection_string(host, port, "postgres", user, password),
         echo=False,
@@ -134,17 +147,20 @@ def create_test_database() -> None:
     engine.dispose()
 
 
-def drop_test_database() -> None:
+def drop_test_database(suffix: str = "") -> None:
     """結合テスト用の DB を自動削除する.
 
     postgres に接続し、テスト用 DB を DROP する。
     テスト終了後に conftest から呼ぶ（エンジンは事前に dispose すること）。
+
+    Args:
+        suffix: xdist ワーカー ID 等の追加サフィックス。
     """
     host = os.getenv("DB_HOST", "localhost")
     port = int(os.getenv("DB_PORT", "5432"))
     user = os.getenv("DB_USER", "myuser")
     password = os.getenv("DB_PASSWORD", "mypassword")
-    test_db = get_test_database_name()
+    test_db = get_test_database_name(suffix)
     engine = create_engine(
         get_db_connection_string(host, port, "postgres", user, password),
         echo=False,
@@ -152,6 +168,92 @@ def drop_test_database() -> None:
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
         conn.execute(text(f"DROP DATABASE IF EXISTS {_quote_ident(test_db)}"))
     engine.dispose()
+
+
+def _get_postgres_admin_engine() -> Engine:
+    """postgres（管理用）データベースへの接続エンジンを取得する."""
+    host = os.getenv("DB_HOST", "localhost")
+    port = int(os.getenv("DB_PORT", "5432"))
+    user = os.getenv("DB_USER", "myuser")
+    password = os.getenv("DB_PASSWORD", "mypassword")
+    return create_engine(
+        get_db_connection_string(host, port, "postgres", user, password),
+        echo=False,
+    )
+
+
+def ensure_test_template_db() -> str:
+    """テスト用テンプレート DB を作成し、スキーマを初期化する.
+
+    テンプレート DB が既に存在する場合はスキップする。
+    PostgreSQL のアドバイザリロックでワーカー間の競合を防ぐ。
+
+    Returns:
+        テンプレート DB 名。
+    """
+    template_name = get_test_database_name("template")
+    admin_engine = _get_postgres_admin_engine()
+    try:
+        with admin_engine.connect().execution_options(
+            isolation_level="AUTOCOMMIT"
+        ) as conn:
+            # アドバイザリロックでテンプレート作成を排他制御
+            conn.execute(text("SELECT pg_advisory_lock(7777777)"))
+            try:
+                exists = conn.execute(
+                    text("SELECT 1 FROM pg_database WHERE datname = :name"),
+                    {"name": template_name},
+                ).scalar()
+                if not exists:
+                    conn.execute(text(f"CREATE DATABASE {_quote_ident(template_name)}"))
+                    # テンプレート DB にスキーマを初期化
+                    tmpl_engine = create_engine_from_env(database=template_name)
+                    try:
+                        init_database_schema(tmpl_engine)
+                    finally:
+                        tmpl_engine.dispose()
+            finally:
+                conn.execute(text("SELECT pg_advisory_unlock(7777777)"))
+    finally:
+        admin_engine.dispose()
+    return template_name
+
+
+def create_test_database_from_template(suffix: str, template_name: str) -> None:
+    """テンプレート DB をコピーしてワーカー用テスト DB を作成する.
+
+    Args:
+        suffix: xdist ワーカー ID。
+        template_name: コピー元テンプレート DB 名。
+    """
+    test_db = get_test_database_name(suffix)
+    admin_engine = _get_postgres_admin_engine()
+    try:
+        with admin_engine.connect().execution_options(
+            isolation_level="AUTOCOMMIT"
+        ) as conn:
+            conn.execute(text(f"DROP DATABASE IF EXISTS {_quote_ident(test_db)}"))
+            conn.execute(
+                text(
+                    f"CREATE DATABASE {_quote_ident(test_db)} "
+                    f"TEMPLATE {_quote_ident(template_name)}"
+                )
+            )
+    finally:
+        admin_engine.dispose()
+
+
+def drop_test_template_db() -> None:
+    """テスト用テンプレート DB を削除する."""
+    template_name = get_test_database_name("template")
+    admin_engine = _get_postgres_admin_engine()
+    try:
+        with admin_engine.connect().execution_options(
+            isolation_level="AUTOCOMMIT"
+        ) as conn:
+            conn.execute(text(f"DROP DATABASE IF EXISTS {_quote_ident(template_name)}"))
+    finally:
+        admin_engine.dispose()
 
 
 def recreate_database(db_name: str | None = None) -> None:

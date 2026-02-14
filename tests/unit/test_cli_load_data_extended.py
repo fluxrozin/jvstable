@@ -95,12 +95,24 @@ class TestLoadDataSequentialPhases:
             load_data("2024-01-01", "2024-01-31", setup=False)
         assert mock_loader.load_race_data.call_count == 6
 
-    def test_skip_completed_non_races_phase(self, mock_loader: MagicMock) -> None:
-        """完了済みの masters フェーズはスキップされる."""
+    def test_daily_never_skips_completed_phases(self, mock_loader: MagicMock) -> None:
+        """日次更新（通常モード）では完了済みフェーズもスキップしない."""
+        from jvstable.cli.load_data import load_data
+
+        with (
+            patch("jvstable.cli.load_data.is_phase_completed", return_value=True),
+            patch("jvstable.cli.load_data._count_races_in_period", return_value=10),
+        ):
+            load_data("2024-01-01", "2024-01-31", setup=False)
+        # 通常モードではスキップしないので全 6 フェーズ実行
+        assert mock_loader.load_race_data.call_count == 6
+
+    def test_skip_completed_phase_in_setup(self, mock_loader: MagicMock) -> None:
+        """セットアップモードで完了済みの stats フェーズはスキップされる."""
         from jvstable.cli.load_data import load_data
 
         def is_completed(start, end, ph, setup_flag):
-            return ph == "masters"
+            return ph == "stats"
 
         with (
             patch(
@@ -108,9 +120,9 @@ class TestLoadDataSequentialPhases:
             ),
             patch("jvstable.cli.load_data._count_races_in_period", return_value=10),
         ):
-            load_data("2024-01-01", "2024-01-31", setup=False)
-        # masters がスキップされるので 5 回
-        assert mock_loader.load_race_data.call_count == 5
+            load_data("2024-01-01", "2024-01-31", setup=True)
+        # stats がスキップされるので 3 回 (races, odds, mining)
+        assert mock_loader.load_race_data.call_count == 3
 
     def test_races_completed_with_data_skips(self, mock_loader: MagicMock) -> None:
         """races 完了済み + DB にレースあり → スキップ."""
