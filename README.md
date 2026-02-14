@@ -1,25 +1,25 @@
 # JVStable
 
-JRA-VAN Data Lab. SDK（JV-Link）および Web スクレイピングで競馬データを取得し、PostgreSQL に保存するツール。出馬表中心設計のデータベースに過去数十年分の蓄積データとリアルタイムの速報データを格納し、分析・予測基盤として機能する。
+JRA-VAN Data Lab. SDK（JV-Link）および Web スクレイピングで競馬データを取得し、PostgreSQL に保存する ETL ツール。出馬表中心設計のデータベースに過去数十年分の蓄積データとリアルタイムの速報データを格納し、分析・予測基盤として機能する。
 
 ## 前提条件
 
 | 項目 | 要件 |
 |------|------|
-| Python | 3.10〜3.12（JV-Link でデータ取得する場合は **32bit Python** 必須） |
+| Python | 3.12〜3.13 |
 | uv | パッケージ管理・実行 |
 | PostgreSQL | 18 推奨（Docker または直接インストール） |
-| JV-Link | JV-Data 取得時のみ必要（Windows 専用・32bit COM） |
-| Docker | スクレイピング実行時に必要（NordVPN + Playwright） |
+| JV-Link | JV-Data 取得時のみ必要（Windows 専用・32bit COM）。C# ブリッジ経由で呼び出す |
+| Docker | PostgreSQL・スクレイピング実行時に使用 |
 
 ## クイックスタート
 
-```bash
+```powershell
 # 1. リポジトリをクローン
-git clone <repo-url> && cd jvstable
+git clone <repo-url>; cd jvstable
 
 # 2. 環境変数を設定
-cp .env.example .env
+Copy-Item .env.example .env
 # .env を編集（DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD 等）
 
 # 3. PostgreSQL を起動（Docker の場合）
@@ -48,31 +48,61 @@ CLI は `uv run jvstable <command>` で実行する（`uv run python -m jvstable
 
 | コマンド | 説明 |
 |----------|------|
-| `init-db` | スキーマ初期化 + code_masters シード投入。`--no-seed-code-masters` でシード省略、`--no-recreate-database` で DB 再作成を回避 |
-| `load-data` | JV-Link 経由で指定期間のデータ取得。`--phase` で段階指定（masters / races / odds / mining / pedigree）、`--setup` で初回構築用 |
-| `realtime` | 開催当日の速報データ取得（オッズ・馬体重等）。`--once` でポーリングせず 1 回実行 |
-| `scrape` | Web サイトからスクレイピング（Docker コンテナ内で実行推奨）。`--source` で対象指定（netkeiba / keibabook / all） |
+| `init-db` | スキーマ初期化 + code_masters シード投入。`--no-seed-code-masters` でシード省略、`--no-recreate-database` で DB 再作成を回避、`-y` で確認スキップ |
+| `load-data` | JV-Link 経由で指定期間のデータ取得（Windows 専用）。`--phase` で段階指定（masters / races / stats / odds / mining / pedigree）、`--setup` で初回構築用、`--force` で完了済みフェーズを再実行 |
+| `realtime` | 開催当日の速報データ取得（Windows 専用）。`--once` でポーリングせず 1 回実行、`--race-id` で特定レースを指定 |
+| `scrape` | Web スクレイピング（Docker コンテナ内で実行推奨）。`--source` で対象指定（netkeiba / keibabook / nishida / all） |
 
 ### メンテナンス
 
 | コマンド | 説明 |
 |----------|------|
 | `seed-code-masters` | code_masters シードを投入（冪等） |
+| `seed-courses` | CSV から courses テーブルに手入力データ（直線距離・高低差等）を投入 |
 | `apply-views` | 分析用ビュー・マテリアライズドビューを作成・更新 |
 | `apply-indexes` | 検索用インデックスを作成 |
 | `refresh-pedigree [N]` | pedigree_closure を再構築（N=3〜5 世代、既定 4） |
 | `refresh-training-race-ids` | 調教レコードのレース ID を推定更新 |
 | `refresh-statistics` | 統計マテリアライズドビューを一括更新 |
-| `refresh-derived` | 派生カラム（interval_days, post_speed_figure 等）を更新。`--force` で全件再計算 |
+| `refresh-derived` | 派生カラム（interval_days, post_pace_position_4c_ratio, post_speed_figure）を更新。`--target` で個別指定、`--force` で全件再計算 |
+| `link-postponed` | 順延レースの postponed_to_date / original_date を一括設定 |
 
 ### 監査・診断
 
 | コマンド | 説明 |
 |----------|------|
 | `check-stubs` | 残留ゴースト（7 日以上 is_stub=TRUE）を検知 |
-| `check-integrity` | DB 整合性チェック（race_date 不一致・重複検知） |
+| `check-integrity` | DB 整合性チェック（race_date 不一致・重複検知）。`--start-date` / `--end-date` で期間別サマリ出力 |
 
-すべてのコマンドで `--log-file` オプションが使用可能である。ログは既定で `logs/jvstable.log` に出力される。`LOG_LEVEL` 環境変数でログレベルを変更できる。
+すべてのコマンドで `--log-file` オプションが使用可能である。ログは既定で `logs/` 配下に出力される。`LOG_LEVEL` 環境変数でログレベルを変更できる。
+
+## 管理 UI
+
+FastAPI + Jinja2 + HTMX で構築された Web 管理画面を提供する。
+
+```powershell
+uv run python -m jvstable.admin_ui.app   # 既定ポート: 8080（ADMIN_UI_PORT で変更可）
+```
+
+| 画面 | 機能 |
+|------|------|
+| ダッシュボード (`/`) | テーブル統計・ゴースト件数・ロード進捗・DB ヘルス |
+| 出馬表 (`/entries`) | 日付指定でレース一覧 → レース選択で出走馬一覧 |
+| データ運用 (`/operations`) | load-data・check-stubs・refresh-statistics 等の実行 |
+| エラーログ (`/error-logs`) | エラーログ一覧・解決 |
+| ログ (`/logs`) | ログファイル閲覧・進捗 JSON |
+
+## スクレイピング
+
+Playwright + BeautifulSoup で以下のサイトからデータを取得する。Docker コンテナ（NordVPN + Playwright）での実行を推奨する。
+
+| サイト | 取得データ | 格納先 |
+|--------|-----------|--------|
+| netkeiba | レース名 | `races.race_name_netkeiba` |
+| 競馬ブック | 談話・調教 | `race_entries_extra` |
+| 西田式 | スピード指数 | `race_entries.post_speed_figure_nishida` |
+
+チェックポイント機能（JSONL）により、中断時は自動的に再開位置から継続する。VPN ローテーションとレート制限で安定的に巡回する。
 
 ## Docker 構成
 
@@ -80,12 +110,12 @@ CLI は `uv run jvstable <command>` で実行する（`uv run python -m jvstable
 
 | サービス | 説明 |
 |----------|------|
-| `db` | PostgreSQL 18（データは `./pgdata` にマウント） |
-| `backups` | 定期バックアップ（既定: 週次、60 日保持） |
+| `db` | PostgreSQL 18.2（pg_partman, pg_cron, pg_stat_statements）。メモリ 4GB、`./pgdata` にマウント |
+| `backups` | 定期バックアップ（既定: 週次、60 日保持）。`./pgdumps` に保存 |
 | `pgadmin` | pgAdmin 4（既定ポート: 5050） |
 | `scraper` | スクレイピング用コンテナ（NordVPN + Playwright + Chromium） |
 
-```bash
+```powershell
 # DB のみ起動
 docker compose up -d db
 
@@ -101,11 +131,31 @@ docker compose run --rm scraper bash
 
 開発用の設定は `docker-compose.override.yml` で自動マージされる（ソースコードのマウント、VPN スキップ等）。
 
+## 起動自動化
+
+`installer/` に NSSM（Windows サービス）とタスクスケジューラを一括セットアップするスクリプトを用意している。
+
+| スクリプト | 機能 |
+|-----------|------|
+| `installer/install.ps1` | サービス・タスクの一括セットアップ |
+| `installer/uninstall.ps1` | 一括削除 |
+| `installer/status.ps1` | 状態確認 |
+
+| タスク | 方式 | スケジュール |
+|--------|------|-------------|
+| admin-ui | NSSM サービス | OS 起動時 |
+| realtime | タスクスケジューラ | 毎日 8:00 |
+| load-data（朝） | タスクスケジューラ | 毎日 9:00 |
+| load-data（夜） | タスクスケジューラ | 毎日 20:25 |
+| audit | タスクスケジューラ | 毎日 21:00 |
+
+詳細は [docs/app/operations/07-startup-automation.md](docs/app/operations/07-startup-automation.md) を参照。
+
 ## マイグレーション
 
 既存 DB にスキーマ変更を適用する場合は Alembic を使用する。
 
-```bash
+```powershell
 uv run alembic upgrade head    # 未適用リビジョンを適用
 uv run alembic current         # 現在のリビジョンを確認
 ```
@@ -119,19 +169,23 @@ jvstable/
 ├── src/jvstable/
 │   ├── cli/           # CLI コマンド
 │   ├── core/          # ドメインモデル・共通型
-│   ├── infra/         # DB 接続・JV-Link API ラッパー
+│   ├── infra/         # DB 接続・JV-Link API ラッパー・ダンプリーダー
 │   ├── loaders/       # データ永続化（UPSERT・バッチ処理）
-│   ├── orchestration/ # フェーズ制御・進捗管理・派生カラム
+│   ├── orchestration/ # フェーズ制御・進捗管理・派生カラム・監査
 │   ├── parsers/       # JV-Data バイナリパーサー
-│   ├── scraping/      # Web スクレイピング（Playwright）
-│   └── admin_ui/      # 管理画面（Flask）
+│   ├── scraping/      # Web スクレイピング（Playwright + VPN）
+│   ├── admin_ui/      # 管理画面（FastAPI + Jinja2 + HTMX）
+│   ├── api.py         # リアルタイム API（FastAPI）
+│   └── data_loader.py # load-data オーケストレーション
+├── jvlink-bridge/     # JV-Link COM 呼び出し用 C# ブリッジ（32bit）
 ├── schemas/           # SQL（init.sql / indexes.sql / views.sql / seeds/）
 ├── alembic/           # マイグレーションリビジョン
+├── installer/         # Windows 自動化スクリプト（NSSM・タスクスケジューラ）
 ├── docs/              # 設計・運用ドキュメント
 ├── tests/             # ユニットテスト・結合テスト
 ├── docker/            # Docker 関連（entrypoint.sh）
 ├── Dockerfile.scraper # スクレイピング用イメージ
-├── Dockerfile.postgres # PostgreSQL 拡張追加イメージ
+├── Dockerfile.postgres # PostgreSQL 拡張追加イメージ（pg_partman, pg_cron）
 └── docker-compose.yml # サービス定義
 ```
 
@@ -146,7 +200,7 @@ jvstable/
 | [docs/app/spec/](docs/app/spec/) | プロダクト仕様・アーキテクチャ |
 | [docs/database/](docs/database/) | データベース設計・テーブル定義 |
 | [docs/app/operations/09-postgresql-server.md](docs/app/operations/09-postgresql-server.md) | PostgreSQL の構築 |
-| [docs/app/extension/scraping/](docs/app/extension/scraping/) | スクレイピング設計 |
+| [docs/app/extension/](docs/app/extension/) | スクレイピング設計・管理 UI 設計 |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | トラブルシューティング |
 
 ## ライセンス

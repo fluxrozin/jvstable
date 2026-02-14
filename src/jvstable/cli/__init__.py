@@ -1,6 +1,7 @@
 """コマンドラインインターフェース."""
 
 import argparse
+import os
 import platform
 
 from jvstable.infra.database import (
@@ -421,19 +422,23 @@ def main() -> None:
     scrape_parser.add_argument(
         "--source",
         choices=["all", "netkeiba", "keibabook", "nishida"],
-        default="all",
-        help="スクレイピング対象（既定: all）",
+        default=os.environ.get("SCRAPE_SOURCE", "all"),
+        help="スクレイピング対象（既定: 環境変数 SCRAPE_SOURCE or all）",
     )
     scrape_parser.add_argument(
-        "--rate-limit",
-        type=float,
-        default=2.0,
-        help="リクエスト間の待機秒数（既定: 2.0）",
+        "--start-date",
+        default=None,
+        help="開始日（YYYY-MM-DD 形式）。省略時は実行日の3日前",
     )
     scrape_parser.add_argument(
-        "--skip-vpn",
+        "--end-date",
+        default=None,
+        help="終了日（YYYY-MM-DD 形式）。省略時は実行日の3日後",
+    )
+    scrape_parser.add_argument(
+        "--no-force",
         action="store_true",
-        help="VPN接続をスキップする（ローカル開発時に使用）",
+        help="未取得分のみ対象とする（既定は既取得分も含めて強制上書き）",
     )
     scrape_parser.add_argument(
         "--no-headless",
@@ -441,49 +446,18 @@ def main() -> None:
         help="ブラウザを表示する（ローカル開発時に目視確認用）",
     )
     scrape_parser.add_argument(
-        "--session-dir",
-        default=None,
-        help="セッション保存先ディレクトリ（省略時は環境変数 BROWSER_STORAGE_STATE_DIR）",
-    )
-    scrape_parser.add_argument(
-        "--date",
-        default=None,
-        help="指定日のレース名を取得する（YYYY-MM-DD 形式）。省略時は DB の未取得日を自動検出",
-    )
-    scrape_parser.add_argument(
-        "--race-id",
-        dest="race_id",
-        default=None,
-        help="指定レースのデータを取得する（12桁のレースID）。--source と併用推奨",
-    )
-    scrape_parser.add_argument(
-        "--setup",
-        action="store_true",
-        help="DB 内の全未取得分を対象とする（初回バックフィル用）。省略時は直近 7 日間のみ対象",
-    )
-    scrape_parser.add_argument(
-        "--force",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="既取得分も含めて再取得し上書きする（既定: 有効）。--no-force で未取得分のみに限定",
-    )
-    scrape_parser.add_argument(
         "--log-file",
-        default="logs/scrape.log",
-        help="ログ出力先ファイルパス（既定: logs/scrape.log）",
+        default=os.environ.get("SCRAPE_LOG_FILE", "logs/scrape.log"),
+        help="ログ出力先ファイルパス（既定: 環境変数 SCRAPE_LOG_FILE or logs/scrape.log）",
     )
     scrape_parser.set_defaults(
         func=lambda args: scrape(
             source=getattr(args, "source", "all"),
-            rate_limit_sec=getattr(args, "rate_limit", 2.0),
+            start_date=getattr(args, "start_date", None),
+            end_date=getattr(args, "end_date", None),
+            no_force=getattr(args, "no_force", False),
             log_file=getattr(args, "log_file", None),
-            skip_vpn=getattr(args, "skip_vpn", False),
             headless=not getattr(args, "no_headless", False),
-            session_dir=getattr(args, "session_dir", None),
-            target_date=getattr(args, "date", None),
-            race_id=getattr(args, "race_id", None),
-            setup=getattr(args, "setup", False),
-            force=getattr(args, "force", False),
         ),
     )
 

@@ -49,6 +49,20 @@ ON CONFLICT (code_type, code_value) DO UPDATE SET
     display_order = EXCLUDED.display_order,
     updated_at = CURRENT_TIMESTAMP;
 
+-- ダート馬場状態コード（JV 2010 — track_moisture）
+-- 芝馬場状態（track_condition_cd）と同じコード値（0–4）だが英語名はダート用の呼称を使用
+INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
+('track_moisture', '0', '未設定・未整備時の初期値', 'Not Set', 99),
+('track_moisture', '1', '良', 'Standard', 1),
+('track_moisture', '2', '稍重', 'Good', 2),
+('track_moisture', '3', '重', 'Muddy', 3),
+('track_moisture', '4', '不良', 'Sloppy', 4)
+ON CONFLICT (code_type, code_value) DO UPDATE SET
+    code_name = EXCLUDED.code_name,
+    code_name_eng = EXCLUDED.code_name_eng,
+    display_order = EXCLUDED.display_order,
+    updated_at = CURRENT_TIMESTAMP;
+
 -- 異常区分コード（JV 2101）
 INSERT INTO code_masters (code_type, code_value, code_name, code_name_eng, display_order) VALUES
 ('exception_cd', '0', '異常なし', 'No Exception', 1),

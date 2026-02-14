@@ -17,6 +17,7 @@ from ._common import add_log_file_handler
 
 if TYPE_CHECKING:
     from jvstable.scraping.browser import BrowserConfig
+    from jvstable.scraping.checkpoint import ScrapeCheckpoint
     from jvstable.scraping.sites.keibabook import (
         DanwaEntry,
         KeibabookScraper,
@@ -108,16 +109,16 @@ def _save_race_names_to_db(entries: list[RaceNameEntry]) -> int:
     return updated
 
 
-def _get_dates_missing_race_names(
-    *, setup: bool = False, force: bool = False
+def _get_netkeiba_target_dates(
+    start_date: str, end_date: str, *, force: bool = True
 ) -> list[date]:
-    """race_name_netkeiba が未設定の日付を取得する.
+    """netkeiba スクレイピング対象の日付を取得する.
 
     Args:
-        setup: True の場合は全期間を対象とする（初回バックフィル用）。
-               False の場合は ±3 日間のみ対象とする（日次更新用）。
-               load-data のデフォルト範囲（±3日）と一致させている。
+        start_date: 開始日（YYYY-MM-DD 形式）
+        end_date: 終了日（YYYY-MM-DD 形式）
         force: True の場合は既取得分も含めて全日付を返す（強制上書き用）。
+               False の場合は race_name_netkeiba が未設定の日付のみ返す。
 
     Returns:
         日付のリスト（降順 — 新しい日付から古い日付の順）
@@ -128,31 +129,29 @@ def _get_dates_missing_race_names(
 
     engine = create_engine_from_env()
 
-    null_filter = "" if force else "WHERE race_name_netkeiba IS NULL "
-    date_filter = ""
-    if not setup:
-        conjunction = "AND" if null_filter else "WHERE"
-        date_filter = (
-            f"  {conjunction} race_date BETWEEN CURRENT_DATE - INTERVAL '3 days' "
-            "                AND CURRENT_DATE + INTERVAL '3 days' "
-        )
+    null_filter = "" if force else "AND race_name_netkeiba IS NULL "
 
     query = (
         "SELECT DISTINCT race_date FROM races "
-        f"{null_filter}{date_filter}"
+        "WHERE race_date BETWEEN :start_date AND :end_date "
+        f"{null_filter}"
         "ORDER BY race_date DESC"
     )
 
     with engine.connect() as conn:
-        rows = conn.execute(text(query)).fetchall()
+        rows = conn.execute(
+            text(query), {"start_date": start_date, "end_date": end_date}
+        ).fetchall()
 
     dates = [row[0] for row in rows]
-    mode_parts = []
-    mode_parts.append("全期間" if setup else "±3日")
-    if force:
-        mode_parts.append("強制上書き")
-    mode = "・".join(mode_parts)
-    logger.info("race_name_netkeiba 対象日付（%s）: %d 件", mode, len(dates))
+    mode = "強制上書き" if force else "未取得のみ"
+    logger.info(
+        "race_name_netkeiba 対象日付（%s 〜 %s, %s）: %d 件",
+        start_date,
+        end_date,
+        mode,
+        len(dates),
+    )
     return dates
 
 
@@ -305,83 +304,54 @@ def _save_speed_figure_to_db(entries: list[SpeedFigureEntry]) -> int:
     return updated
 
 
-def _lookup_keibabook_race_id(race_id: str) -> str | None:
-    """race_id から競馬ブック形式のレースIDをビューで取得する.
+def _flush_checkpoint_to_db(checkpoint: ScrapeCheckpoint) -> None:
+    """チェックポイント JSONL を DB に書き込み、成功時にファイルを削除する.
 
-    v_race_external_ids ビューに存在しない場合（非中央競馬等）は None を返す。
-
-    Args:
-        race_id: JV-Data 形式のレースID（12桁）
-
-    Returns:
-        競馬ブック形式のレースID（12桁）、またはビューに存在しない場合 None
-    """
-    from sqlalchemy import text
-
-    from jvstable.infra.database import create_engine_from_env
-
-    engine = create_engine_from_env()
-
-    with engine.connect() as conn:
-        row = conn.execute(
-            text(
-                "SELECT keibabook_race_id FROM v_race_external_ids "
-                "WHERE race_id = :race_id"
-            ),
-            {"race_id": race_id},
-        ).fetchone()
-
-    return row[0] if row else None
-
-
-def _get_race_ids_for_date(target_date: str) -> list[tuple[str, str]]:
-    """指定日の (race_id, keibabook_race_id) ペアを取得する.
-
-    v_race_external_ids ビュー経由で JRA 中央競馬のレースのみ返す。
+    すべての ``_save_*_to_db`` 関数は UPSERT ベースであるため、
+    重複呼び出しでもデータの整合性は保たれる。
 
     Args:
-        target_date: 日付文字列（YYYY-MM-DD 形式）
+        checkpoint: ScrapeCheckpoint インスタンス
 
-    Returns:
-        (race_id, keibabook_race_id) のタプルリスト（降順）
+    Raises:
+        Exception: DB 書き込み中にエラーが発生した場合。
+                   ファイルは削除されず次回フラッシュで再試行可能である。
     """
-    from sqlalchemy import text
+    if not checkpoint.has_data():
+        return
 
-    from jvstable.infra.database import create_engine_from_env
+    race_name_entries = checkpoint.load_race_names()
+    if race_name_entries:
+        _save_race_names_to_db(race_name_entries)
 
-    engine = create_engine_from_env()
+    danwa_entries = checkpoint.load_danwa()
+    if danwa_entries:
+        _save_danwa_to_db(danwa_entries)
 
-    with engine.connect() as conn:
-        rows = conn.execute(
-            text(
-                "SELECT race_id, keibabook_race_id "
-                "FROM v_race_external_ids "
-                "WHERE race_date = :target_date "
-                "ORDER BY race_id DESC"
-            ),
-            {"target_date": target_date},
-        ).fetchall()
+    training_entries = checkpoint.load_training()
+    if training_entries:
+        _save_training_to_db(training_entries)
 
-    targets = [(row[0], row[1]) for row in rows]
-    logger.info("date=%s の race_id: %d 件", target_date, len(targets))
-    return targets
+    speed_figure_entries = checkpoint.load_speed_figure()
+    if speed_figure_entries:
+        _save_speed_figure_to_db(speed_figure_entries)
+
+    checkpoint.cleanup()
+    logger.info("DB フラッシュ完了（チェックポイント削除済み）")
 
 
-def _get_race_ids_missing_danwa(
-    *, setup: bool = False, force: bool = False
+def _get_keibabook_targets(
+    start_date: str, end_date: str, *, force: bool = True
 ) -> list[tuple[str, str]]:
-    """談話が不完全な (race_id, keibabook_race_id) ペアを取得する.
+    """競馬ブックスクレイピング対象の (race_id, keibabook_race_id) を取得する.
 
-    race_entries（出走馬）の頭数と race_entries_extra（談話）の件数を
-    比較し、件数が一致しないレースを返す。談話が 0 件のレースだけでなく、
-    部分的にしか取得できていないレースも対象となる。
     v_race_external_ids ビュー経由で JRA 中央競馬のレースのみ返す。
 
     Args:
-        setup: True の場合は全期間を対象とする（初回バックフィル用）。
-               False の場合は ±3 日間のみ対象とする（日次更新用）。
-               load-data のデフォルト範囲（±3日）と一致させている。
-        force: True の場合は既取得分も含めて全レースを返す（強制上書き用）。
+        start_date: 開始日（YYYY-MM-DD 形式）
+        end_date: 終了日（YYYY-MM-DD 形式）
+        force: True の場合は全レースを対象とする（強制上書き用）。
+               False の場合は談話が不完全なレースのみ返す。
 
     Returns:
         (race_id, keibabook_race_id) のタプルリスト（降順）
@@ -392,19 +362,13 @@ def _get_race_ids_missing_danwa(
 
     engine = create_engine_from_env()
 
-    date_filter = ""
-    if not setup:
-        date_filter = (
-            "  AND v.race_date BETWEEN CURRENT_DATE - INTERVAL '3 days' "
-            "                      AND CURRENT_DATE + INTERVAL '3 days' "
-        )
+    params = {"start_date": start_date, "end_date": end_date}
 
     if force:
-        # 強制上書き: 全レースを対象とする（不完全チェックをスキップ）
         query = (
             "SELECT v.race_id, v.keibabook_race_id "
             "FROM v_race_external_ids v "
-            f"WHERE 1=1 {date_filter}"
+            "WHERE v.race_date BETWEEN :start_date AND :end_date "
             "ORDER BY v.race_id DESC"
         )
     else:
@@ -414,7 +378,7 @@ def _get_race_ids_missing_danwa(
             "JOIN v_race_external_ids v ON v.race_id = r.race_id "
             "JOIN race_entries re ON re.race_id = r.race_id "
             "LEFT JOIN race_entries_extra ex ON ex.race_id = r.race_id "
-            f"WHERE 1=1 {date_filter}"
+            "WHERE v.race_date BETWEEN :start_date AND :end_date "
             "GROUP BY r.race_id, v.keibabook_race_id "
             "HAVING COUNT(DISTINCT re.horse_number) "
             "     > COUNT(DISTINCT ex.horse_number) "
@@ -422,15 +386,17 @@ def _get_race_ids_missing_danwa(
         )
 
     with engine.connect() as conn:
-        rows = conn.execute(text(query)).fetchall()
+        rows = conn.execute(text(query), params).fetchall()
 
     targets = [(row[0], row[1]) for row in rows]
-    mode_parts = []
-    mode_parts.append("全期間" if setup else "±3日")
-    if force:
-        mode_parts.append("強制上書き")
-    mode = "・".join(mode_parts)
-    logger.info("競馬ブック対象 race_id（%s）: %d 件", mode, len(targets))
+    mode = "強制上書き" if force else "未取得のみ"
+    logger.info(
+        "競馬ブック対象 race_id（%s 〜 %s, %s）: %d 件",
+        start_date,
+        end_date,
+        mode,
+        len(targets),
+    )
     return targets
 
 
@@ -441,7 +407,7 @@ async def _collect_keibabook_danwa(
     """指定レース ID リストの談話を競馬ブックからスクレイピングし収集する.
 
     DB への保存は行わず、収集した全エントリーを返す。
-    VPN 接続中は DB にアクセスできないため、保存は呼び出し元で行う。
+    保存は呼び出し元の定期フラッシュで行う。
 
     Args:
         scraper: ログイン済みの KeibabookScraper
@@ -504,44 +470,18 @@ async def _collect_keibabook_training(
     return all_entries
 
 
-def _lookup_nishida_race_id(race_id: str) -> str | None:
-    """race_id から西田式スピード指数形式のレースIDをビューで取得する.
-
-    v_race_external_ids ビューに存在しない場合は None を返す。
-
-    Args:
-        race_id: JV-Data 形式のレースID（12桁）
-
-    Returns:
-        西田式形式のレースID（10桁）、またはビューに存在しない場合 None
-    """
-    from sqlalchemy import text
-
-    from jvstable.infra.database import create_engine_from_env
-
-    engine = create_engine_from_env()
-
-    with engine.connect() as conn:
-        row = conn.execute(
-            text(
-                "SELECT nishida_race_id FROM v_race_external_ids "
-                "WHERE race_id = :race_id"
-            ),
-            {"race_id": race_id},
-        ).fetchone()
-
-    return row[0] if row else None
-
-
-def _get_nishida_targets_for_date(
-    target_date: str,
+def _get_nishida_targets(
+    start_date: str, end_date: str, *, force: bool = True
 ) -> list[tuple[str, str]]:
-    """指定日の (race_id, nishida_race_id) ペアを取得する.
+    """西田式スピード指数スクレイピング対象の (race_id, nishida_race_id) を取得する.
 
     v_race_external_ids ビュー経由で JRA 中央競馬のレースのみ返す。
 
     Args:
-        target_date: 日付文字列（YYYY-MM-DD 形式）
+        start_date: 開始日（YYYY-MM-DD 形式）
+        end_date: 終了日（YYYY-MM-DD 形式）
+        force: True の場合は全レースを対象とする（強制上書き用）。
+               False の場合はスピード指数が未取得のレースのみ返す。
 
     Returns:
         (race_id, nishida_race_id) のタプルリスト（降順）
@@ -552,57 +492,13 @@ def _get_nishida_targets_for_date(
 
     engine = create_engine_from_env()
 
-    with engine.connect() as conn:
-        rows = conn.execute(
-            text(
-                "SELECT race_id, nishida_race_id "
-                "FROM v_race_external_ids "
-                "WHERE race_date = :target_date "
-                "ORDER BY race_id DESC"
-            ),
-            {"target_date": target_date},
-        ).fetchall()
-
-    targets = [(row[0], row[1]) for row in rows]
-    logger.info("date=%s のスピード指数対象: %d 件", target_date, len(targets))
-    return targets
-
-
-def _get_race_ids_missing_speed_figure(
-    *, setup: bool = False, force: bool = False
-) -> list[tuple[str, str]]:
-    """スピード指数が未取得の (race_id, nishida_race_id) ペアを取得する.
-
-    race_entries.post_speed_figure_nishida が NULL のレースを対象とする。
-    v_race_external_ids ビュー経由で JRA 中央競馬のレースのみ返す。
-
-    Args:
-        setup: True の場合は全期間を対象とする（初回バックフィル用）。
-               False の場合は ±3 日間のみ対象とする（日次更新用）。
-        force: True の場合は既取得分も含めて全レースを返す（強制上書き用）。
-
-    Returns:
-        (race_id, nishida_race_id) のタプルリスト（降順）
-    """
-    from sqlalchemy import text
-
-    from jvstable.infra.database import create_engine_from_env
-
-    engine = create_engine_from_env()
-
-    date_filter = ""
-    if not setup:
-        date_filter = (
-            "  AND v.race_date BETWEEN CURRENT_DATE - INTERVAL '3 days' "
-            "                      AND CURRENT_DATE + INTERVAL '3 days' "
-        )
+    params = {"start_date": start_date, "end_date": end_date}
 
     if force:
-        # 強制上書き: 全レースを対象とする（IS NULL チェックをスキップ）
         query = (
             "SELECT v.race_id, v.nishida_race_id "
             "FROM v_race_external_ids v "
-            f"WHERE 1=1 {date_filter}"
+            "WHERE v.race_date BETWEEN :start_date AND :end_date "
             "ORDER BY v.race_id DESC"
         )
     else:
@@ -610,20 +506,23 @@ def _get_race_ids_missing_speed_figure(
             "SELECT DISTINCT v.race_id, v.nishida_race_id "
             "FROM v_race_external_ids v "
             "JOIN race_entries re ON re.race_id = v.race_id "
-            f"WHERE re.post_speed_figure_nishida IS NULL {date_filter}"
+            "WHERE re.post_speed_figure_nishida IS NULL "
+            "  AND v.race_date BETWEEN :start_date AND :end_date "
             "ORDER BY v.race_id DESC"
         )
 
     with engine.connect() as conn:
-        rows = conn.execute(text(query)).fetchall()
+        rows = conn.execute(text(query), params).fetchall()
 
     targets = [(row[0], row[1]) for row in rows]
-    mode_parts = []
-    mode_parts.append("全期間" if setup else "±3日")
-    if force:
-        mode_parts.append("強制上書き")
-    mode = "・".join(mode_parts)
-    logger.info("スピード指数対象 race_id（%s）: %d 件", mode, len(targets))
+    mode = "強制上書き" if force else "未取得のみ"
+    logger.info(
+        "スピード指数対象 race_id（%s 〜 %s, %s）: %d 件",
+        start_date,
+        end_date,
+        mode,
+        len(targets),
+    )
     return targets
 
 
@@ -668,7 +567,7 @@ async def _collect_netkeiba_race_names(
     """指定日付リストのレース名を netkeiba からスクレイピングし収集する.
 
     DB への保存は行わず、収集した全エントリーを返す。
-    VPN 接続中は DB にアクセスできないため、保存は呼び出し元で行う。
+    保存は呼び出し元の定期フラッシュで行う。
 
     Args:
         scraper: ログイン済みの NetkeibaScraper
@@ -700,23 +599,27 @@ async def _run_scraping(
     source: str,
     rate_limit_sec: float,
     skip_vpn: bool,
-    headless: bool = True,
-    session_dir: str | None = None,
-    target_date: str | None = None,
-    race_id: str | None = None,
-    setup: bool = False,
-    force: bool = True,
-    vpn_rotate_interval: int = 20,
+    headless: bool,
+    session_dir: str | None,
+    start_date: str,
+    end_date: str,
+    force: bool,
+    vpn_rotate_interval: int,
 ) -> int:
     """スクレイピングを非同期で実行する.
 
-    NordVPN 接続中は Docker 内部 DNS が使えなくなり DB にアクセスできないため、
-    処理を以下の 3 フェーズに分離する:
+    処理フロー:
 
-    1. **DB 読み取り（VPN 接続前）** — スクレイピング対象の日付・レース ID を取得
-    2. **VPN 接続 + スクレイピング** — データを JSONL ファイルに逐次書き出し
-       （DB アクセスなし）。一定ラウンドごとに VPN サーバーをローテーションする。
-    3. **DB 書き込み（VPN 切断後）** — JSONL ファイルを読み込んで一括保存
+    0. **自動リカバリ** — JSONL チェックポイントが残っていれば前回中断と判断し、
+       残データを DB にフラッシュしてから ``force=False`` に自動切替する。
+    1. **対象取得** — DB から未取得の日付・レース ID を取得
+    2. **ラウンドロビン + 定期フラッシュ** — 各サイトを少量ずつ巡回し、
+       一定ラウンドごとに VPN 切断 → DB 書き込み → VPN 再接続のサイクルを行う。
+       これにより長時間実行時のデータロスリスクを低減する。
+    3. **最終フラッシュ** — ループ終了後、残りの JSONL を DB に書き込む
+
+    VPN 使用時は定期フラッシュのタイミングで VPN サーバーもローテーションする。
+    ``skip_vpn=True`` の場合は VPN 操作なしで DB フラッシュのみ行う。
 
     サイトごとに専用の BrowserManager を作成し、
     User-Agent・viewport をサイト種別（PC/モバイル）に合わせて最適化する。
@@ -727,68 +630,60 @@ async def _run_scraping(
         skip_vpn: VPN接続をスキップする
         headless: ヘッドレスモードで起動するか
         session_dir: セッション保存先ディレクトリ
-        target_date: 指定日（YYYY-MM-DD 形式）。省略時は DB の未取得日を自動検出
-        race_id: 指定レースID（12桁）。指定時はそのレースのみ取得
-        setup: True の場合は全期間を対象とする（初回バックフィル用）
-        force: True の場合は既取得分も含めて再取得し上書きする（既定: True）。
+        start_date: 開始日（YYYY-MM-DD 形式）
+        end_date: 終了日（YYYY-MM-DD 形式）
+        force: True の場合は既取得分も含めて再取得し上書きする。
                False にすると未取得分のみ対象とする。
-        vpn_rotate_interval: VPN サーバーをローテーションするラウンド間隔。
-                             0 以下の場合はローテーションしない。
+        vpn_rotate_interval: VPN ローテーション（= DB フラッシュ）のラウンド間隔。
+                             0 以下の場合はローテーションもフラッシュもしない。
 
     Returns:
         終了コード（0: 成功, 1: 失敗）
     """
     # ==================================================================
-    # Phase 1: DB 読み取り（VPN 接続前）
+    # Step 0: 前回中断データの自動リカバリ
+    #
+    # JSONL チェックポイントが残っている場合、前回の実行が中断した
+    # と判断する。残データを先に DB にフラッシュし、force を False に
+    # 切り替えて DB 確定済みの再スクレイピングを回避する。
+    # ==================================================================
+    from jvstable.scraping.checkpoint import ScrapeCheckpoint
+
+    checkpoint = ScrapeCheckpoint()
+
+    if checkpoint.has_data():
+        logger.info(
+            "前回の未保存データを検出 — DB にフラッシュし、未取得分のみモードに切替"
+        )
+        try:
+            _flush_checkpoint_to_db(checkpoint)
+        except Exception:
+            logger.exception(
+                "起動時フラッシュに失敗 — JSONL を保持しスクレイピングを継続"
+            )
+        if force:
+            force = False
+            logger.info("force=False に自動切替（DB 確定済み分の再取得を回避）")
+
+    # ==================================================================
+    # Step 1: 対象取得（DB 読み取り）
     # ==================================================================
     netkeiba_dates: list[date] = []
     keibabook_targets: list[tuple[str, str]] = []  # (race_id, keibabook_race_id)
     nishida_targets: list[tuple[str, str]] = []  # (race_id, nishida_race_id)
 
     if source in ("all", "netkeiba"):
-        if target_date is not None:
-            netkeiba_dates = [date.fromisoformat(target_date)]
-        else:
-            netkeiba_dates = _get_dates_missing_race_names(setup=setup, force=force)
-
+        netkeiba_dates = _get_netkeiba_target_dates(start_date, end_date, force=force)
         if not netkeiba_dates:
             logger.info("race_name_netkeiba の補完対象なし")
 
     if source in ("all", "keibabook"):
-        if race_id is not None:
-            kb_id = _lookup_keibabook_race_id(race_id)
-            if kb_id is not None:
-                keibabook_targets = [(race_id, kb_id)]
-            else:
-                logger.warning(
-                    "ビューに race_id が見つからない（非中央競馬の可能性）: %s",
-                    race_id,
-                )
-        elif target_date is not None:
-            keibabook_targets = _get_race_ids_for_date(target_date)
-        else:
-            keibabook_targets = _get_race_ids_missing_danwa(setup=setup, force=force)
-
+        keibabook_targets = _get_keibabook_targets(start_date, end_date, force=force)
         if not keibabook_targets:
             logger.info("競馬ブックの補完対象なし")
 
     if source in ("all", "nishida"):
-        if race_id is not None:
-            nishida_id = _lookup_nishida_race_id(race_id)
-            if nishida_id is not None:
-                nishida_targets = [(race_id, nishida_id)]
-            else:
-                logger.warning(
-                    "ビューに race_id が見つからない（非中央競馬の可能性）: %s",
-                    race_id,
-                )
-        elif target_date is not None:
-            nishida_targets = _get_nishida_targets_for_date(target_date)
-        else:
-            nishida_targets = _get_race_ids_missing_speed_figure(
-                setup=setup, force=force
-            )
-
+        nishida_targets = _get_nishida_targets(start_date, end_date, force=force)
         if not nishida_targets:
             logger.info("スピード指数の補完対象なし")
 
@@ -798,29 +693,31 @@ async def _run_scraping(
         return 0
 
     # ==================================================================
-    # Phase 2: VPN 接続 + スクレイピング（DB アクセスなし）
+    # Step 2: ラウンドロビン + 定期フラッシュ
     #
-    # 各サイトをラウンドロビンで少量ずつ巡回する。
+    # 各サイトを少量ずつ巡回しながら JSONL に書き出す。
+    # flush_interval ラウンドごとに VPN 切断 → DB 書き込み → VPN 再接続
+    # のサイクルを実行し、中間データを DB に確定させる。
+    #
     # 1 ラウンドあたりの処理量:
     #   - netkeiba: 1 日分（1 ページ → 複数レース名）
     #   - keibabook: 1 レース分（談話 + 調教 = 2 ページ）
     #   - nishida: 1 レース分（1 ページ）
-    #
-    # 収集データはメモリに溜めず JSONL ファイルに逐次書き出す。
-    # プロセス異常終了時でも書き込み済みデータは保持される。
     # ==================================================================
     from contextlib import AsyncExitStack
 
     from jvstable.scraping.browser import BrowserManager
-    from jvstable.scraping.checkpoint import ScrapeCheckpoint
     from jvstable.scraping.sites import (
         KeibabookScraper,
         NetkeibaScraper,
         NishidaScraper,
     )
 
-    checkpoint = ScrapeCheckpoint()
+    # checkpoint は Step 0 で生成済み
     vpn = None
+    flush_interval = (
+        vpn_rotate_interval  # DB フラッシュ間隔（VPN ローテーション間隔と同一）
+    )
 
     if not skip_vpn:
         from jvstable.scraping import NordVPNManager
@@ -841,8 +738,11 @@ async def _run_scraping(
         parts.append(f"keibabook={len(keibabook_targets)}レース")
     if nishida_targets:
         parts.append(f"nishida={len(nishida_targets)}レース")
-    if vpn is not None and vpn_rotate_interval > 0:
-        parts.append(f"VPNローテーション={vpn_rotate_interval}ラウンド毎")
+    if flush_interval > 0:
+        if vpn is not None:
+            parts.append(f"VPNローテーション+DBフラッシュ={flush_interval}ラウンド毎")
+        else:
+            parts.append(f"DBフラッシュ={flush_interval}ラウンド毎")
     logger.info("スクレイピング開始（ラウンドロビン）: %s", ", ".join(parts))
 
     try:
@@ -965,34 +865,54 @@ async def _run_scraping(
                         counts_str or "0",
                     )
 
-                # VPN サーバーローテーション
-                if (
-                    vpn is not None
-                    and vpn_rotate_interval > 0
-                    and round_num % vpn_rotate_interval == 0
-                ):
-                    logger.info(
-                        "VPN サーバーローテーション（%d ラウンド経過）",
-                        round_num,
-                    )
-                    new_status = vpn.rotate_server()
-                    if new_status.connected:
+                # --- 定期フラッシュ: DB 中間書き込み ---
+                if flush_interval > 0 and round_num % flush_interval == 0:
+                    if vpn is not None:
                         logger.info(
-                            "VPN ローテーション完了: server=%s, ip=%s",
-                            new_status.server,
-                            new_status.ip,
+                            "定期フラッシュ: VPN 切断 → DB 書き込み"
+                            " → VPN 再接続（%d ラウンド経過）",
+                            round_num,
                         )
+                        vpn.disconnect()
+
+                        try:
+                            _flush_checkpoint_to_db(checkpoint)
+                        except Exception:
+                            logger.exception(
+                                "DB 中間書き込みに失敗 — "
+                                "JSONL を保持しスクレイピングを継続"
+                            )
+
+                        new_status = vpn.connect()
+                        if new_status.connected:
+                            logger.info(
+                                "VPN 再接続完了: server=%s, ip=%s",
+                                new_status.server,
+                                new_status.ip,
+                            )
+                        else:
+                            logger.warning(
+                                "VPN 再接続に失敗 — "
+                                "スクレイピングを中断し最終フラッシュへ進む"
+                            )
+                            break
                     else:
-                        logger.warning(
-                            "VPN ローテーション後の接続に失敗 — "
-                            "スクレイピングを中断し DB 書き込みへ進む"
+                        logger.info(
+                            "定期フラッシュ: DB 中間書き込み（%d ラウンド経過）",
+                            round_num,
                         )
-                        break
+                        try:
+                            _flush_checkpoint_to_db(checkpoint)
+                        except Exception:
+                            logger.exception(
+                                "DB 中間書き込みに失敗 — "
+                                "JSONL を保持しスクレイピングを継続"
+                            )
 
     except Exception as e:
         logger.exception("スクレイピング中にエラー: %s", e)
         # スクレイピング途中で失敗しても、JSONL 書き込み済みデータは
-        # Phase 3 で DB に保存する
+        # 最終フラッシュで DB に保存する
 
     finally:
         # NordVPN切断
@@ -1000,31 +920,15 @@ async def _run_scraping(
             vpn.disconnect()
 
     # ==================================================================
-    # Phase 3: DB 書き込み（VPN 切断後）
+    # Step 3: 最終フラッシュ
     #
-    # JSONL チェックポイントファイルからデータを読み込み、DB に保存する。
-    # 保存完了後にチェックポイントファイルを削除する。
+    # ループ終了後、JSONL に残っているデータを DB に書き込む。
+    # 定期フラッシュで書き込み済みの場合はデータが空のため no-op となる。
     # ==================================================================
     try:
-        race_name_entries = checkpoint.load_race_names()
-        if race_name_entries:
-            _save_race_names_to_db(race_name_entries)
-
-        danwa_entries = checkpoint.load_danwa()
-        if danwa_entries:
-            _save_danwa_to_db(danwa_entries)
-
-        training_entries = checkpoint.load_training()
-        if training_entries:
-            _save_training_to_db(training_entries)
-
-        speed_figure_entries = checkpoint.load_speed_figure()
-        if speed_figure_entries:
-            _save_speed_figure_to_db(speed_figure_entries)
-
-        checkpoint.cleanup()
+        _flush_checkpoint_to_db(checkpoint)
     except Exception as e:
-        logger.exception("DB 書き込み中にエラー: %s", e)
+        logger.exception("最終 DB 書き込み中にエラー: %s", e)
         logger.info(
             "チェックポイントファイルを保持: %s（手動リカバリ用）",
             checkpoint.base_dir,
@@ -1037,51 +941,49 @@ async def _run_scraping(
 
 def scrape(
     source: str = "all",
-    rate_limit_sec: float = 2.0,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    no_force: bool = False,
     log_file: str | None = None,
-    skip_vpn: bool = False,
     headless: bool = True,
-    session_dir: str | None = None,
-    target_date: str | None = None,
-    race_id: str | None = None,
-    setup: bool = False,
-    force: bool = True,
-    vpn_rotate_interval: int = 20,
 ) -> int:
     """スクレイピングを実行する.
 
     Args:
         source: スクレイピング対象（all, netkeiba, keibabook, nishida）
-        rate_limit_sec: リクエスト間の待機秒数
+        start_date: 開始日（YYYY-MM-DD 形式）。省略時は実行日の3日前
+        end_date: 終了日（YYYY-MM-DD 形式）。省略時は実行日の3日後
+        no_force: True の場合は未取得分のみ対象とする。
+                  False（既定）の場合は既取得分も含めて強制上書きする。
         log_file: ログ出力先ファイルパス
-        skip_vpn: VPN接続をスキップする（開発・テスト用）
         headless: ヘッドレスモードで起動するか（False でブラウザ表示）
-        session_dir: セッション保存先ディレクトリ
-        target_date: 指定日（YYYY-MM-DD 形式）。省略時は DB の未取得日を自動検出
-        race_id: 指定レースID（12桁）。指定時はそのレースのみ取得
-        setup: True の場合は全期間を対象とする（初回バックフィル用）。
-               False の場合は直近 7 日間のみ対象とする（日次更新用）。
-        force: True（既定）の場合は既取得分も含めて再取得し上書きする。
-               False にすると未取得分のみ対象とする（``--no-force``）。
-        vpn_rotate_interval: VPN サーバーをローテーションするラウンド間隔。
-                             0 以下の場合はローテーションしない。
 
     Returns:
         終了コード（0: 成功, 1: 失敗）
     """
+    from datetime import timedelta
+
     add_log_file_handler(log_file)
-    mode_parts = ["setup（全期間）" if setup else "daily（直近7日）"]
+    rate_limit_sec = float(os.environ.get("SCRAPE_RATE_LIMIT_SEC", "2"))
+    vpn_rotate_interval = int(os.environ.get("SCRAPE_VPN_ROTATE_INTERVAL", "20"))
+    skip_vpn = os.environ.get("SCRAPE_SKIP_VPN", "").lower() in ("1", "true", "yes")
+    session_dir = os.environ.get("BROWSER_STORAGE_STATE_DIR")
+
+    today = date.today()
+    resolved_start = start_date or (today - timedelta(days=3)).isoformat()
+    resolved_end = end_date or (today + timedelta(days=3)).isoformat()
+    force = not no_force
+
+    mode_parts = [f"{resolved_start} 〜 {resolved_end}"]
     if force:
         mode_parts.append("force（強制上書き）")
     mode = ", ".join(mode_parts)
     logger.info(
-        "スクレイピング開始: source=%s, mode=%s, rate_limit=%ss, headless=%s, date=%s, race_id=%s",
+        "スクレイピング開始: source=%s, mode=%s, rate_limit=%ss, headless=%s",
         source,
         mode,
         rate_limit_sec,
         headless,
-        target_date or "auto",
-        race_id or "auto",
     )
 
     return asyncio.run(
@@ -1091,9 +993,8 @@ def scrape(
             skip_vpn,
             headless,
             session_dir,
-            target_date,
-            race_id,
-            setup,
+            resolved_start,
+            resolved_end,
             force,
             vpn_rotate_interval,
         )
@@ -1106,23 +1007,12 @@ def main() -> int:
     環境変数から設定を読み取り、スクレイピングを実行する。
     Dockerコンテナ内での ``python -m jvstable.cli.scrape`` 向け。
     """
-    source = os.environ.get("SCRAPE_SOURCE", "all")
-    rate_limit_sec = float(os.environ.get("SCRAPE_RATE_LIMIT_SEC", "2"))
-    log_file = os.environ.get("SCRAPE_LOG_FILE", "logs/scrape.log")
-    skip_vpn = os.environ.get("SCRAPE_SKIP_VPN", "").lower() in ("1", "true", "yes")
-    setup = os.environ.get("SCRAPE_SETUP", "").lower() in ("1", "true", "yes")
-    # force はデフォルト有効。SCRAPE_NO_FORCE=1 で無効化（未取得分のみ対象）
-    force = os.environ.get("SCRAPE_NO_FORCE", "").lower() not in ("1", "true", "yes")
-    vpn_rotate_interval = int(os.environ.get("SCRAPE_VPN_ROTATE_INTERVAL", "20"))
-
     return scrape(
-        source=source,
-        rate_limit_sec=rate_limit_sec,
-        log_file=log_file,
-        skip_vpn=skip_vpn,
-        setup=setup,
-        force=force,
-        vpn_rotate_interval=vpn_rotate_interval,
+        source=os.environ.get("SCRAPE_SOURCE", "all"),
+        start_date=os.environ.get("SCRAPE_START_DATE"),
+        end_date=os.environ.get("SCRAPE_END_DATE"),
+        no_force=os.environ.get("SCRAPE_NO_FORCE", "").lower() in ("1", "true", "yes"),
+        log_file=os.environ.get("SCRAPE_LOG_FILE", "logs/scrape.log"),
     )
 
 

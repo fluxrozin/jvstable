@@ -8,20 +8,13 @@
 
 ### 1.1 初回スクレイピングと日次スクレイピング
 
-`load-data` と同様に、スクレイピングにも **初回（バックフィル）** と **日次（増分更新）** の2つのモードがある。
+`load-data` と同様に、`--start-date` / `--end-date` で対象範囲を指定する。省略時は ±3 日間がデフォルトである。
 
-| モード | オプション | 対象範囲 | 用途 | 実行頻度 |
-|--------|----------|---------|------|---------|
-| **日次**（デフォルト） | なし | ±3 日間の未取得分 | 日次更新 | 毎日 21:00（NAS タスクスケジューラ） |
-| **初回** | `--setup` | DB 内の**全未取得分** | 初回バックフィル | 1回（手動実行、数時間〜数日） |
-
-**`load-data` との対比**:
-
-| | load-data | scrape |
-|---|---|---|
-| 初回 | `--setup`（全期間、option=4） | `--setup`（全未取得分） |
-| 日次 | デフォルト（±3日） | デフォルト（±3日） |
-| 環境変数（Docker） | — | `SCRAPE_SETUP=1` |
+| モード                 | オプション                        | 対象範囲                        | 用途                               |
+| ---------------------- | --------------------------------- | ------------------------------- | ---------------------------------- |
+| **日次**（デフォルト） | なし                              | ±3 日間の全レース（強制上書き） | 日次更新（NAS タスクスケジューラ） |
+| **日次（未取得のみ）** | `--no-force`                      | ±3 日間の未取得分のみ           | リクエスト数を抑えたい場合         |
+| **バックフィル**       | `--start-date ... --end-date ...` | 指定範囲の全レース              | 手動実行                           |
 
 ### 1.2 メイン処理との分離
 
@@ -38,15 +31,17 @@
 ローカル環境で VPN なし・ブラウザ表示ありで実行できる。ログインフォームの挙動を目視確認しながら作り込む際に使用する。
 
 ```powershell
-# 全サイト（ブラウザ表示、VPN なし、セッション保存）
-uv run jvstable scrape --skip-vpn --no-headless --session-dir ./sessions
+# 全サイト（ブラウザ表示）
+uv run jvstable scrape --no-headless
 
 # netkeiba のみ
-uv run jvstable scrape --source netkeiba --skip-vpn --no-headless --session-dir ./sessions
+uv run jvstable scrape --source netkeiba --no-headless
 
 # 競馬ブックのみ
-uv run jvstable scrape --source keibabook --skip-vpn --no-headless --session-dir ./sessions
+uv run jvstable scrape --source keibabook --no-headless
 ```
+
+VPN スキップやセッション保存先は環境変数（`SCRAPE_SKIP_VPN`、`BROWSER_STORAGE_STATE_DIR`）で設定する。
 
 **初回のみ**: Playwright の Chromium をインストールする必要がある。
 
@@ -65,12 +60,12 @@ NordVPN 経由でスクレイピングを実行する。詳細は [02-scraping-a
 
 必須の環境変数は以下の通りである。
 
-| 環境変数 | 説明 |
-|---------|------|
-| `NORDVPN_TOKEN` | NordVPN のアクセストークン |
-| `NETKEIBA_USERNAME` / `NETKEIBA_PASSWORD` | netkeiba のログイン情報 |
-| `KEIBABOOK_USERNAME` / `KEIBABOOK_PASSWORD` | 競馬ブックのログイン情報 |
-| `DB_USER` / `DB_PASSWORD` / `DB_NAME` | PostgreSQL の接続情報 |
+| 環境変数                                    | 説明                       |
+| ------------------------------------------- | -------------------------- |
+| `NORDVPN_TOKEN`                             | NordVPN のアクセストークン |
+| `NETKEIBA_USERNAME` / `NETKEIBA_PASSWORD`   | netkeiba のログイン情報    |
+| `KEIBABOOK_USERNAME` / `KEIBABOOK_PASSWORD` | 競馬ブックのログイン情報   |
+| `DB_USER` / `DB_PASSWORD` / `DB_NAME`       | PostgreSQL の接続情報      |
 
 #### イメージのビルド
 
@@ -103,11 +98,8 @@ docker-compose build scraper
 5. アプリケーション（`python3 -m jvstable.cli.scrape`）の実行
 
 ```bash
-# 日次（デフォルト: ±3日の未取得分）
+# 日次（デフォルト: ±3日、強制上書き）
 docker-compose run --rm scraper
-
-# 初回バックフィル（全未取得分）
-docker-compose run --rm -e SCRAPE_SETUP=1 scraper
 
 # 特定のソースのみ実行
 docker-compose run --rm -e SCRAPE_SOURCE=netkeiba scraper
@@ -117,25 +109,28 @@ docker-compose run --rm -e SCRAPE_SOURCE=netkeiba scraper
 
 `docker-compose.yml` の `scraper` サービスには以下の設定が含まれている。
 
-| 設定 | 値 | 理由 |
-|------|-----|------|
+| 設定      | 値                                   | 理由                                            |
+| --------- | ------------------------------------ | ----------------------------------------------- |
 | `cap_add` | `NET_ADMIN`, `NET_RAW`, `SYS_MODULE` | NordVPN が iptables・TUN デバイスを操作するため |
-| `sysctls` | `net.ipv6.conf.all.disable_ipv6=0` | NordVPN の IPv6 対応 |
-| `devices` | `/dev/net/tun` | VPN トンネルデバイス |
-| `restart` | `no` | ワンショット実行（タスクスケジューラから起動） |
+| `sysctls` | `net.ipv6.conf.all.disable_ipv6=0`   | NordVPN の IPv6 対応                            |
+| `devices` | `/dev/net/tun`                       | VPN トンネルデバイス                            |
+| `restart` | `no`                                 | ワンショット実行（タスクスケジューラから起動）  |
 
-ボリュームマウントにより、ログとセッションファイルがホスト側に永続化される。
+ボリュームマウントにより、ログ・セッション・チェックポイントがホスト側に永続化される。
 
 ```text
-./logs      → /app/logs       （実行ログ）
-./sessions  → /app/sessions   （セッションファイル）
+./logs      → /app/logs         （実行ログ）
+./sessions  → /app/sessions     （セッションファイル）
+./scrapes   → /app/data/scrape  （JSONL チェックポイント）
 ```
+
+`./scrapes` のマウントにより、コンテナが異常終了してもチェックポイント JSONL が保持される。次回実行時に自動リカバリ（Step 0）が残データを DB にフラッシュし、未取得分のみスクレイピングする。
 
 ### 2.3 NAS タスクスケジューラでの定期実行（日次）
 
 スクレイピングコンテナは Synology NAS 上で動作するため、**DSM のタスクスケジューラ**で定期実行する。Windows タスクスケジューラではない点に注意すること。
 
-NAS タスクスケジューラで実行する場合は**日次モード（デフォルト）**となり、±3 日間の未取得分のみを対象とする（`load-data` のデフォルト範囲と一致）。初回バックフィルは `SCRAPE_SETUP=1` を付けて手動実行すること。
+NAS タスクスケジューラで実行する場合は**日次モード（デフォルト）**となり、±3 日間の全レースを強制上書きで再取得する（`load-data` のデフォルト範囲と一致）。
 
 #### DSM での設定手順
 
@@ -143,13 +138,13 @@ NAS タスクスケジューラで実行する場合は**日次モード（デ�
 2. 「作成」→「予約タスク」→「ユーザー指定のスクリプト」
 3. 以下を設定する
 
-| タブ | 項目 | 設定値 |
-|------|------|--------|
-| 全般 | タスク名 | `jvstable-scraper` |
-| 全般 | ユーザー | `root` |
-| スケジュール | 実行日 | 毎日 |
-| スケジュール | 時刻 | 21:00（`load-data` 完了後を想定） |
-| タスク設定 | スクリプト | 下記参照 |
+| タブ         | 項目       | 設定値                            |
+| ------------ | ---------- | --------------------------------- |
+| 全般         | タスク名   | `jvstable-scraper`                |
+| 全般         | ユーザー   | `root`                            |
+| スケジュール | 実行日     | 毎日                              |
+| スケジュール | 時刻       | 21:00（`load-data` 完了後を想定） |
+| タスク設定   | スクリプト | 下記参照                          |
 
 #### スクリプト
 
@@ -162,86 +157,99 @@ docker-compose run --rm scraper >> /volume1/docker/jvstable/logs/scraper-cron.lo
 
 #### 時刻の考え方
 
-| タスク | 実行場所 | 時刻 | 説明 |
-|--------|---------|------|------|
-| `load-data` | Windows | 20:25 | JV-Link から当日データを取り込み |
-| `scraper` | NAS | 21:00 | DB の未取得分を検出してスクレイピング |
+| タスク      | 実行場所 | 時刻  | 説明                                  |
+| ----------- | -------- | ----- | ------------------------------------- |
+| `load-data` | Windows  | 20:25 | JV-Link から当日データを取り込み      |
+| `scraper`   | NAS      | 21:00 | DB の未取得分を検出してスクレイピング |
 
 `load-data` が新しいレースデータを PostgreSQL に書き込んだ後にスクレイピングが動くことで、当日分のデータが補完対象に含まれる。
 
 ### 2.4 CLI オプション一覧
 
-| オプション | 説明 | 既定値 |
-|-----------|------|--------|
-| `--source` | 対象サイト（`all` / `netkeiba` / `keibabook`） | `all` |
-| `--rate-limit` | リクエスト間の待機秒数（±50% のランダムジッター付き） | `2.0` |
-| `--skip-vpn` | VPN 接続をスキップ（ローカル開発時に使用） | `false` |
-| `--no-headless` | ブラウザを表示する（目視確認用） | `false`（ヘッドレス） |
-| `--session-dir DIR` | セッション保存先ディレクトリ | 環境変数 `BROWSER_STORAGE_STATE_DIR` |
-| `--date YYYY-MM-DD` | 指定日のデータを取得する（省略時は DB の未取得分を自動検出） | なし（自動検出） |
-| `--race-id RACE_ID` | 指定レース（12桁）の談話を取得する。`--source keibabook` と併用推奨 | なし |
-| `--setup` | 全期間を対象とする（初回バックフィル用） | `false`（±3日のみ） |
-| `--force` / `--no-force` | 既取得分も含めて再取得し上書きする（既定: **有効**）。`--no-force` で未取得分のみに限定 | `true`（強制上書き） |
-| `--log-file PATH` | ログ出力先ファイル | なし |
+| オプション                | 説明                                                       | 既定値                |
+| ------------------------- | ---------------------------------------------------------- | --------------------- |
+| `--source`                | 対象サイト（`all` / `netkeiba` / `keibabook` / `nishida`） | `all`                 |
+| `--start-date YYYY-MM-DD` | 開始日                                                     | 実行日の3日前         |
+| `--end-date YYYY-MM-DD`   | 終了日                                                     | 実行日の3日後         |
+| `--no-force`              | 未取得分のみ対象とする                                     | `false`（強制上書き） |
+| `--no-headless`           | ブラウザを表示する（目視確認用）                           | `false`（ヘッドレス） |
+| `--log-file PATH`         | ログ出力先ファイル                                         | なし                  |
 
-**取得対象の優先順位**: `--race-id` > `--date` > 自動検出（`--setup` / `--no-force` の有無で対象範囲が変わる）。
-
-**デフォルト動作（強制上書き）**: スクレイピングデータは外部サイト側で更新されることがあるため、デフォルトで強制上書きモード（`--force`）が有効である。対象範囲内の全レースを再取得し、最新の値で上書きする。DB 書き込みは UPSERT/UPDATE であるため、再取得は安全である。`--no-force` を指定すると旧来の「未取得分のみ」動作に戻る。Docker 環境では環境変数 `SCRAPE_NO_FORCE=1` で無効化できる。
+**デフォルト動作（強制上書き）**: スクレイピングデータは外部サイト側で更新されることがあるため、デフォルトで強制上書きモードが有効である。対象範囲内の全レースを再取得し、最新の値で上書きする。DB 書き込みは UPSERT/UPDATE であるため、再取得は安全である。`--no-force` を指定すると「未取得分のみ」動作に切り替わる。
 
 ### 2.5 使用例
 
 #### ローカル実行
 
-ローカル環境では `--skip-vpn` で VPN をスキップし、`--no-headless` でブラウザを表示して目視確認できる。`--session-dir` でセッションを永続化すると再ログインを省略できる。
+ローカル環境では環境変数 `SCRAPE_SKIP_VPN=1` で VPN をスキップし、`--no-headless` でブラウザを表示して目視確認できる。環境変数 `BROWSER_STORAGE_STATE_DIR` でセッションを永続化すると再ログインを省略できる。
 
 ```powershell
 # 日次更新（±3日、強制上書き有効 — デフォルト）
-uv run jvstable scrape --skip-vpn --session-dir ./sessions
+uv run jvstable scrape
 
-# 初回バックフィル（全期間）
-uv run jvstable scrape --setup --skip-vpn --session-dir ./sessions
+# 日付範囲を指定
+uv run jvstable scrape --start-date 2021-06-01 --end-date 2021-06-30
 
-# 指定日のレース名を取得（netkeiba のみ、ブラウザ表示）
-uv run jvstable scrape --source netkeiba --date 2021-06-12 --skip-vpn --no-headless
-
-# 競馬ブック：特定レースの談話を取得
-uv run jvstable scrape --source keibabook --race-id 202101010101 --skip-vpn --no-headless --session-dir ./sessions
-
-# 競馬ブック：指定日の全レースの談話を取得
-uv run jvstable scrape --source keibabook --date 2021-02-13 --skip-vpn --no-headless --session-dir ./sessions
+# ソースを指定（ブラウザ表示）
+uv run jvstable scrape --source netkeiba --no-headless
+uv run jvstable scrape --source keibabook --start-date 2021-02-13 --end-date 2021-02-13 --no-headless
 
 # 未取得分のみ（リクエスト数を抑えたい場合）
-uv run jvstable scrape --no-force --skip-vpn --session-dir ./sessions
+uv run jvstable scrape --no-force
 
-# 全期間の未取得分のみ
-uv run jvstable scrape --setup --no-force --skip-vpn --session-dir ./sessions
+# バックフィル（広い範囲を指定）
+uv run jvstable scrape --start-date 2020-01-01 --end-date 2024-12-31
 ```
 
 #### Docker コンテナ実行
 
-Docker 環境では環境変数で動作モードを制御する。CLI オプションとの対応は以下の通りである。
-
-| CLI オプション | 環境変数 |
-|---------------|---------|
-| `--setup` | `SCRAPE_SETUP=1` |
-| `--no-force` | `SCRAPE_NO_FORCE=1` |
-| `--source` | `SCRAPE_SOURCE=netkeiba` 等 |
+Docker 環境では環境変数で動作モードを制御する。
 
 ```bash
-# 日次更新（±3日、強制上書き有効 — デフォルト）
+# --- 日次更新（±3日、強制上書き — デフォルト） ---
 docker-compose run --rm scraper
 
-# 初回バックフィル（全期間）
-docker-compose run --rm -e SCRAPE_SETUP=1 scraper
-
-# 特定のソースのみ実行
+# --- ソースを指定 ---
 docker-compose run --rm -e SCRAPE_SOURCE=netkeiba scraper
+docker-compose run --rm -e SCRAPE_SOURCE=keibabook scraper
+docker-compose run --rm -e SCRAPE_SOURCE=nishida scraper
 
-# 未取得分のみ（リクエスト数を抑えたい場合）
+# --- 日付範囲を指定 ---
+# 特定の1日
+docker-compose run --rm \
+  -e SCRAPE_START_DATE=2025-02-15 \
+  -e SCRAPE_END_DATE=2025-02-15 \
+  scraper
+
+# バックフィル（広い範囲）
+docker-compose run --rm \
+  -e SCRAPE_START_DATE=2020-01-01 \
+  -e SCRAPE_END_DATE=2024-12-31 \
+  scraper
+
+# --- 未取得分のみ ---
 docker-compose run --rm -e SCRAPE_NO_FORCE=1 scraper
 
-# 全期間の未取得分のみ
-docker-compose run --rm -e SCRAPE_SETUP=1 -e SCRAPE_NO_FORCE=1 scraper
+# バックフィル + 未取得分のみ
+docker-compose run --rm \
+  -e SCRAPE_START_DATE=2020-01-01 \
+  -e SCRAPE_END_DATE=2024-12-31 \
+  -e SCRAPE_NO_FORCE=1 \
+  scraper
+
+# --- レート制限を変更（デフォルト: 2秒） ---
+docker-compose run --rm -e SCRAPE_RATE_LIMIT_SEC=3 scraper
+
+# --- VPN なしで実行（テスト用） ---
+docker-compose run --rm -e SCRAPE_SKIP_VPN=1 scraper
+
+# --- 複数の環境変数を組み合わせ ---
+# 競馬ブックのみ、VPN なし、レート制限 1 秒
+docker-compose run --rm \
+  -e SCRAPE_SOURCE=keibabook \
+  -e SCRAPE_SKIP_VPN=1 \
+  -e SCRAPE_RATE_LIMIT_SEC=1 \
+  scraper
 ```
 
 ---
@@ -266,11 +274,10 @@ Playwright の `storage_state` 機能を使用し、Cookie/LocalStorage をフ�
 
 ### 3.2 設定
 
-| 設定方法 | 説明 |
-|---------|------|
-| CLI 引数 | `--session-dir ./sessions` |
-| 環境変数 | `BROWSER_STORAGE_STATE_DIR=./sessions` |
-| Docker | `docker-compose.yml` で `/app/sessions` に自動設定 |
+| 設定方法 | 説明                                               |
+| -------- | -------------------------------------------------- |
+| 環境変数 | `BROWSER_STORAGE_STATE_DIR=./sessions`             |
+| Docker   | `docker-compose.yml` で `/app/sessions` に自動設定 |
 
 セッションファイルはサイトごとに分離される。これは各サイトで異なるブラウザプロファイル（UA・viewport 等）を使用するためである。
 
@@ -286,10 +293,10 @@ Playwright の `storage_state` 機能を使用し、Cookie/LocalStorage をフ�
 
 各サイトのトップページまたはマイページにアクセスし、ログイン済みの指標を確認する。
 
-| サイト | チェック方法 | タイムアウト |
-|--------|-------------|-------------|
-| netkeiba | `www.netkeiba.com` にアクセスし、ログアウトリンクまたはマイページリンクの存在を確認 | 15秒 |
-| 競馬ブック | `s.keibabook.co.jp/mypage/top` にアクセスし、ログインページへのリダイレクトがないか確認 | 15秒 |
+| サイト     | チェック方法                                                                            | タイムアウト |
+| ---------- | --------------------------------------------------------------------------------------- | ------------ |
+| netkeiba   | `www.netkeiba.com` にアクセスし、ログアウトリンクまたはマイページリンクの存在を確認     | 15秒         |
+| 競馬ブック | `s.keibabook.co.jp/mypage/top` にアクセスし、ログインページへのリダイレクトがないか確認 | 15秒         |
 
 セッションが無効な場合は通常のフォームログインにフォールバックする。
 
@@ -307,21 +314,21 @@ Playwright の `storage_state` 機能を使用し、Cookie/LocalStorage をフ�
 
 ### 4.1 netkeiba
 
-| 項目 | URL |
-|------|-----|
-| トップページ | `https://www.netkeiba.com` |
+| 項目           | URL                                              |
+| -------------- | ------------------------------------------------ |
+| トップページ   | `https://www.netkeiba.com`                       |
 | ログインページ | `https://regist.netkeiba.com/account/?pid=login` |
-| マイページ | `https://regist.netkeiba.com/?rf=navi` |
+| マイページ     | `https://regist.netkeiba.com/?rf=navi`           |
 
 ログイン成功後は `db.netkeiba.com` や `my.netkeiba.com` 等のサブドメインにリダイレクトされる。
 
 ### 4.2 競馬ブック
 
-| 項目 | URL |
-|------|-----|
-| トップページ | `https://s.keibabook.co.jp` |
-| ログインページ | `https://s.keibabook.co.jp/login/login` |
-| マイページ | `https://s.keibabook.co.jp/mypage/top` |
+| 項目             | URL                                                 |
+| ---------------- | --------------------------------------------------- |
+| トップページ     | `https://s.keibabook.co.jp`                         |
+| ログインページ   | `https://s.keibabook.co.jp/login/login`             |
+| マイページ       | `https://s.keibabook.co.jp/mypage/top`              |
 | 厩舎の話（談話） | `https://s.keibabook.co.jp/cyuou/danwa/0/{race_id}` |
 
 ---
@@ -330,12 +337,12 @@ Playwright の `storage_state` 機能を使用し、Cookie/LocalStorage をフ�
 
 ### 5.1 ログ出力
 
-| レベル | 内容 |
-|--------|------|
-| INFO | 取得開始・完了・件数・セッション状態 |
+| レベル  | 内容                                   |
+| ------- | -------------------------------------- |
+| INFO    | 取得開始・完了・件数・セッション状態   |
 | WARNING | リトライ発生・ログイン失敗（スキップ） |
-| ERROR | 取得失敗・パースエラー |
-| DEBUG | セッション検証結果・ブラウザ操作詳細 |
+| ERROR   | 取得失敗・パースエラー                 |
+| DEBUG   | セッション検証結果・ブラウザ操作詳細   |
 
 ### 5.2 セッション関連のログ例
 
@@ -366,30 +373,32 @@ SCRAPE_METRICS {"source": "netkeiba", "fetched": 100, "errors": 2, "elapsed_sec"
 
 ### 6.1 監視項目
 
-| 項目 | アラート条件 |
-|------|-------------|
-| エラー率 | 10% 以上でアラート |
+| 項目     | アラート条件                |
+| -------- | --------------------------- |
+| エラー率 | 10% 以上でアラート          |
 | 取得件数 | 期待値の 80% 未満でアラート |
-| 実行時間 | 閾値超過でアラート |
+| 実行時間 | 閾値超過でアラート          |
 
 ---
 
 ## 7. 環境変数
 
-| 環境変数 | 説明 | 既定値 |
-|---------|------|--------|
-| `BROWSER_HEADLESS` | ヘッドレスモード（`true` / `false`） | `true` |
-| `BROWSER_SLOW_MO` | ブラウザ操作の遅延（ミリ秒、デバッグ用） | `0` |
-| `BROWSER_STORAGE_STATE_DIR` | セッション保存先ディレクトリ | なし |
-| `NETKEIBA_USERNAME` | netkeiba ログイン ID | （必須） |
-| `NETKEIBA_PASSWORD` | netkeiba パスワード | （必須） |
-| `KEIBABOOK_USERNAME` | 競馬ブック ログイン ID | （必須） |
-| `KEIBABOOK_PASSWORD` | 競馬ブック パスワード | （必須） |
-| `SCRAPE_SOURCE` | 対象サイト（Docker 用） | `all` |
-| `SCRAPE_RATE_LIMIT_SEC` | レート制限秒数（Docker 用） | `2` |
-| `SCRAPE_SETUP` | `1` / `true` で全期間を対象とする（Docker 用、初回バックフィル） | なし（±3日） |
-| `SCRAPE_NO_FORCE` | `1` / `true` で未取得分のみに限定する（Docker 用）。デフォルトは強制上書き | なし（強制上書き） |
-| `SCRAPE_VPN_ROTATE_INTERVAL` | VPN サーバーをローテーションするラウンド間隔（ラウンドロビンのラウンド数）。`0` でローテーション無効 | `20` |
+| 環境変数                     | 説明                                                                                                 | 既定値           |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------- |
+| `BROWSER_HEADLESS`           | ヘッドレスモード（`true` / `false`）                                                                 | `true`           |
+| `BROWSER_SLOW_MO`            | ブラウザ操作の遅延（ミリ秒、デバッグ用）                                                             | `0`              |
+| `BROWSER_STORAGE_STATE_DIR`  | セッション保存先ディレクトリ                                                                         | なし             |
+| `NETKEIBA_USERNAME`          | netkeiba ログイン ID                                                                                 | （必須）         |
+| `NETKEIBA_PASSWORD`          | netkeiba パスワード                                                                                  | （必須）         |
+| `KEIBABOOK_USERNAME`         | 競馬ブック ログイン ID                                                                               | （必須）         |
+| `KEIBABOOK_PASSWORD`         | 競馬ブック パスワード                                                                                | （必須）         |
+| `SCRAPE_SOURCE`              | 対象サイト                                                                                           | `all`            |
+| `SCRAPE_START_DATE`          | 開始日（YYYY-MM-DD）                                                                                 | 実行日の3日前    |
+| `SCRAPE_END_DATE`            | 終了日（YYYY-MM-DD）                                                                                 | 実行日の3日後    |
+| `SCRAPE_NO_FORCE`            | `1` / `true` で未取得分のみに限定する                                                                | なし（強制上書き） |
+| `SCRAPE_RATE_LIMIT_SEC`      | レート制限秒数                                                                                       | `2`              |
+| `SCRAPE_SKIP_VPN`            | `1` / `true` で VPN 接続をスキップする                                                               | なし（VPN 接続） |
+| `SCRAPE_VPN_ROTATE_INTERVAL` | VPN ローテーション + DB フラッシュのラウンド間隔。この間隔ごとに VPN 切断 → DB 中間書き込み → VPN 再接続を行い、長時間実行時のデータロスリスクを低減する。`skip_vpn` 時は DB フラッシュのみ実行する。`0` で無効 | `20`             |
 
 ---
 

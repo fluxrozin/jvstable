@@ -298,27 +298,32 @@ Referrer ヘッダーを偽装し、自然なユーザー遷移パターンを�
 
 ---
 
-## 6. 実行戦略: 3 フェーズ構成とラウンドロビン
+## 6. 実行戦略: ラウンドロビン + 定期フラッシュ
 
-### 6.1 3 フェーズ構成
+### 6.1 処理フロー
 
-NordVPN 接続中は Docker 内部 DNS が使えなくなり DB にアクセスできないため、スクレイピング処理を以下の 3 フェーズに分離している。
+スクレイピング処理は以下のステップで実行される。
 
 ```text
-Phase 1: DB 読み取り（VPN 接続前）
+Step 0: 自動リカバリ（JSONL 残存時）
+  └─> JSONL チェックポイントが残っていれば前回中断と判断
+  └─> 残データを DB にフラッシュし、force=False に自動切替
+  └─> 同じコマンドを再実行するだけで安全に再開できる
+
+Step 1: 対象取得（DB 読み取り）
   └─> スクレイピング対象の日付・レース ID を取得
 
-Phase 2: VPN 接続 + スクレイピング（DB アクセスなし）
-  └─> データを JSONL ファイルに逐次書き出し
-  └─> ラウンドロビンで各サイトを少量ずつ巡回
-  └─> 一定ラウンドごとに VPN サーバーをローテーション
+Step 2: ラウンドロビン + 定期フラッシュ
+  └─> 各サイトを少量ずつ巡回しながら JSONL に書き出し
+  └─> 一定ラウンドごとに VPN 切断 → DB 書き込み → VPN 再接続のサイクルを実行
+  └─> 中間データを DB に確定させ、長時間実行時のデータロスリスクを低減
 
-Phase 3: DB 書き込み（VPN 切断後）
-  └─> JSONL チェックポイントファイルを読み込んで一括保存
-  └─> 保存完了後にチェックポイントファイルを削除
+Step 3: 最終フラッシュ
+  └─> ループ終了後、JSONL に残っているデータを DB に書き込む
+  └─> 定期フラッシュで書き込み済みの場合は no-op となる
 ```
 
-この分離により、VPN 接続中の DB アクセス不可問題を回避しつつ、異常終了時にも書き込み済み JSONL データが保持される。
+定期フラッシュにより、数十時間に及ぶバックフィル実行中でもデータが段階的に DB に確定される。プロセス異常終了時も、最後のフラッシュ以降の JSONL データが保持される。再実行時は自動リカバリ（Step 0）により、JSONL 残データを DB にフラッシュしてから未取得分のみスクレイピングするため、同じコマンドをそのまま再実行するだけでよい。
 
 ### 6.2 ラウンドロビン方式
 
@@ -350,18 +355,28 @@ Round N: （各サイトの残データがなくなるまで継続）
 - 1 サイトでエラーが発生しても、他サイトの収集は進行する
 - VPN ローテーションの恩恵がすべてのサイトに均等に行き渡る
 
-### 6.3 VPN サーバーローテーション
+### 6.3 定期フラッシュと VPN ローテーション
 
-ラウンドロビンの進行に合わせて、一定ラウンドごとに VPN サーバーを切り替える。同一 IP での連続アクセス数を抑え、IP ベースのレート制限やブロックを回避する。
+ラウンドロビンの進行に合わせて、一定ラウンドごとに以下のサイクルを実行する。
+
+```text
+1. VPN 切断
+2. JSONL チェックポイントを DB に書き込み（_flush_checkpoint_to_db）
+3. 書き込み成功時に JSONL ファイルを削除
+4. VPN 再接続（新しいサーバーに接続 = IP ローテーション）
+```
 
 | 設定 | 既定値 | 説明 |
 |------|--------|------|
-| `vpn_rotate_interval` | `20` | ローテーション間隔（ラウンド数） |
+| `vpn_rotate_interval` | `20` | ローテーション + DB フラッシュの間隔（ラウンド数） |
 | 環境変数 | `SCRAPE_VPN_ROTATE_INTERVAL` | Docker 環境での設定 |
 
-- 既定値 `20` の場合、20 ラウンドごとに VPN サーバーを切り替える
-- `0` 以下を指定するとローテーションを無効化する
-- ローテーション失敗時はスクレイピングを中断し、それまでに収集した JSONL データを Phase 3 で DB に保存する
+- 既定値 `20` の場合、20 ラウンドごとに VPN ローテーション + DB フラッシュを実行する
+- `skip_vpn` 時は VPN 操作なしで DB フラッシュのみ行う
+- `0` 以下を指定するとローテーションもフラッシュも無効化する（全データを最終フラッシュで書き込む）
+- DB 中間書き込みに失敗した場合は JSONL を保持しスクレイピングを継続する（次回フラッシュで再試行）
+- VPN 再接続に失敗した場合はスクレイピングを中断し、最終フラッシュで残りの JSONL を DB に書き込む
+- すべての `_save_*_to_db` 関数は UPSERT ベースであるため、重複フラッシュでもデータの整合性は保たれる
 
 ### 6.4 進捗ログ
 
@@ -407,17 +422,15 @@ HTML 構造（`#RaceTopRace` 内）:
 ### 7.3 処理フロー
 
 ```text
-1. DB 問い合わせ（対象範囲は --setup の有無で変わる）
-   日次（デフォルト）:
+1. DB 問い合わせ（--start-date / --end-date で対象範囲を指定、省略時は ±3日）
+   force（デフォルト）:
      SELECT DISTINCT race_date FROM races
-     WHERE race_name_netkeiba IS NULL
-       AND race_date BETWEEN CURRENT_DATE - INTERVAL '3 days'
-                     AND CURRENT_DATE + INTERVAL '3 days'
+     WHERE race_date BETWEEN :start_date AND :end_date
 
-   初回（--setup）:
+   no-force:
      SELECT DISTINCT race_date FROM races
-     WHERE race_name_netkeiba IS NULL
-     ORDER BY race_date DESC
+     WHERE race_date BETWEEN :start_date AND :end_date
+       AND race_name_netkeiba IS NULL
 
 2. 日付ごとにスクレイピング（日付の新しい順から古い順に処理する）
    GET race_list.html?kaisai_date=YYYYMMDD
@@ -554,16 +567,12 @@ HTML 構造:
 ### 8.4 処理フロー
 
 ```text
-1. 取得対象の決定（優先順位: --race-id > --date > 自動検出）
-   いずれの場合も v_race_external_ids ビュー経由で
-   (race_id, keibabook_race_id) のペアを取得する。
-   a. --race-id: 指定 race_id のビュー検索（非中央競馬は対象外）
-   b. --date:    指定日のビュー全件取得
-   c. 自動検出（対象範囲は --setup の有無で変わる）:
-      race_entries の頭数と race_entries_extra の件数が不一致の race_id を
-      ビューと JOIN して検出
-      日次（デフォルト）: ±3 日間の不完全なレース
-      初回（--setup）:   全期間の不完全なレース
+1. 取得対象の決定（--start-date / --end-date で対象範囲を指定、省略時は ±3日）
+   v_race_external_ids ビュー経由で (race_id, keibabook_race_id) のペアを取得する。
+
+   force（デフォルト）: 指定範囲内の全レース
+   no-force:            race_entries の頭数と race_entries_extra の件数が
+                        不一致のレースのみ
 
 2. ビューから取得した keibabook_race_id を用いてスクレイピング
    （ビュー側で CANCELLED 除外・JRA 中央競馬フィルタ済み）
@@ -656,12 +665,10 @@ HTML 構造（`table.c1` 内）:
 ### 9.3 処理フロー
 
 ```text
-1. 取得対象の決定
-   レース名・談話と同様の優先順位（--race-id > --date > 自動検出）
-
-2. race_id 変換
-   v_race_external_ids ビューで race_id → nishida_race_id に変換
-   （ビュー側で CANCELLED 除外・JRA 中央競馬フィルタ済み）
+1. 取得対象の決定（--start-date / --end-date で対象範囲を指定、省略時は ±3日）
+   v_race_external_ids ビューで (race_id, nishida_race_id) のペアを取得する。
+   force（デフォルト）: 指定範囲内の全レース
+   no-force:            post_speed_figure_nishida が NULL のレースのみ
 
 3. レースごとにスクレイピング
    GET https://jiro8.sakura.ne.jp/index.php?code={nishida_race_id}

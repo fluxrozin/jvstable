@@ -79,23 +79,17 @@ services:
       - net.ipv6.conf.all.disable_ipv6=0
     devices:
       - /dev/net/tun:/dev/net/tun
+    env_file: .env
     environment:
+      # Docker 内部ネットワーク向けに .env の値を上書き
       DB_HOST: db
       DB_PORT: 5432
-      DB_NAME: ${DB_NAME:-jvstable_db}
-      DB_USER: ${DB_USER:-myuser}
-      DB_PASSWORD: ${DB_PASSWORD:-mypassword}
-      NORDVPN_TOKEN: ${NORDVPN_TOKEN}
-      SCRAPE_SOURCE: ${SCRAPE_SOURCE:-all}
-      SCRAPE_RATE_LIMIT_SEC: ${SCRAPE_RATE_LIMIT_SEC:-2}
-      NETKEIBA_USERNAME: ${NETKEIBA_USERNAME}
-      NETKEIBA_PASSWORD: ${NETKEIBA_PASSWORD}
-      KEIBABOOK_USERNAME: ${KEIBABOOK_USERNAME}
-      KEIBABOOK_PASSWORD: ${KEIBABOOK_PASSWORD}
+      # コンテナ内のパスに固定
       BROWSER_STORAGE_STATE_DIR: /app/sessions
     volumes:
       - ./logs:/app/logs
       - ./sessions:/app/sessions
+      - ./scrapes:/app/data/scrape
     depends_on:
       - db
 

@@ -6,6 +6,7 @@ import logging
 from typing import Any
 
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 
 from jvstable.infra.database import create_engine_from_env
 
@@ -25,27 +26,40 @@ COURSE_NAME_MAP: dict[str, str] = {
     "10": "小倉",
 }
 
-# トラックコード → 名称
+# トラックコード → 名称（code_masters 準拠）
 TRACK_NAME_MAP: dict[str, str] = {
-    "10": "芝・左",
-    "11": "芝・左・内",
+    # 平地 芝
+    "10": "芝・直線",
+    "11": "芝・左",
     "12": "芝・左・外",
-    "13": "芝・左・内→外",
-    "14": "芝・左・外→内",
+    "13": "芝・左・内外",
+    "14": "芝・左・外内",
+    "15": "芝・左・内2周",
+    "16": "芝・左・外2周",
     "17": "芝・右",
-    "18": "芝・右・内",
-    "19": "芝・右・外",
-    "20": "芝・右・内→外",
-    "21": "芝・右・外→内",
-    "22": "芝・直線",
+    "18": "芝・右・外",
+    "19": "芝・右・内外",
+    "20": "芝・右・外内",
+    "21": "芝・右・内2周",
+    "22": "芝・右・外2周",
+    # 平地 ダート・サンド
     "23": "ダート・左",
     "24": "ダート・右",
-    "25": "ダート・直線",
-    "26": "障害・芝",
-    "27": "障害・ダート",
-    "29": "芝→ダート",
-    "51": "芝・左",
-    "52": "芝・右",
+    "25": "ダート・左・内",
+    "26": "ダート・右・外",
+    "27": "サンド・左",
+    "28": "サンド・右",
+    "29": "ダート・直線",
+    # 障害
+    "51": "障害・芝・襷",
+    "52": "障害・芝ダ",
+    "53": "障害・芝・左",
+    "54": "障害・芝",
+    "55": "障害・芝・外",
+    "56": "障害・芝・外内",
+    "57": "障害・芝・内外",
+    "58": "障害・芝・内2周+",
+    "59": "障害・芝・外2周+",
 }
 
 
@@ -61,6 +75,53 @@ def get_course_name(course_cd: str | None) -> str:
     if not course_cd:
         return ""
     return COURSE_NAME_MAP.get(course_cd, course_cd)
+
+
+# 天候コード → 名称
+WEATHER_NAME_MAP: dict[str, str] = {
+    "1": "晴",
+    "2": "曇",
+    "3": "雨",
+    "4": "小雨",
+    "5": "雪",
+    "6": "小雪",
+}
+
+# 馬場状態コード → 名称（芝・ダート共通）
+CONDITION_NAME_MAP: dict[str, str] = {
+    "1": "良",
+    "2": "稍重",
+    "3": "重",
+    "4": "不良",
+}
+
+# ダート・サンド系トラックコード（馬場状態に track_moisture を使用）
+_DIRT_TRACK_CDS: frozenset[str] = frozenset({"23", "24", "25", "26", "27", "28", "29"})
+
+
+def get_weather_name(weather_cd: str | None) -> str:
+    """天候コードから名称を返す."""
+    if not weather_cd or weather_cd == "0":
+        return ""
+    return WEATHER_NAME_MAP.get(weather_cd, "")
+
+
+def get_condition_name(
+    track_cd: str | None,
+    track_condition_cd: str | None,
+    track_moisture: str | None,
+) -> str:
+    """トラック種別に応じた馬場状態名称を返す.
+
+    芝系 → track_condition_cd、ダート系 → track_moisture を参照する。
+    """
+    if track_cd in _DIRT_TRACK_CDS:
+        cd = track_moisture
+    else:
+        cd = track_condition_cd
+    if not cd or cd == "0":
+        return ""
+    return CONDITION_NAME_MAP.get(cd, "")
 
 
 def get_races_by_date(race_date: str) -> list[dict[str, Any]]:
@@ -83,7 +144,7 @@ def get_races_by_date(race_date: str) -> list[dict[str, Any]]:
                         r.course_cd,
                         r.race_number,
                         r.race_name,
-                        r.race_name_short_6,
+                        r.race_name_netkeiba,
                         r.grade_cd,
                         r.distance,
                         r.track_cd,
@@ -92,6 +153,7 @@ def get_races_by_date(race_date: str) -> list[dict[str, Any]]:
                         r.starter_count,
                         r.weather_cd,
                         r.track_condition_cd,
+                        r.track_moisture,
                         r.status
                     FROM races r
                     WHERE r.race_date = :race_date
@@ -105,6 +167,12 @@ def get_races_by_date(race_date: str) -> list[dict[str, Any]]:
             race = dict(row._mapping)
             race["course_name"] = get_course_name(race["course_cd"])
             race["track_name"] = get_track_name(race["track_cd"])
+            race["weather_name"] = get_weather_name(race.get("weather_cd"))
+            race["condition_name"] = get_condition_name(
+                race.get("track_cd"),
+                race.get("track_condition_cd"),
+                race.get("track_moisture"),
+            )
             # 発走時刻の整形（HHMM → HH:MM）
             st = race.get("start_time") or ""
             if len(st) == 4:
@@ -114,6 +182,9 @@ def get_races_by_date(race_date: str) -> list[dict[str, Any]]:
             races.append(race)
 
         return races
+    except OperationalError as e:
+        logger.warning("レース一覧取得エラー: DB接続不可 (%s)", e.orig)
+        return []
     except Exception:
         logger.exception("レース一覧取得エラー")
         return []
@@ -143,6 +214,7 @@ def get_race_entries(race_id: str) -> list[dict[str, Any]]:
                         re.jockey_cd,
                         re.jockey_name,
                         re.impost_weight,
+                        rex.discourse_evaluation,
                         re.body_weight,
                         re.weight_diff,
                         re.weight_diff_sign,
@@ -152,6 +224,9 @@ def get_race_entries(race_id: str) -> list[dict[str, Any]]:
                         re.post_time,
                         re.post_margin_cd
                     FROM race_entries re
+                    LEFT JOIN race_entries_extra rex
+                        ON re.race_id = rex.race_id
+                        AND re.horse_number = rex.horse_number
                     WHERE re.race_id = :race_id
                     ORDER BY re.horse_number
                 """),
@@ -159,6 +234,9 @@ def get_race_entries(race_id: str) -> list[dict[str, Any]]:
             ).fetchall()
 
         return [dict(row._mapping) for row in rows]
+    except OperationalError as e:
+        logger.warning("出走馬一覧取得エラー: DB接続不可 (%s)", e.orig)
+        return []
     except Exception:
         logger.exception("出走馬一覧取得エラー: race_id=%s", race_id)
         return []
@@ -187,6 +265,9 @@ def get_available_dates(limit: int = 30) -> list[str]:
             ).fetchall()
 
         return [str(row[0]) for row in rows]
+    except OperationalError as e:
+        logger.warning("日付一覧取得エラー: DB接続不可 (%s)", e.orig)
+        return []
     except Exception:
         logger.exception("日付一覧取得エラー")
         return []

@@ -148,6 +148,23 @@ class TestParseDanwaText:
         assert source == "佐藤助手"
         assert content == text
 
+    def test_parse_danwa_text_source_not_greedy(self) -> None:
+        """テキスト中に「助手」が後方に出現しても最短一致で出典を抽出する.
+
+        regression: 貪欲マッチだと「田島俊師――…今週２４日は助手」まで
+        キャプチャされ VARCHAR(20) を超過していた。
+        """
+        text = (
+            "○カピリナ(割って入りたい)\n"
+            "\u3000田島俊師――１８日の１週前追い切りで戸崎騎手に乗ってもらい、"
+            "今週２４日は助手で調整。"
+        )
+        marker, source, content = _parse_danwa_text(text)
+        assert marker == "○"
+        assert source == "田島俊師"
+        assert len(source) <= 20  # VARCHAR(20) に収まる
+        assert content == text
+
 
 class TestIsEvalSymbol:
     """_is_eval_symbol のテスト."""

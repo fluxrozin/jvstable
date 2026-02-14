@@ -499,26 +499,23 @@ uv run jvstable scrape [オプション]
 | オプション | 説明 |
 |------------|------|
 | `--source SOURCE` | 対象サイト（`all` / `netkeiba` / `keibabook` / `nishida`）。既定: `all` |
-| `--rate-limit SEC` | リクエスト間の待機秒数。既定: `2.0` |
-| `--skip-vpn` | VPN 接続をスキップする（ローカル開発時に使用） |
+| `--start-date YYYY-MM-DD` | 開始日。省略時は実行日の3日前 |
+| `--end-date YYYY-MM-DD` | 終了日。省略時は実行日の3日後 |
+| `--no-force` | 未取得分のみ対象とする（既定は既取得分も含めて強制上書き） |
 | `--no-headless` | ブラウザを表示する（ログイン挙動の目視確認用） |
-| `--session-dir DIR` | セッション保存先ディレクトリ。指定すると Cookie を保存し、次回はログインをスキップ。省略時は環境変数 `BROWSER_STORAGE_STATE_DIR` を参照 |
-| `--date YYYY-MM-DD` | 指定日のデータを取得する。省略時は DB の未取得分を自動検出 |
-| `--race-id RACE_ID` | 指定レース（12桁）のデータを取得する。`--source` と併用推奨 |
-| `--setup` | DB 内の全未取得分を対象とする（初回バックフィル用）。省略時は直近 7 日間のみ対象 |
-| `--force` / `--no-force` | 既取得分も含めて再取得し上書きする（既定: **有効**）。`--no-force` で未取得分のみに限定 |
 | `--log-file PATH` | ログ出力先ファイル |
 
-**取得対象の優先順位**: `--race-id` > `--date` > 自動検出（`--setup` / `--no-force` の有無で対象範囲が変わる）。
-
-**モード**: `load-data` と同様に、初回バックフィル（`--setup`）と日次更新（デフォルト）を使い分ける。デフォルトで強制上書きが有効であるため、対象範囲内の全レースを再取得する。`--no-force` で未取得分のみに限定可能。
+**デフォルト動作**: `load-data` と同様に ±3日間を対象とし、強制上書きで再取得する。`--start-date` / `--end-date` で範囲を変更でき、`--no-force` で未取得分のみに限定可能。
 
 | モード | 対象範囲 | 用途 |
 |--------|---------|------|
-| デフォルト | 直近 7 日間の全レース（上書き） | 日次更新（NAS タスクスケジューラ） |
-| `--no-force` | 直近 7 日間の未取得分のみ | リクエスト数を抑えたい場合 |
-| `--setup` | 全期間の全レース（上書き） | 初回バックフィル（手動実行） |
-| `--setup --no-force` | 全期間の未取得分のみ | 初回バックフィルでリクエスト数を抑えたい場合 |
+| デフォルト | ±3日間の全レース（上書き） | 日次更新（NAS タスクスケジューラ） |
+| `--no-force` | ±3日間の未取得分のみ | リクエスト数を抑えたい場合 |
+| `--start-date 1986-01-01` | 指定範囲の全レース（上書き） | バックフィル（手動実行） |
+
+**定期フラッシュ**: 一定ラウンドごとに VPN 切断 → DB 中間書き込み → VPN 再接続のサイクルを行い、長時間実行時のデータロスリスクを低減する（`SCRAPE_VPN_ROTATE_INTERVAL` で間隔を設定、既定 20 ラウンド）。
+
+**自動リカバリ**: 前回中断時の JSONL チェックポイントが残っている場合、起動時に自動で DB にフラッシュし `force=False` に切り替える。バックフィル中にクラッシュしても、同じコマンドをそのまま再実行するだけで未処理分から再開できる。
 
 ### 15.2 取得データ
 
@@ -535,38 +532,28 @@ uv run jvstable scrape [オプション]
 
 ```bash
 # --- 日次更新（デフォルト: ±3日、強制上書き有効） ---
-uv run jvstable scrape --skip-vpn --session-dir ./sessions
+uv run jvstable scrape
 docker-compose run --rm scraper
 
-# --- 初回バックフィル（--setup: 全期間） ---
-uv run jvstable scrape --setup --skip-vpn --session-dir ./sessions
-docker-compose run --rm -e SCRAPE_SETUP=1 scraper
+# --- 日付範囲を指定 ---
+uv run jvstable scrape --start-date 2021-06-01 --end-date 2021-06-30
 
-# --- 指定日・指定レース ---
-# ローカル開発（ブラウザ表示、VPN なし）
-uv run jvstable scrape --source netkeiba --date 2021-06-12 --skip-vpn --no-headless
-
-# 競馬ブック：特定レースの談話を取得
-uv run jvstable scrape --source keibabook --race-id 202101010101 --skip-vpn --no-headless --session-dir ./sessions
-
-# 競馬ブック：指定日の全レースの談話を取得
-uv run jvstable scrape --source keibabook --date 2021-02-13 --skip-vpn --no-headless --session-dir ./sessions
-
-# スピード指数：指定日の全レースのスピード指数を取得
-uv run jvstable scrape --source nishida --date 2021-02-13 --skip-vpn --no-headless
+# --- ソースを指定（ブラウザ表示） ---
+uv run jvstable scrape --source netkeiba --no-headless
+uv run jvstable scrape --source keibabook --start-date 2021-02-13 --end-date 2021-02-13 --no-headless
+uv run jvstable scrape --source nishida --start-date 2021-02-13 --end-date 2021-02-13 --no-headless
 
 # --- 未取得分のみ（--no-force: リクエスト数を抑えたい場合） ---
-uv run jvstable scrape --no-force --skip-vpn --session-dir ./sessions
-docker-compose run --rm -e SCRAPE_NO_FORCE=1 scraper
+uv run jvstable scrape --no-force
 
-# 全期間の未取得分のみ
-uv run jvstable scrape --setup --no-force --skip-vpn --session-dir ./sessions
-docker-compose run --rm -e SCRAPE_SETUP=1 -e SCRAPE_NO_FORCE=1 scraper
+# --- バックフィル（広い範囲を指定） ---
+uv run jvstable scrape --start-date 2020-01-01 --end-date 2024-12-31
+uv run jvstable scrape --start-date 2020-01-01 --end-date 2024-12-31 --no-force
 ```
 
 ### 15.4 セッション永続化
 
-`--session-dir` を指定すると、ログイン後の Cookie/LocalStorage を `session.json` に保存する。次回実行時にセッションが有効であればログインをスキップし、無効であれば再ログインして保存し直す。
+環境変数 `BROWSER_STORAGE_STATE_DIR` でセッション保存先を指定すると、ログイン後の Cookie/LocalStorage を `session.json` に保存する。次回実行時にセッションが有効であればログインをスキップし、無効であれば再ログインして保存し直す。
 
 セッション永続化が有効な場合、終了時にログアウトを行わない（ログアウトするとセッションが無効化されるため）。
 

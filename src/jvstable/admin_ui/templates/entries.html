@@ -8,16 +8,19 @@
 <!-- 日付選択 -->
 <div class="card shadow-sm mb-3">
     <div class="card-body">
-        <div class="d-flex align-items-center gap-3">
-            <label class="form-label mb-0 fw-medium" for="race_date_picker">開催日</label>
+        <div class="d-flex align-items-center gap-2">
+            <label class="form-label mb-0 fw-medium me-1" for="race_date_picker">開催日</label>
+            <button type="button" class="btn btn-outline-secondary btn-sm" onclick="shiftDate(-1)">&lsaquo; 前日</button>
             <input type="date" id="race_date_picker" class="form-control" style="max-width: 200px;"
+                   value="{{ today }}"
                    hx-get="/api/races-by-date"
                    hx-target="#race-list"
                    hx-swap="innerHTML"
-                   hx-trigger="change"
+                   hx-trigger="load, change"
                    hx-include="this"
                    name="date">
             <button type="button" class="btn btn-outline-secondary btn-sm" onclick="setToday()">今日</button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" onclick="shiftDate(1)">翌日 &rsaquo;</button>
         </div>
     </div>
 </div>
@@ -30,18 +33,25 @@
 </div>
 
 <script>
-function setToday() {
-    const now = new Date();
-    const jstNow = new Date(now.getTime() + 9 * 60 * 60 * 1000);
-    const today = jstNow.toISOString().split('T')[0];
-    const picker = document.getElementById('race_date_picker');
-    picker.value = today;
-    picker.dispatchEvent(new Event('change'));
+function formatDate(d) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return y + '-' + m + '-' + day;
 }
 
-// ページ読み込み時に今日の日付をセットしてレースを取得
-document.addEventListener('DOMContentLoaded', function() {
-    setToday();
-});
+function setToday() {
+    const picker = document.getElementById('race_date_picker');
+    picker.value = formatDate(new Date());
+    htmx.trigger(picker, 'change');
+}
+
+function shiftDate(days) {
+    const picker = document.getElementById('race_date_picker');
+    const current = new Date(picker.value + 'T00:00:00');
+    current.setDate(current.getDate() + days);
+    picker.value = formatDate(current);
+    htmx.trigger(picker, 'change');
+}
 </script>
 {% endblock %}

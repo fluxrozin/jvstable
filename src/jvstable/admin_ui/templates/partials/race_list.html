@@ -8,15 +8,15 @@
         {% for race in races %}
         <div class="accordion-item">
             <h2 class="accordion-header">
-                <button class="accordion-button collapsed py-2" type="button"
+                <button class="accordion-button collapsed py-3" type="button"
                         data-bs-toggle="collapse"
                         data-bs-target="#collapse-{{ race.race_id }}"
                         aria-expanded="false"
                         aria-controls="collapse-{{ race.race_id }}">
                     <div class="d-flex align-items-center gap-3 w-100 me-2" style="font-size: 0.9rem;">
                         <span class="fw-bold" style="min-width: 35px;">{{ race.race_number }}R</span>
-                        <span class="flex-grow-1">
-                            {{ race.race_name or race.race_name_short_6 or '—' }}
+                        <span class="flex-grow-1 fw-bold">
+                            {{ (race.race_name or race.race_name_netkeiba or '—')|normalize_race_name }}
                             {% if race.grade_cd == 'A' %}
                             <span class="badge bg-danger ms-1">G1</span>
                             {% elif race.grade_cd == 'B' %}
@@ -30,17 +30,24 @@
                             {% elif race.grade_cd == 'F' %}
                             <span class="badge bg-secondary ms-1">L</span>
                             {% endif %}
-                            {% if race.status == 'CANCELLED' %}
-                            <span class="badge bg-dark ms-1">中止</span>
-                            {% endif %}
                         </span>
                         <span class="text-muted text-xs" style="min-width: 80px;">{{ race.track_name }}</span>
                         <span style="min-width: 55px;">{{ race.distance or '—' }}m</span>
+                        <span class="text-muted" style="min-width: 70px;">{{ race.weather_name }}{% if race.weather_name and race.condition_name %}/{% endif %}{{ race.condition_name }}</span>
                         <span style="min-width: 45px;">{{ race.start_time_fmt or '—' }}</span>
                         <span class="text-muted" style="min-width: 40px;">
                             {% if race.starter_count %}{{ race.starter_count }}頭
                             {% elif race.entry_count %}{{ race.entry_count }}頭
                             {% else %}—{% endif %}
+                        </span>
+                        <span style="min-width: 50px;">
+                            {% if race.status == 'COMPLETED' %}
+                            <span class="badge bg-success">確定</span>
+                            {% elif race.status == 'CANCELLED' %}
+                            <span class="badge bg-dark">中止</span>
+                            {% else %}
+                            <span class="badge bg-outline-secondary border text-muted">発走前</span>
+                            {% endif %}
                         </span>
                     </div>
                 </button>

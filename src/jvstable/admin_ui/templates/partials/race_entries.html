@@ -10,6 +10,7 @@
                     <th>性齢</th>
                     <th class="text-end">斤量</th>
                     <th>騎手</th>
+                    <th>談話</th>
                     <th>馬体重</th>
                     <th class="text-end">オッズ</th>
                     <th class="text-end">人気</th>
@@ -36,10 +37,11 @@
                         </span>
                     </td>
                     <td class="fw-bold text-center">{{ e.horse_number }}</td>
-                    <td class="fw-medium">{{ e.horse_name or '—' }}</td>
+                    <td class="fw-bold">{{ (e.horse_name or '—')|normalize_race_name }}</td>
                     <td class="text-muted">{% if e.horse_sex_cd == '1' %}牡{% elif e.horse_sex_cd == '2' %}牝{% elif e.horse_sex_cd == '3' %}セ{% endif %}{{ e.horse_age or '' }}</td>
                     <td class="text-end">{{ e.impost_weight or '—' }}</td>
-                    <td>{{ (e.jockey_name or '—')|replace(' ', '')|replace('　', '') }}</td>
+                    <td>{{ (e.jockey_name or '—')|replace(' ', '')|replace('　', '')|normalize_race_name }}</td>
+                    <td>{{ e.discourse_evaluation or '—' }}</td>
                     <td>
                         {% if e.body_weight %}
                             {{ e.body_weight }}
@@ -65,7 +67,7 @@
                             —
                         {% endif %}
                     </td>
-                    <td class="font-monospace">{% if e.post_time and e.post_time|length == 4 %}{{ e.post_time[0] }}:{{ e.post_time[1:3] }}.{{ e.post_time[3] }}{% elif e.post_time %}{{ e.post_time }}{% else %}—{% endif %}</td>
+                    <td class="font-monospace">{% if e.post_time and e.post_time|int(0) > 0 and e.post_time|length == 4 %}{{ e.post_time[0] }}:{{ e.post_time[1:3] }}.{{ e.post_time[3] }}{% elif e.post_time and e.post_time|int(0) > 0 %}{{ e.post_time }}{% else %}—{% endif %}</td>
                 </tr>
                 {% endfor %}
             </tbody>
