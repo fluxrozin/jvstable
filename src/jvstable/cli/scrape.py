@@ -343,7 +343,7 @@ def _get_race_ids_for_date(target_date: str) -> list[tuple[str, str]]:
         target_date: 日付文字列（YYYY-MM-DD 形式）
 
     Returns:
-        (race_id, keibabook_race_id) のタプルリスト（昇順）
+        (race_id, keibabook_race_id) のタプルリスト（降順）
     """
     from sqlalchemy import text
 
@@ -357,7 +357,7 @@ def _get_race_ids_for_date(target_date: str) -> list[tuple[str, str]]:
                 "SELECT race_id, keibabook_race_id "
                 "FROM v_race_external_ids "
                 "WHERE race_date = :target_date "
-                "ORDER BY race_id"
+                "ORDER BY race_id DESC"
             ),
             {"target_date": target_date},
         ).fetchall()
@@ -384,7 +384,7 @@ def _get_race_ids_missing_danwa(
         force: True の場合は既取得分も含めて全レースを返す（強制上書き用）。
 
     Returns:
-        (race_id, keibabook_race_id) のタプルリスト（昇順）
+        (race_id, keibabook_race_id) のタプルリスト（降順）
     """
     from sqlalchemy import text
 
@@ -405,7 +405,7 @@ def _get_race_ids_missing_danwa(
             "SELECT v.race_id, v.keibabook_race_id "
             "FROM v_race_external_ids v "
             f"WHERE 1=1 {date_filter}"
-            "ORDER BY v.race_id"
+            "ORDER BY v.race_id DESC"
         )
     else:
         query = (
@@ -418,7 +418,7 @@ def _get_race_ids_missing_danwa(
             "GROUP BY r.race_id, v.keibabook_race_id "
             "HAVING COUNT(DISTINCT re.horse_number) "
             "     > COUNT(DISTINCT ex.horse_number) "
-            "ORDER BY r.race_id"
+            "ORDER BY r.race_id DESC"
         )
 
     with engine.connect() as conn:
@@ -544,7 +544,7 @@ def _get_nishida_targets_for_date(
         target_date: 日付文字列（YYYY-MM-DD 形式）
 
     Returns:
-        (race_id, nishida_race_id) のタプルリスト（昇順）
+        (race_id, nishida_race_id) のタプルリスト（降順）
     """
     from sqlalchemy import text
 
@@ -558,7 +558,7 @@ def _get_nishida_targets_for_date(
                 "SELECT race_id, nishida_race_id "
                 "FROM v_race_external_ids "
                 "WHERE race_date = :target_date "
-                "ORDER BY race_id"
+                "ORDER BY race_id DESC"
             ),
             {"target_date": target_date},
         ).fetchall()
@@ -582,7 +582,7 @@ def _get_race_ids_missing_speed_figure(
         force: True の場合は既取得分も含めて全レースを返す（強制上書き用）。
 
     Returns:
-        (race_id, nishida_race_id) のタプルリスト（昇順）
+        (race_id, nishida_race_id) のタプルリスト（降順）
     """
     from sqlalchemy import text
 
@@ -603,7 +603,7 @@ def _get_race_ids_missing_speed_figure(
             "SELECT v.race_id, v.nishida_race_id "
             "FROM v_race_external_ids v "
             f"WHERE 1=1 {date_filter}"
-            "ORDER BY v.race_id"
+            "ORDER BY v.race_id DESC"
         )
     else:
         query = (
@@ -611,7 +611,7 @@ def _get_race_ids_missing_speed_figure(
             "FROM v_race_external_ids v "
             "JOIN race_entries re ON re.race_id = v.race_id "
             f"WHERE re.post_speed_figure_nishida IS NULL {date_filter}"
-            "ORDER BY v.race_id"
+            "ORDER BY v.race_id DESC"
         )
 
     with engine.connect() as conn:

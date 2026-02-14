@@ -389,6 +389,7 @@ SCRAPE_METRICS {"source": "netkeiba", "fetched": 100, "errors": 2, "elapsed_sec"
 | `SCRAPE_RATE_LIMIT_SEC` | レート制限秒数（Docker 用） | `2` |
 | `SCRAPE_SETUP` | `1` / `true` で全期間を対象とする（Docker 用、初回バックフィル） | なし（±3日） |
 | `SCRAPE_NO_FORCE` | `1` / `true` で未取得分のみに限定する（Docker 用）。デフォルトは強制上書き | なし（強制上書き） |
+| `SCRAPE_VPN_ROTATE_INTERVAL` | VPN サーバーをローテーションするラウンド間隔（ラウンドロビンのラウンド数）。`0` でローテーション無効 | `20` |
 
 ---
 

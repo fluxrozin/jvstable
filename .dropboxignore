@@ -1,0 +1,44 @@
+# Python 仮想環境・キャッシュ（exe ロック問題の主因）
+.venv
+__pycache__
+*.py[oc]
+build
+dist
+wheels
+*.egg-info
+
+# C# jvlink-bridge ビルド成果物（exe ロック問題の主因）
+jvlink-bridge/bin
+jvlink-bridge/obj
+jvlink-bridge/publish
+
+# テスト・Lint・型チェックのキャッシュ
+.pytest_cache
+.coverage*
+htmlcov
+.ruff_cache
+.mypy_cache
+
+# ダンプモード中間ファイル
+data/dump
+
+# 開発用キャッシュ
+.cache
+
+# Docker データ
+pgdata
+pglogs
+
+# ログ
+logs
+*.log
+
+# ブラウザセッション状態
+sessions
+
+# テーブルデータ（作業用）
+table_data
+
+# OS 生成ファイル
+.DS_Store
+Thumbs.db

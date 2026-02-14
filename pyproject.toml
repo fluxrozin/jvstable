@@ -74,6 +74,7 @@ dev = [
 markers = [
     "integration",
 ]
+addopts = "-n auto --dist worksteal"
 
 [tool.uv]
 link-mode = "copy"

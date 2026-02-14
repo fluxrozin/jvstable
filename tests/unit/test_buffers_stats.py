@@ -1,0 +1,242 @@
+"""orchestration.buffers.stats（StatsBuffer）の単体テスト.
+
+StatsBuffer の初期化、バッファリング、flush、commit、close をテストする。
+"""
+
+from __future__ import annotations
+
+from unittest.mock import MagicMock, patch
+
+import pytest
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+
+from jvstable.exceptions import DatabaseConnectionError
+from jvstable.orchestration.buffers.stats import StatsBuffer
+
+
+def _make_engine() -> MagicMock:
+    """テスト用のモック Engine を作成する."""
+    engine = MagicMock()
+    conn = MagicMock()
+    trans = MagicMock()
+    engine.connect.return_value = conn
+    conn.begin.return_value = trans
+    return engine
+
+
+class TestStatsBufferInit:
+    """StatsBuffer 初期化のテスト."""
+
+    def test_default_values(self) -> None:
+        engine = _make_engine()
+        buf = StatsBuffer(engine)
+        assert buf.engine is engine
+        assert buf.total_count == 0
+        assert buf.total_fk_skipped == 0
+        assert buf.db_elapsed_total == 0.0
+
+    def test_custom_sizes(self) -> None:
+        engine = _make_engine()
+        buf = StatsBuffer(engine, batch_upsert_size=50, batch_commit_size=200)
+        assert buf.batch_upsert_size == 50
+        assert buf.batch_commit_size == 200
+
+
+class TestStatsBufferAdd:
+    """StatsBuffer.add() のテスト."""
+
+    @patch("jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch")
+    def test_add_below_threshold_no_flush(self, mock_upsert: MagicMock) -> None:
+        engine = _make_engine()
+        buf = StatsBuffer(engine, batch_upsert_size=10)
+        buf.add({"horse_cd": "001"})
+        # 閾値未満なので flush されない
+        mock_upsert.assert_not_called()
+
+    @patch("jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch")
+    def test_add_triggers_flush_at_threshold(self, mock_upsert: MagicMock) -> None:
+        engine = _make_engine()
+        buf = StatsBuffer(engine, batch_upsert_size=3, batch_commit_size=1000)
+        mock_upsert.return_value = (3, 0)
+        for i in range(3):
+            buf.add({"horse_cd": f"00{i}"})
+        mock_upsert.assert_called_once()
+        assert buf.total_count == 3
+
+
+class TestStatsBufferEnsureConn:
+    """StatsBuffer._ensure_conn() のテスト."""
+
+    def test_raises_on_connect_failure(self) -> None:
+        engine = MagicMock()
+        engine.connect.side_effect = SQLAlchemyError("connection failed")
+        engine.url = MagicMock(host="localhost", port=5432)
+        buf = StatsBuffer(engine)
+        with pytest.raises(DatabaseConnectionError):
+            buf._ensure_conn()
+
+    def test_raises_on_repeated_call_after_failure(self) -> None:
+        engine = MagicMock()
+        engine.connect.side_effect = SQLAlchemyError("connection failed")
+        engine.url = MagicMock(host="localhost", port=5432)
+        buf = StatsBuffer(engine)
+        with pytest.raises(DatabaseConnectionError):
+            buf._ensure_conn()
+        with pytest.raises(DatabaseConnectionError, match="既に失敗している"):
+            buf._ensure_conn()
+
+
+class TestStatsBufferFlush:
+    """StatsBuffer._flush() のテスト."""
+
+    @patch("jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch")
+    def test_flush_empty_buffer_noop(self, mock_upsert: MagicMock) -> None:
+        engine = _make_engine()
+        buf = StatsBuffer(engine)
+        buf._flush()
+        mock_upsert.assert_not_called()
+
+    @patch("jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch")
+    def test_flush_with_data(self, mock_upsert: MagicMock) -> None:
+        engine = _make_engine()
+        buf = StatsBuffer(engine, batch_upsert_size=100)
+        mock_upsert.return_value = (5, 1)
+        buf._buffer = [{"horse_cd": f"00{i}"} for i in range(5)]
+        buf._flush()
+        assert buf.total_count == 5
+        assert buf.total_fk_skipped == 1
+
+    @patch("jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch")
+    def test_flush_integrity_error_fallback(self, mock_upsert: MagicMock) -> None:
+        """IntegrityError 時に 1 件ずつリトライするテスト."""
+        engine = _make_engine()
+        buf = StatsBuffer(engine, batch_upsert_size=100, batch_commit_size=10000)
+
+        # 最初のバッチ呼び出しは IntegrityError、個別は成功
+        call_count = 0
+
+        def side_effect(
+            conn: MagicMock, records: list, use_copy: bool = True
+        ) -> tuple[int, int]:
+            nonlocal call_count
+            call_count += 1
+            if call_count == 1:
+                raise IntegrityError("", {}, Exception())
+            return (1, 0)
+
+        mock_upsert.side_effect = side_effect
+        buf._buffer = [{"horse_cd": "001"}, {"horse_cd": "002"}]
+        buf._flush()
+        # 2 件が個別にリトライされて成功
+        assert buf.total_count == 2
+
+    @patch("jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch")
+    def test_flush_integrity_error_individual_skip(
+        self, mock_upsert: MagicMock
+    ) -> None:
+        """個別リトライでも IntegrityError になる場合のテスト."""
+        engine = _make_engine()
+        buf = StatsBuffer(engine, batch_upsert_size=100, batch_commit_size=10000)
+
+        mock_upsert.side_effect = IntegrityError("", {}, Exception())
+        buf._buffer = [{"horse_cd": "001"}]
+        buf._flush()
+        assert buf.total_count == 0
+        assert buf.total_fk_skipped == 1
+
+
+class TestStatsBufferCommit:
+    """StatsBuffer._maybe_commit() / _commit() のテスト."""
+
+    @patch("jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch")
+    def test_commit_at_threshold(self, mock_upsert: MagicMock) -> None:
+        engine = _make_engine()
+        buf = StatsBuffer(engine, batch_upsert_size=2, batch_commit_size=4)
+        mock_upsert.return_value = (2, 0)
+        # 4 件で commit が発生する
+        for i in range(4):
+            buf.add({"horse_cd": f"00{i}"})
+        conn = engine.connect.return_value
+        trans = conn.begin.return_value
+        # commit が呼ばれたか確認
+        assert trans.commit.called
+
+    def test_commit_with_none_trans(self) -> None:
+        engine = _make_engine()
+        buf = StatsBuffer(engine)
+        buf._trans = None
+        buf._conn = None
+        # None の場合は何もしない
+        buf._commit()
+        assert buf._uncommitted_count == 0
+
+
+class TestStatsBufferClose:
+    """StatsBuffer.close() のテスト."""
+
+    @patch("jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch")
+    def test_close_flushes_remaining(self, mock_upsert: MagicMock) -> None:
+        engine = _make_engine()
+        buf = StatsBuffer(engine, batch_upsert_size=100)
+        mock_upsert.return_value = (3, 0)
+        buf._buffer = [{"horse_cd": f"00{i}"} for i in range(3)]
+        buf.close()
+        mock_upsert.assert_called_once()
+        assert buf._conn is None
+
+    @patch("jvstable.orchestration.buffers.stats.log_etl_error")
+    def test_close_when_conn_failed(self, mock_log_error: MagicMock) -> None:
+        engine = _make_engine()
+        buf = StatsBuffer(engine)
+        buf._conn_failed = True
+        buf._buffer = [{"horse_cd": "001"}]
+        buf.close()
+        mock_log_error.assert_called_once()
+        assert buf._conn is None
+
+    @patch("jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch")
+    def test_close_rollback_on_commit_failure(self, mock_upsert: MagicMock) -> None:
+        engine = _make_engine()
+        buf = StatsBuffer(engine, batch_upsert_size=100)
+        mock_upsert.return_value = (0, 0)
+        buf._buffer = []
+        conn = engine.connect.return_value
+        trans = conn.begin.return_value
+        # 接続を設定
+        buf._conn = conn
+        buf._trans = trans
+        trans.commit.side_effect = Exception("commit failed")
+        with pytest.raises(Exception, match="commit failed"):
+            buf.close()
+        trans.rollback.assert_called()
+
+    @patch("jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch")
+    def test_close_with_fk_skipped_logs_warning(self, mock_upsert: MagicMock) -> None:
+        engine = _make_engine()
+        buf = StatsBuffer(engine, batch_upsert_size=100)
+        mock_upsert.return_value = (2, 3)
+        buf._buffer = [{"horse_cd": f"00{i}"} for i in range(5)]
+        buf.close()
+        assert buf.total_fk_skipped == 3
+
+
+class TestStatsBufferProperties:
+    """StatsBuffer のプロパティテスト."""
+
+    def test_total_count(self) -> None:
+        engine = _make_engine()
+        buf = StatsBuffer(engine)
+        buf._total_count = 42
+        assert buf.total_count == 42
+
+    def test_total_fk_skipped(self) -> None:
+        engine = _make_engine()
+        buf = StatsBuffer(engine)
+        buf._total_fk_skipped = 7
+        assert buf.total_fk_skipped == 7
+
+    def test_db_elapsed_total(self) -> None:
+        engine = _make_engine()
+        buf = StatsBuffer(engine)
+        buf._db_elapsed_total = 3.14
+        assert buf.db_elapsed_total == pytest.approx(3.14)

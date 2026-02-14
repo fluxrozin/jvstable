@@ -5,7 +5,7 @@ from __future__ import annotations
 import urllib.request
 from pathlib import Path
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Tag
 
 
 def main() -> None:
@@ -25,8 +25,12 @@ def main() -> None:
         print("table.c1 not found")
         return
 
+    if not isinstance(table, Tag):
+        print("table.c1 is not a Tag element")
+        return
+
     # 直下の tr のみ
-    direct_trs = [c for c in table.children if c.name == "tr"]
+    direct_trs = [c for c in table.children if isinstance(c, Tag) and c.name == "tr"]
     # 子孫の tr すべて（find_all）
     all_trs = table.find_all("tr")
 

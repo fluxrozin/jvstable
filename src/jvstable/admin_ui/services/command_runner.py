@@ -577,8 +577,11 @@ def run_build_jvlink_bridge() -> CommandResult:
         )
 
     # dotnet build + publish を順次実行
+    # publish は -o で jvlink-bridge/publish に出力する
+    # (デフォルトの bin/Release/.../publish は Dropbox がロックする場合がある)
     cmd_str = (
-        "dotnet build jvlink-bridge -c Debug && dotnet publish jvlink-bridge -c Release"
+        "dotnet build jvlink-bridge -c Debug"
+        " && dotnet publish jvlink-bridge -c Release -o jvlink-bridge/publish"
     )
     cmd_id = f"build-jvlink-bridge_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
     started_at = datetime.now().isoformat()

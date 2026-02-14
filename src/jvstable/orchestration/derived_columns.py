@@ -69,8 +69,7 @@ def update_interval_days(engine: Engine, *, force: bool = False) -> int:
             """)
         )
         rowcount = result.rowcount or 0
-        if rowcount > 0:
-            logger.info("interval_days を %s 件更新しました", rowcount)
+        logger.info("interval_days を %s 件更新しました", rowcount)
         return rowcount
 
 
@@ -112,8 +111,7 @@ def update_post_pace_position_4c_ratio(engine: Engine, *, force: bool = False) -
             """)
         )
         rowcount = result.rowcount or 0
-        if rowcount > 0:
-            logger.info("post_pace_position_4c_ratio を %s 件更新しました", rowcount)
+        logger.info("post_pace_position_4c_ratio を %s 件更新しました", rowcount)
         return rowcount
 
 
@@ -166,8 +164,7 @@ def update_post_speed_figure(engine: Engine, *, force: bool = False) -> int:
             """)
         )
         rowcount = result.rowcount or 0
-        if rowcount > 0:
-            logger.info("post_speed_figure を %s 件更新しました", rowcount)
+        logger.info("post_speed_figure を %s 件更新しました", rowcount)
         return rowcount
 
 

@@ -374,6 +374,21 @@ def _upsert_copy(conn: Conn, rows: List[Dict[str, Any]]) -> tuple[int, int]:
         ),
     )
 
+    # 重複排除: 同一キー (race_id, horse_cd, race_date) が複数存在する場合、
+    # 後勝ち（最後の値）を採用する。ON CONFLICT DO UPDATE は同一コマンド内で
+    # 同じ行を2回更新できないため、事前にPython側で排除する。
+    seen: dict[tuple[str, str, str], int] = {}
+    for idx, r in enumerate(rows):
+        key = (
+            str(r.get("race_id", "")),
+            str(r.get("horse_cd", "")),
+            str(r.get("race_date", "")),
+        )
+        seen[key] = idx
+    if len(seen) < len(rows):
+        dedup_indices = sorted(seen.values())
+        rows = [rows[i] for i in dedup_indices]
+
     # ステージングテーブル作成・クリア
     conn.execute(text(_STAGING_DDL))
     conn.execute(text("TRUNCATE _stats_staging"))

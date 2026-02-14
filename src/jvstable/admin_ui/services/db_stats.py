@@ -10,6 +10,7 @@ from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import OperationalError
 
 from jvstable.infra.database import create_engine_from_env
 
@@ -80,9 +81,11 @@ def get_record_counts(engine: Engine | None = None) -> dict[str, int]:
                 )
                 row = result.fetchone()
                 counts[table] = row[0] if row else 0
+    except OperationalError:
+        logger.warning("レコード数取得エラー: DB接続不可")
+        return {}
     except Exception as e:
         logger.exception("レコード数取得エラー: %s", e)
-        # エラー時は空の辞書を返す
         return {}
 
     return counts
@@ -182,6 +185,9 @@ def get_all_table_stats(engine: Engine | None = None) -> list[dict[str, Any]]:
                     }
                 )
 
+    except OperationalError:
+        logger.warning("テーブル統計取得エラー: DB接続不可")
+        return []
     except Exception as e:
         logger.exception("テーブル統計取得エラー: %s", e)
         return []
@@ -340,6 +346,8 @@ def get_database_summary(engine: Engine | None = None) -> dict[str, Any]:
                 summary["largest_table"] = row[5]
                 summary["largest_table_size"] = row[6]
 
+    except OperationalError:
+        logger.warning("DBサマリ取得エラー: DB接続不可")
     except Exception as e:
         logger.exception("DBサマリ取得エラー: %s", e)
 
@@ -381,6 +389,9 @@ def get_ghost_counts(engine: Engine | None = None) -> dict[str, int]:
             )
             for row in result.fetchall():
                 counts[row[0]] = row[1]
+    except OperationalError:
+        logger.warning("ゴースト件数取得エラー: DB接続不可")
+        return {}
     except Exception as e:
         logger.exception("ゴースト件数取得エラー: %s", e)
         return {}
@@ -435,6 +446,8 @@ def get_db_health(engine: Engine | None = None) -> dict[str, Any]:
             row = result.fetchone()
             health["total_size"] = row[0] if row else "N/A"
 
+    except OperationalError:
+        logger.warning("DBヘルス取得エラー: DB接続不可")
     except Exception as e:
         logger.exception("DBヘルス取得エラー: %s", e)
 
@@ -712,6 +725,8 @@ def get_db_metrics(engine: Engine | None = None) -> dict[str, Any]:
                 for r in rows
             ]
 
+    except OperationalError:
+        logger.warning("DBメトリクス取得エラー: DB接続不可")
     except Exception as e:
         logger.exception("DBメトリクス取得エラー: %s", e)
 
@@ -843,6 +858,8 @@ def get_error_logs(
                         "resolved_at": row[9].isoformat() if row[9] else None,
                     }
                 )
+    except OperationalError:
+        logger.warning("error_logs 取得エラー: DB接続不可")
     except Exception as e:
         logger.exception("error_logs 取得エラー: %s", e)
 
@@ -879,6 +896,8 @@ def get_error_logs_summary(engine: Engine | None = None) -> dict[str, int]:
                 elif level == "WARNING":
                     summary["warning"] = count
 
+    except OperationalError:
+        logger.warning("error_logs サマリ取得エラー: DB接続不可")
     except Exception as e:
         logger.exception("error_logs サマリ取得エラー: %s", e)
 
@@ -909,6 +928,9 @@ def resolve_error_log(error_id: int, engine: Engine | None = None) -> bool:
                 {"id": error_id},
             )
             return result.rowcount > 0
+    except OperationalError:
+        logger.warning("error_logs 解決済み更新エラー: DB接続不可")
+        return False
     except Exception as e:
         logger.exception("error_logs 解決済み更新エラー: %s", e)
         return False
