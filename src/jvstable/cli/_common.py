@@ -10,9 +10,13 @@ from dotenv import load_dotenv
 PROJECT_ROOT = Path(__file__).parent.parent.parent.parent
 load_dotenv(dotenv_path=PROJECT_ROOT / ".env")
 
-# ログレベル: 環境変数 LOG_LEVEL でターミナル出力レベルを切り替え（DEBUG, INFO, WARNING, ERROR）
-_LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
-_CONSOLE_LEVEL = getattr(logging, _LOG_LEVEL, logging.INFO)
+# ログレベル: 環境変数でコンソール・ファイルそれぞれ制御
+# LOG_LEVEL: コンソール出力のレベル（既定: INFO）
+# LOG_FILE_LEVEL: ファイル出力のレベル（既定: DEBUG）
+_CONSOLE_LEVEL = getattr(logging, os.getenv("LOG_LEVEL", "INFO").upper(), logging.INFO)
+_FILE_LEVEL = getattr(
+    logging, os.getenv("LOG_FILE_LEVEL", "DEBUG").upper(), logging.DEBUG
+)
 _LOG_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 
 # ルートロガーを DEBUG に設定し、ハンドラごとにレベルを振り分ける
@@ -58,10 +62,12 @@ def add_log_file_handler(log_file: str | Path | None) -> None:
             return
     path.parent.mkdir(parents=True, exist_ok=True)
     handler = logging.FileHandler(path, encoding="utf-8")
-    handler.setLevel(logging.DEBUG)
-    handler.setFormatter(
-        logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
-    )
+    handler.setLevel(_FILE_LEVEL)
+    handler.setFormatter(logging.Formatter(_LOG_FORMAT))
     root.setLevel(logging.DEBUG)
     root.addHandler(handler)
-    logger.info("ログをファイルに出力します: %s（DEBUG 以上を記録）", path)
+    logger.info(
+        "ログをファイルに出力します: %s（%s 以上を記録）",
+        path,
+        logging.getLevelName(_FILE_LEVEL),
+    )

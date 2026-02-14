@@ -438,7 +438,7 @@ uv run python -m jvstable.cli link-postponed [オプション]
 
 ## 14. realtime（リアルタイム速報データ取得）
 
-レース当日にオッズ・馬体重などの速報データをリアルタイムで取得する。`JVOpen`（蓄積系）ではなく `JVRTOpen`（リアルタイム系）を使用する。
+レース当日にオッズ・馬体重などの速報データをリアルタイムで取得し、レース後には確定値（着順・タイム・払戻等）も自動取得する。`JVOpen`（蓄積系）ではなく `JVRTOpen`（リアルタイム系）を使用する。
 
 ```bash
 uv run python -m jvstable.cli realtime [オプション]
@@ -447,16 +447,31 @@ uv run python -m jvstable.cli realtime [オプション]
 | オプション | 説明 |
 |------------|------|
 | `--target-date` | 取得対象日（YYYY-MM-DD）。省略時は当日 |
-| `--courses` | 競馬場コードをカンマ区切り（例: `05,06,09`） |
-| `--races` | レース番号をカンマ区切り（例: `1,11,12`） |
-| `--race-id` | レースID（YYYYMMDDJJRR）を指定してオンデマンド取得 |
-| `--dataspec` | 取得する dataspec（カンマ区切り）。既定: 全対象 |
+| `--race-id` | レースID（YYYYMMDDJJRR形式、カンマ区切りで複数指定可）でオンデマンド取得 |
 | `--once` | 1回実行して終了（ポーリングしない） |
 | `--log-file PATH` | ログ出力先ファイル（既定: `logs/real-time.log`） |
 
-ポーリング間隔は既定10分（`POLL_INTERVAL_MIN = 10`）である。
+### 14.1 実行モード
 
-**取得データ**:
+| モード | コマンド例 | 説明 |
+|--------|-----------|------|
+| ポーリング | `uv run jvstable realtime` | 5分間隔で自動巡回。発走前2回＋発走後1回（確定値）を取得し、全レース完了または最終レース発走後60分で終了 |
+| 1回実行 | `uv run jvstable realtime --once` | 当日の全レースに対して即時取得して終了。レース終了後の一括取得に便利 |
+| オンデマンド | `uv run jvstable realtime --race-id 202602141011` | 指定レースのみ即時取得。DB の `race_id`（YYYYMMDDJJRR形式）で指定する |
+
+### 14.2 取得タイミング（ポーリングモード）
+
+各レースに対して **3回** 取得する。
+
+| タイミング | fetch_type | 取得内容 |
+|-----------|------------|---------|
+| 発走55〜65分前 | `first` | オッズ・票数・レース情報・マイニング予想 |
+| 発走25〜35分前 | `second` | 上記 + 馬体重。pre_race スナップショット保存・異常検知実行 |
+| 発走後35〜45分 | `result` | レース情報（着順・タイム・払戻）+ 確定オッズ・票数・馬体重 |
+
+ポーリングの終了条件は「全レースの確定値（result）取得完了」または「最終レース発走後60分経過」である。
+
+### 14.3 取得データ
 
 | dataspec | 内容 | 反映先 |
 |----------|------|--------|
@@ -466,7 +481,6 @@ uv run python -m jvstable.cli realtime [オプション]
 | 0B11 | 馬体重 | race_entries.body_weight |
 | 0B14 | 天候・取消・騎手変更・発走時刻変更・コース変更 | races, race_entries |
 | 0B13, 0B17 | マイニング予想 | dm_mining_predictions, tm_mining_predictions |
-
 
 詳細な設計は [../spec/10-realtime-command.md](../spec/10-realtime-command.md) を参照する。
 

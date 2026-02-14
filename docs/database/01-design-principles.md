@@ -123,8 +123,6 @@ SERIAL/BIGSERIAL を主キーとし、複合ユニーク制約で一意性を保
 
 名称変更履歴テーブル（History Table）は作成しない。すべての名称は一意のコード（`jockey_cd`, `trainer_cd`, `horse_cd`）に基づいて管理し、マスタテーブル上の**「最新の名称」のみを正**とする（Current Master Policy）。ETL では UPSERT で最新化する。
 
-→ 採用理由の詳細: [decisions.md](../app/decisions.md) C24
-
 ---
 
 ## 出馬表中心の設計
@@ -288,7 +286,6 @@ GNN・Embedding 向けにリレーショナルデータからエッジリスト�
 | `v_graph_competition_edges` | 競走関係グラフ（対戦勝利）          |
 
 → VIEW 定義の詳細: [31-views-graph.md](31-views-graph.md)
-→ 設計判断の詳細: [decisions.md](../app/decisions.md) C09
 
 ---
 
@@ -326,8 +323,6 @@ GNN・Embedding 向けにリレーショナルデータからエッジリスト�
 
 区分コードは汎用コードマスタ（`code_masters`）テーブルで一元管理する。トランザクションテーブルから `code_masters` への FK 制約は設定しない（Fail-Soft 設計）。
 
-→ 採用理由の詳細: [decisions.md](../app/decisions.md) C25
-
 ### 地方・海外対応
 
 - `region_cd` は全マスタで **NULL許容**である。NAR/海外・未確定時は未設定でよい
@@ -349,7 +344,6 @@ GNN・Embedding 向けにリレーショナルデータからエッジリスト�
 確定値を速報値で上書きしてはならない。詳細なルール（許容する更新パターン、データ区分の扱い、現在の運用）は ETL 設計書を参照する。
 
 → 詳細: [40-etl-overview.md](40-etl-overview.md) セクション 3「データ更新ルール」
-→ 設計判断: [decisions.md](../app/decisions.md) C26
 → 将来課題（区別カラム導入）: [12-tables-odds.md](12-tables-odds.md)
 
 ---
@@ -357,8 +351,6 @@ GNN・Embedding 向けにリレーショナルデータからエッジリスト�
 ## 監査証跡の方針
 
 現時点では監査証跡は対象外である。将来必要になった場合は `audit_logs` テーブル（[13-tables-auxiliary.md](13-tables-auxiliary.md) に定義済み）を活用する。
-
-→ 設計判断の詳細: [decisions.md](../app/decisions.md) C27
 
 ---
 

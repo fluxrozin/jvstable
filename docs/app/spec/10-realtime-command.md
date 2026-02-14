@@ -86,50 +86,44 @@ uv run python -m jvstable.cli realtime [オプション]
 
 | オプション | 必須 | 説明 | 既定値 |
 |------------|------|------|--------|
-| `--date` | × | 取得対象日（YYYY-MM-DD）。省略時は当日 | 当日 |
-| `--courses` | × | 競馬場コードをカンマ区切り（例: `05,06,09`） | 当日開催の全場 |
-| `--races` | × | レース番号をカンマ区切り（例: `1,11,12`） | 全レース（1〜12） |
-| `--race-id` | × | netkeiba形式のレースID（例: `202605010211`）。オンデマンド用 | - |
-| `--dataspec` | × | 取得する dataspec（複数指定可、カンマ区切り） | 全対象（2.1参照） |
-| `--once` | × | 1回実行して終了（スケジューリングしない） | false |
-| `--log-file PATH` | × | ログ出力先ファイル | `logs/jvstable.log` |
+| `--target-date` | × | 取得対象日（YYYY-MM-DD）。省略時は当日 | 当日 |
+| `--race-id` | × | DB の race_id（YYYYMMDDJJRR形式、カンマ区切りで複数指定可）。オンデマンド用 | - |
+| `--once` | × | 1回実行して終了（ポーリングしない） | false |
+| `--log-file PATH` | × | ログ出力先ファイル | `logs/real-time.log` |
 
-**`--race-id` オプション**: レースID（YYYYMMDDJJRR）を指定して、特定レースの速報データを取得する。オンデマンド取得用であり、`--once` と併用することを前提とする。race_id 自体が YYYYMMDDJJRR 形式であるため、JVRTOpen の key としてそのまま使用できる。netkeiba 形式（YYYYJJKKDDRR）が指定された場合は DB から変換する。
+**`--race-id` オプション**: DB の `race_id`（YYYYMMDDJJRR 形式）を直接指定して、特定レースの速報データを取得する。オンデマンド取得用であり、レース後の確定値を手動で再取得する際にも使用できる。カンマ区切りで複数指定可能。
 
 #### dataspec の取得単位
 
 | dataspec | 取得単位 | 取得タイミング |
 |----------|---------|---------------|
-| 0B14 | 開催日単位 | 開始時に1回 + 定期的に更新（天候・馬場変更検知） |
-| その他（0B15, 0B30系, 0B11等） | レース単位 | 発走60分前・30分前の2点（±5分） |
-
-**--dataspec未指定時の動作**: 0B14は開催日単位で取得し、その他のdataspecはレース単位で2点取得する。0B14を毎レース取得する必要はない。
+| 0B14 | 開催日単位 | ポーリングごとに更新（天候・馬場変更検知） |
+| 0B15, 0B31〜0B34, 0B20, 0B13, 0B17 | レース単位 | 発走60分前・30分前の2点（±5分） |
+| 0B11 | レース単位 | 発走30分前（±5分）+ 確定値取得時 |
+| 0B15, 0B31, 0B20, 0B11 | レース単位 | 発走後40分（±5分）— 確定値取得 |
 
 ### 3.3 実行例
 
 ```bash
-# 当日の全開催場・全レースを2点取得（発走60分前・30分前）
+# 当日の全開催場・全レースをポーリング（発走前2回＋確定値1回）
 uv run python -m jvstable.cli realtime
 
-# 東京・中山の11R・12Rのみ取得（1回のみ、即時取得）
-uv run python -m jvstable.cli realtime --courses 05,06 --races 11,12 --once
+# 当日の全レースに対して即時取得して終了（レース終了後の一括取得に便利）
+uv run python -m jvstable.cli realtime --once
 
-# 馬体重のみ取得
-uv run python -m jvstable.cli realtime --dataspec 0B11 --once
+# 特定レースの速報データを取得（DB の race_id を指定）
+uv run python -m jvstable.cli realtime --race-id 202602141011
 
-# 開催情報のみ取得（天候・馬場確認用）
-uv run python -m jvstable.cli realtime --dataspec 0B14 --once
+# 複数レースを指定（カンマ区切り）
+uv run python -m jvstable.cli realtime --race-id 202602141011,202602141012
 
-# 特定レースの速報データを取得（オンデマンド、netkeiba形式ID）
-uv run python -m jvstable.cli realtime --race-id 202605010211 --once
-
-# 複数レースを指定（オンデマンド）
-uv run python -m jvstable.cli realtime --race-id 202605010211,202605010212 --once
+# 過去日を指定して取得（当日のデータのみ JVRTOpen が返すため、通常は当日のみ有効）
+uv run python -m jvstable.cli realtime --target-date 2026-02-14 --once
 ```
 
 ### 3.4 動作フロー
 
-**プロセス内ループ**で10分間隔のポーリングを実行し、発走時刻に応じて対象レースを判定・取得する。タスクスケジューラは1日1回の起動のみを担当する。
+**プロセス内ループ**で5分間隔のポーリングを実行し、発走時刻に応じて対象レースを判定・取得する。タスクスケジューラは1日1回の起動のみを担当する。
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -141,24 +135,24 @@ uv run python -m jvstable.cli realtime --race-id 202605010211,202605010212 --onc
 └─────────────────────────────────────────────────────────────┘
                               ↓
 ┌─────────────────────────────────────────────────────────────┐
-│ 2. プロセス内ループ（10分間隔、asyncio.sleep等で待機）       │
+│ 2. プロセス内ループ（5分間隔で待機）                        │
 │    - 各レースの発走時刻を確認し、対象を判定:                  │
-│      ├── 発走65〜55分前 → 1回目取得（異常検知の基準値）       │
-│      ├── 発走35〜25分前 → 2回目取得（予測用 + 馬体重）        │
+│      ├── 発走55〜65分前 → 1回目取得（異常検知の基準値）       │
+│      ├── 発走25〜35分前 → 2回目取得（予測用 + 馬体重）        │
+│      ├── 発走後35〜45分 → 確定値取得（着順・タイム・払戻等）  │
 │      └── それ以外 → スキップ                                  │
-│    - 対象レースに対して:                                      │
-│      ├── 0B31〜0B34: オッズ取得                               │
-│      ├── 0B20: 票数取得                                       │
-│      ├── 0B15: レース情報取得                                 │
-│      ├── 0B11: 馬体重取得（2回目のみ）                        │
-│      ├── パース → DB反映（UPSERT）                            │
-│      └── 2回目の場合: 異常検知実行（1回目オッズと比較）       │
+│    - 1回目（first）: 全 dataspec を取得                       │
+│    - 2回目（second）: 全 dataspec + 馬体重                    │
+│      └── 異常検知実行 + pre_race スナップショット保存         │
+│    - 確定値（result）: 0B15 + 0B31 + 0B20 + 馬体重           │
+│      └── 成績確定時は post_race スナップショット保存          │
 │    - 0B14: 開催情報を再取得（天候・馬場変更検知）             │
 └─────────────────────────────────────────────────────────────┘
                               ↓
 ┌─────────────────────────────────────────────────────────────┐
-│ 3. 最終レース発走後                                          │
-│    - 全レースの2回目取得完了 → プロセス終了                   │
+│ 3. 終了判定                                                  │
+│    - 全レースの確定値取得完了 → プロセス終了                  │
+│    - 最終レース発走後60分経過 → 打ち切り終了                  │
 │    ※ --once 指定時は即時取得して終了                          │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -258,44 +252,45 @@ def get_today_courses(conn, target_date: date) -> list[str]:
 ### 6.1 推奨構成
 
 ```
-10分ごとに全発走前レースを順次取得
+5分ごとにポーリング
 ├── 0B14（開催情報・一括）で天候・変更情報を取得（開催日単位）
-├── 各レースに対して:
-│   ├── 0B15（レース情報）: RA, SE, HR
-│   ├── 0B31〜0B34（オッズ）: O1, O2, O3, O4
-│   ├── 0B20（票数）: H1, H6
-│   ├── 0B11（馬体重）: WH
-│   ├── 0B13（マイニング）: DM
-│   ├── 0B17（マイニング）: TM
-│   └── パース → DB保存（UPSERT）
-└── 発走済み・確定済みレースはスキップ
+├── 各レースの発走時刻に応じて判定:
+│   ├── first（発走55〜65分前）: 全 dataspec を取得
+│   ├── second（発走25〜35分前）: 全 dataspec + 馬体重 + 異常検知 + スナップショット
+│   └── result（発走後35〜45分）: 0B15 + 0B31 + 0B20 + 馬体重（確定値）
+├── パース → DB保存（UPSERT/UPDATE）
+└── 全レース確定値取得完了 or 最終レース発走後60分 → 終了
 ```
 
 ### 6.2 実行タイミング
 
-各レースに対して **2点取得**（発走60分前・30分前、±5分）を行う。
+各レースに対して **3回取得**（発走60分前・30分前・発走後40分、各±5分）を行う。
 
-**10分間隔の固定ポーリング**で、発走時刻に応じて取得対象を判定する。
+**5分間隔の固定ポーリング**で、発走時刻に応じて取得対象を判定する。
 
-| タイミング | 取得内容 | 用途 |
-|-----------|---------|------|
-| 発走65〜55分前 | オッズ（0B30系）、票数、レース情報 | 基準値（異常検知用） |
-| 発走35〜25分前 | オッズ + 馬体重（0B11）、票数、レース情報 | 予測用オッズ、異常検知の比較値 |
-| 発走後 | 成績速報（0B12）、確定オッズ | 記録用（必要に応じて） |
+| タイミング | fetch_type | 取得 dataspec | 用途 |
+|-----------|------------|--------------|------|
+| 発走55〜65分前 | `first` | 0B31〜0B34, 0B20, 0B15, 0B13, 0B17 | 基準値（異常検知用） |
+| 発走25〜35分前 | `second` | 上記 + 0B11（馬体重） | 予測用オッズ、異常検知の比較値 |
+| 発走後35〜45分 | `result` | 0B15, 0B31, 0B20, 0B11 | 確定値（着順・タイム・払戻・確定オッズ・票数） |
+
+**終了条件**: 全レースの確定値（result）取得完了、または最終レース発走後60分経過で打ち切り。
 
 ```python
-def should_fetch(race_start_time: datetime, now: datetime) -> str | None:
+def should_fetch(start_time: datetime, now: datetime) -> str | None:
     """取得すべきタイミングか判定."""
-    minutes_until_start = (race_start_time - now).total_seconds() / 60
-    
-    if 55 <= minutes_until_start < 65:
-        return "first"   # 1回目（60分前±5分）
-    if 25 <= minutes_until_start < 35:
-        return "second"  # 2回目（30分前±5分）
+    diff = (start_time - now).total_seconds() / 60
+
+    if 55 <= diff < 65:
+        return "first"    # 1回目（発走60分前±5分）
+    if 25 <= diff < 35:
+        return "second"   # 2回目（発走30分前±5分）
+    if -45 <= diff < -35:
+        return "result"   # 確定値（発走後35〜45分）
     return None
 ```
 
-**馬体重の発表タイミング**: 馬体重はレース一括ではなく、各レースの発走約30分前（パドック入場時）に順次発表される。0B11 の取得は発走35分前以降に行うこと。
+**馬体重の発表タイミング**: 馬体重はレース一括ではなく、各レースの発走約30分前（パドック入場時）に順次発表される。0B11 の取得は発走40分前以降に行うこと。馬体重が0（出走取消等で計量なし）の場合は NULL に正規化する。
 
 **AI予測への入力**: 発走30分前頃のオッズを使用する。これより後のオッズは予測→判断→購入の時間が確保できないため、予測用としては使用しない。
 
@@ -345,17 +340,17 @@ odds_anomaly VARCHAR(10)  -- 値: 'drop', 'surge', NULL
 | 項目 | 値 |
 |------|-----|
 | プロセス起動回数 | 1回/日（タスクスケジューラによる） |
-| プロセス稼働時間 | 約8時間（8:00〜16:30） |
-| 内部ポーリング回数 | 約50回/日（プロセス内ループ） |
-| ポーリング間隔 | 10分（asyncio.sleep等） |
+| プロセス稼働時間 | 約9時間（8:00〜17:00、確定値取得含む） |
+| 内部ポーリング回数 | 約100回/日（プロセス内ループ） |
+| ポーリング間隔 | 5分（time.sleep） |
 | 1レースあたり取得時間 | 5〜15秒 |
 | 1ポーリングあたり処理時間 | 1〜5分（対象レース数による） |
 
-**スケジューリング方式**: タスクスケジューラは1日1回のプロセス起動のみを担当し、10分間隔のポーリングはプロセス内ループで実現する。これにより複雑なスケジューリングが不要となり、発走時刻変更にも自動対応できる。
+**スケジューリング方式**: タスクスケジューラは1日1回のプロセス起動のみを担当し、5分間隔のポーリングはプロセス内ループで実現する。これにより複雑なスケジューリングが不要となり、発走時刻変更にも自動対応できる。
 
 ### 6.5 自動化（タスクスケジューラ + プロセス内ポーリング）
 
-タスクスケジューラは**1日1回のプロセス起動**のみを担当し、10分間隔のポーリングは**プロセス内のループ**で実現する。
+タスクスケジューラは**1日1回のプロセス起動**のみを担当し、5分間隔のポーリングは**プロセス内のループ**で実現する。
 
 #### プロセスのライフサイクル
 
@@ -363,9 +358,9 @@ odds_anomaly VARCHAR(10)  -- 値: 'drop', 'surge', NULL
 |------|--------|------|
 | プロセス起動 | 1回 | 毎日8:00にタスクスケジューラが起動 |
 | プロセス終了 | 1回 | 最終レース完了後に自動終了 |
-| 内部ポーリング | 約50回 | プロセス内ループ（8:00〜16:30） |
+| 内部ポーリング | 約100回 | プロセス内ループ（8:00〜17:00） |
 
-**重要**: タスクスケジューラが10分ごとにプロセスを起動・終了するのではない。1つのプロセスが起動後、内部で `asyncio.sleep(600)` 等を使ってループする。
+**重要**: タスクスケジューラが5分ごとにプロセスを起動・終了するのではない。1つのプロセスが起動後、内部で `time.sleep(300)` 等を使ってループする。
 
 #### 構成
 
@@ -374,18 +369,19 @@ odds_anomaly VARCHAR(10)  -- 値: 'drop', 'surge', NULL
 └── realtime プロセス（1日1回起動、数時間稼働）
     ├── 起動時: races テーブルから当日レースを確認
     │   └── レースなし → 即終了（非開催日）
-    └── プロセス内ループ（10分間隔）
+    └── プロセス内ループ（5分間隔）
         ├── 毎ポーリング: 発走時刻に応じて対象レースを判定・取得
-        │   ├── 発走65〜55分前 → 1回目取得
-        │   └── 発走35〜25分前 → 2回目取得
-        └── 全レース2回目完了後: ループ終了 → プロセス終了
+        │   ├── 発走55〜65分前 → 1回目取得（first）
+        │   ├── 発走25〜35分前 → 2回目取得（second）+ 馬体重
+        │   └── 発走後35〜45分 → 確定値取得（result）
+        └── 全レース確定値取得完了 or 最終レース発走後60分 → 終了
 ```
 
 #### プロセス内ループの実装イメージ
 
 ```python
 async def run_realtime_loop(conn, target_date: date) -> None:
-    """プロセス内で10分間隔のポーリングループを実行する."""
+    """プロセス内で5分間隔のポーリングループを実行する."""
     races = get_today_races(conn, target_date)
     if not races:
         logger.info("本日のレースなし。終了")
@@ -397,7 +393,7 @@ async def run_realtime_loop(conn, target_date: date) -> None:
             if timing:
                 fetch_and_save(race, timing)
         
-        await asyncio.sleep(600)  # 10分待機（プロセス内）
+        await asyncio.sleep(300)  # 5分待機（プロセス内）
     
     logger.info("全レース完了。終了")
 ```
@@ -551,7 +547,7 @@ def refresh_realtime(race_id: str | None = None) -> dict:
 
 ```python
 # src/jvstable/commands/realtime.py
-POLL_INTERVAL_MIN = 10              # ポーリング間隔（分）
+POLL_INTERVAL_MIN = 5               # ポーリング間隔（分）
 ANOMALY_DROP_THRESHOLD = -0.5       # 急落判定閾値（-50%）
 ANOMALY_SURGE_THRESHOLD = 1.0       # 急騰判定閾値（+100%）
 API_PORT = 8032                     # APIサーバーポート
@@ -615,40 +611,18 @@ def refresh_realtime(race_id: str | None = None) -> dict:
     return response.json()
 ```
 
-### 8.4 netkeiba形式からJVRTOpen key形式への変換
+### 8.4 レースID の形式
 
-`--race-id` オプションで指定された ID が netkeiba 形式（YYYYJJKKDDRR）の場合、`v_race_external_ids` ビューを参照して JVRTOpen の key 形式（= JV-Data の `race_id`）に変換する。JVStable の race_id は YYYYMMDDJJRR 形式であり、JVRTOpen key と同一であるため、race_id がそのまま指定された場合は変換不要である。
+CLI の `--race-id` オプションは DB の `race_id`（YYYYMMDDJJRR 形式）を直接受け付ける。`races` テーブルから直接検索するため、ID 変換は不要である。
 
 ```
-JVStable race_id / JVRTOpen key: YYYYMMDDJJRR（年月日+競馬場+レース番号）
-netkeiba形式:                    YYYYJJKKDDRR（年+競馬場+回次+日次+レース番号）
+DB race_id:     YYYYMMDDJJRR（年+月日+競馬場コード+レース番号）
+JVRTOpen key:   YYYYMMDDJJRR（同上）— race_date + course_cd + race_number から生成
 ```
 
-```python
-def netkeiba_to_jvlink_key(conn, netkeiba_id: str) -> str | None:
-    """netkeiba形式のrace_idをJVRTOpenのkey形式（= JV-Data race_id）に変換.
+DB の `race_id` と JVRTOpen の key は同一形式（YYYYMMDDJJRR）であるため、変換は不要である。
 
-    v_race_external_ids ビューを使用して netkeiba 形式から
-    JV-Data の race_id（YYYYMMDDJJRR）を取得する。
-    JVRTOpen の key は race_id と同一形式である。
-
-    Args:
-        conn: DBコネクション
-        netkeiba_id: netkeiba形式のrace_id（例: 202605010211）
-
-    Returns:
-        JVRTOpenのkey形式（= race_id、例: 202602010511）、見つからない場合はNone
-    """
-    result = conn.execute(
-        text(
-            "SELECT race_id FROM v_race_external_ids "
-            "WHERE netkeiba_race_id = :netkeiba_id"
-        ),
-        {"netkeiba_id": netkeiba_id},
-    )
-    row = result.fetchone()
-    return row[0] if row else None
-```
+FastAPI（`api.py`）では netkeiba 形式（YYYYJJKKDDRR）の race_id も受け付けるため、`netkeiba_to_jvlink_key()` 関数による変換を行う。この変換は `v_race_external_ids` ビューを参照する。CLI 側ではこの変換は使用しない。
 
 ---
 
@@ -783,31 +757,3 @@ WHERE re.race_id = :race_id AND re.horse_number IS NOT NULL;
 - データソース仕様: [03-data-sources.md](03-data-sources.md)
 - JV-Data 仕様書: [../../references/JVData_Specifications_class.csv](../../references/JVData_Specifications_class.csv)
 - テストスクリプト: [../../../scripts/list_realtime_files.py](../../../scripts/list_realtime_files.py)
-
----
-
-## 12. 実装状況
-
-| 項目 | 状況 |
-|------|------|
-| パーサ（RA, SE） | ✅ 実装済み |
-| パーサ（O1〜O4, H1, HR） | ✅ 実装済み |
-| パーサ（WH, WE, AV, JC, TC, CC） | ✅ 実装済み |
-| パーサ（DM, TM） | ✅ 実装済み |
-| ローダー（races, race_entries） | ✅ 実装済み |
-| ローダー（odds, payouts） | ✅ 実装済み |
-| ローダー（速報系反映） | ✅ 実装済み |
-| ローダー（mining） | ✅ 実装済み |
-| JVRTOpen ラッパー | ✅ 実装済み |
-| realtime コマンド | ✅ 実装済み |
-| 開催場自動判定 | ✅ 実装済み（DB参照。0B14フォールバックは未実装） |
-| タスクスケジューラ設定 | ✅ 設計済み（07-startup-automation.md） |
-
----
-
-## 変更履歴
-
-| 日付 | 内容 |
-|------|------|
-| 2026-02-05 | 初版作成 |
-| 2026-02-05 | 取得対象 dataspec を明確化（0B15, 0B31〜0B34, 0B20, 0B11, 0B14, 0B13, 0B17） |

@@ -47,13 +47,6 @@ JV-Data ETL を補完する拡張機能の設計・実装を定義する。
 | [extension/04-nordvpn-docker.md](extension/04-nordvpn-docker.md) | NordVPN Docker 統合ガイド |
 | [extension/05-admin-ui.md](extension/05-admin-ui.md) | 管理 UI（FastAPI + HTMX + Alpine.js） |
 
-### その他
-
-| ファイル | 内容 |
-|----------|------|
-| [acceptance-checklist.md](acceptance-checklist.md) | 受け入れ条件チェックリスト |
-| [decisions.md](decisions.md) | 重要決定の要約 |
-
 ---
 
 ## 読み方

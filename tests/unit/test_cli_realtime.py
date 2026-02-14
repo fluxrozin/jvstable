@@ -155,7 +155,7 @@ class TestShouldFetch:
     """should_fetch のテスト."""
 
     def test_should_fetch_first(self) -> None:
-        """60分前±10分の範囲でfirstを返す."""
+        """60分前±5分の範囲でfirstを返す."""
         now = datetime(2024, 5, 1, 10, 0, 0)
         start_time = datetime(2024, 5, 1, 11, 0, 0)  # 60分後
 
@@ -163,23 +163,23 @@ class TestShouldFetch:
         assert result == "first"
 
     def test_should_fetch_first_boundary_upper(self) -> None:
-        """60分前+10分（70分前）の境界は範囲外なのでNoneを返す."""
+        """60分前+5分（65分前）の境界は範囲外なのでNoneを返す."""
         now = datetime(2024, 5, 1, 10, 0, 0)
-        start_time = datetime(2024, 5, 1, 11, 10, 0)  # 70分後（範囲外）
+        start_time = datetime(2024, 5, 1, 11, 5, 0)  # 65分後（範囲外）
 
         result = should_fetch(start_time, now)
         assert result is None
 
     def test_should_fetch_first_boundary_lower(self) -> None:
-        """60分前-10分（50分前）の境界でfirstを返す."""
+        """60分前-5分（55分前）の境界でfirstを返す."""
         now = datetime(2024, 5, 1, 10, 0, 0)
-        start_time = datetime(2024, 5, 1, 10, 50, 0)  # 50分後
+        start_time = datetime(2024, 5, 1, 10, 55, 0)  # 55分後
 
         result = should_fetch(start_time, now)
         assert result == "first"
 
     def test_should_fetch_second(self) -> None:
-        """30分前±10分の範囲でsecondを返す."""
+        """30分前±5分の範囲でsecondを返す."""
         now = datetime(2024, 5, 1, 10, 0, 0)
         start_time = datetime(2024, 5, 1, 10, 30, 0)  # 30分後
 
@@ -187,17 +187,17 @@ class TestShouldFetch:
         assert result == "second"
 
     def test_should_fetch_second_boundary_upper(self) -> None:
-        """30分前+10分（40分前）の境界は範囲外なのでNoneを返す."""
+        """30分前+5分（35分前）の境界は範囲外なのでNoneを返す."""
         now = datetime(2024, 5, 1, 10, 0, 0)
-        start_time = datetime(2024, 5, 1, 10, 40, 0)  # 40分後（範囲外）
+        start_time = datetime(2024, 5, 1, 10, 35, 0)  # 35分後（範囲外）
 
         result = should_fetch(start_time, now)
         assert result is None
 
     def test_should_fetch_second_boundary_lower(self) -> None:
-        """30分前-10分（20分前）の境界でsecondを返す."""
+        """30分前-5分（25分前）の境界でsecondを返す."""
         now = datetime(2024, 5, 1, 10, 0, 0)
-        start_time = datetime(2024, 5, 1, 10, 20, 0)  # 20分後
+        start_time = datetime(2024, 5, 1, 10, 25, 0)  # 25分後
 
         result = should_fetch(start_time, now)
         assert result == "second"
@@ -211,17 +211,17 @@ class TestShouldFetch:
         assert result is None
 
     def test_should_fetch_none_too_early(self) -> None:
-        """70分以上前の場合はNoneを返す."""
+        """65分以上前の場合はNoneを返す."""
         now = datetime(2024, 5, 1, 10, 0, 0)
-        start_time = datetime(2024, 5, 1, 11, 11, 0)  # 71分後
+        start_time = datetime(2024, 5, 1, 11, 6, 0)  # 66分後
 
         result = should_fetch(start_time, now)
         assert result is None
 
     def test_should_fetch_none_too_late(self) -> None:
-        """20分未満前の場合はNoneを返す."""
+        """25分未満前の場合はNoneを返す."""
         now = datetime(2024, 5, 1, 10, 0, 0)
-        start_time = datetime(2024, 5, 1, 10, 19, 0)  # 19分後
+        start_time = datetime(2024, 5, 1, 10, 24, 0)  # 24分後
 
         result = should_fetch(start_time, now)
         assert result is None
@@ -331,23 +331,6 @@ class TestGetRacesForDate:
         assert races[0]["race_number"] == 11
         assert races[0]["start_time"] == time(11, 0, 0)
         assert races[0]["race_date"] == date(2024, 5, 1)
-
-    def test_get_races_for_date_with_courses(self) -> None:
-        """競馬場コード指定でフィルタできる."""
-        conn = MagicMock()
-        rows = [("202405010511", "05", 11, time(11, 0, 0), date(2024, 5, 1))]
-        result = MagicMock()
-        result.fetchall.return_value = rows
-        conn.execute.return_value = result
-
-        target_date = date(2024, 5, 1)
-        courses = ["05", "06"]
-        races = get_races_for_date(conn, target_date, courses)
-
-        assert len(races) == 1
-        call_args = conn.execute.call_args
-        assert "ANY(:courses)" in str(call_args[0][0])
-        assert call_args[0][1]["courses"] == courses
 
     def test_get_races_for_date_empty(self) -> None:
         """データがない場合は空リストを返す."""

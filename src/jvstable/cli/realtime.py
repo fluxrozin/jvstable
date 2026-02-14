@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 # 定数
-POLL_INTERVAL_MIN = 10
+POLL_INTERVAL_MIN = 5
 ANOMALY_DROP_THRESHOLD = -0.5
 ANOMALY_SURGE_THRESHOLD = 1.0
 RETRY_COUNT = 3
@@ -48,7 +48,7 @@ def _insert_race_event(
 
     Args:
         conn: DB コネクション
-        race_id: レース識別子（YYYYKKJJRRNN 形式）
+        race_id: レース識別子（YYYYMMDDJJRR 形式）
         event_type: イベント種別（WEATHER, JOCKEY_CHANGE, CANCEL, WEIGHT, COURSE_CHANGE）
         payload: イベント内容（JSONB として格納）
     """
@@ -85,7 +85,7 @@ def _save_snapshot(
 
     Args:
         conn: DB コネクション
-        race_id: レース識別子（YYYYKKJJRRNN 形式）
+        race_id: レース識別子（YYYYMMDDJJRR 形式）
         snapshot_timing: 'pre_race' または 'post_race'
 
     Returns:
@@ -516,6 +516,14 @@ def _update_body_weight(conn: Connection, rows: list[dict[str, Any]]) -> None:
         if not race_id or not horse_number:
             continue
 
+        # DB制約 chk_body_weight: NULL または 300〜700
+        # JV-Data の未発表(0等)は NULL に正規化する
+        if body_weight is not None and (
+            not isinstance(body_weight, int) or body_weight < 300 or body_weight > 700
+        ):
+            body_weight = None
+            weight_diff = None
+
         # 増減を計算
         if weight_diff is not None and weight_diff_sign:
             if weight_diff_sign == "-":
@@ -888,9 +896,7 @@ def get_today_courses(conn: Connection, target_date: date) -> list[str]:
     return [row[0] for row in result.fetchall()]
 
 
-def get_races_for_date(
-    conn: Connection, target_date: date, courses: list[str] | None = None
-) -> list[dict]:
+def get_races_for_date(conn: Connection, target_date: date) -> list[dict]:
     """当日のレース一覧を取得する.
 
     Returns:
@@ -900,16 +906,10 @@ def get_races_for_date(
         SELECT race_id, course_cd, race_number, start_time_value, race_date
         FROM races
         WHERE race_date = :race_date
+        ORDER BY start_time_value, race_number
     """
-    params: dict = {"race_date": target_date}
 
-    if courses:
-        query += " AND course_cd = ANY(:courses)"
-        params["courses"] = courses
-
-    query += " ORDER BY start_time_value, race_number"
-
-    result = conn.execute(text(query), params)
+    result = conn.execute(text(query), {"race_date": target_date})
     return [
         {
             "race_id": row[0],
@@ -930,8 +930,9 @@ def should_fetch(start_time: datetime, now: datetime) -> str | None:
         now: 現在時刻
 
     Returns:
-        "first": 1回目（60分前±10分）
-        "second": 2回目（30分前±10分）
+        "first": 1回目（発走60分前±5分）
+        "second": 2回目（発走30分前±5分）
+        "result": 確定値（発走後35〜45分）
         None: 対象外
     """
     if start_time is None:
@@ -943,10 +944,12 @@ def should_fetch(start_time: datetime, now: datetime) -> str | None:
 
     diff = (start_time - now).total_seconds() / 60
 
-    if 50 <= diff < 70:
+    if 55 <= diff < 65:
         return "first"
-    if 20 <= diff < 40:
+    if 25 <= diff < 35:
         return "second"
+    if -45 <= diff < -35:
+        return "result"
     return None
 
 
@@ -1009,7 +1012,6 @@ def process_race_realtime(
     api: JRAVanAPI,
     race: dict,
     fetch_type: str,
-    dataspecs: list[str] | None = None,
 ) -> bool:
     """1レースのリアルタイムデータを取得・処理する.
 
@@ -1017,8 +1019,7 @@ def process_race_realtime(
         conn: DBコネクション
         api: JRAVanAPIインスタンス
         race: レース情報
-        fetch_type: "first" または "second"
-        dataspecs: 取得するdataspecのリスト（Noneの場合はデフォルト）
+        fetch_type: "first", "second", または "result"
 
     Returns:
         成功した場合True
@@ -1031,7 +1032,11 @@ def process_race_realtime(
     # JVRTOpen用のキーを生成
     jvlink_key = f"{race_date.strftime('%Y%m%d')}{course_cd}{race_number:02d}"
 
-    if dataspecs is None:
+    # fetch_type に応じて取得する dataspec を決定
+    if fetch_type == "result":
+        # 確定値: レース情報（着順・タイム・払戻）+ 確定オッズ・票数 + 馬体重
+        dataspecs = ["0B15", "0B31", "0B20", DATASPEC_BODY_WEIGHT]
+    else:
         dataspecs = DATASPECS_RACE_UNIT.copy()
         if fetch_type == "second":
             dataspecs.append(DATASPEC_BODY_WEIGHT)
@@ -1085,8 +1090,6 @@ def run_polling_loop(
     engine: Engine,
     api: JRAVanAPI,
     target_date: date,
-    courses: list[str] | None = None,
-    races_filter: list[int] | None = None,
 ) -> None:
     """ポーリングループを実行する.
 
@@ -1094,14 +1097,10 @@ def run_polling_loop(
         engine: DBエンジン
         api: JRAVanAPIインスタンス
         target_date: 対象日
-        courses: 競馬場コードのリスト（Noneの場合は全場）
-        races_filter: レース番号のリスト（Noneの場合は全レース）
     """
     # レース一覧を取得（短命コネクション）
     with engine.connect() as conn:
-        all_races = get_races_for_date(conn, target_date, courses)
-    if races_filter:
-        all_races = [r for r in all_races if r["race_number"] in races_filter]
+        all_races = get_races_for_date(conn, target_date)
 
     if not all_races:
         logger.warning("対象レースが見つかりません: date=%s", target_date)
@@ -1112,6 +1111,7 @@ def run_polling_loop(
     # 取得済みフラグ
     fetched_first: set[str] = set()
     fetched_second: set[str] = set()
+    fetched_result: set[str] = set()
 
     while True:
         now = datetime.now()
@@ -1160,6 +1160,10 @@ def run_polling_loop(
                             # pre_race スナップショットを保存
                             _save_snapshot(conn, race_id, "pre_race")
                             conn.commit()  # レースごとにコミット
+                    elif fetch_type == "result" and race_id not in fetched_result:
+                        if process_race_realtime(conn, api, race, "result"):
+                            fetched_result.add(race_id)
+                            conn.commit()  # レースごとにコミット
 
                 conn.commit()
         except SQLAlchemyError:
@@ -1168,19 +1172,19 @@ def run_polling_loop(
                 exc_info=True,
             )
 
-        # 全レース2回目完了チェック
-        if len(fetched_second) >= len(all_races):
-            logger.info("全レースの2回目取得完了")
+        # 全レース確定値取得完了チェック
+        if len(fetched_result) >= len(all_races):
+            logger.info("全レースの確定値取得完了")
             break
 
-        # 最終レースの発走時刻を過ぎているかチェック
+        # 最終レースの発走時刻から60分経過で打ち切り
         last_race = all_races[-1]
         last_start = last_race["start_time"]
         if last_start:
             if not isinstance(last_start, datetime):
                 last_start = datetime.combine(target_date, last_start)
-            if now > last_start + timedelta(minutes=30):
-                logger.info("最終レース発走後30分経過、終了")
+            if now > last_start + timedelta(minutes=60):
+                logger.info("最終レース発走後60分経過、終了")
                 break
 
         # 次のポーリングまで待機
@@ -1191,10 +1195,7 @@ def run_polling_loop(
 
 def realtime(
     target_date: str | None = None,
-    courses: str | None = None,
-    races: str | None = None,
     race_id: str | None = None,
-    dataspec: str | None = None,
     log_file: str | None = None,
     *,
     once: bool = False,
@@ -1203,10 +1204,7 @@ def realtime(
 
     Args:
         target_date: 取得対象日（YYYY-MM-DD形式。省略時は当日）
-        courses: 競馬場コードをカンマ区切り（例: 05,06,09）
-        races: レース番号をカンマ区切り（例: 1,11,12）
-        race_id: netkeiba形式のレースID（オンデマンド用）
-        dataspec: 取得するdataspec（カンマ区切り）
+        race_id: レースID（YYYYMMDDJJRR形式、カンマ区切りで複数指定可）
         log_file: ログ出力先ファイルパス
         once: Trueの場合、1回実行して終了
     """
@@ -1221,21 +1219,6 @@ def realtime(
         except ValueError as e:
             logger.error("日付の形式が正しくありません: %s", e)
             return
-
-    # courses のパース
-    course_list = None
-    if courses:
-        course_list = [c.strip() for c in courses.split(",")]
-
-    # races のパース
-    races_list = None
-    if races:
-        races_list = [int(r.strip()) for r in races.split(",")]
-
-    # dataspec のパース
-    dataspec_list = None
-    if dataspec:
-        dataspec_list = [d.strip() for d in dataspec.split(",")]
 
     logger.info("realtime コマンド開始: date=%s, once=%s", dt, once)
 
@@ -1270,12 +1253,7 @@ def realtime(
                     logger.info("開催情報: 該当データなし")
 
                 for rid in race_ids:
-                    jvlink_key = netkeiba_to_jvlink_key(conn, rid)
-                    if jvlink_key is None:
-                        logger.warning("レースが見つかりません: %s", rid)
-                        continue
-
-                    # レース情報を取得
+                    # races テーブルから直接検索（race_id は YYYYMMDDJJRR 形式）
                     result = conn.execute(
                         text("SELECT * FROM races WHERE race_id = :race_id"),
                         {"race_id": rid},
@@ -1293,10 +1271,7 @@ def realtime(
                         "race_date": row.race_date,
                     }
 
-                    # dataspecs が指定されている場合はそれを使用
-                    process_race_realtime(
-                        conn, api, race, "second", dataspecs=dataspec_list
-                    )
+                    process_race_realtime(conn, api, race, "second")
                 conn.commit()
 
         elif once:
@@ -1318,19 +1293,15 @@ def realtime(
                     logger.info("開催情報: 該当データなし")
 
                 # レース単位の取得
-                all_races = get_races_for_date(conn, dt, course_list)
-                if races_list:
-                    all_races = [r for r in all_races if r["race_number"] in races_list]
+                all_races = get_races_for_date(conn, dt)
 
                 for race in all_races:
-                    process_race_realtime(
-                        conn, api, race, "second", dataspecs=dataspec_list
-                    )
+                    process_race_realtime(conn, api, race, "second")
                 conn.commit()
 
         else:
             # ポーリングモード
-            run_polling_loop(engine, api, dt, course_list, races_list)
+            run_polling_loop(engine, api, dt)
 
     except DatabaseConnectionError as e:
         logger.error("%s", e)

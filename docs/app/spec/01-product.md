@@ -28,8 +28,8 @@ JRA-VAN Data Lab. SDK（JV-Link）および補完的な外部ソースから競�
 | 項目 | 内容 |
 |------|------|
 | データソース（主） | JV-Link (JV-Data) を一次ソースとする |
-| データソース（副） | JV-Data に存在しない特定項目の Web スクレイピング（netkeiba・競馬ブック・競馬新聞&SI） |
-| 対象レコード種別 | **蓄積系**: RA, SE, UM, KS, CH, BN, BR, CS, CK, O1〜O4, HR, H1, HC, WC, DM, TM 等。**速報系**: O1, H1, WH, WE, AV, JC, TC, CC 等 |
+| データソース（副） | JV-Data に存在しない特定項目の Web スクレイピング（netkeiba・競馬ブック・西田式） |
+| 対象レコード種別 | **蓄積系**: RA, SE, UM, KS, CH, BN, BR, CS, CK, O1〜O6, HR, H1, H6, HC, WC, DM, TM, HN, YS, RC, JG 等。**速報系**: O1, H1, WH, WE, AV, JC, TC, CC 等 |
 | 保存先 | PostgreSQL（`docs/database` のスキーマ）。接続情報は環境変数で指定 |
 | 実行環境 | Windows + Python 3.13（64bit）。JV-Link COM は C# ブリッジ（32bit）が処理する |
 | リアルタイム運用 | 開催当日のオッズ・票数・変更情報の時系列取得（インターバル実行） |
@@ -39,9 +39,8 @@ JRA-VAN Data Lab. SDK（JV-Link）および補完的な外部ソースから競�
 
 | 項目 | 内容 |
 |------|------|
-| 秒単位の配信 | WebSocket 等を用いた秒単位のリアルタイム同期は対象外（10 分間隔のポーリング） |
+| 秒単位の配信 | WebSocket 等を用いた秒単位のリアルタイム同期は対象外（5 分間隔のポーリング） |
 | 網羅的スクレイピング | サイト全体のクローリングは行わず、JV-Data の欠損補完に留める |
-| ユーザー向け UI | 一般ユーザー向けの Web 画面やダッシュボードは作成しない |
 | 他 DB・クラウドサービス | 保存先は PostgreSQL に限定 |
 
 ---
@@ -54,7 +53,7 @@ JRA-VAN Data Lab. SDK（JV-Link）および補完的な外部ソースから競�
 |------|------|
 | 機能 | テーブル・インデックス・トリガーを自動作成 |
 | 実行方法 | `uv run jvstable init-db` |
-| 動作 | `schemas/init.sql` を読み込んで DDL を実行。常に完全初期化（既存データは削除） |
+| 動作 | `schemas/init.sql` を読み込んで DDL を実行。既定では DB を再作成（完全初期化）する。`--no-recreate-database` で既存 DB にスキーマのみ適用可能 |
 | code_masters シード | 既定で `schemas/seeds/code_masters.sql` を投入。`--no-seed-code-masters` で省略可能 |
 | 受け入れ条件 | 設計書で定義された全テーブルが作成され、必要なインデックス・FK が存在する |
 
@@ -64,7 +63,7 @@ JRA-VAN Data Lab. SDK（JV-Link）および補完的な外部ソースから競�
 |------|------|
 | 機能 | 指定期間のレース・出走馬・マスタ・オッズ等を JV-Link から取得し、DB に保存 |
 | 実行方法 | `uv run jvstable load-data --start-date YYYY-MM-DD --end-date YYYY-MM-DD [オプション]` |
-| phase | `--phase` 省略時は一連実行（--setup でないときは masters → pedigree → races → stats → odds → mining。--setup 時は races → stats → odds → mining のみ）。`--phase masters/pedigree/races/stats/odds/mining` で単体指定可能 |
+| phase | `--phase` 省略時は一連実行（通常モードは masters → pedigree → races → stats → odds → mining の全6フェーズ。`--setup` 時は races → stats → odds → mining の4フェーズ）。`--phase masters/pedigree/races/stats/odds/mining` で単体指定可能 |
 | --setup | option=4（セットアップ）で 1986 年以降の全履歴を一括取得 |
 | --courses | 競馬場コードをカンマ区切りで指定（例: `--courses 01,05`） |
 | 受け入れ条件 | 指定期間のデータが races / race_entries / odds 等に冪等に保存される |
@@ -90,11 +89,11 @@ JRA-VAN Data Lab. SDK（JV-Link）および補完的な外部ソースから競�
 
 | データ種別 | 対象レコード | 保存先テーブル |
 |------------|--------------|----------------|
-| マスタ（masters） | UM, KS, CH, BN, BR, RC | horses, jockeys, trainers, owners, breeders, race_records |
+| マスタ（masters） | UM, KS, CH, BN, BR, RC | horses, jockeys, trainers, owners, breeders, course_records |
 | 血統（pedigree） | HN | breeding_horses |
-| レース（races） | RA, SE, CS, HC, WC, DM, TM, JG | races, race_entries, courses, training_records, dm/tm_mining_predictions |
+| レース（races） | RA, SE, CS, HC, WC, DM, TM, JG, YS | races, race_entries, courses, training_records, dm/tm_mining_predictions |
 | 出走別着度数（stats） | CK | race_entry_stats |
-| オッズ・払戻（odds） | O1〜O4, HR, H1, H6 | odds, odds_win_history, payouts, races.post_ticket_pools |
+| オッズ・払戻（odds） | O1〜O6, HR, H1, H6 | odds, odds_win_history, payouts, races.post_ticket_pools |
 | マイニング予想（mining） | DM, TM | dm_mining_predictions, tm_mining_predictions |
 
 ### 3.6 DB メンテナンスコマンド
@@ -115,10 +114,12 @@ JRA-VAN Data Lab. SDK（JV-Link）および補完的な外部ソースから競�
 
 | 項目 | 説明 |
 |------|------|
-| 機能 | レース当日にオッズ・馬体重などの速報データをリアルタイムで取得する |
+| 機能 | レース当日にオッズ・馬体重・確定値（着順・タイム・払戻）などの速報データをリアルタイムで取得する |
 | 実行方法 | `uv run jvstable realtime [オプション]` |
 | API | `JVRTOpen`（リアルタイム系）を使用。レース単位で取得する |
-| ポーリング | 既定 10 分間隔。`--once` で 1 回実行して終了 |
+| 取得タイミング | 各レースに対して 3 回取得: 発走60分前（first）、発走30分前（second: +馬体重）、発走後40分（result: 確定値） |
+| ポーリング | 既定 5 分間隔。`--once` で 1 回実行して終了 |
+| 詳細 | [10-realtime-command.md](10-realtime-command.md) 参照 |
 
 ### 3.8 Web スクレイピング（scrape）
 
@@ -126,10 +127,18 @@ JRA-VAN Data Lab. SDK（JV-Link）および補完的な外部ソースから競�
 |------|------|
 | 機能 | JV-Data に存在しない項目を Web サイトからスクレイピングで補完する |
 | 実行方法 | `uv run jvstable scrape [オプション]` |
-| 対象サイト | netkeiba（レース名）、競馬ブック（厩舎の話・談話・調教短評）、競馬新聞&SI（西田式スピード指数） |
+| 対象サイト | netkeiba（レース名）、競馬ブック（厩舎の話・談話・調教短評）、西田式（スピード指数） |
 | 保存先 | `races.race_name_netkeiba`、`race_entries_extra`、`race_entries.post_speed_figure_nishida` |
 
 コマンドの詳細オプションは [../operations/02-commands.md](../operations/02-commands.md) を参照する。
+
+### 3.9 管理 UI（admin-ui）
+
+| 項目 | 説明 |
+|------|------|
+| 機能 | データ運用の管理画面。ダッシュボード（テーブル統計）、コマンド実行、出馬表閲覧、ログ表示、エラーログ管理を提供する |
+| 技術 | FastAPI + HTMX + Alpine.js |
+| 詳細 | [../extension/05-admin-ui.md](../extension/05-admin-ui.md) 参照 |
 
 ---
 
@@ -160,8 +169,6 @@ JRA-VAN Data Lab. SDK（JV-Link）および補完的な外部ソースから競�
 | **リトライ** | JVOpen 一時エラー時に 1s / 2s / 4s 待機後に再試行される |
 | **ログ** | 成功・失敗・スキップ件数がログファイルに記録され、運用監視ができる |
 | **メトリクス** | load-data 実行後に取得レコード数・所要時間等が JSON 形式でログに出力される |
-
-詳細なチェックリストは [acceptance-checklist.md](../acceptance-checklist.md) を参照する。
 
 ---
 

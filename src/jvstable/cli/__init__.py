@@ -390,21 +390,9 @@ def main() -> None:
             help="対象日（YYYY-MM-DD形式）。省略時は実行日当日",
         )
         realtime_parser.add_argument(
-            "--courses",
-            help="競馬場コード（カンマ区切り）。省略時は当日開催の全競馬場",
-        )
-        realtime_parser.add_argument(
-            "--races",
-            help="レース番号（カンマ区切り）。省略時は全レース",
-        )
-        realtime_parser.add_argument(
             "--race-id",
             dest="race_id",
-            help="netkeiba形式のレースID（YYYYJJKKDDRR）を指定してオンデマンド取得",
-        )
-        realtime_parser.add_argument(
-            "--dataspec",
-            help="データ種別（カンマ区切り）。省略時はレース単位系全種別",
+            help="レースID（YYYYMMDDJJRR形式、カンマ区切りで複数指定可）でオンデマンド取得",
         )
         realtime_parser.add_argument(
             "--log-file",
@@ -419,10 +407,7 @@ def main() -> None:
         realtime_parser.set_defaults(
             func=lambda args: realtime(  # ty: ignore[call-non-callable]
                 target_date=getattr(args, "target_date", None),
-                courses=getattr(args, "courses", None),
-                races=getattr(args, "races", None),
                 race_id=getattr(args, "race_id", None),
-                dataspec=getattr(args, "dataspec", None),
                 log_file=getattr(args, "log_file", None),
                 once=getattr(args, "once", False),
             ),
