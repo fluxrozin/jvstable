@@ -25,7 +25,7 @@ JV-Link を正本としたデータソースの仕様、option/phase の使い�
 
 JV-Link の `JVOpen` メソッドの `option` 引数を使い分け、取得対象を制御する。JVOpen/JVRead 等の COM API 呼び出しは C# ブリッジ（`jvlink-bridge/`）が担当し、Python 側（`infra/jra_api.py`）は JSON Lines プロトコルでブリッジプロセスと通信する。詳細は [02-architecture.md](02-architecture.md) の「C# ブリッジ」セクションを参照。
 
-**option ごとに指定可能な dataspec は JV-Data 仕様書で定義されている**（`docs/references/JVData_Specifications_class.csv` の下部「■JV-Link JVOpenメソッドで指定可能なoptionとdataspec」を参照）。
+**option ごとに指定可能な dataspec は JV-Data 仕様書で定義されている**（`references/JVData_Specifications_class.csv` の下部「■JV-Link JVOpenメソッドで指定可能なoptionとdataspec」を参照）。
 
 | option | 名称 | 用途 | CLI オプション |
 |--------|------|------|----------------|

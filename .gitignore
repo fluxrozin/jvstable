@@ -55,7 +55,7 @@ jvlink-bridge/publish/
 Thumbs.db
 
 # 参照仕様書（PDF・Excel・CSV 等の大容量バイナリ）
-docs/references/
+references/
 
 # Crossnote（ノートアプリ）のローカル設定・キャッシュ
 .crossnote/

@@ -1,7 +1,7 @@
 """JV-Data パーサー共通モジュール.
 
 共通の dataclass とユーティリティ関数を提供する。
-全パース処理は docs/references/JVData_Struct.cs の構造体定義に基づく。
+全パース処理は references/JVData_Struct.cs の構造体定義に基づく。
 C# の MidB2B/MidB2S は開始位置が 1-based（bSt - 1 で 0-based に変換）のため、
 配列・フィールドの開始オフセットは「C# の position - 1」を 0-based として使用する。
 """

@@ -662,9 +662,9 @@ JV-Dataは**Shift_JIS（全角2バイト、半角1バイト）**で提供され�
 
 | 種別                | パス                                                                   |
 | ------------------- | ---------------------------------------------------------------------- |
-| JV-Data IF仕様書    | `docs/references/JVData_IF_Specifications.pdf`                         |
-| JV-Data仕様（CSV）  | `docs/references/JVData_Specifications_*.csv`（class / code / format） |
-| JV-Data構造体（C#） | `docs/references/JVData_Struct.cs`                                     |
+| JV-Data IF仕様書    | `references/JVData_IF_Specifications.pdf`                         |
+| JV-Data仕様（CSV）  | `references/JVData_Specifications_*.csv`（class / code / format） |
+| JV-Data構造体（C#） | `references/JVData_Struct.cs`                                     |
 
 ### データベース設計
 

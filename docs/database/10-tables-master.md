@@ -558,7 +558,7 @@ CREATE TABLE code_masters (
 **投入手順**:
 
 1. **コードリファレンスの確認**: [90-code-reference.md](90-code-reference.md) で code_type と JV コード表番号の対応を確認
-2. **CSV の確認**: `docs/references/JVData_Specifications_code.csv` で該当コード表の値を確認
+2. **CSV の確認**: `references/JVData_Specifications_code.csv` で該当コード表の値を確認
 3. **SQLスクリプトの生成**: CSV から INSERT 文を生成（手動またはスクリプト）。推奨: スクリプトで一括生成
 4. **データ投入**: 生成したSQLスクリプトを実行
 

@@ -9,7 +9,7 @@
 | 種別 | パス | 用途 |
 |------|------|------|
 | 設計書 | docs/database（00-index, 01-design-principles, 10〜13, 40-etl-overview 等） | スキーマ・命名規則・race_id 形式・ゴーストレコードの検証基準 |
-| JV-Data 仕様 | docs/references（JVData_Struct.cs, JVData_Specifications_*.csv） | パーサのバイト位置・フィールド長・型の正本 |
+| JV-Data 仕様 | references（JVData_Struct.cs, JVData_Specifications_*.csv） | パーサのバイト位置・フィールド長・型の正本 |
 
 ---
 

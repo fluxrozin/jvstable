@@ -69,15 +69,15 @@
 
 ## 関連資料
 
-### JV-Data仕様書（`docs/references/` ディレクトリ）
+### JV-Data仕様書（`references/` ディレクトリ）
 
 | ファイル | 内容 |
 |---------|------|
-| `docs/references/JVData_IF_Specifications.pdf` | JV-Link インターフェース仕様書 |
-| `docs/references/csv/JVData_Specifications_format.csv` | レコード形式仕様 |
-| `docs/references/csv/JVData_Specifications_class.csv` | データクラス仕様 |
-| `docs/references/csv/JVData_Specifications_code.csv` | コード値仕様 |
-| `docs/references/JVData_Struct.cs` | C# 構造体定義 |
+| `references/JVData_IF_Specifications.pdf` | JV-Link インターフェース仕様書 |
+| `references/csv/JVData_Specifications_format.csv` | レコード形式仕様 |
+| `references/csv/JVData_Specifications_class.csv` | データクラス仕様 |
+| `references/csv/JVData_Specifications_code.csv` | コード値仕様 |
+| `references/JVData_Struct.cs` | C# 構造体定義 |
 
 ### スキーマファイル（`schemas/` ディレクトリ）
 
@@ -110,6 +110,6 @@
 
 | 日付 | 内容 |
 |------|------|
-| 2026-02-09 | レビュー指摘対応: テーブル数修正(24)、参照パス修正(docs/references/)、パーティション開始年変更(1986)、ビュー一覧追加、record_type分離、dm_*→post_dm_*リネーム等 |
+| 2026-02-09 | レビュー指摘対応: テーブル数修正(24)、参照パス修正(references/)、パーティション開始年変更(1986)、ビュー一覧追加、record_type分離、dm_*→post_dm_*リネーム等 |
 | 2026-02-03 | docs 全体再構成に伴うリンク更新 |
 | 2026-01-31 | ドキュメント体系化・リファクタリング |

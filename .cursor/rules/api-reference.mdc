@@ -1,5 +1,5 @@
 ---
-description: API仕様・docs/references 参照ルール
+description: API仕様・references 参照ルール
 alwaysApply: true
 ---
 
@@ -7,18 +7,18 @@ alwaysApply: true
 
 ## 原則
 
-コードの作成・修正時は、**`docs/references/`** 内の仕様を必ず参照し、記載された制約と注意事項に従うこと。
+コードの作成・修正時は、**`references/`** 内の仕様を必ず参照し、記載された制約と注意事項に従うこと。
 
 ## 参照リソース
 
 | 種別 | パス |
 | --- | --- |
-| JV-Data IF仕様書 | `docs/references/JVData_IF_Specifications.pdf` |
-| JV-Data仕様（CSV） | `docs/references/csv/JVData_Specifications_class.csv`（データ種別・レコード種別） |
-|  | `docs/references/csv/JVData_Specifications_code.csv`（コード表） |
-|  | `docs/references/csv/JVData_Specifications_format.csv`（レコードフォーマット） |
-| JV-Data仕様（Excel） | `docs/references/JVData_Specifications.xlsx` |
-| JV-Data構造体（C#） | `docs/references/JVData_Struct.cs` |
+| JV-Data IF仕様書 | `references/JVData_IF_Specifications.pdf` |
+| JV-Data仕様（CSV） | `references/csv/JVData_Specifications_class.csv`（データ種別・レコード種別） |
+|  | `references/csv/JVData_Specifications_code.csv`（コード表） |
+|  | `references/csv/JVData_Specifications_format.csv`（レコードフォーマット） |
+| JV-Data仕様（Excel） | `references/JVData_Specifications.xlsx` |
+| JV-Data構造体（C#） | `references/JVData_Struct.cs` |
 
 データベース設計・ETL・API連携はいずれも上記を参照先とすること。
 
@@ -75,9 +75,9 @@ JV-Link COM の呼び出しは **C# アプリケーション（`jvlink-bridge/`�
 
 ### データ構造体のパース（`parsers/`）
 
-- **データをパースする際は、構造体 `docs/references/JVData_Struct.cs` を必ず参照し、それに基づいて実装すること。** フィールド名・オフセット・バイト長・型は構造体定義に従うこと
+- **データをパースする際は、構造体 `references/JVData_Struct.cs` を必ず参照し、それに基づいて実装すること。** フィールド名・オフセット・バイト長・型は構造体定義に従うこと
 - C# 構造体は **1-based バイト位置**（`MidB2S(ref bBuff, bSt, bLen)` の bSt）で定義されているため、Python の 0-based オフセットは **bSt - 1** で計算すること
-- レコードフォーマットの詳細は `docs/references/csv/JVData_Specifications_format.csv` を参照すること
+- レコードフォーマットの詳細は `references/csv/JVData_Specifications_format.csv` を参照すること
 - 文字列は **Shift-JIS** でデコードすること（`parsers/_common.py` の `extract_string()` を使用）
 - パーサー関数は `bytes` を受け取り `Optional[dict[str, Any]]` を返すこと
 - パースエラー時は `None` を返す Fail-Soft 設計とすること
@@ -106,7 +106,7 @@ JV-Link COM の呼び出しは **C# アプリケーション（`jvlink-bridge/`�
 
 ## 実装手順
 
-1. **仕様確認**: 対象機能に関連する `docs/references/` 内の PDF・CSV・構造体を確認する
+1. **仕様確認**: 対象機能に関連する `references/` 内の PDF・CSV・構造体を確認する
 2. **構造確認**: データをパースする場合は **必ず `JVData_Struct.cs`** を参照し、`JVData_Specifications_format.csv` とあわせてデータ構造（フィールド・オフセット・長さ）を確認する
 3. **既存実装確認**: `parsers/`, `loaders/`, `orchestration/` の既存パターンを確認し、一貫性を保つこと
 4. **実装**: 上記に基づいて実装する
@@ -114,7 +114,7 @@ JV-Link COM の呼び出しは **C# アプリケーション（`jvlink-bridge/`�
 
 ## 禁止・制約
 
-- **推測禁止**: `docs/references/` に記載のない挙動は実装しないこと
+- **推測禁止**: `references/` に記載のない挙動は実装しないこと
 - **JV-Link**: 32bit 専用 COM であることを常に考慮すること
 - **パーサー直接呼び出し禁止**: レコードのディスパッチは `parse_record()` 経由で行うこと
 - **生 SQL 禁止**: ローダーでは SQLAlchemy Core の Table オブジェクトを使用すること（スキーマ定義は `schemas/init.sql`）

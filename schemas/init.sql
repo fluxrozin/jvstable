@@ -1584,7 +1584,7 @@ END $$;
 
 -- =============================================================================
 -- 7. code_masters 初期データ
--- 正本: docs/database/code-reference.md, docs/references/JVData_Specifications_code.csv
+-- 正本: docs/database/code-reference.md, references/JVData_Specifications_code.csv
 -- 投入する場合: psql -f schemas/seeds/code_masters.sql または README の手順を参照
 -- （\ir は psql 専用のため、init-db では実行しない）
 -- =============================================================================

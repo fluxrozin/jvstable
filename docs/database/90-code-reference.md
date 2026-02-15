@@ -30,8 +30,8 @@
 
 | 種別 | パス | 内容 |
 |------|------|------|
-| JV-Data コード表（一次情報） | `docs/references/JVData_Specifications_code.csv` | 各コードの値と内容の公式定義。 |
-| JV-Data IF 仕様書 | `docs/references/JVData_IF_Specifications.pdf` | IF・データ形式の公式仕様。 |
+| JV-Data コード表（一次情報） | `references/JVData_Specifications_code.csv` | 各コードの値と内容の公式定義。 |
+| JV-Data IF 仕様書 | `references/JVData_IF_Specifications.pdf` | IF・データ形式の公式仕様。 |
 | code_masters テーブル定義 | [10-tables-master.md](10-tables-master.md) | テーブル構造と FK 方針。 |
 
 **値の追加・変更時**: 本ドキュメント §4 を正本とする。JV-Data で新たな値が定義された場合は §4 の該当サブセクションに追記し、`code_masters` のシードを同期すること。
@@ -852,4 +852,4 @@
 ## 関連ドキュメント
 
 - [10-tables-master.md](10-tables-master.md): マスタテーブル定義（code_mastersテーブル）
-- `docs/references/JVData_Specifications_code.csv`: JV-Dataコード表（一次情報）
+- `references/JVData_Specifications_code.csv`: JV-Dataコード表（一次情報）

@@ -270,7 +270,7 @@ Python 側の `_find_bridge_exe()` は以下の優先順位で実行ファイル
 | DB ドライバ | psycopg2-binary | PostgreSQL 標準ドライバ。バイナリ版のため 32bit 環境でもビルド不要 |
 | ORM / 実行 | SQLAlchemy（Core） | DDL 実行・パラメータバインド・トランザクションを明示的に制御 |
 | 設定 | 環境変数 + python-dotenv | DB 接続情報を .env で管理 |
-| JV-Data 参照 | docs/references | JVData_IF_Specifications.pdf, JVData_Struct.cs を正本とする |
+| JV-Data 参照 | references | JVData_IF_Specifications.pdf, JVData_Struct.cs を正本とする |
 
 ---
 
