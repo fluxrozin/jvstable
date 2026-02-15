@@ -1,0 +1,526 @@
+# CLI コマンドリファレンス
+
+JVStable の全 CLI コマンドとオプションを説明する。正本は `src/jvstable/cli/__init__.py` である。
+
+すべてのコマンドは `uv run jvstable <command>` 形式で実行する。
+
+---
+
+## コマンド一覧
+
+| # | コマンド | 概要 | OS 制限 |
+|---|---------|------|---------|
+| 1 | [init-db](#1-init-db) | スキーマ初期化 | — |
+| 2 | [load-data](#2-load-data) | JV-Link データ取得・投入 | Windows |
+| 3 | [seed-code-masters](#3-seed-code-masters) | code_masters シード投入 | — |
+| 4 | [seed-courses](#4-seed-courses) | courses の手入力データ反映 | — |
+| 5 | [apply-views](#5-apply-views) | ビュー・MV の作成/更新 | — |
+| 6 | [apply-indexes](#6-apply-indexes) | インデックス作成 | — |
+| 7 | [refresh-pedigree](#7-refresh-pedigree) | 血統閉包の再構築 | — |
+| 8 | [refresh-training-race-ids](#8-refresh-training-race-ids) | 調教レコードの race_id 推定 | — |
+| 9 | [refresh-statistics](#9-refresh-statistics) | 統計 MV の一括更新 | — |
+| 10 | [refresh-derived](#10-refresh-derived) | 派生カラムの更新 | — |
+| 11 | [check-stubs](#11-check-stubs) | 残留ゴースト検知 | — |
+| 12 | [check-integrity](#12-check-integrity) | DB 整合性チェック | — |
+| 13 | [link-postponed](#13-link-postponed) | 順延レースのリンク設定 | — |
+| 14 | [realtime](#14-realtime) | リアルタイム速報データ取得 | Windows |
+| 15 | [probe-odds](#15-probe-odds) | 中間オッズ発行間隔の観測 | Windows |
+| 16 | [scrape](#16-scrape) | Web スクレイピング | — |
+
+**Windows 制限**: JV-Link COM が Windows 専用のため、C# ブリッジ経由でデータを取得するコマンドは Windows 環境でのみ使用可能である。
+
+---
+
+## 共通オプション
+
+すべてのコマンドで `--log-file PATH` を指定できる。省略時のデフォルトはコマンドにより異なる。
+
+環境変数 `LOG_LEVEL`（`DEBUG` / `INFO` / `WARNING` / `ERROR`）でコンソール出力のログレベルを切り替える。`LOG_FILE_LEVEL` でファイル出力のログレベルを個別に設定できる。
+
+---
+
+## 1. init-db
+
+スキーマを初期化する。`schemas/init.sql` を実行し、テーブル・関数・トリガーを作成する。
+
+```powershell
+uv run jvstable init-db [オプション]
+```
+
+| オプション | 説明 |
+|-----------|------|
+| `--no-recreate-database` | DB を再作成せず、既存 DB 内の MV/VIEW/TABLE を DROP してから `init.sql` を実行する（DROP DATABASE 権限が無い場合など） |
+| `--no-seed-code-masters` | `code_masters` シード投入をスキップする |
+| `-y` / `--yes` | 確認プロンプトをスキップして即座に実行する |
+| `--log-file PATH` | ログ出力先ファイルパス |
+
+**動作**:
+
+- **デフォルト**: `DROP DATABASE` + `CREATE DATABASE` で DB を再作成してから `schemas/init.sql` を実行する。既存データは消え、所要時間はデータ量にほぼ依存しない。
+- **`--no-recreate-database`** 指定時: DB はそのままで、public 内の MV/VIEW/TABLE を DROP してから `init.sql` を実行する。データ量が多いと DROP に時間がかかることがある。
+- 既定で `schemas/seeds/code_masters.sql` を投入する。
+
+**クリーンアップ**: DB 再構築に合わせて以下を自動クリーンアップする。
+
+| 対象 | 処理 |
+|------|------|
+| `logs/load_progress.json` | 進捗をリセット（全フェーズを未完了に戻す） |
+| `data/dump/` | ダンプディレクトリごと削除 |
+| `logs/test_*.log` | テスト生成物のため削除 |
+| `logs/*.log`（上記以外） | `logs/archive/` にタイムスタンプ付きでアーカイブ |
+
+**admin-ui サービスの自動停止・再開**: NSSM で `jvstable-admin-ui` サービスが実行中の場合、ログファイルのロックを解放するため自動的に停止し、処理完了後に再開する。管理者権限が必要な場合は `gsudo` または `sudo`（Windows 11 24H2+）経由で昇格を試みる。
+
+```powershell
+# シードを投入しない場合
+uv run jvstable init-db --no-seed-code-masters
+
+# DB再作成ではなく既存DBのテーブルを再構築する場合
+uv run jvstable init-db --no-recreate-database
+
+# 確認プロンプトをスキップ（自動化向け）
+uv run jvstable init-db -y
+```
+
+---
+
+## 2. load-data
+
+指定期間のデータを JV-Link から取得して DB に投入する。**Windows 専用**（JV-Link COM 依存）。
+
+```powershell
+uv run jvstable load-data [オプション]
+```
+
+| オプション | 説明 |
+|-----------|------|
+| `--start-date YYYY-MM-DD` | 取得開始日。省略時は実行日の 3 日前 |
+| `--end-date YYYY-MM-DD` | 取得終了日。省略時は実行日の 3 日後 |
+| `--phase PHASE` | 実行フェーズ（`masters` / `pedigree` / `races` / `stats` / `odds` / `mining`）。省略時は一連実行 |
+| `--setup` | option=4（セットアップ）で取得。初回構築時に使用 |
+| `--force` | 完了済みフェーズもスキップせず再実行する |
+| `--courses CODES` | 競馬場コードをカンマ区切りで指定（例: `01,05`） |
+| `--log-file PATH` | ログ出力先ファイル（既定: `logs/load-data.log`） |
+
+### フェーズの実行順序
+
+`--phase` を省略した場合の一連実行順序は以下のとおりである。
+
+- **`--setup` なし**（日次更新）: masters → pedigree → races → stats → odds → mining
+- **`--setup` あり**（初回構築）: races → stats → odds → mining
+
+個別指定時は `masters → pedigree → races → stats → odds → mining` の順序を守ること。stats / odds / mining は races テーブルの race_id を前提とする。
+
+### mining フェーズ後の自動後処理
+
+mining フェーズ完了後、以下が自動実行される。
+
+1. **apply-views**: `schemas/views.sql` を実行し、ビュー・MV 定義を作成/更新する
+2. **refresh-statistics**: 統計 MV のデータを最新化する
+
+### 実行例
+
+```powershell
+# 日付省略で前後3日分を取得（日次更新向け）
+uv run jvstable load-data
+
+# 初回構築（マスタ）
+uv run jvstable load-data --start-date 1986-01-01 --end-date 1986-01-01 --phase masters --setup
+
+# 初回構築（レース・オッズ・マイニング一連）
+uv run jvstable load-data --start-date 1986-01-01 --end-date 2025-12-31 --setup
+
+# 血統（BLDN/HN → breeding_horses）
+uv run jvstable load-data --start-date 1986-01-01 --end-date 2099-12-31 --phase pedigree --setup
+
+# 出走別着度数のみ（CK → race_entry_stats。2004年以降）
+uv run jvstable load-data --start-date 2004-01-01 --end-date 2025-12-31 --phase stats --setup
+```
+
+詳細な運用手順は [scenarios.md](scenarios.md) を参照する。
+
+---
+
+## 3. seed-code-masters
+
+`code_masters` シードを既存 DB に投入する（冪等）。
+
+```powershell
+uv run jvstable seed-code-masters [--log-file PATH]
+```
+
+| オプション | 説明 |
+|-----------|------|
+| `--log-file PATH` | ログ出力先ファイル |
+
+**用途**: `schemas/seeds/code_masters.sql` を更新した後、既存 DB にだけ反映したい場合に使用する。`init-db` 実行時に自動投入されるため、新規環境では個別実行不要である。
+
+---
+
+## 4. seed-courses
+
+CSV からコースの手入力データ（直線距離・高低差・回転方向・フルゲート）を `courses` テーブルに反映する（冪等）。
+
+```powershell
+uv run jvstable seed-courses [CSV_PATH] [--log-file PATH]
+```
+
+| 引数・オプション | 説明 |
+|-----------------|------|
+| `CSV_PATH` | 手入力データの CSV ファイルパス。省略時は `schemas/seeds/courses_manual.csv` |
+| `--log-file PATH` | ログ出力先ファイル |
+
+**動作**: CSV の `(course_cd, track_cd, distance)` をキーとして `courses` テーブルを検索し、`straight_distance`, `elevation_diff`, `rotation_direction`, `full_gate` を UPDATE する。`courses` テーブルに存在しないキーはスキップされる。
+
+```powershell
+# デフォルト（リポジトリ内の CSV を使用）
+uv run jvstable seed-courses
+
+# 外部 CSV を明示的に指定
+uv run jvstable seed-courses "C:\path\to\custom_courses.csv"
+```
+
+---
+
+## 5. apply-views
+
+`schemas/views.sql` を実行し、分析用ビュー・マテリアライズドビューを作成または更新する。
+
+```powershell
+uv run jvstable apply-views [オプション]
+```
+
+| オプション | 説明 |
+|-----------|------|
+| `--file PATH` | 実行する SQL ファイルのパス（省略時は `schemas/views.sql`） |
+| `--log-file PATH` | ログ出力先ファイル |
+
+> **注**: load-data の mining フェーズ完了後に自動実行される。ビュー定義のみを手動で更新したい場合は本コマンドを個別実行する。
+
+---
+
+## 6. apply-indexes
+
+`schemas/indexes.sql` を実行し、検索用インデックスを作成する。
+
+```powershell
+uv run jvstable apply-indexes [オプション]
+```
+
+| オプション | 説明 |
+|-----------|------|
+| `--file PATH` | 実行する SQL ファイルのパス（省略時は `schemas/indexes.sql`） |
+| `--log-file PATH` | ログ出力先ファイル |
+
+**運用の目安**: init-db → load-data → 本コマンドの順で実行すると、インデックスなしでの大量ロードが高速になる。
+
+---
+
+## 7. refresh-pedigree
+
+`pedigree_closure` テーブルを再構築する。`horses` の `sire_cd` / `dam_cd` から指定世代まで閉包を生成する。
+
+```powershell
+uv run jvstable refresh-pedigree [GENERATIONS] [--log-file PATH]
+```
+
+| 引数・オプション | 説明 |
+|-----------------|------|
+| `GENERATIONS` | 閉包を構築する最大世代（`3` / `4` / `5`）。省略時は `4` |
+| `--log-file PATH` | ログ出力先ファイル |
+
+**注意事項**:
+
+- 実行前に `apply-indexes` でインデックスを作成しておくと処理が大幅に高速化される
+- `GENERATIONS=3` は `horses` テーブルの非正規化カラムのみを使用し高速に構築できる
+- `GENERATIONS=5` は全馬の 5 代血統を再構築するため十数時間かかる
+- 再構築中は「経過 N 分」を 10 分ごとにログし、完了後に DB の NOTICE をログに出力する
+
+```powershell
+# 4代まで閉包を構築（デフォルト）
+uv run jvstable refresh-pedigree
+
+# 5代まで閉包を構築
+uv run jvstable refresh-pedigree 5
+
+# 3代まで（高速版）
+uv run jvstable refresh-pedigree 3
+```
+
+---
+
+## 8. refresh-training-race-ids
+
+`training_records.race_id` を推定で更新する。`race_id` が NULL の行について、調教日以降のその馬の最初の出走を対応付けする。
+
+```powershell
+uv run jvstable refresh-training-race-ids [--log-file PATH]
+```
+
+| オプション | 説明 |
+|-----------|------|
+| `--log-file PATH` | ログ出力先ファイル |
+
+**用途**: load-data の後に手動または日次バッチで実行する。
+
+---
+
+## 9. refresh-statistics
+
+統計マテリアライズドビュー（`mv_horse_statistics` 等）を一括更新する。
+
+```powershell
+uv run jvstable refresh-statistics [--log-file PATH]
+```
+
+| オプション | 説明 |
+|-----------|------|
+| `--log-file PATH` | ログ出力先ファイル |
+
+> **注**: load-data の mining フェーズ完了後に自動実行される。特定のタイミングで MV をリフレッシュしたい場合は本コマンドを個別実行する。
+
+---
+
+## 10. refresh-derived
+
+派生カラム（`interval_days`, `post_pace_position_4c_ratio`, `post_speed_figure`）を更新する。
+
+```powershell
+uv run jvstable refresh-derived [オプション]
+```
+
+| オプション | 説明 |
+|-----------|------|
+| `--target TARGET` | 更新対象（`interval_days` / `post_pace_position_4c_ratio` / `post_speed_figure` / `all`）。既定: `all` |
+| `--force` | 既に値がある行も再計算する（IS NULL 条件を外す） |
+| `--log-file PATH` | ログ出力先ファイル |
+
+**派生カラムの説明**:
+
+| カラム | 説明 |
+|--------|------|
+| `interval_days` | 前走からの日数（同一馬の直近有効出走との差） |
+| `post_pace_position_4c_ratio` | 4 コーナー順位率（0〜1 の比率） |
+| `post_speed_figure` | 簡易スピード指数（距離・馬場補正済み） |
+
+**用途**: load-data 後に手動実行し、新規投入分の派生カラムを計算する（自動実行はされない）。計算ロジック変更後は `--force` で全件再計算する。
+
+```powershell
+# 全派生カラムを未計算分のみ更新（既定）
+uv run jvstable refresh-derived
+
+# interval_days のみ強制再計算
+uv run jvstable refresh-derived --target interval_days --force
+
+# post_speed_figure のみ更新
+uv run jvstable refresh-derived --target post_speed_figure
+```
+
+---
+
+## 11. check-stubs
+
+残留ゴースト（7 日以上 `is_stub=TRUE`）を検知して表示する。
+
+```powershell
+uv run jvstable check-stubs [--log-file PATH]
+```
+
+| オプション | 説明 |
+|-----------|------|
+| `--log-file PATH` | ログ出力先ファイル |
+
+**対象テーブル**: `horses`, `jockeys`, `trainers`, `owners`, `breeders`
+
+**出力例**:
+
+```
+=== 残留ゴースト検知結果 ===
+horses: 5 件
+jockeys: 2 件
+trainers: 0 件
+owners: 1 件
+breeders: 0 件
+合計: 8 件
+```
+
+---
+
+## 12. check-integrity
+
+DB 内部の整合性チェックを包括的に実行する。エラーレベルの不整合がある場合は終了コード 1 を返す。
+
+```powershell
+uv run jvstable check-integrity [オプション]
+```
+
+| オプション | 説明 |
+|-----------|------|
+| `--start-date YYYY-MM-DD` | 期間別件数サマリの開始日。`--end-date` と併用 |
+| `--end-date YYYY-MM-DD` | 期間別件数サマリの終了日。`--start-date` と併用 |
+| `--log-file PATH` | ログ出力先ファイル |
+
+### チェック項目
+
+**エラー（終了コード 1 に影響）**:
+
+| # | チェック内容 |
+|---|------------|
+| 1 | `race_entries.race_date` と `races.race_date` の不一致 |
+| 2 | `race_entries` の重複（同一 `race_id, horse_number, race_date`） |
+| 3 | 冗長フィールド同期ずれ（`course_cd` / `track_cd` / `distance` / `track_condition_cd`） |
+| 4 | `odds` / `payouts` / `odds_win_history` の `race_date` 不一致 |
+
+**警告（表示のみ）**:
+
+| # | チェック内容 |
+|---|------------|
+| 5 | 出走馬 0 頭のレース |
+| 6 | 確定成績が未登録の過去レース |
+| 7 | 状態遷移の矛盾（`exception_cd` と着順 / `is_cancelled` の不整合） |
+| 8 | 孤立レコード（`race_events` / `race_entry_snapshots` の参照先なし） |
+| 9 | 順延リンク未設定の CANCELLED レース（`link-postponed` で解消可能） |
+
+検出された不整合は `error_logs` テーブルにも自動記録される。
+
+詳細は [data-quality.md](data-quality.md) を参照する。
+
+---
+
+## 13. link-postponed
+
+順延レースの `postponed_to_date` / `original_date` を一括設定する。
+
+```powershell
+uv run jvstable link-postponed [--log-file PATH]
+```
+
+| オプション | 説明 |
+|-----------|------|
+| `--log-file PATH` | ログ出力先ファイル |
+
+**動作**: `status='CANCELLED'` のレースと、同一「論理レース枠」（`course_cd + round_number + day_number + race_number`）を共有する `SCHEDULED` / `COMPLETED` のレースをペアとして検出し、双方に日付を設定する。冪等な操作である。
+
+---
+
+## 14. realtime
+
+リアルタイム速報データを取得する（オッズ・馬体重・騎手変更等）。**Windows 専用**（JV-Link COM 依存）。
+
+```powershell
+uv run jvstable realtime [オプション]
+```
+
+| オプション | 説明 |
+|-----------|------|
+| `--target-date YYYY-MM-DD` | 取得対象日。省略時は当日 |
+| `--race-id ID` | レース ID（YYYYMMDDJJRR 形式、カンマ区切りで複数指定可）でオンデマンド取得 |
+| `--once` | ポーリングせず 1 回だけ実行して終了 |
+| `--log-file PATH` | ログ出力先ファイル（既定: `logs/real-time.log`） |
+
+### 実行モード
+
+| モード | コマンド例 | 説明 |
+|--------|-----------|------|
+| ポーリング | `uv run jvstable realtime` | 5 分間隔で自動巡回。発走前 2 回 + 発走後 1 回を取得 |
+| 1 回実行 | `uv run jvstable realtime --once` | 全レースの速報を即時取得して終了 |
+| オンデマンド | `uv run jvstable realtime --race-id 202602141011` | 指定レースのみ即時取得 |
+
+### 取得タイミング（ポーリングモード）
+
+| タイミング | fetch_type | 取得内容 |
+|-----------|------------|---------|
+| 発走 55〜65 分前 | `first` | オッズ・票数・レース情報・マイニング予想 |
+| 発走 25〜35 分前 | `second` | 上記 + 馬体重。スナップショット保存・異常検知実行 |
+| 発走後 35〜45 分 | `result` | 着順・タイム・払戻・確定オッズ・票数・馬体重 |
+
+詳細な設計は [realtime.md](realtime.md) を参照する。
+
+---
+
+## 15. probe-odds
+
+JRA 中間オッズの発行間隔を観測する。6 点キャプチャ設計の前提検証に使用する。**Windows 専用**（JV-Link COM 依存）。
+
+```powershell
+uv run jvstable probe-odds [オプション]
+```
+
+| オプション | 説明 |
+|-----------|------|
+| `--target-date YYYY-MM-DD` | 対象日。省略時は当日 |
+| `--interval INT` | ポーリング間隔（分）。既定: `10` |
+| `--output-dir PATH` | 出力先ディレクトリ。既定: `data/probe` |
+| `--log-file PATH` | ログ出力先ファイル（既定: `logs/probe-odds.log`） |
+| `--once` | ポーリングせず 1 回だけ実行して終了 |
+
+**用途**: リアルタイムオッズの取得間隔・精度を事前検証するための調査コマンドである。通常の運用では使用しない。
+
+```powershell
+# 当日のオッズを10分間隔で観測
+uv run jvstable probe-odds
+
+# 1回だけ観測
+uv run jvstable probe-odds --once
+
+# 5分間隔で観測
+uv run jvstable probe-odds --interval 5
+```
+
+---
+
+## 16. scrape
+
+Web サイトからデータをスクレイピングする。
+
+```powershell
+uv run jvstable scrape [オプション]
+```
+
+| オプション | 説明 |
+|-----------|------|
+| `--source SOURCE` | 対象サイト（`all` / `netkeiba` / `keibabook` / `nishida`）。既定: 環境変数 `SCRAPE_SOURCE` or `all` |
+| `--start-date YYYY-MM-DD` | 開始日。省略時は実行日の 3 日前 |
+| `--end-date YYYY-MM-DD` | 終了日。省略時は実行日の 3 日後 |
+| `--no-force` | 未取得分のみ対象とする（既定は強制上書き） |
+| `--no-headless` | ブラウザを表示する（目視確認用） |
+| `--log-file PATH` | ログ出力先ファイル（既定: 環境変数 `SCRAPE_LOG_FILE` or `logs/scrape.log`） |
+
+### 取得データ
+
+| ソース | 取得内容 | 保存先 |
+|--------|---------|--------|
+| netkeiba | レース名 | `races.race_name_netkeiba` |
+| 競馬ブック | 厩舎の話（談話）・調教短評・攻め解説 | `race_entries_extra` |
+| 競馬新聞&SI | 西田式スピード指数 | `race_entries.post_speed_figure_nishida` |
+
+### 実行例
+
+```powershell
+# 日次更新（デフォルト: ±3日、強制上書き）
+uv run jvstable scrape
+
+# ソースを指定（ブラウザ表示）
+uv run jvstable scrape --source netkeiba --no-headless
+
+# 未取得分のみ（リクエスト数を抑えたい場合）
+uv run jvstable scrape --no-force
+
+# バックフィル
+uv run jvstable scrape --start-date 2020-01-01 --end-date 2024-12-31
+```
+
+### 前提条件
+
+- Playwright の Chromium をインストールする: `uv run playwright install chromium`
+- `.env` に認証情報（`NETKEIBA_USERNAME`, `NETKEIBA_PASSWORD`, `KEIBABOOK_USERNAME`, `KEIBABOOK_PASSWORD`）を設定する
+
+---
+
+## 関連ドキュメント
+
+- 初回セットアップ: [setup.md](setup.md)
+- 運用シナリオ: [scenarios.md](scenarios.md)
+- 自動化: [automation.md](automation.md)
+- リアルタイムコマンド設計: [realtime.md](realtime.md)
+- データ品質チェック: [data-quality.md](data-quality.md)

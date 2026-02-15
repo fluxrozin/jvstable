@@ -1,95 +1,85 @@
 # JVStable ドキュメント
 
-JVStable（競馬データ取得・PostgreSQL 保存アプリケーション）のドキュメント一覧である。
+JRA-VAN JV-Data を PostgreSQL に格納する ETL アプリケーションのドキュメントである。競馬データの分析・機械学習を目的とした基盤システムの設計・運用・拡張を網羅する。
 
 ---
 
 ## ドキュメント構成
 
-### database/（データベース設計）
+```text
+docs/
+├── overview/        プロダクト概要・アーキテクチャ・データソース
+├── database/        DB 設計（テーブル・ビュー・インデックス・パーティション）
+├── etl/             ETL パイプライン（レコード処理・JV-Link ブリッジ）
+├── operations/      運用（セットアップ・コマンド・バックアップ・Docker）
+├── scraping/        Web スクレイピング（netkeiba・keibabook・nishida）
+├── admin-ui/        管理 UI（FastAPI + HTMX + DaisyUI）
+├── development/     開発（テスト戦略・ML 特徴量）
+└── reference/       リファレンス（コード値一覧・用語集）
+```
 
-PostgreSQL スキーマ・ETL・容量計画の正本。
-
-| 番号 | 内容 |
-|:---:|------|
-| [00-index](database/00-index.md) | 目次・全体インデックス |
-| 01-02 | 設計原則・命名規則 |
-| 10-15 | テーブル定義（マスタ・レース・オッズ・補助・パーティション） |
-| 20-21 | リレーション・インデックス |
-| 30-32 | ビュー・クエリパターン |
-| 40-45 | ETL・データ変換 |
-| 50 | ML 特徴量 |
-| 60 | 容量計画・運用 |
-| 90 | コードリファレンス |
-
-### app/（アプリケーション設計）
-
-アプリケーションの仕様・運用・拡張。
-
-| パス | 内容 |
-|------|------|
-| [app/README](app/README.md) | 入り口・目次 |
-| [app/spec/](app/spec/) | 仕様（プロダクト・アーキテクチャ・データソース・品質） |
-| [app/operations/](app/operations/) | 運用（セットアップ・コマンド・シナリオ・マイグレーション・バックアップ・DevOps） |
-| [app/extension/](app/extension/) | 拡張設計（スクレイピング・バックアップ高度化・監視・管理 UI） |
+| ディレクトリ | 内容 | 入り口 |
+|-------------|------|--------|
+| [overview/](overview/) | プロダクト仕様、システムアーキテクチャ、データソース定義 | [product.md](overview/product.md) |
+| [database/](database/) | PostgreSQL スキーマ設計の正本（テーブル・リレーション・ビュー・パーティション等） | [README.md](database/README.md) |
+| [etl/](etl/) | ETL パイプライン設計（レコード処理・カラムギャップ・エンコーディング・C# ブリッジ） | [README.md](etl/README.md) |
+| [operations/](operations/) | セットアップ・CLI コマンド・運用シナリオ・バックアップ・Docker・マイグレーション | [README.md](operations/README.md) |
+| [scraping/](scraping/) | Playwright ベースの Web スクレイピング（3 サイト対応・VPN 連携・Docker 実行） | [README.md](scraping/README.md) |
+| [admin-ui/](admin-ui/) | ブラウザベースの管理画面（DB 監視・コマンド実行・ログ閲覧） | [README.md](admin-ui/README.md) |
+| [development/](development/) | テスト戦略・品質基準・ML 特徴量定義 | [testing.md](development/testing.md) |
+| [reference/](reference/) | コード値リファレンス（29 種別）・データ辞書 | [codes.md](reference/codes.md) |
 
 ---
 
-## 読み方
+## 読み方ガイド
 
-### 初めて読む場合
+### 初めての方
 
-1. [app/spec/01-product.md](app/spec/01-product.md) で全体像を把握
-2. [app/operations/09-postgresql-server.md](app/operations/09-postgresql-server.md) で DB 構築
-3. [app/operations/01-setup.md](app/operations/01-setup.md) でセットアップ
+1. [overview/product.md](overview/product.md) — プロダクト概要と機能一覧
+2. [overview/architecture.md](overview/architecture.md) — システム構成と技術スタック
+3. [operations/setup.md](operations/setup.md) — 環境構築手順
 
-### テーブル定義を確認する場合
+### DB 設計を知りたい方
 
-- [database/10-tables-master.md](database/10-tables-master.md) — マスタ系
-- [database/11-tables-races.md](database/11-tables-races.md) — レース系
-- [database/12-tables-odds.md](database/12-tables-odds.md) — オッズ系
+1. [database/README.md](database/README.md) — DB 設計の全体像
+2. [database/tables-master.md](database/tables-master.md) — マスタテーブル（馬・騎手・調教師等）
+3. [database/tables-races.md](database/tables-races.md) — レース系テーブル（出馬表中心設計）
+4. [database/relationships.md](database/relationships.md) — リレーションとゴーストレコード
 
-### ETL 実装時
+### ETL 実装を理解したい方
 
-1. [database/40-etl-overview.md](database/40-etl-overview.md) — ETL データルール・SQL パターン
-2. [database/41-etl-records.md](database/41-etl-records.md) — レコード別処理
-3. [app/spec/03-data-sources.md](app/spec/03-data-sources.md) — JV-Link の option/phase
+1. [etl/README.md](etl/README.md) — ETL パイプラインの全体像
+2. [etl/records.md](etl/records.md) — レコード種別ごとの処理
+3. [etl/jvlink-bridge.md](etl/jvlink-bridge.md) — C# ブリッジの仕組み
+4. [overview/data-sources.md](overview/data-sources.md) — JV-Link の option/phase
 
-### 運用する場合
+### 運用したい方
 
-1. [app/operations/02-commands.md](app/operations/02-commands.md) — コマンド一覧
-2. [app/operations/03-scenarios.md](app/operations/03-scenarios.md) — 運用シナリオ
+1. [operations/commands.md](operations/commands.md) — CLI コマンド一覧
+2. [operations/scenarios.md](operations/scenarios.md) — 日常・初回・障害時の運用シナリオ
+3. [operations/automation.md](operations/automation.md) — 自動化（NSSM サービス・タスクスケジューラ）
 
-### 拡張を検討する場合
+### ML・分析に使いたい方
 
-1. [app/extension/README.md](app/extension/README.md) — 拡張設計の入り口
-2. [app/extension/](app/extension/) — 拡張機能（スクレイピング・管理 UI）
-
----
-
-## 設計の要点
-
-### 基本方針
-
-| 方針 | 説明 |
-|------|------|
-| **出馬表中心** | `race_entries` テーブルを中心とした設計 |
-| **最新マスタ正** | 名称変更履歴を持たず、常に最新情報を正とする |
-| **ゴーストレコード** | データロード順序依存を解消しつつ FK 制約を維持 |
-| **JV-Data 正本** | JV-Link を正本とし、外部データは副本 |
-| **Fail-Soft** | 個別のエラーで全体を止めない |
-
-### テーブル構成
-
-- **コア**: races, horses, jockeys, trainers, race_entries
-- **オッズ**: odds, odds_win_history, payouts
-- **マスタ**: breeders, owners, courses, code_masters
-- **補助**: training_records, error_logs, audit_logs
+1. [development/ml-features.md](development/ml-features.md) — 特徴量定義と派生カラム
+2. [database/views.md](database/views.md) — 分析用 VIEW・MV 定義
+3. [database/views-graph.md](database/views-graph.md) — GNN 用グラフ構造 VIEW
 
 ---
 
-## 関連ドキュメント
+## 正本の序列
+
+情報が矛盾する場合、以下の優先順位に従う。
+
+1. **実装コード**（`src/jvstable/`, `schemas/init.sql`） — 最優先
+2. **docs/**（本ドキュメント群） — 設計意図と運用手順の正本
+3. **.cursor/rules/** — AI アシスタント向けのガイドライン（実装・docs から派生）
+4. **references/**（`JVData_Struct.cs`, CSV 等） — JV-Data 仕様の一次情報
+
+---
+
+## 関連リソース
 
 - プロジェクト README: [../README.md](../README.md)
-- トラブルシューティング: [../TROUBLESHOOTING.md](../TROUBLESHOOTING.md)
-- JV-Data 仕様書: [database/materials/](database/materials/)
+- JV-Data 仕様書: [../references/](../references/)
+- スキーマ定義: [../schemas/init.sql](../schemas/init.sql)

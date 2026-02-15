@@ -1,0 +1,261 @@
+# 起動方式と自動化
+
+JVStable の起動方式と、Windows サービス + タスクスケジューラによる自動化の手順を説明する。正本は `installer/install.ps1` である。
+
+---
+
+## 1. 自動化方式の概要
+
+### 1.1 構成
+
+| アプリ | 方式 | 実行時刻 | 内容 |
+|--------|------|---------|------|
+| admin-ui | NSSM（Windows サービス） | 常駐 | 管理 UI の常駐実行。OS 起動時に自動開始 |
+| JVStable-Realtime | タスクスケジューラ | 毎日 8:00 | リアルタイム速報取得（プロセス内ポーリング） |
+| JVStable-Morning | タスクスケジューラ | 毎日 9:00 | 蓄積系データ取得（DM/TM・出走表等） |
+| JVStable-RealtimeOnce | タスクスケジューラ | 毎日 20:00 | 速報データ一括取得（取得漏れ補完） |
+| JVStable-Night | タスクスケジューラ | 毎日 20:25 | 確定データ取得 |
+| JVStable-Audit | タスクスケジューラ | 毎日 21:00 | 整合性チェック + 残留ゴースト検知 |
+| scraper（日次） | NAS タスクスケジューラ | 毎日 21:00 | ±3 日の全レースを強制上書きで補完 |
+
+**注意**: scraper は Synology NAS 上の Docker コンテナで動作するため、Windows タスクスケジューラではなく DSM のタスクスケジューラで管理する。
+
+### 1.2 特徴
+
+| 項目 | 内容 |
+|------|------|
+| **依存関係** | なし（Windows ネイティブ機能を使用） |
+| **ターミナル非表示** | サービス・タスクともにバックグラウンド実行 |
+| **PC 再起動後** | サービスは自動開始、タスクは次回スケジュールで実行 |
+| **ログ** | 各アプリのログファイルに出力 |
+
+### 1.3 インストーラースクリプト
+
+`installer/` フォルダに一括セットアップ・アンインストール・状態確認のスクリプトを用意している。
+
+```powershell
+# インストール（管理者権限）
+.\installer\install.ps1
+
+# 状態確認（管理者権限不要）
+.\installer\status.ps1
+
+# アンインストール（管理者権限）
+.\installer\uninstall.ps1
+```
+
+---
+
+## 2. NSSM によるサービス化（admin-ui）
+
+### 2.1 NSSM のインストール
+
+```powershell
+# Scoop 経由
+scoop install nssm
+
+# または直接ダウンロード: https://nssm.cc/download
+```
+
+### 2.2 サービス登録
+
+`installer/install.ps1` で自動登録される。手動で登録する場合は管理者権限の PowerShell で以下を実行する。
+
+```powershell
+nssm install jvstable-admin-ui "<ProjectRoot>\.venv\Scripts\python.exe"
+nssm set jvstable-admin-ui AppParameters "-m jvstable.admin_ui.app"
+nssm set jvstable-admin-ui AppDirectory "<ProjectRoot>"
+nssm set jvstable-admin-ui AppStdout "<ProjectRoot>\logs\admin-ui-out.log"
+nssm set jvstable-admin-ui AppStderr "<ProjectRoot>\logs\admin-ui-error.log"
+nssm set jvstable-admin-ui AppEnvironmentExtra "PYTHONIOENCODING=utf-8"
+nssm set jvstable-admin-ui Start SERVICE_AUTO_START
+nssm set jvstable-admin-ui AppThrottle 5000
+nssm start jvstable-admin-ui
+```
+
+**注意**: `uv run` ではなく `.venv\Scripts\python.exe` を直接使用する。NSSM サービスは `LocalSystem` アカウントで実行されるため、`uv` がユーザー環境にアクセスできず失敗する。
+
+### 2.3 サービス管理コマンド
+
+```powershell
+nssm status jvstable-admin-ui    # 状態確認
+nssm stop jvstable-admin-ui      # 停止
+nssm start jvstable-admin-ui     # 開始
+nssm restart jvstable-admin-ui   # 再起動
+nssm edit jvstable-admin-ui      # 設定変更（GUI）
+```
+
+### 2.4 サービスの削除
+
+```powershell
+nssm stop jvstable-admin-ui
+nssm remove jvstable-admin-ui confirm
+```
+
+---
+
+## 3. タスクスケジューラによるスケジュール実行
+
+### 3.1 タスク一覧
+
+`installer/install.ps1` で以下のタスクが一括登録される。
+
+| タスク名 | 実行時刻 | 制限時間 | 再試行 | コマンド |
+|---------|---------|---------|--------|---------|
+| JVStable-Realtime | 毎日 8:00 | 12 時間 | 5 分間隔×3 回 | `uv run python -m jvstable.cli realtime` |
+| JVStable-Morning | 毎日 9:00 | 1 時間 | — | `uv run python -m jvstable.cli load-data --log-file logs/morning.log` |
+| JVStable-RealtimeOnce | 毎日 20:00 | 20 分 | — | `uv run python -m jvstable.cli realtime --once --log-file logs/realtime-once.log` |
+| JVStable-Night | 毎日 20:25 | 1 時間 | — | `uv run python -m jvstable.cli load-data --log-file logs/night.log` |
+| JVStable-Audit | 毎日 21:00 | 10 分 | — | `check-integrity && check-stubs`（cmd.exe 経由） |
+
+### 3.2 各タスクの役割
+
+**JVStable-Realtime**: 異常終了時に 5 分間隔で最大 3 回再試行する設定を持つ。正常終了（非開催日の即終了・最終レース後の終了）では再試行は発生しない。
+
+**JVStable-Morning**: 朝 9:00 に蓄積系データ（DM: マイニング予測、TM: 調教データ等）を取得する。`COALESCE` 保護により realtime で取得済みのデータを上書きしない。
+
+**JVStable-RealtimeOnce**: 20:00 に `realtime --once` を実行し、日中のポーリングで取得漏れした以下のデータを回収する。
+
+- 時系列オッズ履歴（`odds_win_history` の中間 150+ 件）
+- オッズ異常検知特徴量（`race_entries.odds_anomaly`）
+- 変更イベントログ（`race_events`）
+- スナップショット（`race_entry_snapshots`）
+- 変更前の値（`_before` カラム）
+
+**JVStable-Night**: 20:25 に確定データを取得する。`COALESCE` 保護により RealtimeOnce が書き込んだデータを消すことはない。
+
+**JVStable-Audit**: `check-integrity` と `check-stubs` を `&&` で連結実行する。`check-integrity` が不整合を検出して終了コード 1 を返した場合、`check-stubs` はスキップされる。
+
+### 3.3 共通設定
+
+すべてのタスクに以下の共通設定が適用される。
+
+| 項目 | 設定 |
+|------|------|
+| ログオンタイプ | S4U（パスワード保存不要・ウィンドウ非表示） |
+| 実行レベル | Highest（最上位の特権） |
+| バッテリー動作 | 許可 |
+| プログラム | `uv.exe`（`$env:USERPROFILE\.local\bin\uv.exe`） |
+| 作業ディレクトリ | プロジェクトルート |
+
+---
+
+## 4. タスク管理コマンド
+
+```powershell
+# タスク一覧
+schtasks /query /tn "JVStable-*" /fo table
+
+# 手動実行
+schtasks /run /tn "JVStable-Realtime"
+
+# 無効化・有効化
+schtasks /change /tn "JVStable-Realtime" /disable
+schtasks /change /tn "JVStable-Realtime" /enable
+
+# 削除
+schtasks /delete /tn "JVStable-Realtime" /f
+```
+
+---
+
+## 5. ログとモニタリング
+
+### 5.1 ログファイル
+
+| アプリ | ログファイル |
+|--------|-------------|
+| admin-ui | `logs/admin-ui-out.log`, `logs/admin-ui-error.log` |
+| realtime | 標準出力はタスク履歴 |
+| morning | `logs/morning.log` |
+| realtime-once | `logs/realtime-once.log` |
+| night | `logs/night.log` |
+| audit | `logs/audit.log` |
+
+### 5.2 タスク履歴の確認
+
+```powershell
+# タスク履歴を有効化
+wevtutil set-log Microsoft-Windows-TaskScheduler/Operational /enabled:true
+
+# 特定タスクの履歴を確認
+Get-WinEvent -LogName 'Microsoft-Windows-TaskScheduler/Operational' |
+    Where-Object { $_.Message -like '*JVStable-Realtime*' } |
+    Select-Object -First 20 | Format-Table TimeCreated, Message -Wrap
+```
+
+---
+
+## 6. トラブルシューティング
+
+### 6.1 タスクが実行されない
+
+```powershell
+# タスクスケジューラサービスの確認
+Get-Service -Name Schedule | Select-Object Status
+
+# タスクの状態確認
+schtasks /query /tn "JVStable-Realtime" /v /fo list
+
+# 手動実行で動作確認
+schtasks /run /tn "JVStable-Realtime"
+```
+
+### 6.2 サービスが起動しない / SERVICE_PAUSED
+
+1. エラーログを確認する: `Get-Content logs\admin-ui-error.log -Tail 20`
+2. 手動実行で動作確認する: `uv run python -m jvstable.admin_ui.app`
+3. SERVICE_PAUSED の場合はサービスを削除して再登録する（§2.4 → §2.2 参照）
+
+### 6.3 `.venv` が壊れている場合
+
+エラーログに `ModuleNotFoundError` が出る場合、仮想環境を再作成する。
+
+```powershell
+Remove-Item -Recurse -Force .venv
+uv sync --link-mode=copy   # Dropbox 環境ではハードリンク問題を回避
+```
+
+---
+
+## 7. 完全アンインストール手順
+
+### 7.1 一括アンインストール
+
+```powershell
+.\installer\uninstall.ps1
+```
+
+### 7.2 個別削除（手動）
+
+```powershell
+# NSSM サービスの削除
+nssm stop jvstable-admin-ui
+nssm remove jvstable-admin-ui confirm
+
+# タスクスケジューラのタスク削除
+schtasks /delete /tn "JVStable-Realtime" /f
+schtasks /delete /tn "JVStable-Morning" /f
+schtasks /delete /tn "JVStable-RealtimeOnce" /f
+schtasks /delete /tn "JVStable-Night" /f
+schtasks /delete /tn "JVStable-Audit" /f
+```
+
+### 7.3 削除されるもの・残るもの
+
+| 項目 | 削除される | 残る |
+|------|-----------|------|
+| Windows サービス（jvstable-admin-ui） | ○ | — |
+| タスクスケジューラ登録（JVStable-*） | ○ | — |
+| NSSM 本体 | △（オプション） | — |
+| ログファイル（`logs/` 配下） | — | ○ |
+| アプリケーション本体 | — | ○ |
+| データベース（PostgreSQL） | — | ○ |
+
+---
+
+## 8. 関連ドキュメント
+
+- コマンド一覧: [commands.md](commands.md)
+- リアルタイムコマンド設計: [realtime.md](realtime.md)
+- 運用シナリオ: [scenarios.md](scenarios.md)

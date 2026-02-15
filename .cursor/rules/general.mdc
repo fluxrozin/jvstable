@@ -58,7 +58,7 @@ alwaysApply: true
 - ソースコードは `src/jvstable/` 配下に配置する（src layout）
 - テストは `tests/unit/`（ユニットテスト）と `tests/integration/`（結合テスト）に分離する
 - スキーマ定義は `schemas/` に配置する（`init.sql` が正本）
-- ドキュメントは `docs/` に配置する（`docs/database/` = DB設計、`docs/app/` = アプリ設計）
+- ドキュメントは `docs/` に配置する（`overview/` = 概要、`database/` = DB設計、`etl/` = ETL、`operations/` = 運用、`scraping/` = スクレイピング、`admin-ui/` = 管理UI、`development/` = 開発、`reference/` = リファレンス）
 - 参照仕様書は `references/` に配置する（プロジェクトルート直下）
 
 ## 禁止事項

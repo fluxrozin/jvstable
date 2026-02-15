@@ -305,7 +305,7 @@ alwaysApply: true
 **新規環境と既存DBで役割を分ける。**
 
 - **新規環境**: 設計書（`tables-*.md`）と `schemas/init.sql` を正本とし、`init-db` でスキーマを作成する。
-- **既存DB（データを残したままスキーマ拡張）**: **Alembic** でマイグレーションを管理する。`alembic/` にリビジョンを置き、`alembic upgrade head` で ALTER TABLE 等を適用する。役割分担と初回適用手順は [operations/04-migration.md](docs/app/operations/04-migration.md) を参照する。
+- **既存DB（データを残したままスキーマ拡張）**: **Alembic** でマイグレーションを管理する。`alembic/` にリビジョンを置き、`alembic upgrade head` で ALTER TABLE 等を適用する。役割分担と初回適用手順は [operations/migration.md](docs/operations/migration.md) を参照する。
 - テーブル定義の変更時は設計書と `init.sql` を更新し、既存DB向けには必要に応じて Alembic のリビジョンを追加する。
 - リファクタリング時に履歴をクリア（スカッシュ）する運用は可能である。その場合は「現在のスキーマ」を新ベースラインにまとめ、既存DBは `alembic stamp head` で同期する。
 
@@ -313,14 +313,16 @@ alwaysApply: true
 
 詳細な設計仕様は以下のドキュメントを参照すること。
 
-- `docs/database/00-index.md`: 全体概要と目次
-- `docs/database/01-design-principles.md`: 設計原則と推奨構成
-- `docs/database/10-tables-master.md`: マスタテーブル定義（血統データの非正規化設計の詳細）
-- `docs/database/11-tables-races.md`: レース系テーブル定義（出馬表中心設計の詳細）
-- `docs/database/20-relationships.md`: リレーションシップとデータ整合性
-- `docs/database/21-indexes.md`: インデックス戦略
-- `docs/database/32-query-patterns.md`: クエリパターン（前走データ取得例）
-- `docs/app/`: アプリケーション設計（仕様・運用・拡張）
+- `docs/database/README.md`: 全体概要と目次
+- `docs/database/design-principles.md`: 設計原則と推奨構成
+- `docs/database/tables-master.md`: マスタテーブル定義（血統データの非正規化設計の詳細）
+- `docs/database/tables-races.md`: レース系テーブル定義（出馬表中心設計の詳細）
+- `docs/database/relationships.md`: リレーションシップとデータ整合性
+- `docs/database/indexes.md`: インデックス戦略
+- `docs/database/query-patterns.md`: クエリパターン（前走データ取得例）
+- `docs/overview/`: プロダクト概要・アーキテクチャ・データソース
+- `docs/etl/`: ETL パイプライン設計
+- `docs/operations/`: 運用（セットアップ・コマンド・Docker）
 
 ## チェックリスト
 

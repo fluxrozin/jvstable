@@ -1,0 +1,312 @@
+# スクレイピング運用
+
+スクレイピングの実行方法、CLI オプション、セッション管理、Docker 設定、ログを定義する。
+
+---
+
+## 1. 実行タイミングと役割分担
+
+### 1.1 実行モード
+
+`--start-date` / `--end-date` で対象範囲を指定する。省略時は ±3 日間がデフォルトである。
+
+| モード | オプション | 対象範囲 | 用途 |
+| --- | --- | --- | --- |
+| **日次**（デフォルト） | なし | ±3 日間の全レース（強制上書き） | 日次更新（NAS タスクスケジューラ） |
+| **日次（未取得のみ）** | `--no-force` | ±3 日間の未取得分のみ | リクエスト数を抑えたい場合 |
+| **バックフィル** | `--start-date ... --end-date ...` | 指定範囲の全レース | 手動実行 |
+
+### 1.2 メイン処理との分離
+
+- スクレイピングは `load-data` とは**別プロセス**で実行する
+- メイン処理（JV-Link からの取得）に影響を与えない
+- **実行環境**: Docker コンテナ（本番）またはローカル環境（開発）
+
+---
+
+## 2. CLI オプション
+
+`uv run jvstable scrape` で実行する。オプションは `src/jvstable/cli/__init__.py` の `scrape_parser` で定義されている。
+
+| オプション | 型 | 既定値 | 説明 |
+| --- | --- | --- | --- |
+| `--source` | `choices` | `all`（環境変数 `SCRAPE_SOURCE` で上書き可） | 対象サイト: `all`, `netkeiba`, `keibabook`, `nishida` |
+| `--start-date` | `str` | `None`（省略時は実行日の 3 日前） | 開始日（YYYY-MM-DD 形式） |
+| `--end-date` | `str` | `None`（省略時は実行日の 3 日後） | 終了日（YYYY-MM-DD 形式） |
+| `--no-force` | `store_true` | `false`（強制上書き） | 未取得分のみ対象とする |
+| `--no-headless` | `store_true` | `false`（ヘッドレス） | ブラウザを表示する（目視確認用） |
+| `--log-file` | `str` | `logs/scrape.log`（環境変数 `SCRAPE_LOG_FILE` で上書き可） | ログ出力先ファイルパス |
+
+**デフォルト動作（強制上書き）**: スクレイピングデータは外部サイト側で更新されることがあるため、デフォルトで強制上書きモードが有効である。対象範囲内の全レースを再取得し、最新の値で上書きする。DB 書き込みは UPSERT/UPDATE であるため、再取得は安全である。`--no-force` を指定すると未取得分のみに切り替わる。
+
+---
+
+## 3. 環境変数
+
+`cli/scrape.py` の `scrape()` 関数および `main()` 関数で参照される環境変数を以下に示す。
+
+| 環境変数 | 説明 | 既定値 |
+| --- | --- | --- |
+| `SCRAPE_SOURCE` | 対象サイト（`all` / `netkeiba` / `keibabook` / `nishida`） | `all` |
+| `SCRAPE_START_DATE` | 開始日（YYYY-MM-DD）。Docker 環境で日付を指定する場合に使用 | なし（±3 日） |
+| `SCRAPE_END_DATE` | 終了日（YYYY-MM-DD） | なし（±3 日） |
+| `SCRAPE_NO_FORCE` | `1` / `true` / `yes` で未取得分のみに限定する | なし（強制上書き） |
+| `SCRAPE_RATE_LIMIT_SEC` | レート制限秒数（ランダムジッターの基本値） | `2` |
+| `SCRAPE_SKIP_VPN` | `1` / `true` / `yes` で VPN 接続をスキップする | なし（VPN 接続） |
+| `SCRAPE_VPN_ROTATE_INTERVAL` | VPN ローテーション + DB フラッシュのラウンド間隔。`0` で無効 | `20` |
+| `SCRAPE_LOG_FILE` | ログ出力先ファイルパス | `logs/scrape.log` |
+| `BROWSER_HEADLESS` | ヘッドレスモード（`true` / `false`） | `true` |
+| `BROWSER_SLOW_MO` | ブラウザ操作の遅延（ミリ秒、デバッグ用） | `0` |
+| `BROWSER_STORAGE_STATE_DIR` | セッション保存先ディレクトリ | なし |
+| `NETKEIBA_USERNAME` | netkeiba ログイン ID | （必須） |
+| `NETKEIBA_PASSWORD` | netkeiba パスワード | （必須） |
+| `KEIBABOOK_USERNAME` | 競馬ブック ログイン ID | （必須） |
+| `KEIBABOOK_PASSWORD` | 競馬ブック パスワード | （必須） |
+| `NORDVPN_TOKEN` | NordVPN アクセストークン | （Docker 実行時は必須） |
+
+---
+
+## 4. 実行方法
+
+### 4.1 ローカル実行（開発・デバッグ）
+
+ローカル環境で VPN なし・ブラウザ表示ありで実行できる。ログインフォームの挙動を目視確認しながら作り込む際に使用する。
+
+**初回のみ**: Playwright の Chromium をインストールする必要がある。
+
+```powershell
+uv run playwright install chromium
+```
+
+```powershell
+# 全サイト（ブラウザ表示）
+uv run jvstable scrape --no-headless
+
+# netkeiba のみ
+uv run jvstable scrape --source netkeiba --no-headless
+
+# 競馬ブックのみ
+uv run jvstable scrape --source keibabook --no-headless
+
+# 西田式のみ
+uv run jvstable scrape --source nishida --no-headless
+
+# 日付範囲を指定
+uv run jvstable scrape --start-date 2021-06-01 --end-date 2021-06-30
+
+# 未取得分のみ
+uv run jvstable scrape --no-force
+
+# バックフィル（広い範囲を指定）
+uv run jvstable scrape --start-date 2020-01-01 --end-date 2024-12-31
+```
+
+VPN スキップやセッション保存先は環境変数で設定する。
+
+```powershell
+$env:SCRAPE_SKIP_VPN = "1"
+$env:BROWSER_STORAGE_STATE_DIR = "./sessions"
+uv run jvstable scrape --source netkeiba --no-headless
+```
+
+### 4.2 Docker コンテナでの実行（本番）
+
+NordVPN 経由でスクレイピングを実行する。Docker 環境では `python -m jvstable.cli.scrape` がエントリーポイントとなり、環境変数で動作モードを制御する。
+
+#### 前提条件
+
+- Docker および Docker Compose がインストール済みであること
+- `.env` ファイルに必要な環境変数が設定済みであること
+
+#### イメージのビルド
+
+```bash
+docker-compose build scraper
+```
+
+ビルドの主な処理内容（`Dockerfile.scraper`）:
+
+1. **ベースイメージ**: `ubuntu:24.04`
+2. **NordVPN CLI** のインストール（iptables を legacy モードに切り替え）
+3. **Playwright 依存ライブラリ**（libnss3, libgbm1 等）のインストール
+4. **uv** のインストール（astral-sh 公式イメージからコピー）
+5. **Python 依存関係** のインストール（`uv sync --no-dev`）
+6. **Playwright Chromium** のインストール
+
+#### コンテナの実行
+
+```bash
+# 日次（デフォルト: ±3日、強制上書き）
+docker-compose run --rm scraper
+
+# ソースを指定
+docker-compose run --rm -e SCRAPE_SOURCE=netkeiba scraper
+docker-compose run --rm -e SCRAPE_SOURCE=keibabook scraper
+docker-compose run --rm -e SCRAPE_SOURCE=nishida scraper
+
+# 日付範囲を指定
+docker-compose run --rm \
+  -e SCRAPE_START_DATE=2025-02-15 \
+  -e SCRAPE_END_DATE=2025-02-15 \
+  scraper
+
+# バックフィル + 未取得分のみ
+docker-compose run --rm \
+  -e SCRAPE_START_DATE=2020-01-01 \
+  -e SCRAPE_END_DATE=2024-12-31 \
+  -e SCRAPE_NO_FORCE=1 \
+  scraper
+
+# レート制限を変更
+docker-compose run --rm -e SCRAPE_RATE_LIMIT_SEC=3 scraper
+
+# VPN なし（テスト用）
+docker-compose run --rm -e SCRAPE_SKIP_VPN=1 scraper
+```
+
+#### コンテナの設定
+
+`docker-compose.yml` の `scraper` サービスの主要設定:
+
+| 設定 | 値 | 理由 |
+| --- | --- | --- |
+| `build.dockerfile` | `Dockerfile.scraper` | スクレイピング専用イメージ |
+| `cap_add` | `NET_ADMIN`, `NET_RAW`, `SYS_MODULE` | NordVPN が iptables・TUN デバイスを操作するため |
+| `sysctls` | `net.ipv6.conf.all.disable_ipv6=0` | NordVPN の IPv6 対応 |
+| `devices` | `/dev/net/tun` | VPN トンネルデバイス |
+| `restart` | `no` | ワンショット実行 |
+| `env_file` | `.env` | 環境変数の読み込み |
+
+**コンテナ内の環境変数上書き**:
+
+| 変数 | 値 | 理由 |
+|------|-----|------|
+| `DB_HOST` | `db` | Docker 内部ネットワーク向け |
+| `DB_PORT` | `5432` | Docker 内部ネットワーク向け |
+| `BROWSER_STORAGE_STATE_DIR` | `/app/sessions` | コンテナ内パスに固定 |
+
+#### ボリュームマウント
+
+```text
+./logs      → /app/logs         （実行ログ）
+./sessions  → /app/sessions     （セッションファイル）
+./scrapes   → /app/data/scrape  （JSONL チェックポイント）
+```
+
+`./scrapes` のマウントにより、コンテナが異常終了してもチェックポイント JSONL が保持される。次回実行時に自動リカバリ（Step 0）が残データを DB にフラッシュし、未取得分のみスクレイピングする。
+
+#### 開発用オーバーライド
+
+`docker-compose.override.yml` で開発時の設定を上書きできる。
+
+| 設定 | 説明 |
+|------|------|
+| `volumes: ./src:/app/src:ro` | ソースコードをマウント（再ビルド不要） |
+| `SCRAPE_SKIP_VPN` | VPN をスキップ |
+| `BROWSER_HEADLESS` | ブラウザ表示制御 |
+| `LOG_LEVEL: DEBUG` | デバッグログ |
+| `stdin_open: true`, `tty: true` | インタラクティブモード |
+
+### 4.3 NAS タスクスケジューラでの定期実行
+
+スクレイピングコンテナは Synology NAS 上で動作するため、**DSM のタスクスケジューラ**で定期実行する。Windows タスクスケジューラではない点に注意すること。
+
+| タスク | 実行場所 | 時刻 | 説明 |
+| --- | --- | --- | --- |
+| `load-data` | Windows | 20:25 | JV-Link から当日データを取り込み |
+| `scraper` | NAS | 21:00 | DB の未取得分を検出してスクレイピング |
+
+```bash
+# DSM タスクスケジューラに登録するスクリプト
+cd /volume1/docker/jvstable
+docker-compose run --rm scraper >> /volume1/docker/jvstable/logs/scraper-cron.log 2>&1
+```
+
+---
+
+## 5. セッション永続化
+
+### 5.1 概要
+
+Playwright の `storage_state` 機能を使用し、Cookie / LocalStorage をファイルに保存する。次回起動時に復元することで、ログイン済みセッションを再利用する。
+
+```text
+初回:
+  {site}.json なし → フォームログイン → {site}.json 保存
+
+2回目以降:
+  {site}.json あり → Cookie 復元 → セッション有効性チェック
+    → 有効: ログインスキップ（高速）
+    → 無効: フォームログイン → {site}.json 再保存
+```
+
+### 5.2 設定
+
+| 設定方法 | 説明 |
+| --- | --- |
+| 環境変数 | `BROWSER_STORAGE_STATE_DIR=./sessions` |
+| Docker | `docker-compose.yml` で `/app/sessions` に自動設定 |
+
+セッションファイルはサイトごとに分離される。各サイトで異なるブラウザプロファイル（UA・viewport 等）を使用するためである。
+
+```text
+./sessions/
+  netkeiba.json    ← netkeiba 用 Cookie/LocalStorage
+  keibabook.json   ← 競馬ブック用 Cookie/LocalStorage
+```
+
+これらのファイルには Cookie が含まれるため `.gitignore` に追加済みである。
+
+### 5.3 セッション有効性チェック
+
+| サイト | チェック方法 | タイムアウト |
+| --- | --- | --- |
+| netkeiba | `www.netkeiba.com` にアクセスし、ログアウトリンクの存在を確認 | 15秒 |
+| 競馬ブック | `s.keibabook.co.jp/mypage/top` にアクセスし、リダイレクトがないか確認 | 15秒 |
+
+セッションが無効な場合は通常のフォームログインにフォールバックする。
+
+### 5.4 ログアウト抑制
+
+セッション永続化が有効な場合、スクレイパー終了時にログアウトを行わない。ログアウトするとサーバー側でセッションが無効化され、次回起動時に再ログインが必要になるためである。
+
+---
+
+## 6. ログ
+
+### 6.1 ログレベル
+
+| レベル | 内容 |
+| --- | --- |
+| INFO | 取得開始・完了・件数・セッション状態 |
+| WARNING | リトライ発生・ログイン失敗（スキップ） |
+| ERROR | 取得失敗・パースエラー |
+| DEBUG | セッション検証結果・ブラウザ操作詳細 |
+
+### 6.2 セッション関連のログ例
+
+```text
+# 保存済みセッションでログイン成功
+INFO - 保存済みセッションを読み込み: ./sessions/netkeiba.json
+INFO - 保存済みセッションでnetkeibaにログイン済み
+
+# セッション無効で再ログイン
+DEBUG - セッション検証中にエラー（無視して通常ログインへ）
+INFO - netkeibaにログイン中...
+INFO - netkeibaログイン成功（セッション保存済み）
+
+# セッション永続化でログアウトスキップ
+INFO - セッション永続化有効: ログアウトをスキップ
+INFO - セッション状態を保存: ./sessions/netkeiba.json
+```
+
+---
+
+## 7. 関連ドキュメント
+
+- 概要: [README.md](README.md)
+- アーキテクチャ: [architecture.md](architecture.md)
+- NordVPN Docker: [nordvpn.md](nordvpn.md)
+- CLI コマンド一覧: [../operations/commands.md](../operations/commands.md)
+- Docker 構成: [../operations/docker.md](../operations/docker.md)
+- 自動化: [../operations/automation.md](../operations/automation.md)

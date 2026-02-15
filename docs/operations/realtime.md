@@ -1,0 +1,284 @@
+# リアルタイム速報データ取得コマンド設計書
+
+JVRTOpen を使用したリアルタイム速報データ取得コマンド（`realtime`）の設計仕様を定義する。正本は `src/jvstable/cli/realtime.py` である。
+
+---
+
+## 1. 概要
+
+### 1.1 目的
+
+レース当日にオッズ・馬体重・変更情報などの速報データをリアルタイムで取得し、DB に反映する。
+
+### 1.2 JVOpen と JVRTOpen の違い
+
+| 項目 | JVOpen（蓄積系） | JVRTOpen（リアルタイム系） |
+|------|------------------|---------------------------|
+| 用途 | 履歴・マスタ・確定データ | 速報データ（オッズ・馬体重等） |
+| 取得単位 | 日付範囲（fromtime〜） | **レース単位**（YYYYMMDDJJRR） |
+| key 形式 | YYYYMMDDHHMMSS | YYYYMMDDJJRR（12 桁）または YYYYMMDD（8 桁） |
+| コマンド | `load-data` | `realtime` |
+| option 引数 | 1〜4 | なし |
+
+### 1.3 制約
+
+- **レース単位での取得が必須**: 開催日一括では取得できない
+- **Windows 環境が必要**: JV-Link COM の呼び出しは C# ブリッジ（32bit）経由で行う
+- 3 場開催時は最大 36 レース（各場 12 レース × 3 場）を個別に取得する
+
+---
+
+## 2. 取得対象 dataspec
+
+| dataspec | 名称 | key 形式 | レコード種別 | 反映先 |
+|----------|------|----------|-------------|--------|
+| **0B15** | 速報レース情報 | レース単位 | RA, SE, HR | races, race_entries, payouts |
+| **0B31** | 速報オッズ（単複枠） | レース単位 | O1 | odds, odds_win_history |
+| **0B32** | 速報オッズ（馬連） | レース単位 | O2 | odds |
+| **0B33** | 速報オッズ（ワイド） | レース単位 | O3 | odds |
+| **0B34** | 速報オッズ（馬単） | レース単位 | O4 | odds |
+| **0B20** | 速報票数（全賭式） | レース単位 | H1, H6 | races.post_ticket_pools |
+| **0B11** | 速報馬体重 | レース単位 | WH | race_entries.body_weight |
+| **0B14** | 速報開催情報（一括） | **開催日単位** | WE, AV, JC, TC, CC | races, race_entries |
+| **0B13** | 速報タイム型マイニング予想 | レース単位 | DM | dm_mining_predictions |
+| **0B17** | 速報対戦型マイニング予想 | レース単位 | TM | tm_mining_predictions |
+| **0B41** | 時系列オッズ（単複枠） | レース単位 | O1 | odds_win_history（専用パス） |
+
+### 投入しないレコード
+
+| レコード種別 | 名称 | 理由 |
+|-------------|------|------|
+| O5 | オッズ（3 連複） | 組み合わせ数が膨大のため対象外 |
+| O6 | オッズ（3 連単） | 組み合わせ数が膨大のため対象外 |
+
+---
+
+## 3. コマンド設計
+
+### 3.1 オプション
+
+```powershell
+uv run jvstable realtime [オプション]
+```
+
+| オプション | 説明 | 既定値 |
+|-----------|------|--------|
+| `--target-date YYYY-MM-DD` | 取得対象日 | 当日 |
+| `--race-id ID` | レース ID（YYYYMMDDJJRR、カンマ区切り可） | — |
+| `--once` | 1 回実行して終了 | false |
+| `--log-file PATH` | ログ出力先 | `logs/real-time.log` |
+
+### 3.2 実行モード
+
+| モード | コマンド例 | 説明 |
+|--------|-----------|------|
+| ポーリング | `uv run jvstable realtime` | 5 分間隔で自動巡回。全レース完了または最終レース発走後 60 分で終了 |
+| 1 回実行 | `uv run jvstable realtime --once` | 全レースの速報を即時取得して終了 |
+| オンデマンド | `uv run jvstable realtime --race-id 202602141011` | 指定レースのみ即時取得 |
+
+### 3.3 動作フロー
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│ 1. プロセス起動（毎日 8:00、タスクスケジューラによる1回の起動）  │
+│    - races テーブルから当日のレース一覧と発走時刻を取得          │
+│    - レースがなければ即終了（非開催日）                         │
+│    - 開催情報（0B14）を取得                                    │
+└─────────────────────────────────────────────────────────────┘
+                              ↓
+┌─────────────────────────────────────────────────────────────┐
+│ 2. プロセス内ループ（5分間隔で待機）                           │
+│    - 各レースの発走時刻を確認し対象を判定:                      │
+│      ├── 発走55〜65分前 → 1回目取得（first）                   │
+│      ├── 発走25〜35分前 → 2回目取得（second）+ 馬体重          │
+│      │   └── 異常検知実行 + pre_race スナップショット保存       │
+│      ├── 発走後35〜45分 → 確定値取得（result）                 │
+│      └── それ以外 → スキップ                                   │
+└─────────────────────────────────────────────────────────────┘
+                              ↓
+┌─────────────────────────────────────────────────────────────┐
+│ 3. 終了判定                                                   │
+│    - 全レースの確定値取得完了 → プロセス終了                    │
+│    - 最終レース発走後60分経過 → 打ち切り終了                    │
+│    ※ --once 指定時は即時取得して終了                           │
+└─────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 4. データ反映ロジック
+
+### 4.1 レコード種別と反映先
+
+| レコード種別 | dataspec | 反映先テーブル | 反映方式 |
+|-------------|----------|---------------|---------|
+| RA | 0B15 | races | UPSERT |
+| SE | 0B15 | race_entries | UPSERT |
+| HR | 0B15 | payouts | UPSERT |
+| O1 | 0B31 | odds, odds_win_history | UPSERT / INSERT |
+| O2〜O4 | 0B32〜0B34 | odds | UPSERT |
+| H1, H6 | 0B20 | races.post_ticket_pools | UPDATE |
+| WH | 0B11 | race_entries.body_weight | UPDATE |
+| WE | 0B14 | races | UPDATE |
+| AV | 0B14 | race_entries | UPDATE |
+| JC | 0B14 | race_entries | UPDATE |
+| TC | 0B14 | races.start_time | UPDATE |
+| CC | 0B14 | races.distance, track_cd | UPDATE |
+| DM | 0B13 | dm_mining_predictions | UPSERT |
+| TM | 0B17 | tm_mining_predictions | UPSERT |
+
+### 4.2 確定値と速報値の上書き禁止
+
+確定値（data_kbn=4,5）を速報値（data_kbn=1,2,3）で上書きしてはならない。realtime コマンドは当日のレースのみを対象とし、過去日付への速報反映は行わない。
+
+---
+
+## 5. 開催情報の取得
+
+当日の開催場を自動判定する。
+
+1. **races テーブルから取得（メイン）**: `load-data` で投入済みの `races` から当日の `course_cd` を取得
+2. **0B14 の応答から判定（フォールバック）**: races にデータがない場合、全場コード（01〜10）で 0B14 を試行
+
+通常は方法 1 で取得できる。方法 2 は `load-data` 未実行時のフォールバックである。
+
+---
+
+## 6. オッズ異常検知
+
+### 6.1 簡易検知（second フェーズ）
+
+発走 60 分前と 30 分前のオッズ（2 点）を比較し、異常な変動を検知する。
+
+| パターン | 条件例 | 意味 |
+|---------|-------|------|
+| 急落 | 変動率 -50% 以上 | 急に人気集中 |
+| 急騰 | 変動率 +100% 以上 | 人気離散 |
+
+### 6.2 拡張検知（result フェーズ）
+
+0B41（時系列オッズ）から取得した完全な中間オッズ履歴（150+ 件）を用いて 8 つの特徴量を算出する。
+
+**6 点の定義**:
+
+| 時点 | 定義 | 用途 |
+|------|------|------|
+| T1 | 最古の時点 | ベースライン |
+| T2 | 発走 240 分前 | 当日朝の市場形成 |
+| T3 | 発走 120 分前 | 情報流入の初期段階 |
+| T4 | 発走 90 分前 | 中間トレンドの方向確認 |
+| T5 | 発走 60 分前 | 主要変動期 |
+| T6 | 発走 30 分前 | 最終スナップショット |
+
+**算出する特徴量**:
+
+| 特徴量 | 説明 |
+|--------|------|
+| `change_rate_60_30` | T5→T6 変化率 |
+| `overall_trend` | 全体トレンドの傾き |
+| `day_change` | T1→T2 変化率 |
+| `acceleration` | 加速度（急落/漸減の判別） |
+| `max_segment_change` | 最大変動区間 |
+| `timing_ratio` | 後半集中度 |
+| `direction_reversals` | 方向転換回数 |
+| `popularity_shift` | 人気順位変動幅 |
+
+### 6.3 検知結果の保存
+
+`race_entries.odds_anomaly` カラム（JSONB）に保存する。
+
+```json
+{
+  "type": "drop",
+  "change_rate_60_30": -0.52,
+  "overall_trend": -0.003,
+  "day_change": 0.15,
+  "acceleration": -0.08,
+  "max_segment_change": -0.35,
+  "timing_ratio": 2.4,
+  "direction_reversals": 0,
+  "popularity_shift": -3,
+  "data_points": 156
+}
+```
+
+---
+
+## 7. 夜間一括取得（realtime-once タスク）
+
+日中のポーリングモードはタイミングウィンドウ（各 10 分幅）の制約があるため取得漏れが発生し得る。また、以下のデータは蓄積系の `load-data` では取得できない。
+
+| データ | 保存先 | 備考 |
+|--------|--------|------|
+| 時系列オッズ履歴 | `odds_win_history`（150+ 件/レース） | 0B41 由来 |
+| オッズ異常検知特徴量 | `race_entries.odds_anomaly` | 時系列から算出 |
+| 変更イベントログ | `race_events` | リアルタイム専用 |
+| スナップショット | `race_entry_snapshots` | リアルタイム専用 |
+| 変更前の値 | `_before` カラム各種 | 0B14（JC/WE 等）由来 |
+
+そのため、毎日 20:00 に `realtime --once` を実行し、20:25 の `load-data` の前にこれらを回収する運用とする。
+
+```powershell
+# タスクスケジューラ JVStable-RealtimeOnce（毎日 20:00）
+uv run jvstable realtime --once --log-file logs/realtime-once.log
+```
+
+---
+
+## 8. エラーハンドリング
+
+### 8.1 JVRTOpen の戻り値
+
+| return_code | 意味 | 対処 |
+|-------------|------|------|
+| >= 0 | 成功 | 正常処理 |
+| -1 | 該当データなし | スキップ |
+| -111 | dataspec パラメータ不正 | ログ出力して終了 |
+| -114 | key パラメータ不正 | ログ出力してスキップ |
+| -201 | JVInit 未実行 | JVInit を実行して再試行 |
+| -202 | 前回の JVClose 未実行 | JVClose を実行して再試行 |
+| -301〜-303 | 認証エラー | ログ出力して終了 |
+| -401〜-431 | サーバーエラー | リトライまたは終了 |
+| -504 | サーバーメンテナンス中 | 待機して再試行 |
+
+### 8.2 Fail-Soft 設計
+
+- 1 レースの取得失敗で全体を停止しない
+- 失敗レースをログに記録し、次レースに進む
+- 連続失敗が閾値を超えた場合のみ終了
+
+### 8.3 リトライ設計
+
+| エラー種別 | リトライ回数 | 待機時間 | 失敗時の挙動 |
+|-----------|------------|---------|-------------|
+| JV-Link 接続エラー | 3 回 | 10 秒 | スキップして次レースへ |
+| DB 接続エラー | 3 回 | 10 秒 | プロセス終了 |
+| 1 レース取得失敗 | — | — | ログ記録して次レースへ |
+
+---
+
+## 9. 既存パーサ・ローダーの活用
+
+速報系レコードのパーサ・ローダーは既に実装済みである。
+
+| モジュール | 対象レコード |
+|-----------|-------------|
+| `parsers/races.py` | RA, SE |
+| `loaders/races.py` | races, race_entries |
+| `parsers/odds.py` | O1〜O4, H1, HR |
+| `loaders/odds.py` | odds, odds_win_history, payouts |
+| `parsers/speed_report.py` | WH, WE, AV, JC, TC, CC |
+| `loaders/speed_report.py` | race_entries, races |
+| `parsers/mining.py` | DM, TM |
+| `loaders/mining.py` | dm_mining_predictions, tm_mining_predictions |
+
+---
+
+## 10. 関連ドキュメント
+
+- コマンド一覧: [commands.md](commands.md)
+- 自動化: [automation.md](automation.md)
+- 運用シナリオ: [scenarios.md](scenarios.md)
+- オッズテーブル設計: [../database/tables-odds.md](../database/tables-odds.md)
+- データソース仕様: [../overview/data-sources.md](../overview/data-sources.md)
+- C# ブリッジ: [../etl/jvlink-bridge.md](../etl/jvlink-bridge.md)
