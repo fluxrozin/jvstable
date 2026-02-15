@@ -218,8 +218,8 @@ def get_race_entries(race_id: str) -> list[dict[str, Any]]:
                         re.body_weight,
                         re.weight_diff,
                         re.weight_diff_sign,
-                        re.odds,
-                        re.popularity,
+                        COALESCE(NULLIF(re.odds, 0), o.odds_value) AS odds,
+                        COALESCE(NULLIF(re.popularity, 0), o.popularity) AS popularity,
                         re.post_final_position,
                         re.post_time,
                         re.post_margin_cd
@@ -227,6 +227,11 @@ def get_race_entries(race_id: str) -> list[dict[str, Any]]:
                     LEFT JOIN race_entries_extra rex
                         ON re.race_id = rex.race_id
                         AND re.horse_number = rex.horse_number
+                    LEFT JOIN odds o
+                        ON o.race_id = re.race_id
+                        AND o.odds_type = 'win'
+                        AND o.horse_number_1 = re.horse_number
+                        AND o.race_date = re.race_date
                     WHERE re.race_id = :race_id
                     ORDER BY re.horse_number
                 """),
