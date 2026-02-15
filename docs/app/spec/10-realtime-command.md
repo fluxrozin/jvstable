@@ -46,6 +46,7 @@ JVRTOpen を使用したリアルタイム速報データ取得コマンド（`r
 | **0B14** | 速報開催情報（一括） | **開催日単位** | WE, AV, JC, TC, CC | races, race_entries |
 | **0B13** | 速報タイム型マイニング予想 | レース単位 | DM | dm_mining_predictions |
 | **0B17** | 速報対戦型マイニング予想 | レース単位 | TM | tm_mining_predictions |
+| **0B41** | 時系列オッズ（単複枠） | レース単位 | O1 | odds_win_history（専用パス） |
 
 
 ### 2.2 key 形式
@@ -296,7 +297,10 @@ def should_fetch(start_time: datetime, now: datetime) -> str | None:
 
 ### 6.3 オッズ異常検知
 
-発走60分前と30分前のオッズを比較し、異常な変動を検知する。
+#### 6.3.1 簡易検知（second フェーズ: 発走30分前）
+
+発走60分前と30分前のオッズ（0B31 由来の2点）を比較し、異常な変動を検知する。
+result フェーズで拡張検知が上書きするため、簡易検知は暫定値である。
 
 | パターン | 条件例 | 意味 |
 |---------|-------|------|
@@ -320,20 +324,77 @@ def detect_anomaly(odds_60min: float, odds_30min: float) -> str | None:
     return None
 ```
 
-#### 検知結果の保存
+#### 6.3.2 拡張検知（result フェーズ: 発走35-45分後）
 
-検知結果は `race_entries.odds_anomaly` カラムに保存する。
+0B41（時系列オッズ）から取得した完全な中間オッズ履歴（150+ 件の O1 レコード）を用いて、
+8つの特徴量を算出する。半対数スペーシングの6点（T1-T6）を基準に、加速度・方向転換等を計算する。
+
+**6点の定義**:
+
+| 時点 | 定義 | 用途 |
+|------|------|------|
+| T1 | 最古の時点（前日最終 or 発売開始直後） | ベースライン |
+| T2 | 発走240分前 | 当日朝の市場形成 |
+| T3 | 発走120分前 | 情報流入の初期段階 |
+| T4 | 発走90分前 | 中間トレンドの方向確認 |
+| T5 | 発走60分前 | 主要変動期 |
+| T6 | 発走30分前 | 最終スナップショット |
+
+**算出する特徴量**:
+
+| 特徴量 | 算出方法 | 用途 |
+|--------|----------|------|
+| `change_rate_60_30` | (T6-T5)/T5 | 既存互換の変化率 |
+| `overall_trend` | 全データ点の線形回帰の傾き | 全体トレンド |
+| `day_change` | (T2-T1)/T1 | 前日→当日朝の変化率 |
+| `acceleration` | Δrate(T4→T5) - Δrate(T3→T4) | 加速度（急落/漸減の判別） |
+| `max_segment_change` | max(\|各区間変化率\|) | 最大変動区間 |
+| `timing_ratio` | (T5→T6変動)/(T3→T4変動) | 後半集中度 |
+| `direction_reversals` | T3-T6 間の符号反転回数 | 乱高下指標 |
+| `popularity_shift` | T6人気順位 - T1人気順位 | 人気順位の変動幅 |
+
+**0B41 の取得**: result フェーズで専用パス（`_fetch_and_save_timeseries_odds()`）を経由して
+odds_win_history に一括保存する。odds テーブルや race_entries.odds には触れない。
+保存後に `_detect_and_save_anomalies_v2()` で特徴量を算出する。
+
+#### 6.3.3 検知結果の保存
+
+検知結果は `race_entries.odds_anomaly` カラム（JSONB）に保存する。
 
 ```sql
 -- カラム定義
-odds_anomaly VARCHAR(10)  -- 値: 'drop', 'surge', NULL
+odds_anomaly JSONB  -- 旧: VARCHAR(10)
 ```
 
-| 値 | 意味 |
-|----|------|
-| `drop` | 急落（60分前→30分前で-50%以上） |
-| `surge` | 急騰（60分前→30分前で+100%以上） |
-| `NULL` | 正常（異常なし） |
+**JSONB 構造**:
+
+```json
+{
+  "type": "drop",
+  "change_rate_60_30": -0.52,
+  "overall_trend": -0.003,
+  "day_change": 0.15,
+  "acceleration": -0.08,
+  "max_segment_change": -0.35,
+  "timing_ratio": 2.4,
+  "direction_reversals": 0,
+  "popularity_shift": -3,
+  "data_points": 156
+}
+```
+
+| フィールド | 型 | 意味 |
+|-----------|-----|------|
+| `type` | string \| null | 既存互換: "drop"（急落）, "surge"（急騰）, null（正常） |
+| `change_rate_60_30` | number | T5→T6 変化率 |
+| `overall_trend` | number | 全体トレンドの傾き |
+| `day_change` | number | T1→T2 変化率 |
+| `acceleration` | number | 加速度 |
+| `max_segment_change` | number | 最大変動区間 |
+| `timing_ratio` | number | 後半集中度 |
+| `direction_reversals` | integer | 方向転換回数 |
+| `popularity_shift` | integer | 人気順位変動 |
+| `data_points` | integer | 使用したデータ点数 |
 
 ### 6.4 所要時間の目安
 

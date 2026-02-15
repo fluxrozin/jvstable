@@ -592,33 +592,44 @@ ORDER BY re.post_final_position, winner_info->>'horse_cd';
 
 | VIEW 名 | 用途 |
 | --- | --- |
-| `v_race_entries_valid` | `exception_cd = '0'` の正常出走のみ |
-| `v_horse_previous_races` | 前走として扱うべきレースのフィルタ（取消・除外を除き、中止・失格・落馬再騎乗は含む） |
-| `v_race_entries_with_pedigree` | 出馬表 + 3代血統（`horses` JOIN 1回） |
+| `v_race_entries_valid` | JRA 正常出走のみ（`data_division` + `exception_cd = '0'`） |
+| `v_horse_previous_races` | 前走として扱うべきレースのフィルタ（JRA + 取消・除外を除き、中止・失格・落馬再騎乗は含む） |
+| `v_race_entries_with_pedigree` | 出馬表 + 3代血統（JRA + プレースホルダ除外、`horses` JOIN 1回） |
 | `v_horse_race_sequence` | Transformer/RNN 学習用の JSONB 時系列配列 |
+| `v_ml_features` | ML 特徴量（レース前情報のみ、推論用） |
+| `v_ml_train_dataset` | ML 学習データセット（特徴量 + ラベル） |
+| `v_ml_entry_all_features_legacy` | 旧 `v_ml_entry_all_features` 後方互換 |
 | `v_graph_pedigree_edges` | 血統グラフエッジ（親子関係） |
-| `v_graph_human_edges` | 人脈グラフエッジ（騎手-調教師の所属・共演関係） |
-| `v_graph_hetero_edges` | 異質グラフエッジ（馬-騎手-調教師-コース） |
-| `v_graph_competition_edges` | 対戦グラフエッジ（勝敗関係） |
+| `v_graph_human_edges` | 人脈グラフエッジ（騎手-調教師の所属・共演関係、JRA フィルタ） |
+| `v_graph_hetero_edges` | 異質グラフエッジ（馬-騎手-調教師-コース、JRA フィルタ） |
+| `v_graph_competition_edges` | 対戦グラフエッジ（勝敗関係、JRA フィルタ） |
+| `v_race_external_ids` | 外部サイト用レースID変換（netkeiba / 競馬ブック / 西田式） |
 
-### 5.2 マテリアライズドビュー
+### 5.2 マテリアライズドビュー・SQL関数
 
-| MV 名 | 用途 |
+詳細は [34-materialized-views.md](34-materialized-views.md) を参照。
+
+| MV / 関数名 | 用途 |
 | --- | --- |
-| `mv_ml_features` | 機械学習用フラットビュー（JSONB/配列を数値カラムに展開） |
+| `mv_ml_features` | 機械学習用フラットビュー（JSONB/配列を数値カラムに展開、JRA 10場） |
 | `mv_horse_statistics` | 馬の勝率・連対率・複勝率 |
 | `mv_jockey_statistics` | 騎手の勝率・連対率・複勝率 |
 | `mv_trainer_statistics` | 調教師の勝率・複勝率 |
 | `mv_jockey_trainer_statistics` | 騎手×調教師コンビの勝率 |
-| `mv_jockey_course_statistics` | 騎手別コース成績 |
-| `mv_jockey_statistics_period` | 騎手の直近30/90/365日統計 |
+| `mv_jockey_course_statistics` | 騎手別コース成績（JRA 10場） |
+| `mv_horse_course_statistics` | 馬別コース成績（JRA 10場） |
+| `mv_trainer_course_statistics` | 調教師別コース成績（JRA 10場） |
+| `mv_sire_statistics` | 種牡馬の産駒成績 |
+| `mv_sire_course_statistics` | 種牡馬コース適性（JRA 10場） |
 | `mv_broodmare_sire_statistics` | 母父（BMS）成績統計 |
+| `fn_horse_recent_stats()` | 馬の指定日基準直近統計（旧 `mv_horse_statistics_recent` 代替） |
+| `fn_jockey_recent_stats()` | 騎手の指定日基準直近統計（旧 `mv_jockey_statistics_period` 代替） |
 
 ### 5.3 ストアドプロシージャ
 
 | プロシージャ | 用途 |
 | --- | --- |
-| `refresh_all_statistics()` | 全マテリアライズドビューの `REFRESH MATERIALIZED VIEW CONCURRENTLY` |
+| `refresh_all_statistics()` | 全 11 MV の `REFRESH MATERIALIZED VIEW CONCURRENTLY` |
 | `refresh_pedigree_closure(p_max_generation)` | 血統閉包テーブルの再構築（世代別 INSERT） |
 | `refresh_training_record_race_ids()` | 調教記録に `race_id` を紐付け（バッチ DISTINCT ON + UPDATE） |
 
@@ -626,8 +637,9 @@ ORDER BY re.post_final_position, winner_info->>'horse_cd';
 
 ## 関連ドキュメント
 
-- [30-views-analysis.md](30-views-analysis.md): 分析用 VIEW（前走データ・統計）
+- [30-views-analysis.md](30-views-analysis.md): 分析用 VIEW（前走データ・ML用ビュー）
 - [31-views-graph.md](31-views-graph.md): グラフ構造用 VIEW
+- [34-materialized-views.md](34-materialized-views.md): マテリアライズドビュー・SQL関数定義
 - [21-indexes.md](21-indexes.md): インデックス戦略
 - [40-etl-overview.md](40-etl-overview.md): ETL データルール・SQL パターン（§7）
 - [../app/operations/08-data-quality-audit.md](../app/operations/08-data-quality-audit.md): データ品質モニタリング SQL

@@ -484,6 +484,27 @@ uv run python -m jvstable.cli realtime [オプション]
 
 詳細な設計は [../spec/10-realtime-command.md](../spec/10-realtime-command.md) を参照する。
 
+### 14.4 夜間一括取得（realtime-once タスク）
+
+日中のポーリングモードはタイミングウィンドウ（各10分幅）の制約があるため、取得漏れが発生し得る。また、以下のデータは蓄積系の `load-data` では取得できない。
+
+| データ | 保存先 | 備考 |
+|--------|--------|------|
+| 時系列オッズ履歴 | `odds_win_history`（150+件/レース） | 0B41 由来。`load-data` は確定値1件/馬のみ |
+| オッズ異常検知特徴量 | `race_entries.odds_anomaly` | 時系列から算出 |
+| 変更イベントログ | `race_events` | リアルタイム専用 |
+| スナップショット | `race_entry_snapshots` | リアルタイム専用 |
+| 変更前の値 | `_before` カラム各種 | 0B14（JC/WE 等）由来 |
+
+そのため、毎日 20:00 に `realtime --once` を実行し、20:25 の `load-data` の前にこれらを回収する運用とする。
+
+```bash
+# タスクスケジューラ JVStable-RealtimeOnce（毎日 20:00）
+uv run jvstable realtime --once --log-file logs/realtime-once.log
+```
+
+スケジューリングの詳細は [07-startup-automation.md §6](07-startup-automation.md) を参照する。
+
 ---
 
 ## 15. scrape（スクレイピング）

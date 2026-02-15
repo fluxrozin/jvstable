@@ -18,10 +18,11 @@ Set-StrictMode -Version Latest
 $ProjectRoot = (Resolve-Path "$PSScriptRoot\..").Path
 
 $ServiceName   = "jvstable-admin-ui"
-$TaskRealtime  = "JVStable-Realtime"
-$TaskMorning   = "JVStable-Morning"
-$TaskNight     = "JVStable-Night"
-$TaskAudit     = "JVStable-Audit"
+$TaskRealtime      = "JVStable-Realtime"
+$TaskMorning       = "JVStable-Morning"
+$TaskRealtimeOnce  = "JVStable-RealtimeOnce"
+$TaskNight         = "JVStable-Night"
+$TaskAudit         = "JVStable-Audit"
 $LogDir        = Join-Path $ProjectRoot "logs"
 
 # ─────────────────────────────────────────────
@@ -71,7 +72,7 @@ if ($nssmCmd) {
 
 Write-Host "`n--- タスクスケジューラ ---" -ForegroundColor Yellow
 
-foreach ($taskName in @($TaskRealtime, $TaskMorning, $TaskNight, $TaskAudit)) {
+foreach ($taskName in @($TaskRealtime, $TaskMorning, $TaskRealtimeOnce, $TaskNight, $TaskAudit)) {
     $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     if ($task) {
         $info = Get-ScheduledTaskInfo -TaskName $taskName -ErrorAction SilentlyContinue
@@ -130,6 +131,7 @@ $logFiles = @(
     @{ Name = "admin-ui (stderr)"; File = "admin-ui-error.log" },
     @{ Name = "realtime";          File = "realtime.log" },
     @{ Name = "morning";           File = "morning.log" },
+    @{ Name = "realtime-once";     File = "realtime-once.log" },
     @{ Name = "night";             File = "night.log" },
     @{ Name = "audit";             File = "audit.log" }
 )

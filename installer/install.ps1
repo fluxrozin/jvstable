@@ -6,7 +6,7 @@
     以下を一括でセットアップする:
     1. NSSM のインストール（Scoop 経由）
     2. admin-ui の Windows サービス登録（NSSM）
-    3. タスクスケジューラへのタスク登録（realtime / morning / night / audit）
+    3. タスクスケジューラへのタスク登録（realtime / morning / realtime-once / night / audit）
     すべてバックグラウンド実行（ウィンドウ非表示）となる。
 .NOTES
     管理者権限の PowerShell で実行すること。
@@ -24,10 +24,11 @@ $ErrorActionPreference = "Stop"
 $ProjectRoot = (Resolve-Path "$PSScriptRoot\..").Path
 
 $ServiceName   = "jvstable-admin-ui"
-$TaskRealtime  = "JVStable-Realtime"
-$TaskMorning   = "JVStable-Morning"
-$TaskNight     = "JVStable-Night"
-$TaskAudit     = "JVStable-Audit"
+$TaskRealtime      = "JVStable-Realtime"
+$TaskMorning       = "JVStable-Morning"
+$TaskRealtimeOnce  = "JVStable-RealtimeOnce"
+$TaskNight         = "JVStable-Night"
+$TaskAudit         = "JVStable-Audit"
 
 $VenvPython    = Join-Path $ProjectRoot ".venv\Scripts\python.exe"
 $UvExe         = Join-Path $env:USERPROFILE ".local\bin\uv.exe"
@@ -98,7 +99,7 @@ if (-not (Test-Path $LogDir)) {
 # Step 1: NSSM のインストール
 # ─────────────────────────────────────────────
 
-Write-Step "1/6" "NSSM のインストール確認..."
+Write-Step "1/7" "NSSM のインストール確認..."
 
 $nssmCmd = Get-Command nssm -ErrorAction SilentlyContinue
 if ($nssmCmd) {
@@ -120,7 +121,7 @@ if ($nssmCmd) {
 # Step 2: admin-ui サービス登録（NSSM）
 # ─────────────────────────────────────────────
 
-Write-Step "2/6" "admin-ui サービスの登録..."
+Write-Step "2/7" "admin-ui サービスの登録..."
 
 $doInstallService = $true
 if (Test-NssmServiceExists $ServiceName) {
@@ -154,7 +155,7 @@ if ($doInstallService) {
 # Step 3: タスクスケジューラ - JVStable-Realtime
 # ─────────────────────────────────────────────
 
-Write-Step "3/6" "タスク登録: $TaskRealtime （毎日 8:00）..."
+Write-Step "3/7" "タスク登録: $TaskRealtime （毎日 8:00）..."
 
 $doRegisterRealtime = $true
 $existingTask = Get-ScheduledTask -TaskName $TaskRealtime -ErrorAction SilentlyContinue
@@ -205,7 +206,7 @@ if ($doRegisterRealtime) {
 # Step 4: タスクスケジューラ - JVStable-Morning
 # ─────────────────────────────────────────────
 
-Write-Step "4/6" "タスク登録: $TaskMorning （毎日 9:00）..."
+Write-Step "4/7" "タスク登録: $TaskMorning （毎日 9:00）..."
 
 $doRegisterMorning = $true
 $existingTask = Get-ScheduledTask -TaskName $TaskMorning -ErrorAction SilentlyContinue
@@ -250,10 +251,58 @@ if ($doRegisterMorning) {
 }
 
 # ─────────────────────────────────────────────
-# Step 5: タスクスケジューラ - JVStable-Night
+# Step 5: タスクスケジューラ - JVStable-RealtimeOnce
 # ─────────────────────────────────────────────
 
-Write-Step "5/6" "タスク登録: $TaskNight （毎日 20:25）..."
+Write-Step "5/7" "タスク登録: $TaskRealtimeOnce （毎日 20:00）..."
+
+$doRegisterRealtimeOnce = $true
+$existingTask = Get-ScheduledTask -TaskName $TaskRealtimeOnce -ErrorAction SilentlyContinue
+if ($existingTask) {
+    Write-Warn "$TaskRealtimeOnce は既に登録されている"
+    $answer = Read-Host "  再登録するか？ (y/N)"
+    if ($answer -eq "y") {
+        Unregister-ScheduledTask -TaskName $TaskRealtimeOnce -Confirm:$false
+        Write-Host "  既存タスクを削除した"
+    } else {
+        Write-Skip "タスク登録をスキップした"
+        $doRegisterRealtimeOnce = $false
+    }
+}
+
+if ($doRegisterRealtimeOnce) {
+    $action = New-ScheduledTaskAction `
+        -Execute $UvExe `
+        -Argument "run python -m jvstable.cli realtime --once --log-file logs/realtime-once.log" `
+        -WorkingDirectory $ProjectRoot
+
+    $trigger = New-ScheduledTaskTrigger -Daily -At 8:00PM
+
+    $settings = New-ScheduledTaskSettingsSet `
+        -ExecutionTimeLimit (New-TimeSpan -Minutes 20) `
+        -AllowStartIfOnBatteries `
+        -DontStopIfGoingOnBatteries
+
+    $principal = New-ScheduledTaskPrincipal `
+        -UserId $env:USERNAME `
+        -LogonType S4U `
+        -RunLevel Highest
+
+    Register-ScheduledTask `
+        -TaskName $TaskRealtimeOnce `
+        -Action $action `
+        -Trigger $trigger `
+        -Settings $settings `
+        -Principal $principal | Out-Null
+
+    Write-Ok "$TaskRealtimeOnce を登録した（毎日 20:00、ウィンドウ非表示）"
+}
+
+# ─────────────────────────────────────────────
+# Step 6: タスクスケジューラ - JVStable-Night
+# ─────────────────────────────────────────────
+
+Write-Step "6/7" "タスク登録: $TaskNight （毎日 20:25）..."
 
 $doRegisterNight = $true
 $existingTask = Get-ScheduledTask -TaskName $TaskNight -ErrorAction SilentlyContinue
@@ -298,10 +347,10 @@ if ($doRegisterNight) {
 }
 
 # ─────────────────────────────────────────────
-# Step 6: タスクスケジューラ - JVStable-Audit
+# Step 7: タスクスケジューラ - JVStable-Audit
 # ─────────────────────────────────────────────
 
-Write-Step "6/6" "タスク登録: $TaskAudit （毎日 21:00）..."
+Write-Step "7/7" "タスク登録: $TaskAudit （毎日 21:00）..."
 
 $doRegisterAudit = $true
 $existingTask = Get-ScheduledTask -TaskName $TaskAudit -ErrorAction SilentlyContinue
@@ -368,5 +417,6 @@ Write-Host "ログファイル:" -ForegroundColor White
 Write-Host "  admin-ui : $LogDir\admin-ui-out.log" -ForegroundColor White
 Write-Host "  realtime : $LogDir\realtime.log" -ForegroundColor White
 Write-Host "  morning  : $LogDir\morning.log" -ForegroundColor White
+Write-Host "  rt-once  : $LogDir\realtime-once.log" -ForegroundColor White
 Write-Host "  night    : $LogDir\night.log" -ForegroundColor White
 Write-Host "  audit    : $LogDir\audit.log" -ForegroundColor White

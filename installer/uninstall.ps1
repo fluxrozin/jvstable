@@ -5,7 +5,7 @@
 .DESCRIPTION
     以下をすべて削除し、手動実行の状態に戻す:
     1. admin-ui の Windows サービス（NSSM）
-    2. タスクスケジューラのタスク（realtime / morning / night / audit）
+    2. タスクスケジューラのタスク（realtime / morning / realtime-once / night / audit）
     3. NSSM 自体（オプション）
     4. ログファイルの削除（オプション）
     アプリケーション本体・DB は削除しない。
@@ -22,10 +22,11 @@ $ErrorActionPreference = "Stop"
 # ─────────────────────────────────────────────
 
 $ServiceName   = "jvstable-admin-ui"
-$TaskRealtime  = "JVStable-Realtime"
-$TaskMorning   = "JVStable-Morning"
-$TaskNight     = "JVStable-Night"
-$TaskAudit     = "JVStable-Audit"
+$TaskRealtime      = "JVStable-Realtime"
+$TaskMorning       = "JVStable-Morning"
+$TaskRealtimeOnce  = "JVStable-RealtimeOnce"
+$TaskNight         = "JVStable-Night"
+$TaskAudit         = "JVStable-Audit"
 
 # ─────────────────────────────────────────────
 # ユーティリティ関数
@@ -64,7 +65,7 @@ Write-Host "============================================" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "以下を削除する:" -ForegroundColor White
 Write-Host "  - Windows サービス: $ServiceName" -ForegroundColor White
-Write-Host "  - タスク: $TaskRealtime, $TaskMorning, $TaskNight, $TaskAudit" -ForegroundColor White
+Write-Host "  - タスク: $TaskRealtime, $TaskMorning, $TaskRealtimeOnce, $TaskNight, $TaskAudit" -ForegroundColor White
 Write-Host "  - NSSM 自体（オプション）" -ForegroundColor White
 Write-Host "  - ログファイル（オプション）" -ForegroundColor White
 Write-Host ""
@@ -97,7 +98,7 @@ if (Test-NssmServiceExists $ServiceName) {
 
 Write-Step "2/4" "タスクスケジューラのタスク削除..."
 
-foreach ($taskName in @($TaskRealtime, $TaskMorning, $TaskNight, $TaskAudit)) {
+foreach ($taskName in @($TaskRealtime, $TaskMorning, $TaskRealtimeOnce, $TaskNight, $TaskAudit)) {
     $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     if ($task) {
         Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
@@ -143,6 +144,7 @@ $LogFiles = @(
     "logs/admin-ui-error.log",
     "logs/realtime.log",
     "logs/morning.log",
+    "logs/realtime-once.log",
     "logs/night.log",
     "logs/audit.log"
 )
@@ -200,7 +202,7 @@ if ($nssmCmd) {
 }
 
 # タスク確認
-foreach ($taskName in @($TaskRealtime, $TaskMorning, $TaskNight, $TaskAudit)) {
+foreach ($taskName in @($TaskRealtime, $TaskMorning, $TaskRealtimeOnce, $TaskNight, $TaskAudit)) {
     $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     if (-not $task) {
         Write-Ok "タスク $taskName : 削除済み"

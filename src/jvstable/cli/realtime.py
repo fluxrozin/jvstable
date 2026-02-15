@@ -36,6 +36,7 @@ RETRY_WAIT_SEC = 10
 DATASPECS_RACE_UNIT = ["0B31", "0B32", "0B33", "0B34", "0B20", "0B15", "0B13", "0B17"]
 DATASPEC_BODY_WEIGHT = "0B11"
 DATASPEC_KAISAI = "0B14"
+DATASPEC_TIMESERIES_ODDS = "0B41"
 
 
 def _insert_race_event(
@@ -789,10 +790,12 @@ def detect_anomaly(odds_old: float, odds_new: float) -> str | None:
 
 
 def _detect_and_save_anomalies(conn: Connection, race_id: str) -> None:
-    """オッズ履歴から異常検知を実行し、race_entriesに保存する.
+    """オッズ履歴から簡易異常検知を実行し、race_entries に保存する.
 
-    odds_win_historyから60分前と30分前のオッズを取得し、
-    異常変動を検知してrace_entries.odds_anomalyに保存する。
+    second フェーズ（発走30分前）で呼び出される。
+    odds_win_history から60分前と30分前のオッズを取得し、
+    異常変動を検知して race_entries.odds_anomaly に JSONB で保存する。
+    result フェーズで _detect_and_save_anomalies_v2() がフル特徴量で上書きする。
     """
     try:
         # odds_win_historyから時系列オッズを取得（馬番ごと）
@@ -829,6 +832,14 @@ def _detect_and_save_anomalies(conn: Connection, race_id: str) -> None:
             anomaly = detect_anomaly(odds_old, odds_new)
 
             if anomaly:
+                change_rate = (odds_new - odds_old) / odds_old if odds_old > 0 else None
+                anomaly_json = {
+                    "type": anomaly,
+                    "change_rate_60_30": (
+                        round(change_rate, 4) if change_rate is not None else None
+                    ),
+                    "data_points": len(odds_list),
+                }
                 logger.info(
                     "異常検知: race_id=%s, horse=%d, %s (%.1f → %.1f)",
                     race_id,
@@ -837,22 +848,267 @@ def _detect_and_save_anomalies(conn: Connection, race_id: str) -> None:
                     odds_old,
                     odds_new,
                 )
-                # race_entries.odds_anomaly を更新
+                # race_entries.odds_anomaly を JSONB で更新
                 conn.execute(
                     text("""
                         UPDATE race_entries
-                        SET odds_anomaly = :anomaly
+                        SET odds_anomaly = :anomaly_json::jsonb
                         WHERE race_id = :race_id AND horse_number = :horse_number
                     """),
                     {
                         "race_id": race_id,
                         "horse_number": horse_num,
-                        "anomaly": anomaly,
+                        "anomaly_json": json.dumps(anomaly_json, ensure_ascii=False),
                     },
                 )
 
     except Exception as e:
         logger.warning("異常検知に失敗: race_id=%s, %s", race_id, e)
+
+
+def _find_nearest_odds(
+    odds_series: list[tuple[float, datetime, int | None]],
+    target_time: datetime,
+) -> tuple[float, int | None] | None:
+    """時系列オッズから target_time に最も近い時点のオッズを返す.
+
+    Args:
+        odds_series: (odds_value, timestamp, popularity) のリスト（時系列順）
+        target_time: 取得したい時点
+
+    Returns:
+        (odds_value, popularity) または該当なし時 None
+    """
+    if not odds_series:
+        return None
+    best = min(odds_series, key=lambda x: abs((x[1] - target_time).total_seconds()))
+    return (best[0], best[2])
+
+
+def _compute_odds_features(
+    odds_series: list[tuple[float, datetime, int | None]],
+    race_start: datetime,
+) -> dict[str, Any]:
+    """時系列オッズから T1-T6 の6点を特定し、8つの特徴量を算出する.
+
+    T1: 最古の時点（前日最終 or 発売開始直後）
+    T2: 240分前
+    T3: 120分前
+    T4: 90分前
+    T5: 60分前
+    T6: 30分前
+
+    Args:
+        odds_series: (odds_value, timestamp, popularity) のリスト（時系列順）
+        race_start: 発走時刻
+
+    Returns:
+        特徴量の辞書
+    """
+    features: dict[str, Any] = {"data_points": len(odds_series)}
+
+    if len(odds_series) < 2:
+        return features
+
+    # T1-T6 の目標時刻を計算
+    t_targets = {
+        "T1": None,  # 最古の時点を使用
+        "T2": race_start - timedelta(minutes=240),
+        "T3": race_start - timedelta(minutes=120),
+        "T4": race_start - timedelta(minutes=90),
+        "T5": race_start - timedelta(minutes=60),
+        "T6": race_start - timedelta(minutes=30),
+    }
+
+    # T1 は最古の時点を直接使用
+    t_values: dict[str, tuple[float, int | None] | None] = {
+        "T1": (odds_series[0][0], odds_series[0][2]),
+    }
+
+    # T2-T6 は最近傍選択
+    for label, target in t_targets.items():
+        if label == "T1" or target is None:
+            continue
+        result = _find_nearest_odds(odds_series, target)
+        t_values[label] = result
+
+    # 各時点のオッズ値を取得
+    def _odds(label: str) -> float | None:
+        v = t_values.get(label)
+        return v[0] if v else None
+
+    def _pop(label: str) -> int | None:
+        v = t_values.get(label)
+        return v[1] if v else None
+
+    t1 = _odds("T1")
+    t2 = _odds("T2")
+    t3 = _odds("T3")
+    t4 = _odds("T4")
+    t5 = _odds("T5")
+    t6 = _odds("T6")
+
+    # -- change_rate_60_30: T5→T6 変化率 --
+    if t5 and t5 > 0 and t6 is not None:
+        features["change_rate_60_30"] = round((t6 - t5) / t5, 4)
+
+    # -- overall_trend: 全データ点の線形回帰の傾き --
+    if len(odds_series) >= 3:
+        # 時間を分単位に変換して線形回帰
+        base_time = odds_series[0][1]
+        x_vals = [(ts - base_time).total_seconds() / 60.0 for _, ts, _ in odds_series]
+        y_vals = [o for o, _, _ in odds_series]
+        n = len(x_vals)
+        sum_x = sum(x_vals)
+        sum_y = sum(y_vals)
+        sum_xy = sum(x * y for x, y in zip(x_vals, y_vals))
+        sum_x2 = sum(x * x for x in x_vals)
+        denom = n * sum_x2 - sum_x * sum_x
+        if denom != 0:
+            slope = (n * sum_xy - sum_x * sum_y) / denom
+            features["overall_trend"] = round(slope, 6)
+
+    # -- day_change: T1→T2 変化率（前日→当日朝） --
+    if t1 and t1 > 0 and t2 is not None:
+        features["day_change"] = round((t2 - t1) / t1, 4)
+
+    # -- acceleration: Δrate(T4→T5) - Δrate(T3→T4) --
+    if t3 and t3 > 0 and t4 and t4 > 0 and t5 is not None:
+        rate_34 = (t4 - t3) / t3
+        rate_45 = (t5 - t4) / t4
+        features["acceleration"] = round(rate_45 - rate_34, 4)
+
+    # -- max_segment_change: T2-T3, T3-T4, T4-T5, T5-T6 の最大変動率 --
+    segments: list[float] = []
+    pairs = [(t2, t3), (t3, t4), (t4, t5), (t5, t6)]
+    for prev, curr in pairs:
+        if prev and prev > 0 and curr is not None:
+            segments.append(abs((curr - prev) / prev))
+    if segments:
+        features["max_segment_change"] = round(max(segments), 4)
+
+    # -- timing_ratio: (T5→T6変動)/(T3→T4変動) --
+    if t5 and t5 > 0 and t6 is not None and t3 and t3 > 0 and t4 is not None:
+        change_56 = abs((t6 - t5) / t5)
+        change_34 = abs((t4 - t3) / t3)
+        if change_34 > 0.001:  # ゼロ除算回避
+            features["timing_ratio"] = round(change_56 / change_34, 4)
+
+    # -- direction_reversals: T3-T6 間の符号反転回数 --
+    t_seq = [t3, t4, t5, t6]
+    valid_seq = [v for v in t_seq if v is not None]
+    if len(valid_seq) >= 3:
+        diffs = [valid_seq[i + 1] - valid_seq[i] for i in range(len(valid_seq) - 1)]
+        reversals = 0
+        for i in range(len(diffs) - 1):
+            if diffs[i] * diffs[i + 1] < 0:
+                reversals += 1
+        features["direction_reversals"] = reversals
+
+    # -- popularity_shift: T6 人気順位 - T1 人気順位 --
+    pop_t1 = _pop("T1")
+    pop_t6 = _pop("T6")
+    if pop_t1 is not None and pop_t6 is not None:
+        features["popularity_shift"] = pop_t6 - pop_t1
+
+    return features
+
+
+def _detect_and_save_anomalies_v2(conn: Connection, race_id: str) -> None:
+    """0B41 の全時系列データから多次元特徴量を算出し race_entries に保存する.
+
+    result フェーズで 0B41 データ保存後に呼び出される。
+    odds_win_history の全レコードから T1-T6 相当の時点を特定し、
+    8つの特徴量を算出して race_entries.odds_anomaly（JSONB）に保存する。
+    """
+    try:
+        # odds_win_history から全時系列データを取得
+        result = conn.execute(
+            text("""
+                SELECT horse_number, odds_value, announcement_timestamp, popularity
+                FROM odds_win_history
+                WHERE race_id = :race_id
+                ORDER BY horse_number, announcement_timestamp
+            """),
+            {"race_id": race_id},
+        )
+        rows = result.fetchall()
+
+        if not rows:
+            return
+
+        # 発走時刻を取得
+        race_row = conn.execute(
+            text("""
+                SELECT start_time_value, race_date
+                FROM races WHERE race_id = :race_id
+            """),
+            {"race_id": race_id},
+        ).fetchone()
+
+        if race_row is None or race_row[0] is None:
+            logger.debug(
+                "発走時刻が取得できないため異常検知 v2 をスキップ: %s", race_id
+            )
+            return
+
+        race_start = datetime.combine(race_row[1], race_row[0])
+
+        # 馬番ごとに集計
+        from collections import defaultdict
+
+        horse_data: dict[int, list[tuple[float, datetime, int | None]]] = defaultdict(
+            list
+        )
+        for row in rows:
+            horse_num: int = row[0]
+            odds_val = float(row[1])
+            timestamp: datetime = row[2]
+            popularity: int | None = row[3]
+            horse_data[horse_num].append((odds_val, timestamp, popularity))
+
+        # 各馬について特徴量を算出
+        for horse_num, odds_series in horse_data.items():
+            if len(odds_series) < 2:
+                continue
+
+            features = _compute_odds_features(odds_series, race_start)
+
+            # 既存互換: type フィールドを算出
+            change_rate = features.get("change_rate_60_30")
+            anomaly_type: str | None = None
+            if change_rate is not None:
+                if change_rate <= ANOMALY_DROP_THRESHOLD:
+                    anomaly_type = "drop"
+                elif change_rate >= ANOMALY_SURGE_THRESHOLD:
+                    anomaly_type = "surge"
+            features["type"] = anomaly_type
+
+            if anomaly_type:
+                logger.info(
+                    "拡張異常検知: race_id=%s, horse=%d, %s (data_points=%d)",
+                    race_id,
+                    horse_num,
+                    anomaly_type,
+                    features.get("data_points", 0),
+                )
+
+            # race_entries.odds_anomaly に JSONB で保存
+            conn.execute(
+                text("""
+                    UPDATE race_entries
+                    SET odds_anomaly = :anomaly_json::jsonb
+                    WHERE race_id = :race_id AND horse_number = :horse_number
+                """),
+                {
+                    "race_id": race_id,
+                    "horse_number": horse_num,
+                    "anomaly_json": json.dumps(features, ensure_ascii=False),
+                },
+            )
+
+    except Exception as e:
+        logger.warning("拡張異常検知に失敗: race_id=%s, %s", race_id, e)
 
 
 def netkeiba_to_jvlink_key(conn: Connection, netkeiba_id: str) -> str | None:
@@ -1007,6 +1263,112 @@ def fetch_realtime_data(
     return return_code, records
 
 
+def _fetch_and_save_timeseries_odds(
+    conn: Connection,
+    api: JRAVanAPI,
+    race: dict[str, Any],
+) -> int:
+    """0B41（時系列オッズ）を取得し odds_win_history に保存する.
+
+    0B31 と異なり、0B41 は完全な中間オッズ履歴（150+ 件の O1 レコード）を
+    一括で返す。odds テーブルや race_entries への反映は行わない（専用パス）。
+
+    Args:
+        conn: DB コネクション
+        api: JRAVanAPI インスタンス
+        race: レース情報（race_id, course_cd, race_number, race_date）
+
+    Returns:
+        保存した行数
+    """
+    from jvstable.loaders.odds import upsert_odds_win_history_batch
+
+    race_date = race["race_date"]
+    course_cd = race["course_cd"]
+    race_number: int = race["race_number"]
+
+    jvlink_key = f"{race_date.strftime('%Y%m%d')}{course_cd}{race_number:02d}"
+
+    # 0B41 から全 O1 レコードを取得
+    for attempt in range(RETRY_COUNT):
+        try:
+            return_code, records = fetch_realtime_data(
+                api, DATASPEC_TIMESERIES_ODDS, jvlink_key
+            )
+            if return_code >= 0:
+                break
+            if return_code == -1:
+                logger.info("  0B41: 該当データなし（race=%s）", race["race_id"])
+                return 0
+            logger.warning(
+                "  0B41: 取得失敗 (code=%d, attempt=%d/%d)",
+                return_code,
+                attempt + 1,
+                RETRY_COUNT,
+            )
+            if attempt < RETRY_COUNT - 1:
+                time.sleep(RETRY_WAIT_SEC)
+        except Exception as e:
+            logger.exception("  0B41: 例外発生: %s", e)
+            if attempt < RETRY_COUNT - 1:
+                time.sleep(RETRY_WAIT_SEC)
+    else:
+        logger.warning("  0B41: 全リトライ失敗（race=%s）", race["race_id"])
+        return 0
+
+    if not records:
+        return 0
+
+    # O1 レコードをパースし、単勝 win 行のみ抽出
+    win_history_rows: list[dict[str, Any]] = []
+    for record in records:
+        try:
+            parsed = parse_record(record)
+            if parsed is None:
+                continue
+            if parsed.get("record_spec") != "O1":
+                continue
+
+            data_kbn = parsed.get("data_kbn")
+            for row in parsed.get("rows", []):
+                if (
+                    row.get("odds_type") == "win"
+                    and row.get("odds_value") is not None
+                    and row.get("announcement_time")
+                ):
+                    row["data_kbn"] = data_kbn
+                    win_history_rows.append(row)
+        except Exception as e:
+            logger.warning("0B41 レコードのパースに失敗: %s", e)
+            continue
+
+    if not win_history_rows:
+        logger.info("  0B41: 単勝 win 行なし（race=%s）", race["race_id"])
+        return 0
+
+    # odds_win_history に一括 UPSERT
+    try:
+        nested = conn.begin_nested()
+        upsert_odds_win_history_batch(
+            engine=None,  # type: ignore[arg-type]
+            rows=win_history_rows,
+            race_exists_cb=_race_exists_cb,
+            conn=conn,
+        )
+        nested.commit()
+        logger.info(
+            "  0B41 時系列オッズ: %d 行保存（race=%s）",
+            len(win_history_rows),
+            race["race_id"],
+        )
+    except Exception as e:
+        nested.rollback()
+        logger.warning("0B41 オッズ履歴保存に失敗: race=%s, %s", race["race_id"], e)
+        return 0
+
+    return len(win_history_rows)
+
+
 def process_race_realtime(
     conn: Connection,
     api: JRAVanAPI,
@@ -1082,6 +1444,14 @@ def process_race_realtime(
         else:
             # 全リトライ失敗
             success = False
+
+    # result フェーズでは 0B41（時系列オッズ）を専用パスで取得し、
+    # 拡張異常検知（8特徴量）を実行する
+    if fetch_type == "result":
+        ts_count = _fetch_and_save_timeseries_odds(conn, api, race)
+        if ts_count > 0:
+            logger.info("  0B41 時系列オッズ: %d 行保存", ts_count)
+            _detect_and_save_anomalies_v2(conn, race_id)
 
     return success
 

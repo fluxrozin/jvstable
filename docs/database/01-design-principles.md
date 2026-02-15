@@ -408,34 +408,43 @@ GNN・Embedding 向けにリレーショナルデータからエッジリスト�
 
 → 参照: [13-tables-auxiliary.md](13-tables-auxiliary.md)
 
-### 分析用ビュー（8ビュー）
+### 分析用ビュー（12ビュー）
 
-| #   | ビュー                         | 説明                                                        |
-| --- | ------------------------------ | ----------------------------------------------------------- |
-| 1   | `v_race_entries_valid`         | 正常な出走のみフィルタ（exception_cd='0'）                  |
-| 2   | `v_horse_previous_races`       | 前走データフィルタ（取消除外を除外）                        |
-| 3   | `v_race_entries_with_pedigree` | 出馬表+3代血統（JOIN 1回）                                  |
-| 4   | `v_horse_race_sequence`        | 馬の全レース履歴を時系列JSON配列に集約（Transformer/RNN用） |
-| 5   | `v_graph_pedigree_edges`       | 血統グラフエッジリスト                                      |
-| 6   | `v_graph_human_edges`          | 人脈グラフエッジリスト                                      |
-| 7   | `v_graph_hetero_edges`         | 異質グラフエッジリスト                                      |
-| 8   | `v_graph_competition_edges`    | 競走関係グラフエッジリスト                                  |
+| #   | ビュー                              | 説明                                                        |
+| --- | ----------------------------------- | ----------------------------------------------------------- |
+| 1   | `v_race_entries_valid`              | JRA 正常出走のみフィルタ（`data_division` + `exception_cd='0'`） |
+| 2   | `v_horse_previous_races`            | 前走データフィルタ（JRA + 取消除外を除外）                  |
+| 3   | `v_race_entries_with_pedigree`      | 出馬表+3代血統（JRA + プレースホルダ除外、JOIN 1回）        |
+| 4   | `v_horse_race_sequence`             | 馬の全レース履歴を時系列JSON配列に集約（Transformer/RNN用） |
+| 5   | `v_ml_features`                     | ML 特徴量（レース前情報のみ、推論用）                       |
+| 6   | `v_ml_train_dataset`                | ML 学習データセット（特徴量 + ラベル）                      |
+| 7   | `v_ml_entry_all_features_legacy`    | 旧 `v_ml_entry_all_features` 後方互換                       |
+| 8   | `v_graph_pedigree_edges`            | 血統グラフエッジリスト                                      |
+| 9   | `v_graph_human_edges`               | 人脈グラフエッジリスト（JRA フィルタ）                      |
+| 10  | `v_graph_hetero_edges`              | 異質グラフエッジリスト（JRA フィルタ）                      |
+| 11  | `v_graph_competition_edges`         | 競走関係グラフエッジリスト（JRA フィルタ）                  |
+| 12  | `v_race_external_ids`               | 外部サイト用レースID変換                                    |
 
 → 参照: [30-views-analysis.md](30-views-analysis.md)、[31-views-graph.md](31-views-graph.md)
 
-### 統計マテリアライズドビュー（8MV）
+### 統計マテリアライズドビュー（11 MV + 2 関数）
 
-| #   | MV                             | 説明                                 |
-| --- | ------------------------------ | ------------------------------------ |
-| 1   | `mv_ml_features`               | ML用フラットビュー（JSONB→数値展開） |
-| 2   | `mv_horse_statistics`          | 馬の着度数統計                       |
-| 3   | `mv_jockey_statistics`         | 騎手の着度数統計                     |
-| 4   | `mv_trainer_statistics`        | 調教師の着度数統計                   |
-| 5   | `mv_jockey_trainer_statistics` | 騎手×調教師コンビ統計                |
-| 6   | `mv_jockey_course_statistics`  | 騎手別コース成績統計                 |
-| 7   | `mv_jockey_statistics_period`  | 騎手期間別統計（30/90/365日）        |
-| 8   | `mv_broodmare_sire_statistics` | 母父（BMS）統計                      |
+| #   | MV / 関数名                      | 説明                                                |
+| --- | --------------------------------- | --------------------------------------------------- |
+| 1   | `mv_ml_features`                  | ML用フラットビュー（JSONB→数値展開、JRA 10場）      |
+| 2   | `mv_horse_statistics`             | 馬の着度数統計                                      |
+| 3   | `mv_jockey_statistics`            | 騎手の着度数統計                                    |
+| 4   | `mv_trainer_statistics`           | 調教師の着度数統計                                  |
+| 5   | `mv_jockey_trainer_statistics`    | 騎手×調教師コンビ統計                               |
+| 6   | `mv_jockey_course_statistics`     | 騎手別コース成績統計（JRA 10場）                    |
+| 7   | `mv_horse_course_statistics`      | 馬別コース成績統計（JRA 10場）                      |
+| 8   | `mv_trainer_course_statistics`    | 調教師別コース成績統計（JRA 10場）                  |
+| 9   | `mv_sire_statistics`              | 種牡馬の産駒成績統計                                |
+| 10  | `mv_sire_course_statistics`       | 種牡馬コース適性統計（JRA 10場）                    |
+| 11  | `mv_broodmare_sire_statistics`    | 母父（BMS）統計                                     |
+| 12  | `fn_horse_recent_stats()`         | 馬の指定日基準直近統計（旧 MV 代替）                |
+| 13  | `fn_jockey_recent_stats()`        | 騎手の指定日基準直近統計（旧 MV 代替）              |
 
-一括更新: `CALL refresh_all_statistics()`
+一括更新: `CALL refresh_all_statistics()`（11 MV を CONCURRENTLY で更新）
 
-→ 参照: [13-tables-auxiliary.md](13-tables-auxiliary.md)、`schemas/views.sql`
+→ 参照: [34-materialized-views.md](34-materialized-views.md)、`schemas/views.sql`

@@ -84,6 +84,7 @@ SELECT
     COUNT(*)::numeric AS weight
 FROM race_entries
 WHERE jockey_cd IS NOT NULL AND trainer_cd IS NOT NULL
+  AND data_division IN ('7', '6')       -- JRA のみ
 GROUP BY jockey_cd, trainer_cd;
 ```
 
@@ -116,9 +117,10 @@ SELECT
     'jockey' AS target_type,
     'ridden_by' AS relation_type,
     COUNT(*)::numeric AS weight,
-    NULL AS edge_attr
+    NULL::jsonb AS edge_attr
 FROM race_entries
 WHERE jockey_cd IS NOT NULL
+  AND data_division IN ('7', '6')       -- JRA のみ
 GROUP BY horse_cd, jockey_cd
 
 UNION ALL
@@ -131,18 +133,19 @@ SELECT
     'trainer' AS target_type,
     'trained_by' AS relation_type,
     COUNT(*)::numeric AS weight,
-    NULL AS edge_attr
+    NULL::jsonb AS edge_attr
 FROM race_entries
 WHERE trainer_cd IS NOT NULL
+  AND data_division IN ('7', '6')       -- JRA のみ
 GROUP BY horse_cd, trainer_cd
 
 UNION ALL
 
--- 3. Horse --[raced_at]--> Course
+-- 3. Horse --[raced_at]--> Course（冗長化カラム使用、races JOIN 不要）
 SELECT
     re.horse_cd AS source_cd,
     'horse' AS source_type,
-    r.course_cd || '-' || r.track_cd || '-' || r.distance AS target_cd,
+    re.course_cd || '-' || re.track_cd || '-' || re.distance AS target_cd,
     'course' AS target_type,
     'raced_at' AS relation_type,
     COUNT(*)::numeric AS weight,
@@ -151,10 +154,12 @@ SELECT
         'avg_pos', AVG(re.post_final_position)
     ) AS edge_attr
 FROM race_entries re
-JOIN races r ON re.race_id = r.race_id
-WHERE re.post_final_position IS NOT NULL
-GROUP BY re.horse_cd, r.course_cd, r.track_cd, r.distance;
+WHERE re.data_division IN ('7', '6')    -- JRA のみ
+  AND re.post_final_position > 0
+GROUP BY re.horse_cd, re.course_cd, re.track_cd, re.distance;
 ```
+
+> **設計注記**: 「Horse --[raced_at]--> Course」サブクエリは `race_entries` の冗長化カラム（`course_cd`, `track_cd`, `distance`）を直接使用しており、`races` テーブルとの JOIN は不要である。
 
 **使用ケース**:
 
@@ -193,7 +198,7 @@ CREATE VIEW v_graph_competition_edges AS
 SELECT
     winner.horse_cd AS source_cd,
     loser.horse_cd AS target_cd,
-    'beat' AS relation_type,
+    'beat'::text AS relation_type,
     (loser.post_final_position - winner.post_final_position)::numeric AS weight,
     jsonb_build_object(
         'race_id', winner.race_id,
@@ -207,8 +212,10 @@ FROM race_entries winner
 JOIN race_entries loser ON winner.race_id = loser.race_id
     AND winner.post_final_position < loser.post_final_position
 JOIN races r ON winner.race_id = r.race_id
-WHERE winner.post_final_position IS NOT NULL
-  AND loser.post_final_position IS NOT NULL;
+WHERE winner.data_division IN ('7', '6')    -- JRA のみ
+  AND loser.data_division IN ('7', '6')     -- JRA のみ
+  AND winner.post_final_position > 0
+  AND loser.post_final_position > 0;
 
 -- 使用例: 特定期間の対戦関係を取得
 SELECT * FROM v_graph_competition_edges
@@ -247,6 +254,7 @@ WHERE edge_attr->>'race_id' LIKE '2026%';
 
 ## 関連ドキュメント
 
-- [30-views-analysis.md](30-views-analysis.md): 分析用VIEW（前走データ・統計）
+- [30-views-analysis.md](30-views-analysis.md): 分析用VIEW（前走データ・ML用ビュー）
+- [34-materialized-views.md](34-materialized-views.md): マテリアライズドビュー・SQL関数定義
 - [32-query-patterns.md](32-query-patterns.md): 頻出クエリパターン
 - [13-tables-auxiliary.md](13-tables-auxiliary.md): 血統閉包テーブル（`pedigree_closure`）

@@ -352,7 +352,7 @@ CREATE TABLE IF NOT EXISTS race_entries (
     running_style_type VARCHAR(1),
     odds DECIMAL(10, 2),                 -- 単勝オッズ（倍率）。JV-Data は10倍の値を ETL で ÷10
     popularity INTEGER,
-    odds_anomaly VARCHAR(10),            -- オッズ異常検知結果（'drop'→急落, 'surge'→急騰, NULL→正常）
+    odds_anomaly JSONB,                  -- オッズ異常検知結果（JSONB: type, change_rate_60_30, acceleration 等）
     post_finish_order INTEGER,
     post_final_position INTEGER,
     post_is_dead_heat BOOLEAN DEFAULT FALSE,

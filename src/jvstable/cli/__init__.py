@@ -37,6 +37,7 @@ if _IS_WINDOWS:
     from jvstable.data_loader import DataLoader
 
     from .load_data import load_data
+    from .probe_odds import probe_odds
     from .realtime import realtime
 
 __all__ = [
@@ -66,7 +67,7 @@ __all__ = [
 
 # Windows専用シンボルを__all__に追加
 if _IS_WINDOWS:
-    __all__ += ["load_data", "realtime", "DataLoader"]
+    __all__ += ["load_data", "probe_odds", "realtime", "DataLoader"]
 
 
 def main() -> None:
@@ -409,6 +410,46 @@ def main() -> None:
             func=lambda args: realtime(  # ty: ignore[call-non-callable]
                 target_date=getattr(args, "target_date", None),
                 race_id=getattr(args, "race_id", None),
+                log_file=getattr(args, "log_file", None),
+                once=getattr(args, "once", False),
+            ),
+        )
+
+        # probe-oddsコマンド（Windows専用: JV-Link COM依存）
+        probe_odds_parser = subparsers.add_parser(
+            "probe-odds",
+            help="JRA 中間オッズ発行間隔を観測する（6点キャプチャ設計の前提検証）",
+        )
+        probe_odds_parser.add_argument(
+            "--target-date",
+            help="対象日（YYYY-MM-DD形式）。省略時は実行日当日",
+        )
+        probe_odds_parser.add_argument(
+            "--interval",
+            type=int,
+            default=10,
+            help="ポーリング間隔（分）。既定: 10",
+        )
+        probe_odds_parser.add_argument(
+            "--output-dir",
+            default="data/probe",
+            help="出力先ディレクトリ。既定: data/probe",
+        )
+        probe_odds_parser.add_argument(
+            "--log-file",
+            default="logs/probe-odds.log",
+            help="ログ出力先ファイルパス（既定: logs/probe-odds.log）",
+        )
+        probe_odds_parser.add_argument(
+            "--once",
+            action="store_true",
+            help="ポーリングせず1回だけ実行して終了",
+        )
+        probe_odds_parser.set_defaults(
+            func=lambda args: probe_odds(  # ty: ignore[call-non-callable]
+                target_date=getattr(args, "target_date", None),
+                interval_min=getattr(args, "interval", 10),
+                output_dir=getattr(args, "output_dir", "data/probe"),
                 log_file=getattr(args, "log_file", None),
                 once=getattr(args, "once", False),
             ),

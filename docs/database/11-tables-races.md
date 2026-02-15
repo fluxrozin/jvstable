@@ -203,7 +203,7 @@ CREATE TABLE race_entries (
     -- オッズ・人気
     odds DECIMAL(10, 2),                  -- 単勝オッズ（999.9倍。出走取消時は初期値）
     popularity INTEGER,                   -- 単勝人気順（出走取消時は初期値）
-    odds_anomaly VARCHAR(10),             -- オッズ異常検知結果（'drop':急落, 'surge':急騰, NULL:正常）
+    odds_anomaly JSONB,                   -- オッズ異常検知結果（JSONB: type, change_rate_60_30, acceleration 等。詳細は 10-realtime-command.md §6.3 参照）
 
     -- ============================================
     -- 事後情報（post_プレフィックス）

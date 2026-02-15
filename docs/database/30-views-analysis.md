@@ -19,6 +19,16 @@
 
 機械学習の学習データ作成時、出走取消・除外などの異常データを除外するVIEWである。
 
+> **⚠ 破壊的変更**: 旧定義は `exception_cd = '0'` のみでフィルタしており、地方・海外を含む全データソースを返していた。新定義では `data_division IN ('7','6')` を追加し、**JRA の確定＋速報データに限定**する。地方・海外の正常出走が必要な場合は `race_entries` テーブルを直接参照すること。
+
+**フィルタ条件:**
+
+| 条件 | 目的 |
+|------|------|
+| `data_division IN ('7', '6')` | JRA 確定＋速報データのみ（地方・海外除外） |
+| `is_cancelled = false` | 出走取消を除外 |
+| `exception_cd = '0'` | 異常なし（正常完走）のみ |
+
 **異常区分（exception_cd）の扱い**:
 
 | exception_cd | 状態 | 前走扱い | 理由 |
@@ -36,7 +46,9 @@
 CREATE VIEW v_race_entries_valid AS
 SELECT *
 FROM race_entries
-WHERE exception_cd = '0';
+WHERE data_division IN ('7', '6')
+  AND is_cancelled = false
+  AND exception_cd = '0';
 
 -- 使用例: 正常完走のみを対象とした前走データ取得
 SELECT *
@@ -63,6 +75,14 @@ LIMIT 5;
 | `5` (失格) | レース後処分 | **対象** | 物理的には完走している |
 | `6` (落馬再騎乗) | 完走 | **対象** | 落馬後に再騎乗し完走している |
 | `7` (降着) | レース後の着順変更 | **対象** | 物理的には完走している |
+
+**フィルタ条件:**
+
+| 条件 | 目的 |
+|------|------|
+| `data_division IN ('7', '6')` | JRA 確定＋速報データのみ |
+| `is_cancelled = false` | 出走取消を除外 |
+| `exception_cd IN ('0','4','5','6','7')` | レース前離脱（取消・除外）を除き、完走・中止・失格・落馬再騎乗・降着は含む |
 
 ```sql
 CREATE VIEW v_horse_previous_races AS
@@ -93,15 +113,18 @@ SELECT
     re.post_position_4c,
     re.post_last_3f_time,
     re.post_speed_figure,
+    re.post_speed_figure_nishida,      -- 西田式スピード指数
     re.post_pace_position_4c_ratio,
     re.exception_cd
 FROM race_entries re
 JOIN races r ON re.race_id = r.race_id  -- race_name, grade_cd, weather_cd のために必要
-WHERE (re.exception_cd IS NULL OR re.exception_cd IN ('0', '4', '5', '6', '7'))
+WHERE re.data_division IN ('7', '6')    -- JRA 確定＋速報のみ
+  AND re.is_cancelled = false
+  AND (re.exception_cd IS NULL OR re.exception_cd IN ('0', '4', '5', '6', '7'))
 ORDER BY re.race_date DESC;
 ```
 
-> **設計注記**: `race_date`, `course_cd`, `distance`, `track_cd`, `track_condition_cd` は `race_entries` の冗長化カラムから取得している。`races` テーブルとの JOIN は `race_name`, `grade_cd`, `weather_cd` の取得のためにのみ必要である。
+> **設計注記**: `race_date`, `course_cd`, `distance`, `track_cd`, `track_condition_cd` は `race_entries` の冗長化カラムから取得している。`races` テーブルとの JOIN は `race_name`, `grade_cd`, `weather_cd` の取得のためにのみ必要である。`post_speed_figure_nishida`（西田式スピード指数）はスクレイピングで取得した外部指数であり、`post_speed_figure` と合わせて前走分析に使用する。
 
 ---
 
@@ -109,22 +132,32 @@ ORDER BY re.race_date DESC;
 
 出馬表取得時に血統データも同時に取得するためのVIEWである。
 
+**フィルタ条件:**
+
+| 条件 | 目的 |
+|------|------|
+| `data_division IN ('7', '6')` | JRA 確定＋速報データのみ |
+| `horse_cd != '0000000000'` | プレースホルダ馬を除外 |
+
 ```sql
 CREATE VIEW v_race_entries_with_pedigree AS
 SELECT
     re.*,
+    -- 1代目（親）
     h.sire_cd,
     h.sire_name,
     h.dam_cd,
     h.dam_name,
     h.dam_sire_cd,
     h.dam_sire_name,
+    -- 2代目（祖父母）
     h.sire_sire_cd,
     h.sire_sire_name,
     h.sire_dam_cd,
     h.sire_dam_name,
     h.dam_dam_cd,
     h.dam_dam_name,
+    -- 3代目（曾祖父母）: 8頭分
     h.sire_sire_sire_cd,
     h.sire_sire_sire_name,
     h.sire_sire_dam_cd,
@@ -142,7 +175,9 @@ SELECT
     h.dam_dam_dam_cd,
     h.dam_dam_dam_name
 FROM race_entries re
-JOIN horses h ON re.horse_cd = h.horse_cd;
+JOIN horses h ON re.horse_cd = h.horse_cd
+WHERE re.data_division IN ('7', '6')    -- JRA 確定＋速報のみ
+  AND re.horse_cd != '0000000000';      -- プレースホルダ除外
 ```
 
 **使用例**:
@@ -230,26 +265,50 @@ FROM v_horse_race_sequence;
 
 ---
 
-## 5. 出走馬総合特徴量VIEW（LightGBM向け）
+## 5. ML用ビュー（3層構造）
 
-出走馬の基本情報・統計・血統・レースレベル特徴量・前走5走フラット展開を1クエリで取得可能にする統合VIEWである。LightGBM等の勾配ブースティングモデルに直接投入可能なフラットDataFrameを生成する。
+機械学習モデルに投入する特徴量を段階的に構築する 3 層構造の VIEW である。**特徴量（レース前に利用可能な情報）とラベル（レース後に確定する情報）を明確に分離**する。
+
+### 5-1. v_ml_features（特徴量ビュー）
+
+レース前に利用可能な情報のみを含む。推論時（予測対象レース）に使用する。
 
 **構成要素:**
 
-| セクション | ソース | カラム数 | 説明 |
-|-----------|--------|---------|------|
-| 出走馬基本情報 | `race_entries` | 27 | 基本情報＋事後情報＋冗長カラム |
-| レースレベル特徴量 | `mv_ml_features` | 6 | 天候・ラップタイム |
-| 血統情報 | `horses` | 5 | 父・母・BMS・父父・品種 |
-| 馬統計 | `mv_horse_statistics` | 4 | 出走数・勝率・連対率・複勝率 |
-| 騎手統計 | `mv_jockey_statistics` | 3 | 出走数・勝率・連対率 |
-| 調教師統計 | `mv_trainer_statistics` | 3 | 出走数・勝率・複勝率 |
-| 騎手×調教師コンビ統計 | `mv_jockey_trainer_statistics` | 2 | 出走数・勝率 |
-| 騎手コース統計 | `mv_jockey_course_statistics` | 2 | 出走数・勝率 |
-| BMS統計 | `mv_broodmare_sire_statistics` | 4 | 出走数・勝率・複勝率・平均着順 |
-| 前走1（最新） | `race_entries` LATERAL | 12 | 着順・タイム・上3F・指数・着差・オッズ・人気・距離・トラック・馬場・斤量・間隔 |
-| 前走2 | `race_entries` LATERAL | 7 | 着順・タイム・上3F・指数・距離・トラック・間隔 |
-| 前走3〜5 | `race_entries` LATERAL | 各3 | 着順・タイム・指数 |
+| セクション | ソース | 説明 |
+|-----------|--------|------|
+| 出走馬基本情報 | `race_entries` | 馬番・枠番・斤量・馬体重・オッズ・人気・前走間隔等 |
+| レースレベル特徴量 | `mv_ml_features` | ラップタイム・天候・馬場状態・グレード等 |
+| 血統情報 | `horses` | 父・母・BMS・父父・品種 |
+| 馬統計 | `mv_horse_statistics` | 出走数・勝率・連対率・複勝率 |
+| 騎手統計 | `mv_jockey_statistics` | 出走数・勝率・連対率 |
+| 調教師統計 | `mv_trainer_statistics` | 出走数・勝率・複勝率 |
+| 騎手×調教師コンビ統計 | `mv_jockey_trainer_statistics` | 出走数・勝率 |
+| 騎手コース統計 | `mv_jockey_course_statistics` | 出走数・勝率 |
+| BMS統計 | `mv_broodmare_sire_statistics` | 出走数・勝率・複勝率・平均着順 |
+| 前走1〜5 | `race_entries` LATERAL | 着順・タイム・上3F・指数・着差・距離等 |
+
+```sql
+-- 使用例: 特定レースの特徴量取得（推論時）
+SELECT *
+FROM v_ml_features
+WHERE race_id = :race_id;
+```
+
+### 5-2. v_ml_train_dataset（学習データセットビュー）
+
+`v_ml_features` に**ラベル**（`post_final_position`, `post_time_sec` 等の事後情報）を追加したもの。学習時に使用する。
+
+```sql
+-- 使用例: 学習データ取得（特定期間）
+SELECT *
+FROM v_ml_train_dataset
+WHERE race_date BETWEEN '2020-01-01' AND '2025-12-31';
+```
+
+### 5-3. v_ml_entry_all_features_legacy（後方互換）
+
+旧 `v_ml_entry_all_features` と互換性を保つビューである。`v_ml_train_dataset` のエイリアスとして定義されている。新規実装では `v_ml_features`（推論時）または `v_ml_train_dataset`（学習時）を使用すること。
 
 **JOIN構造:**
 
@@ -268,21 +327,7 @@ race_entries re
 ├── LEFT JOIN LATERAL p3 (前走3, p2依存)
 ├── LEFT JOIN LATERAL p4 (前走4, p3依存)
 └── LEFT JOIN LATERAL p5 (前走5, p4依存)
-WHERE is_cancelled = FALSE
-```
-
-**使用例:**
-
-```sql
--- LightGBM用学習データ取得（特定期間）
-SELECT *
-FROM v_ml_entry_all_features
-WHERE race_date BETWEEN '2020-01-01' AND '2025-12-31';
-
--- 特定レースの全出走馬の特徴量取得（推論時）
-SELECT *
-FROM v_ml_entry_all_features
-WHERE race_id = :race_id;
+WHERE is_cancelled = FALSE AND data_division IN ('7', '6')
 ```
 
 **パフォーマンス特性:**
@@ -297,16 +342,18 @@ WHERE race_id = :race_id;
 
 | # | ビュー名 | 種別 | 設計書 | 概要 |
 |---|---------|------|--------|------|
-| 1 | `v_race_entries_valid` | VIEW | 本ドキュメント §1 | 正常出走（`exception_cd = '0'`）のみ |
-| 2 | `v_horse_previous_races` | VIEW | 本ドキュメント §2 | 前走データフィルタリング |
-| 3 | `v_race_entries_with_pedigree` | VIEW | 本ドキュメント §3 | 出馬表 + 血統データ |
+| 1 | `v_race_entries_valid` | VIEW | 本ドキュメント §1 | JRA 正常出走のみ（`data_division` + `exception_cd = '0'`） |
+| 2 | `v_horse_previous_races` | VIEW | 本ドキュメント §2 | 前走データフィルタリング（JRA + 取消除外を除外） |
+| 3 | `v_race_entries_with_pedigree` | VIEW | 本ドキュメント §3 | 出馬表 + 3代血統データ（JRA + プレースホルダ除外） |
 | 4 | `v_horse_race_sequence` | VIEW | 本ドキュメント §4 | Deep Learning 用シーケンス |
-| 5 | `v_ml_entry_all_features` | VIEW | 本ドキュメント §5 | LightGBM 用出走馬総合特徴量 |
-| 6 | `v_graph_pedigree_edges` | VIEW | [31-views-graph.md](31-views-graph.md) §1 | 血統グラフエッジ |
-| 7 | `v_graph_human_edges` | VIEW | [31-views-graph.md](31-views-graph.md) §2 | 人脈グラフエッジ |
-| 8 | `v_graph_hetero_edges` | VIEW | [31-views-graph.md](31-views-graph.md) §3 | 異質グラフエッジ |
-| 9 | `v_graph_competition_edges` | VIEW | [31-views-graph.md](31-views-graph.md) §4 | 競走関係グラフエッジ |
-| 10 | `v_race_external_ids` | VIEW | 本ドキュメント §6 | 外部サイト用レースID変換 |
+| 5 | `v_ml_features` | VIEW | 本ドキュメント §5-1 | ML 特徴量（レース前情報のみ、推論用） |
+| 6 | `v_ml_train_dataset` | VIEW | 本ドキュメント §5-2 | ML 学習データセット（特徴量 + ラベル） |
+| 7 | `v_ml_entry_all_features_legacy` | VIEW | 本ドキュメント §5-3 | 旧 `v_ml_entry_all_features` の後方互換 |
+| 8 | `v_graph_pedigree_edges` | VIEW | [31-views-graph.md](31-views-graph.md) §1 | 血統グラフエッジ |
+| 9 | `v_graph_human_edges` | VIEW | [31-views-graph.md](31-views-graph.md) §2 | 人脈グラフエッジ |
+| 10 | `v_graph_hetero_edges` | VIEW | [31-views-graph.md](31-views-graph.md) §3 | 異質グラフエッジ |
+| 11 | `v_graph_competition_edges` | VIEW | [31-views-graph.md](31-views-graph.md) §4 | 競走関係グラフエッジ |
+| 12 | `v_race_external_ids` | VIEW | 本ドキュメント §6 | 外部サイト用レースID変換 |
 
 ---
 
@@ -417,5 +464,6 @@ WHERE race_date = '2026-02-10';
 ## 関連ドキュメント
 
 - [31-views-graph.md](31-views-graph.md): グラフ構造用VIEW（血統・人間関係・競争グラフ）
+- [34-materialized-views.md](34-materialized-views.md): マテリアライズドビュー・SQL関数定義
 - [32-query-patterns.md](32-query-patterns.md): 頻出クエリパターン
-- [50-ml-features.md](50-ml-features.md): 機械学習向け特徴量・マテリアライズドビュー
+- [50-ml-features.md](50-ml-features.md): 機械学習向け特徴量

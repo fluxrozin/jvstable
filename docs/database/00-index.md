@@ -36,9 +36,10 @@
 
 | ファイル | 内容 |
 |---------|------|
-| [30-views-analysis.md](30-views-analysis.md) | 分析用ビュー（前走データ・統計） |
+| [30-views-analysis.md](30-views-analysis.md) | 分析用ビュー（前走データ・ML用ビュー） |
 | [31-views-graph.md](31-views-graph.md) | グラフ構造用ビュー（血統・人間関係・競争グラフ） |
 | [32-query-patterns.md](32-query-patterns.md) | 参照クエリパターン（出馬表・前走・血統・オッズ） |
+| [34-materialized-views.md](34-materialized-views.md) | マテリアライズドビュー・SQL関数定義（統計MV・ML用MV・更新プロシージャ） |
 
 ### ETL・データ変換
 
@@ -83,6 +84,7 @@
 | ファイル | 内容 |
 |---------|------|
 | `init.sql` | データベース初期化スクリプト |
+| `views.sql` | VIEW・MV・SQL関数・プロシージャ定義 |
 | `indexes.sql` | インデックス定義 |
 | `seeds/code_masters.sql` | コードマスタ初期データ |
 | `jsonb/*.schema.json` | JSONB カラム用 JSON Schema |

@@ -1,17 +1,27 @@
 -- jvstable 分析用VIEW定義（テーブル作成後に実行）
--- 設計書: docs/database/30-views-analysis.md
+-- 設計書: docs/database/30-views-analysis.md, docs/database/34-materialized-views.md
 -- 実行順: init-db → load-data（任意） → 本ファイル
+--
+-- 共通ベースライン条件（再設計書 §2.2）:
+--   WHERE data_division IN ('7', '6')   -- JRA 確定＋速報のみ
+--     AND is_cancelled = false
+--     AND post_final_position > 0       -- 統計 MV 用（有効出走のみ）
+--     AND horse_cd != '0000000000'      -- プレースホルダ除外
 
 -- =============================================================================
 -- 1. 正常な出走のみをフィルタリングするVIEW
 -- =============================================================================
--- 機械学習の学習データ作成時、出走取消・除外などの異常データを除外するVIEW
--- 異常区分（exception_cd）: '0'（異常なし）のみを対象とする
+-- ⚠ 破壊的変更（再設計書 §2.4.1）:
+--   旧定義は exception_cd = '0' のみでフィルタしており、地方・海外を含む全データソースを返していた。
+--   新定義では data_division IN ('7','6') を追加し、JRA の確定＋速報データに限定する。
+--   地方・海外の正常出走が必要な場合は race_entries テーブルを直接参照すること。
 
 CREATE OR REPLACE VIEW v_race_entries_valid AS
 SELECT *
 FROM race_entries
-WHERE exception_cd = '0';
+WHERE data_division IN ('7', '6')
+  AND is_cancelled = false
+  AND exception_cd = '0';
 
 -- =============================================================================
 -- 2. 前走データフィルタリングVIEW
@@ -26,8 +36,12 @@ WHERE exception_cd = '0';
 --   - '5'（失格）: レース後処分 → 対象（物理的には完走している）
 --   - '6'（落馬再騎乗）: 完走 → 対象
 --   - '7'（降着）: レース後の着順変更 → 対象（物理的には完走している）
+--
+-- ⚠ カラム追加のため DROP → CREATE が必要（CREATE OR REPLACE ではカラム変更不可）
+-- CASCADE で v_horse_race_sequence も自動削除される（直後に再作成）
 
-CREATE OR REPLACE VIEW v_horse_previous_races AS
+DROP VIEW IF EXISTS v_horse_previous_races CASCADE;
+CREATE VIEW v_horse_previous_races AS
 SELECT
     re.horse_cd,
     re.race_date,                      -- 冗長化カラム（races から同期済み）
@@ -55,11 +69,14 @@ SELECT
     re.post_position_4c,
     re.post_last_3f_time,
     re.post_speed_figure,
+    re.post_speed_figure_nishida,      -- 再設計書 §2.4.2 で追加
     re.post_pace_position_4c_ratio,
     re.exception_cd
 FROM race_entries re
 JOIN races r ON re.race_id = r.race_id  -- race_name, grade_cd, weather_cd のために必要
-WHERE (re.exception_cd IS NULL OR re.exception_cd IN ('0', '4', '5', '6', '7'))
+WHERE re.data_division IN ('7', '6')    -- JRA 確定＋速報のみ
+  AND re.is_cancelled = false
+  AND (re.exception_cd IS NULL OR re.exception_cd IN ('0', '4', '5', '6', '7'))
 ORDER BY re.race_date DESC;
 
 -- =============================================================================
@@ -77,12 +94,14 @@ SELECT
     h.dam_name,
     h.dam_sire_cd,
     h.dam_sire_name,
+    -- 2代目（祖父母）
     h.sire_sire_cd,
     h.sire_sire_name,
     h.sire_dam_cd,
     h.sire_dam_name,
     h.dam_dam_cd,
     h.dam_dam_name,
+    -- 3代目（曾祖父母）: 8頭分
     h.sire_sire_sire_cd,
     h.sire_sire_sire_name,
     h.sire_sire_dam_cd,
@@ -100,7 +119,9 @@ SELECT
     h.dam_dam_dam_cd,
     h.dam_dam_dam_name
 FROM race_entries re
-JOIN horses h ON re.horse_cd = h.horse_cd;
+JOIN horses h ON re.horse_cd = h.horse_cd
+WHERE re.data_division IN ('7', '6')    -- JRA 確定＋速報のみ
+  AND re.horse_cd != '0000000000';      -- プレースホルダ除外
 
 -- =============================================================================
 -- 4. Deep Learning用シーケンスVIEW
@@ -201,6 +222,7 @@ SELECT
     COUNT(*)::numeric AS weight
 FROM race_entries
 WHERE jockey_cd IS NOT NULL AND trainer_cd IS NOT NULL
+  AND data_division IN ('7', '6')       -- JRA のみ
 GROUP BY jockey_cd, trainer_cd;
 
 -- 5.3 異質グラフエッジ
@@ -218,6 +240,7 @@ SELECT
     NULL::jsonb AS edge_attr
 FROM race_entries
 WHERE jockey_cd IS NOT NULL
+  AND data_division IN ('7', '6')       -- JRA のみ
 GROUP BY horse_cd, jockey_cd
 
 UNION ALL
@@ -233,6 +256,7 @@ SELECT
     NULL::jsonb AS edge_attr
 FROM race_entries
 WHERE trainer_cd IS NOT NULL
+  AND data_division IN ('7', '6')       -- JRA のみ
 GROUP BY horse_cd, trainer_cd
 
 UNION ALL
@@ -241,7 +265,7 @@ UNION ALL
 SELECT
     re.horse_cd AS source_cd,
     'horse' AS source_type,
-    r.course_cd || '-' || r.track_cd || '-' || r.distance AS target_cd,
+    re.course_cd || '-' || re.track_cd || '-' || re.distance AS target_cd,
     'course' AS target_type,
     'raced_at' AS relation_type,
     COUNT(*)::numeric AS weight,
@@ -250,9 +274,9 @@ SELECT
         'avg_pos', AVG(re.post_final_position)
     ) AS edge_attr
 FROM race_entries re
-JOIN races r ON re.race_id = r.race_id
-WHERE re.post_final_position IS NOT NULL
-GROUP BY re.horse_cd, r.course_cd, r.track_cd, r.distance;
+WHERE re.data_division IN ('7', '6')    -- JRA のみ
+  AND re.post_final_position > 0
+GROUP BY re.horse_cd, re.course_cd, re.track_cd, re.distance;
 
 -- 5.4 競走関係グラフエッジ
 -- 「誰が誰に勝ったか」という対戦関係（Competition Graph）のエッジリスト
@@ -261,12 +285,16 @@ GROUP BY re.horse_cd, r.course_cd, r.track_cd, r.distance;
 --   - WHERE句なしの SELECT * は全年度の自己結合となり、極めて重い
 --   - 必ず race_id / edge_attr->>'race_id' / edge_attr->>'grade_cd' 等でフィルタすること
 --   - 大規模取得が必要な場合は MATERIALIZED VIEW化 または関数化を検討すること
+--
+-- 注意: edge_attr の track_condition_cd は races.track_condition_cd（芝馬場状態コード）を
+-- 使用している。ダートレースでは races.track_moisture が該当するが、現行設計からの
+-- 継承であり、将来的に track_cd に応じた分岐を検討すること。
 
 CREATE OR REPLACE VIEW v_graph_competition_edges AS
 SELECT
     winner.horse_cd AS source_cd,
     loser.horse_cd AS target_cd,
-    'beat' AS relation_type,
+    'beat'::text AS relation_type,
     (loser.post_final_position - winner.post_final_position)::numeric AS weight,
     jsonb_build_object(
         'race_id', winner.race_id,
@@ -280,8 +308,10 @@ FROM race_entries winner
 JOIN race_entries loser ON winner.race_id = loser.race_id
     AND winner.post_final_position < loser.post_final_position
 JOIN races r ON winner.race_id = r.race_id
-WHERE winner.post_final_position IS NOT NULL
-  AND loser.post_final_position IS NOT NULL;
+WHERE winner.data_division IN ('7', '6')    -- JRA のみ
+  AND loser.data_division IN ('7', '6')     -- JRA のみ
+  AND winner.post_final_position > 0
+  AND loser.post_final_position > 0;
 
 -- =============================================================================
 -- 5.5 外部サイト用レースID変換VIEW
@@ -347,10 +377,18 @@ WHERE course_cd IN ('01','02','03','04','05','06','07','08','09','10')
 -- 6. 統計マテリアライズドビュー
 -- =============================================================================
 -- 統計データはrace_entriesテーブルから集計可能なため、マテリアライズドビューとして実装する。
+-- 再設計書 §2.3 に基づき、全 MV にベースライン条件を適用する。
 -- 設計書: docs/database/13-tables-auxiliary.md, docs/database/50-ml-features.md
 
--- 6-0. mv_ml_features（機械学習用フラットビュー）
--- JSONB・配列を数値カラムに展開し、Pandas/LightGBM等で直接読み込み可能にする。設計書: 50-ml-features.md
+-- 廃止 MV の DROP（CURRENT_DATE 依存、再設計書 §2.3.2）
+-- 既存 DB に残っている場合に備えて apply-views 実行時にも安全に DROP する
+DROP MATERIALIZED VIEW IF EXISTS mv_horse_statistics_recent CASCADE;
+DROP MATERIALIZED VIEW IF EXISTS mv_jockey_statistics_period CASCADE;
+
+-- 6-0. mv_ml_features（機械学習用レースレベル特徴量）
+-- races テーブルの JSONB・配列・VARCHAR を数値カラムに展開し、
+-- Pandas/LightGBM 等で直接読み込み可能にする。
+-- 再設計書 §2.3.3: JRA 10 場限定、新カラム追加、corner_*_pos 削除
 CREATE MATERIALIZED VIEW IF NOT EXISTS mv_ml_features AS
 SELECT
     r.race_id,
@@ -360,42 +398,35 @@ SELECT
     r.track_cd,
     r.weather_cd,
     r.track_condition_cd,
+    r.grade_cd,
+    r.race_type,
+    r.entry_count,
+    r.starter_count,
+    EXTRACT(HOUR FROM r.start_time_value) * 60
+        + EXTRACT(MINUTE FROM r.start_time_value)  AS start_time_minutes,
+    (r.post_first_3f_time)::numeric(4,1) / 10.0    AS post_first_3f_time,
+    (r.post_last_3f_time)::numeric(4,1) / 10.0     AS race_last_3f_time,
 
-    -- ラップタイムの展開（NUMERIC[]配列から個別カラムへ）
-    r.post_lap_time[1] AS lap_time_01,
-    r.post_lap_time[2] AS lap_time_02,
-    r.post_lap_time[3] AS lap_time_03,
-    r.post_lap_time[4] AS lap_time_04,
-    r.post_lap_time[5] AS lap_time_05,
-    r.post_lap_time[6] AS lap_time_06,
-    r.post_lap_time[7] AS lap_time_07,
-    r.post_lap_time[8] AS lap_time_08,
-    r.post_lap_time[9] AS lap_time_09,
+    -- ラップタイムの展開（NUMERIC[]配列から個別カラムへ、10ハロン分）
+    r.post_lap_time[1]  AS lap_time_01,
+    r.post_lap_time[2]  AS lap_time_02,
+    r.post_lap_time[3]  AS lap_time_03,
+    r.post_lap_time[4]  AS lap_time_04,
+    r.post_lap_time[5]  AS lap_time_05,
+    r.post_lap_time[6]  AS lap_time_06,
+    r.post_lap_time[7]  AS lap_time_07,
+    r.post_lap_time[8]  AS lap_time_08,
+    r.post_lap_time[9]  AS lap_time_09,
     r.post_lap_time[10] AS lap_time_10,
 
-    -- コーナー通過順位の展開（JSONB: 実データはオブジェクト配列 {corner,syukaisu,jyuni}）
-    (CASE WHEN jsonb_typeof(r.post_corner_info->0) = 'object'
-          THEN (r.post_corner_info->0->>'corner')::INTEGER
-          ELSE (r.post_corner_info->>0)::INTEGER END) AS corner_1_pos,
-    (CASE WHEN jsonb_typeof(r.post_corner_info->1) = 'object'
-          THEN (r.post_corner_info->1->>'corner')::INTEGER
-          ELSE (r.post_corner_info->>1)::INTEGER END) AS corner_2_pos,
-    (CASE WHEN jsonb_typeof(r.post_corner_info->2) = 'object'
-          THEN (r.post_corner_info->2->>'corner')::INTEGER
-          ELSE (r.post_corner_info->>2)::INTEGER END) AS corner_3_pos,
-    (CASE WHEN jsonb_typeof(r.post_corner_info->3) = 'object'
-          THEN (r.post_corner_info->3->>'corner')::INTEGER
-          ELSE (r.post_corner_info->>3)::INTEGER END) AS corner_4_pos,
-
-    -- 払い戻し情報の展開（JSONB配列から個別カラムへ）
+    -- 払い戻し情報の展開（JSONB配列から個別カラムへ、3着まで）
     (r.post_prize_money->>0)::DECIMAL(12, 0) AS prize_money_1st,
     (r.post_prize_money->>1)::DECIMAL(12, 0) AS prize_money_2nd,
-    (r.post_prize_money->>2)::DECIMAL(12, 0) AS prize_money_3rd,
-    (r.post_prize_money->>3)::DECIMAL(12, 0) AS prize_money_4th,
-    (r.post_prize_money->>4)::DECIMAL(12, 0) AS prize_money_5th
+    (r.post_prize_money->>2)::DECIMAL(12, 0) AS prize_money_3rd
 
 FROM races r
-WHERE r.post_lap_time IS NOT NULL;
+WHERE r.course_cd IN ('01','02','03','04','05','06','07','08','09','10')  -- JRA 10場限定
+  AND r.post_lap_time IS NOT NULL;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_ml_features_race_id ON mv_ml_features(race_id);
 CREATE INDEX IF NOT EXISTS idx_mv_ml_features_date ON mv_ml_features(race_date);
@@ -403,7 +434,7 @@ CREATE INDEX IF NOT EXISTS idx_mv_ml_features_course_date ON mv_ml_features(cour
 
 -- 6-1. mv_horse_statistics（馬統計情報）
 CREATE MATERIALIZED VIEW IF NOT EXISTS mv_horse_statistics AS
-SELECT 
+SELECT
     horse_cd,
     COUNT(*) AS total_starts,
     COUNT(*) FILTER (WHERE post_final_position = 1) AS total_wins,
@@ -414,7 +445,10 @@ SELECT
     ROUND(COUNT(*) FILTER (WHERE post_final_position <= 3)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS show_rate,
     MAX(race_date) AS last_race_date
 FROM race_entries
-WHERE post_final_position IS NOT NULL
+WHERE data_division IN ('7', '6')
+  AND is_cancelled = false
+  AND post_final_position > 0
+  AND horse_cd != '0000000000'
 GROUP BY horse_cd;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_horse_statistics_pk ON mv_horse_statistics(horse_cd);
@@ -423,7 +457,7 @@ CREATE INDEX IF NOT EXISTS idx_mv_horse_statistics_wins ON mv_horse_statistics(t
 -- 6-2. mv_jockey_statistics（騎手統計情報）
 -- race_entries の非正規化カラム（race_date 等）のみ使用するため races との JOIN は不要
 CREATE MATERIALIZED VIEW IF NOT EXISTS mv_jockey_statistics AS
-SELECT 
+SELECT
     jockey_cd,
     COUNT(*) AS total_starts,
     COUNT(*) FILTER (WHERE post_final_position = 1) AS total_wins,
@@ -434,7 +468,10 @@ SELECT
     ROUND(COUNT(*) FILTER (WHERE post_final_position <= 3)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS show_rate,
     MAX(race_date) AS last_race_date
 FROM race_entries
-WHERE post_final_position IS NOT NULL
+WHERE data_division IN ('7', '6')
+  AND is_cancelled = false
+  AND post_final_position > 0
+  AND horse_cd != '0000000000'
 GROUP BY jockey_cd;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_jockey_statistics_pk ON mv_jockey_statistics(jockey_cd);
@@ -443,7 +480,7 @@ CREATE INDEX IF NOT EXISTS idx_mv_jockey_statistics_wins ON mv_jockey_statistics
 -- 6-3. mv_trainer_statistics（調教師統計情報）
 -- race_entries の非正規化カラムのみ使用するため races との JOIN は不要
 CREATE MATERIALIZED VIEW IF NOT EXISTS mv_trainer_statistics AS
-SELECT 
+SELECT
     trainer_cd,
     COUNT(*) AS total_starts,
     COUNT(*) FILTER (WHERE post_final_position = 1) AS total_wins,
@@ -452,7 +489,10 @@ SELECT
     ROUND(COUNT(*) FILTER (WHERE post_final_position <= 3)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS show_rate,
     MAX(race_date) AS last_race_date
 FROM race_entries
-WHERE post_final_position IS NOT NULL
+WHERE data_division IN ('7', '6')
+  AND is_cancelled = false
+  AND post_final_position > 0
+  AND horse_cd != '0000000000'
 GROUP BY trainer_cd;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_trainer_statistics_pk ON mv_trainer_statistics(trainer_cd);
@@ -460,7 +500,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_trainer_statistics_pk ON mv_trainer_sta
 -- 6-4. mv_jockey_trainer_statistics（騎手×調教師コンビ統計）
 -- race_entries の非正規化カラムのみ使用するため races との JOIN は不要
 CREATE MATERIALIZED VIEW IF NOT EXISTS mv_jockey_trainer_statistics AS
-SELECT 
+SELECT
     jockey_cd,
     trainer_cd,
     COUNT(*) AS total_starts,
@@ -469,87 +509,41 @@ SELECT
     ROUND(COUNT(*) FILTER (WHERE post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
     MAX(race_date) AS last_race_date
 FROM race_entries
-WHERE post_final_position IS NOT NULL
+WHERE data_division IN ('7', '6')
+  AND is_cancelled = false
+  AND post_final_position > 0
+  AND horse_cd != '0000000000'
 GROUP BY jockey_cd, trainer_cd;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_jockey_trainer_statistics_pk ON mv_jockey_trainer_statistics(jockey_cd, trainer_cd);
 
 -- 6-5. mv_jockey_course_statistics（騎手別コース成績統計）
+-- 再設計書 §2.3.1: race_entries の冗長化カラム re.course_cd, re.track_cd を直接使用し、
+-- 不要な JOIN races を除去した（パフォーマンス改善）。JRA 10 場限定フィルタを追加。
 CREATE MATERIALIZED VIEW IF NOT EXISTS mv_jockey_course_statistics AS
 SELECT
     re.jockey_cd,
-    r.course_cd,
-    r.track_cd,
+    re.course_cd,
+    re.track_cd,
     COUNT(*) AS total_starts,
     COUNT(*) FILTER (WHERE re.post_final_position = 1) AS total_wins,
     COUNT(*) FILTER (WHERE re.post_final_position <= 3) AS total_top3,
     ROUND(COUNT(*) FILTER (WHERE re.post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
     MAX(re.race_date) AS last_race_date
 FROM race_entries re
-JOIN races r ON re.race_id = r.race_id
-WHERE re.post_final_position IS NOT NULL
-GROUP BY re.jockey_cd, r.course_cd, r.track_cd;
+WHERE re.data_division IN ('7', '6')
+  AND re.is_cancelled = false
+  AND re.post_final_position > 0
+  AND re.horse_cd != '0000000000'
+  AND re.course_cd IN ('01','02','03','04','05','06','07','08','09','10')  -- JRA 10場限定
+GROUP BY re.jockey_cd, re.course_cd, re.track_cd;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_jockey_course_statistics_pk ON mv_jockey_course_statistics(jockey_cd, course_cd, track_cd);
-
--- 6-6. mv_jockey_statistics_period（騎手期間別統計）
--- 騎手の直近30日/90日/365日の期間別統計を提供する。
--- race_entries の非正規化カラム（race_date）のみ使用するため races との JOIN は不要。
--- race_date はパーティションキーでもあり、期間フィルタでパーティションプルーニングが効く。
-CREATE MATERIALIZED VIEW IF NOT EXISTS mv_jockey_statistics_period AS
-SELECT 
-    jockey_cd,
-    '30days' AS period_type,
-    COUNT(*) AS total_starts,
-    COUNT(*) FILTER (WHERE post_final_position = 1) AS total_wins,
-    COUNT(*) FILTER (WHERE post_final_position <= 3) AS total_top3,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position <= 3)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS show_rate,
-    MAX(race_date) AS last_race_date
-FROM race_entries
-WHERE post_final_position IS NOT NULL
-  AND race_date >= CURRENT_DATE - INTERVAL '30 days'
-GROUP BY jockey_cd
-
-UNION ALL
-
-SELECT 
-    jockey_cd,
-    '90days' AS period_type,
-    COUNT(*) AS total_starts,
-    COUNT(*) FILTER (WHERE post_final_position = 1) AS total_wins,
-    COUNT(*) FILTER (WHERE post_final_position <= 3) AS total_top3,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position <= 3)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS show_rate,
-    MAX(race_date) AS last_race_date
-FROM race_entries
-WHERE post_final_position IS NOT NULL
-  AND race_date >= CURRENT_DATE - INTERVAL '90 days'
-GROUP BY jockey_cd
-
-UNION ALL
-
-SELECT 
-    jockey_cd,
-    '365days' AS period_type,
-    COUNT(*) AS total_starts,
-    COUNT(*) FILTER (WHERE post_final_position = 1) AS total_wins,
-    COUNT(*) FILTER (WHERE post_final_position <= 3) AS total_top3,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position <= 3)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS show_rate,
-    MAX(race_date) AS last_race_date
-FROM race_entries
-WHERE post_final_position IS NOT NULL
-  AND race_date >= CURRENT_DATE - INTERVAL '365 days'
-GROUP BY jockey_cd;
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_jockey_statistics_period_pk ON mv_jockey_statistics_period(jockey_cd, period_type);
-CREATE INDEX IF NOT EXISTS idx_mv_jockey_statistics_period_wins ON mv_jockey_statistics_period(period_type, total_wins DESC);
 
 -- 6-7. mv_broodmare_sire_statistics（母父（BMS）成績統計）
 -- 母父（Broodmare Sire、BMS）の成績統計を提供する。
 CREATE MATERIALIZED VIEW IF NOT EXISTS mv_broodmare_sire_statistics AS
-SELECT 
+SELECT
     h.dam_sire_cd AS broodmare_sire_cd,
     h.dam_sire_name AS broodmare_sire_name,
     COUNT(*) AS total_starts,
@@ -561,7 +555,10 @@ SELECT
     MAX(re.race_date) AS last_race_date
 FROM race_entries re
 JOIN horses h ON re.horse_cd = h.horse_cd
-WHERE re.post_final_position IS NOT NULL
+WHERE re.data_division IN ('7', '6')
+  AND re.is_cancelled = false
+  AND re.post_final_position > 0
+  AND re.horse_cd != '0000000000'
   AND h.dam_sire_cd IS NOT NULL
   AND h.dam_sire_cd <> '0000000000'
 GROUP BY h.dam_sire_cd, h.dam_sire_name;
@@ -572,7 +569,7 @@ CREATE INDEX IF NOT EXISTS idx_mv_broodmare_sire_statistics_wins ON mv_broodmare
 -- 6-9. mv_sire_statistics（種牡馬統計情報）
 -- 父馬（Sire）の産駒成績統計。mv_broodmare_sire_statistics（BMS）と対になる。
 CREATE MATERIALIZED VIEW IF NOT EXISTS mv_sire_statistics AS
-SELECT 
+SELECT
     h.sire_cd,
     h.sire_name,
     COUNT(*) AS total_starts,
@@ -585,7 +582,10 @@ SELECT
     MAX(re.race_date) AS last_race_date
 FROM race_entries re
 JOIN horses h ON re.horse_cd = h.horse_cd
-WHERE re.post_final_position IS NOT NULL
+WHERE re.data_division IN ('7', '6')
+  AND re.is_cancelled = false
+  AND re.post_final_position > 0
+  AND re.horse_cd != '0000000000'
   AND h.sire_cd IS NOT NULL
   AND h.sire_cd <> '0000000000'
 GROUP BY h.sire_cd, h.sire_name;
@@ -595,7 +595,7 @@ CREATE INDEX IF NOT EXISTS idx_mv_sire_statistics_wins ON mv_sire_statistics(tot
 
 -- 6-10. mv_horse_course_statistics（馬別コース成績統計）
 -- 馬のコース・トラック・距離カテゴリ別成績。コース適性は予測精度に直結する特徴量。
--- distance は 200m 刻みでカテゴリ化（1000-1200 → 1200, 1400 → 1400, ...）
+-- JRA 10 場限定フィルタを追加。
 CREATE MATERIALIZED VIEW IF NOT EXISTS mv_horse_course_statistics AS
 SELECT
     re.horse_cd,
@@ -610,71 +610,18 @@ SELECT
     AVG(re.post_final_position) AS avg_position,
     MAX(re.race_date) AS last_race_date
 FROM race_entries re
-WHERE re.post_final_position IS NOT NULL
-  AND re.course_cd IS NOT NULL
+WHERE re.data_division IN ('7', '6')
+  AND re.is_cancelled = false
+  AND re.post_final_position > 0
+  AND re.horse_cd != '0000000000'
+  AND re.course_cd IN ('01','02','03','04','05','06','07','08','09','10')  -- JRA 10場限定
 GROUP BY re.horse_cd, re.course_cd, re.track_cd, re.distance;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_horse_course_statistics_pk ON mv_horse_course_statistics(horse_cd, course_cd, track_cd, distance);
 CREATE INDEX IF NOT EXISTS idx_mv_horse_course_statistics_horse ON mv_horse_course_statistics(horse_cd);
 
--- 6-11. mv_horse_statistics_recent（馬直近成績統計）
--- 馬の直近30日/90日/365日の期間別統計。好調・不調の判定に利用。
--- mv_jockey_statistics_period と同一パターン。
-CREATE MATERIALIZED VIEW IF NOT EXISTS mv_horse_statistics_recent AS
-SELECT 
-    horse_cd,
-    '30days' AS period_type,
-    COUNT(*) AS total_starts,
-    COUNT(*) FILTER (WHERE post_final_position = 1) AS total_wins,
-    COUNT(*) FILTER (WHERE post_final_position <= 3) AS total_top3,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position <= 3)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS show_rate,
-    AVG(post_final_position) AS avg_position,
-    MAX(race_date) AS last_race_date
-FROM race_entries
-WHERE post_final_position IS NOT NULL
-  AND race_date >= CURRENT_DATE - INTERVAL '30 days'
-GROUP BY horse_cd
-
-UNION ALL
-
-SELECT 
-    horse_cd,
-    '90days' AS period_type,
-    COUNT(*) AS total_starts,
-    COUNT(*) FILTER (WHERE post_final_position = 1) AS total_wins,
-    COUNT(*) FILTER (WHERE post_final_position <= 3) AS total_top3,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position <= 3)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS show_rate,
-    AVG(post_final_position) AS avg_position,
-    MAX(race_date) AS last_race_date
-FROM race_entries
-WHERE post_final_position IS NOT NULL
-  AND race_date >= CURRENT_DATE - INTERVAL '90 days'
-GROUP BY horse_cd
-
-UNION ALL
-
-SELECT 
-    horse_cd,
-    '365days' AS period_type,
-    COUNT(*) AS total_starts,
-    COUNT(*) FILTER (WHERE post_final_position = 1) AS total_wins,
-    COUNT(*) FILTER (WHERE post_final_position <= 3) AS total_top3,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
-    ROUND(COUNT(*) FILTER (WHERE post_final_position <= 3)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS show_rate,
-    AVG(post_final_position) AS avg_position,
-    MAX(race_date) AS last_race_date
-FROM race_entries
-WHERE post_final_position IS NOT NULL
-  AND race_date >= CURRENT_DATE - INTERVAL '365 days'
-GROUP BY horse_cd;
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_horse_statistics_recent_pk ON mv_horse_statistics_recent(horse_cd, period_type);
-CREATE INDEX IF NOT EXISTS idx_mv_horse_statistics_recent_wins ON mv_horse_statistics_recent(period_type, total_wins DESC);
-
 -- 6-12. mv_trainer_course_statistics（調教師別コース成績統計）
--- 調教師のコース・トラック別成績。mv_jockey_course_statistics と同一パターン。
+-- 調教師のコース・トラック別成績。JRA 10 場限定フィルタを追加。
 CREATE MATERIALIZED VIEW IF NOT EXISTS mv_trainer_course_statistics AS
 SELECT
     re.trainer_cd,
@@ -686,16 +633,19 @@ SELECT
     ROUND(COUNT(*) FILTER (WHERE re.post_final_position = 1)::DECIMAL / NULLIF(COUNT(*), 0), 3) AS win_rate,
     MAX(re.race_date) AS last_race_date
 FROM race_entries re
-WHERE re.post_final_position IS NOT NULL
-  AND re.course_cd IS NOT NULL
+WHERE re.data_division IN ('7', '6')
+  AND re.is_cancelled = false
+  AND re.post_final_position > 0
+  AND re.horse_cd != '0000000000'
+  AND re.course_cd IN ('01','02','03','04','05','06','07','08','09','10')  -- JRA 10場限定
 GROUP BY re.trainer_cd, re.course_cd, re.track_cd;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_trainer_course_statistics_pk ON mv_trainer_course_statistics(trainer_cd, course_cd, track_cd);
 
 -- 6-13. mv_sire_course_statistics（種牡馬コース適性統計）
--- 種牡馬のコース・トラック・距離別産駒成績。
+-- 種牡馬のコース・トラック・距離別産駒成績。JRA 10 場限定フィルタを追加。
 CREATE MATERIALIZED VIEW IF NOT EXISTS mv_sire_course_statistics AS
-SELECT 
+SELECT
     h.sire_cd,
     re.course_cd,
     re.track_cd,
@@ -709,47 +659,300 @@ SELECT
     MAX(re.race_date) AS last_race_date
 FROM race_entries re
 JOIN horses h ON re.horse_cd = h.horse_cd
-WHERE re.post_final_position IS NOT NULL
+WHERE re.data_division IN ('7', '6')
+  AND re.is_cancelled = false
+  AND re.post_final_position > 0
+  AND re.horse_cd != '0000000000'
   AND h.sire_cd IS NOT NULL
   AND h.sire_cd <> '0000000000'
-  AND re.course_cd IS NOT NULL
+  AND re.course_cd IN ('01','02','03','04','05','06','07','08','09','10')  -- JRA 10場限定
 GROUP BY h.sire_cd, re.course_cd, re.track_cd, re.distance;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_sire_course_statistics_pk ON mv_sire_course_statistics(sire_cd, course_cd, track_cd, distance);
 CREATE INDEX IF NOT EXISTS idx_mv_sire_course_statistics_sire ON mv_sire_course_statistics(sire_cd);
 
 -- =============================================================================
--- 7. LightGBM用 出走馬総合特徴量VIEW
+-- 6-F. CURRENT_DATE 依存 MV の代替: SQL 関数（再設計書 §2.3.2）
 -- =============================================================================
--- 出走馬の基本情報 + 統計 + 血統 + レースレベル特徴量 + 前走5走フラット展開を
--- 1クエリで取得可能にする統合VIEW。
--- LightGBM等の勾配ブースティングモデルに直接投入可能なフラットDataFrameを生成する。
--- 設計書: docs/database/30-views-analysis.md §5
+-- mv_horse_statistics_recent と mv_jockey_statistics_period は CURRENT_DATE に依存しており、
+-- MV リフレッシュ時点の統計しか返せない構造的欠陥がある。これらを廃止し、
+-- 指定日を基準に直近 N 日の統計を計算する軽量 SQL 関数で代替する。
+-- 学習時は Python パイプラインで時点ベースの統計を構築する。
 
-CREATE OR REPLACE VIEW v_ml_entry_all_features AS
+CREATE OR REPLACE FUNCTION fn_horse_recent_stats(
+    p_horse_cd varchar, p_base_date date, p_days int
+) RETURNS TABLE (
+    total_starts bigint, total_wins bigint, win_rate numeric,
+    show_rate numeric, avg_position numeric
+) AS $$
+    SELECT
+        count(*),
+        count(*) FILTER (WHERE post_final_position = 1),
+        round(count(*) FILTER (WHERE post_final_position = 1)::numeric
+              / NULLIF(count(*), 0)::numeric, 3),
+        round(count(*) FILTER (WHERE post_final_position <= 3)::numeric
+              / NULLIF(count(*), 0)::numeric, 3),
+        avg(post_final_position)
+    FROM race_entries
+    WHERE horse_cd = p_horse_cd
+      AND data_division IN ('7', '6')
+      AND is_cancelled = false
+      AND post_final_position > 0
+      AND horse_cd != '0000000000'
+      AND race_date >= p_base_date - (p_days * INTERVAL '1 day')
+      AND race_date < p_base_date
+$$ LANGUAGE sql STABLE;
+
+CREATE OR REPLACE FUNCTION fn_jockey_recent_stats(
+    p_jockey_cd varchar, p_base_date date, p_days int
+) RETURNS TABLE (
+    total_starts bigint, total_wins bigint, win_rate numeric,
+    show_rate numeric, avg_position numeric
+) AS $$
+    SELECT
+        count(*),
+        count(*) FILTER (WHERE post_final_position = 1),
+        round(count(*) FILTER (WHERE post_final_position = 1)::numeric
+              / NULLIF(count(*), 0)::numeric, 3),
+        round(count(*) FILTER (WHERE post_final_position <= 3)::numeric
+              / NULLIF(count(*), 0)::numeric, 3),
+        avg(post_final_position)
+    FROM race_entries
+    WHERE jockey_cd = p_jockey_cd
+      AND data_division IN ('7', '6')
+      AND is_cancelled = false
+      AND post_final_position > 0
+      AND horse_cd != '0000000000'
+      AND race_date >= p_base_date - (p_days * INTERVAL '1 day')
+      AND race_date < p_base_date
+$$ LANGUAGE sql STABLE;
+
+-- =============================================================================
+-- 7. ML用ビュー（3層構造、再設計書 §2.4.5）
+-- =============================================================================
+-- 旧 v_ml_entry_all_features（88カラム・5段LATERAL JOIN）を廃止し、
+-- 責務ごとの 3 層構造に再編する:
+--   層 1: v_ml_features       -- レース前特徴量（Features のみ、推論時にも使用可能）
+--   層 2: v_ml_train_dataset  -- Features + Labels（学習用）
+--   層 3: 過去走参照           -- Python パイプラインに移管（LATERAL JOIN 廃止）
+
+-- 旧ビューが既存 DB に残っている場合に備えて DROP
+DROP VIEW IF EXISTS v_ml_entry_all_features CASCADE;
+
+-- 7-1. v_ml_features（層 1: レース前特徴量のみ）
+CREATE OR REPLACE VIEW v_ml_features AS
 SELECT
-    -- ========================================
-    -- 出走馬基本情報（race_entries）
-    -- ========================================
+    -- ===== ID =====
     re.race_id,
     re.horse_number,
     re.bracket_number,
     re.horse_cd,
+    re.data_division,
+
+    -- ===== 馬 基本 =====
     re.horse_sex_cd,
     re.horse_age,
+    h.breed_cd,
+
+    -- ===== 人 =====
     re.jockey_cd,
     re.trainer_cd,
     re.owner_cd,
+    re.apprentice_cd,
+    CASE WHEN re.jockey_cd_before IS NOT NULL
+          AND re.jockey_cd_before != ''
+          AND re.jockey_cd_before != re.jockey_cd
+         THEN true ELSE false
+    END AS is_jockey_change,
+    re.jockey_cd_before,
+
+    -- ===== 出走条件 =====
     re.impost_weight,
     re.body_weight,
     re.weight_diff,
-    re.odds,
-    re.popularity,
     re.interval_days,
     re.blinker,
-    re.apprentice_cd,
+
+    -- ===== 市場 =====
+    re.odds,
+    re.popularity,
+
+    -- ===== DM/TM マイニング予想 =====
+    -- 注意: post_dm_time / post_dm_rank は race_entries 上で post_ プレフィックスが付与されているが、
+    -- これは「確定データバッチ（data_division='7'）で格納された値」を意味する。
+    -- DM/TM 予測自体はレース前に行われた事前予測であり、Features として使用しても
+    -- データリークには該当しない。
+    re.post_dm_time   AS dm_time,
+    re.post_dm_rank   AS dm_rank,
+    tm.tm_score,
+
+    -- ===== レース条件 =====
+    re.race_date,
+    re.course_cd,
+    re.track_cd,
+    re.distance,
+    re.track_condition_cd,
+    ml.weather_cd,
+    ml.grade_cd,
+    ml.race_type,
+    ml.entry_count,
+    ml.starter_count,
+    ml.start_time_minutes,
+    ml.prize_money_1st,
+
+    -- ===== コース形態 =====
+    c.straight_distance,
+    c.elevation_diff,
+    c.rotation_direction,
+    c.full_gate,
+
+    -- ===== 血統 =====
+    h.sire_cd,
+    h.dam_cd,
+    h.dam_sire_cd,
+    h.sire_sire_cd,
+    h.dam_dam_cd,
+
+    -- ===== 馬の脚質傾向 =====
+    h.running_style_front_count,
+    h.running_style_stalker_count,
+    h.running_style_closer_count,
+    h.running_style_finisher_count,
+
+    -- ===== 統計 MV =====
+    hs.total_starts   AS horse_total_starts,
+    hs.win_rate       AS horse_win_rate,
+    hs.place_rate     AS horse_place_rate,
+    hs.show_rate      AS horse_show_rate,
+    hcs.total_starts  AS horse_course_starts,
+    hcs.win_rate      AS horse_course_win_rate,
+    hcs.show_rate     AS horse_course_show_rate,
+    hcs.avg_position  AS horse_course_avg_pos,
+    js.total_starts   AS jockey_total_starts,
+    js.win_rate       AS jockey_win_rate,
+    js.place_rate     AS jockey_place_rate,
+    jcs.total_starts  AS jockey_course_starts,
+    jcs.win_rate      AS jockey_course_win_rate,
+    ts.total_starts   AS trainer_total_starts,
+    ts.win_rate       AS trainer_win_rate,
+    ts.show_rate      AS trainer_show_rate,
+    tcs.total_starts  AS trainer_course_starts,
+    tcs.win_rate      AS trainer_course_win_rate,
+    jts.total_starts  AS jt_total_starts,
+    jts.win_rate      AS jt_win_rate,
+    ss.total_starts   AS sire_total_starts,
+    ss.win_rate       AS sire_win_rate,
+    ss.show_rate      AS sire_show_rate,
+    ss.avg_position   AS sire_avg_position,
+    scs.total_starts  AS sire_course_starts,
+    scs.win_rate      AS sire_course_win_rate,
+    scs.show_rate     AS sire_course_show_rate,
+    bms.total_starts  AS bms_total_starts,
+    bms.win_rate      AS bms_win_rate,
+    bms.show_rate     AS bms_show_rate,
+    bms.avg_position  AS bms_avg_position,
+
+    -- ===== テキスト特徴量 =====
+    ex.discourse_evaluation,
+    ex.stable_comment,
+    ex.training_brief,
+    ex.training_analysis,
+
+    -- ===== レースペース（mv_ml_features 由来、層 2 で Labels として使用）=====
+    ml.post_first_3f_time  AS race_first_3f_time,
+    ml.race_last_3f_time,
+    ml.lap_time_01, ml.lap_time_02, ml.lap_time_03,
+    ml.lap_time_04, ml.lap_time_05, ml.lap_time_06,
+    ml.lap_time_07, ml.lap_time_08, ml.lap_time_09, ml.lap_time_10
+
+FROM race_entries re
+JOIN mv_ml_features ml  ON re.race_id = ml.race_id
+JOIN horses h           ON re.horse_cd = h.horse_cd
+LEFT JOIN courses c     ON re.course_cd = c.course_cd
+                       AND re.track_cd = c.track_cd
+                       AND re.distance = c.distance
+LEFT JOIN mv_horse_statistics hs          ON re.horse_cd = hs.horse_cd
+LEFT JOIN mv_horse_course_statistics hcs  ON re.horse_cd = hcs.horse_cd
+                                          AND re.course_cd = hcs.course_cd
+                                          AND re.track_cd = hcs.track_cd
+                                          AND re.distance = hcs.distance
+LEFT JOIN mv_jockey_statistics js         ON re.jockey_cd = js.jockey_cd
+LEFT JOIN mv_jockey_course_statistics jcs ON re.jockey_cd = jcs.jockey_cd
+                                          AND re.course_cd = jcs.course_cd
+                                          AND re.track_cd = jcs.track_cd
+LEFT JOIN mv_trainer_statistics ts        ON re.trainer_cd = ts.trainer_cd
+LEFT JOIN mv_trainer_course_statistics tcs ON re.trainer_cd = tcs.trainer_cd
+                                           AND re.course_cd = tcs.course_cd
+                                           AND re.track_cd = tcs.track_cd
+LEFT JOIN mv_jockey_trainer_statistics jts ON re.jockey_cd = jts.jockey_cd
+                                           AND re.trainer_cd = jts.trainer_cd
+LEFT JOIN mv_sire_statistics ss           ON h.sire_cd = ss.sire_cd
+LEFT JOIN mv_sire_course_statistics scs   ON h.sire_cd = scs.sire_cd
+                                          AND re.course_cd = scs.course_cd
+                                          AND re.track_cd = scs.track_cd
+                                          AND re.distance = scs.distance
+LEFT JOIN mv_broodmare_sire_statistics bms ON h.dam_sire_cd = bms.broodmare_sire_cd
+LEFT JOIN race_entries_extra ex           ON re.race_id = ex.race_id
+                                          AND re.horse_number = ex.horse_number
+                                          AND re.race_date = ex.race_date  -- パーティションプルーニング用
+LEFT JOIN tm_mining_predictions tm        ON re.race_id = tm.race_id
+                                          AND re.horse_number = tm.horse_number
+                                          AND tm.prediction_phase = '7'
+WHERE re.data_division IN ('7', '6')
+  AND re.is_cancelled = false
+  AND re.horse_cd != '0000000000';
+
+-- 7-2. v_ml_train_dataset（層 2: Features + Labels）
+CREATE OR REPLACE VIEW v_ml_train_dataset AS
+SELECT
+    f.*,
+
+    -- ===== Labels（race_entries 由来）=====
+    re.post_final_position,
+    re.post_time_sec,
+    re.post_last_3f_time,
+    re.post_speed_figure,
+    re.post_speed_figure_nishida,
+    re.post_margin_length,
+    re.post_position_3c,
+    re.post_position_4c,
+    re.post_pace_position_4c_ratio,
     re.running_style_type,
-    -- 事後情報（学習時のターゲット / 事後特徴量）
+    re.post_prize_money
+
+    -- レースペース（Labels）: race_first_3f_time, race_last_3f_time,
+    -- lap_time_01〜10 は v_ml_features（層 1）の f.* に含まれているため
+    -- mv_ml_features への再 JOIN は不要である。
+
+FROM v_ml_features f
+JOIN race_entries re ON f.race_id = re.race_id
+                    AND f.horse_number = re.horse_number
+                    AND f.race_date = re.race_date        -- パーティションプルーニング用
+WHERE re.post_final_position > 0;
+
+-- 7-3. v_ml_entry_all_features_legacy（後方互換用、移行期間のみ）
+-- 旧 v_ml_entry_all_features の代替。新規コードでは v_ml_features / v_ml_train_dataset を使用すること。
+-- LATERAL JOIN（過去走参照）は廃止されているため、prev1〜prev5 カラムは含まない。
+CREATE OR REPLACE VIEW v_ml_entry_all_features_legacy AS
+SELECT
+    f.race_id,
+    f.horse_number,
+    f.bracket_number,
+    f.horse_cd,
+    f.horse_sex_cd,
+    f.horse_age,
+    f.jockey_cd,
+    f.trainer_cd,
+    f.owner_cd,
+    f.impost_weight,
+    f.body_weight,
+    f.weight_diff,
+    f.odds,
+    f.popularity,
+    f.interval_days,
+    f.blinker,
+    f.apprentice_cd,
+    -- 事後情報（学習時のターゲット）
     re.post_final_position,
     re.post_time_sec,
     re.post_margin_length,
@@ -758,193 +961,61 @@ SELECT
     re.post_speed_figure,
     re.post_speed_figure_nishida,
     re.post_pace_position_4c_ratio,
-    re.post_dm_time,
-    re.post_dm_rank,
-    -- 冗長カラム（race_entries 自体に保持）
-    re.race_date,
-    re.course_cd,
-    re.track_cd,
-    re.distance,
-    re.track_condition_cd,
-
-    -- ========================================
-    -- レースレベル特徴量（mv_ml_features）
-    -- ========================================
-    ml.weather_cd,
-    ml.lap_time_01, ml.lap_time_02, ml.lap_time_03,
-    ml.lap_time_04, ml.lap_time_05,
-
-    -- ========================================
-    -- 血統情報（horses）
-    -- ========================================
-    h.sire_cd,
-    h.dam_cd,
-    h.dam_sire_cd,
-    h.sire_sire_cd,
-    h.breed_cd,
-
-    -- ========================================
-    -- 馬統計（mv_horse_statistics）
-    -- ========================================
-    hs.total_starts  AS horse_total_starts,
-    hs.win_rate      AS horse_win_rate,
-    hs.place_rate    AS horse_place_rate,
-    hs.show_rate     AS horse_show_rate,
-
-    -- ========================================
-    -- 騎手統計（mv_jockey_statistics）
-    -- ========================================
-    js.total_starts  AS jockey_total_starts,
-    js.win_rate      AS jockey_win_rate,
-    js.place_rate    AS jockey_place_rate,
-
-    -- ========================================
-    -- 調教師統計（mv_trainer_statistics）
-    -- ========================================
-    ts.total_starts  AS trainer_total_starts,
-    ts.win_rate      AS trainer_win_rate,
-    ts.show_rate     AS trainer_show_rate,
-
-    -- ========================================
-    -- 騎手×調教師コンビ統計（mv_jockey_trainer_statistics）
-    -- ========================================
-    jts.total_starts AS jt_total_starts,
-    jts.win_rate     AS jt_win_rate,
-
-    -- ========================================
-    -- 騎手コース統計（mv_jockey_course_statistics）
-    -- ========================================
-    jcs.total_starts AS jockey_course_total_starts,
-    jcs.win_rate     AS jockey_course_win_rate,
-
-    -- ========================================
-    -- BMS統計（mv_broodmare_sire_statistics）
-    -- ========================================
-    bms.total_starts AS bms_total_starts,
-    bms.win_rate     AS bms_win_rate,
-    bms.show_rate    AS bms_show_rate,
-    bms.avg_position AS bms_avg_position,
-
-    -- ========================================
-    -- 前走1（最新）
-    -- ========================================
-    p1.post_final_position AS prev1_position,
-    p1.post_time_sec       AS prev1_time_sec,
-    p1.post_last_3f_time   AS prev1_last_3f,
-    p1.post_speed_figure   AS prev1_speed_figure,
-    p1.post_margin_length  AS prev1_margin,
-    p1.odds                AS prev1_odds,
-    p1.popularity          AS prev1_popularity,
-    p1.distance            AS prev1_distance,
-    p1.track_cd            AS prev1_track_cd,
-    p1.track_condition_cd  AS prev1_condition,
-    p1.impost_weight       AS prev1_impost,
-    (re.race_date - p1.race_date) AS prev1_interval,
-
-    -- ========================================
-    -- 前走2
-    -- ========================================
-    p2.post_final_position AS prev2_position,
-    p2.post_time_sec       AS prev2_time_sec,
-    p2.post_last_3f_time   AS prev2_last_3f,
-    p2.post_speed_figure   AS prev2_speed_figure,
-    p2.distance            AS prev2_distance,
-    p2.track_cd            AS prev2_track_cd,
-    (re.race_date - p2.race_date) AS prev2_interval,
-
-    -- ========================================
-    -- 前走3
-    -- ========================================
-    p3.post_final_position AS prev3_position,
-    p3.post_time_sec       AS prev3_time_sec,
-    p3.post_speed_figure   AS prev3_speed_figure,
-
-    -- ========================================
-    -- 前走4
-    -- ========================================
-    p4.post_final_position AS prev4_position,
-    p4.post_time_sec       AS prev4_time_sec,
-    p4.post_speed_figure   AS prev4_speed_figure,
-
-    -- ========================================
-    -- 前走5
-    -- ========================================
-    p5.post_final_position AS prev5_position,
-    p5.post_time_sec       AS prev5_time_sec,
-    p5.post_speed_figure   AS prev5_speed_figure
-
-FROM race_entries re
-JOIN mv_ml_features ml ON re.race_id = ml.race_id
-JOIN horses h ON re.horse_cd = h.horse_cd
-LEFT JOIN mv_horse_statistics hs ON re.horse_cd = hs.horse_cd
-LEFT JOIN mv_jockey_statistics js ON re.jockey_cd = js.jockey_cd
-LEFT JOIN mv_trainer_statistics ts ON re.trainer_cd = ts.trainer_cd
-LEFT JOIN mv_jockey_trainer_statistics jts
-    ON re.jockey_cd = jts.jockey_cd AND re.trainer_cd = jts.trainer_cd
-LEFT JOIN mv_jockey_course_statistics jcs
-    ON re.jockey_cd = jcs.jockey_cd AND re.course_cd = jcs.course_cd AND re.track_cd = jcs.track_cd
-LEFT JOIN mv_broodmare_sire_statistics bms
-    ON h.dam_sire_cd = bms.broodmare_sire_cd
--- 前走1（最新）
-LEFT JOIN LATERAL (
-    SELECT race_date, post_final_position, post_time_sec, post_last_3f_time,
-           post_speed_figure, post_margin_length, odds, popularity,
-           distance, track_cd, track_condition_cd, impost_weight
-    FROM race_entries prev
-    WHERE prev.horse_cd = re.horse_cd
-      AND prev.race_date < re.race_date
-      AND (prev.exception_cd IS NULL OR prev.exception_cd IN ('0', '4', '5', '6', '7'))
-    ORDER BY prev.race_date DESC
-    LIMIT 1
-) p1 ON TRUE
--- 前走2
-LEFT JOIN LATERAL (
-    SELECT race_date, post_final_position, post_time_sec, post_last_3f_time,
-           post_speed_figure, distance, track_cd
-    FROM race_entries prev
-    WHERE prev.horse_cd = re.horse_cd
-      AND prev.race_date < p1.race_date
-      AND (prev.exception_cd IS NULL OR prev.exception_cd IN ('0', '4', '5', '6', '7'))
-    ORDER BY prev.race_date DESC
-    LIMIT 1
-) p2 ON p1.race_date IS NOT NULL
--- 前走3
-LEFT JOIN LATERAL (
-    SELECT race_date, post_final_position, post_time_sec, post_speed_figure
-    FROM race_entries prev
-    WHERE prev.horse_cd = re.horse_cd
-      AND prev.race_date < p2.race_date
-      AND (prev.exception_cd IS NULL OR prev.exception_cd IN ('0', '4', '5', '6', '7'))
-    ORDER BY prev.race_date DESC
-    LIMIT 1
-) p3 ON p2.race_date IS NOT NULL
--- 前走4
-LEFT JOIN LATERAL (
-    SELECT race_date, post_final_position, post_time_sec, post_speed_figure
-    FROM race_entries prev
-    WHERE prev.horse_cd = re.horse_cd
-      AND prev.race_date < p3.race_date
-      AND (prev.exception_cd IS NULL OR prev.exception_cd IN ('0', '4', '5', '6', '7'))
-    ORDER BY prev.race_date DESC
-    LIMIT 1
-) p4 ON p3.race_date IS NOT NULL
--- 前走5
-LEFT JOIN LATERAL (
-    SELECT race_date, post_final_position, post_time_sec, post_speed_figure
-    FROM race_entries prev
-    WHERE prev.horse_cd = re.horse_cd
-      AND prev.race_date < p4.race_date
-      AND (prev.exception_cd IS NULL OR prev.exception_cd IN ('0', '4', '5', '6', '7'))
-    ORDER BY prev.race_date DESC
-    LIMIT 1
-) p5 ON p4.race_date IS NOT NULL
+    f.dm_time  AS post_dm_time,
+    f.dm_rank  AS post_dm_rank,
+    re.running_style_type,
+    -- 冗長カラム
+    f.race_date,
+    f.course_cd,
+    f.track_cd,
+    f.distance,
+    f.track_condition_cd,
+    -- レースレベル特徴量
+    f.weather_cd,
+    f.lap_time_01, f.lap_time_02, f.lap_time_03,
+    f.lap_time_04, f.lap_time_05,
+    -- 血統情報
+    f.sire_cd,
+    f.dam_cd,
+    f.dam_sire_cd,
+    f.sire_sire_cd,
+    f.breed_cd,
+    -- 馬統計
+    f.horse_total_starts,
+    f.horse_win_rate,
+    f.horse_place_rate,
+    f.horse_show_rate,
+    -- 騎手統計
+    f.jockey_total_starts,
+    f.jockey_win_rate,
+    f.jockey_place_rate,
+    -- 調教師統計
+    f.trainer_total_starts,
+    f.trainer_win_rate,
+    f.trainer_show_rate,
+    -- 騎手×調教師コンビ統計
+    f.jt_total_starts,
+    f.jt_win_rate,
+    -- 騎手コース統計
+    f.jockey_course_starts AS jockey_course_total_starts,
+    f.jockey_course_win_rate,
+    -- BMS統計
+    f.bms_total_starts,
+    f.bms_win_rate,
+    f.bms_show_rate,
+    f.bms_avg_position
+FROM v_ml_features f
+JOIN race_entries re ON f.race_id = re.race_id
+                    AND f.horse_number = re.horse_number
+                    AND f.race_date = re.race_date
 WHERE re.is_cancelled = FALSE;
 
 -- =============================================================================
 -- 8. 統計MV一括更新プロシージャ
 -- =============================================================================
+-- 再設計書 §2.3.2: mv_horse_statistics_recent, mv_jockey_statistics_period を廃止し、
+-- 残り 11 MV のリフレッシュに変更した。
 
--- 6-8. 一括更新プロシージャ
 -- 実行方法:
 --   (A) CLI: jvstable refresh-statistics
 --   (B) SQL: CALL refresh_all_statistics();
@@ -960,11 +1031,9 @@ BEGIN
     REFRESH MATERIALIZED VIEW CONCURRENTLY mv_trainer_statistics;
     REFRESH MATERIALIZED VIEW CONCURRENTLY mv_jockey_trainer_statistics;
     REFRESH MATERIALIZED VIEW CONCURRENTLY mv_jockey_course_statistics;
-    REFRESH MATERIALIZED VIEW CONCURRENTLY mv_jockey_statistics_period;
     REFRESH MATERIALIZED VIEW CONCURRENTLY mv_broodmare_sire_statistics;
     REFRESH MATERIALIZED VIEW CONCURRENTLY mv_sire_statistics;
     REFRESH MATERIALIZED VIEW CONCURRENTLY mv_horse_course_statistics;
-    REFRESH MATERIALIZED VIEW CONCURRENTLY mv_horse_statistics_recent;
     REFRESH MATERIALIZED VIEW CONCURRENTLY mv_trainer_course_statistics;
     REFRESH MATERIALIZED VIEW CONCURRENTLY mv_sire_course_statistics;
 END;

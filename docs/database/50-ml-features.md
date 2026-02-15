@@ -225,220 +225,60 @@ WHERE re.race_id = r.race_id
 
 ## 4. 統計マテリアライズドビュー
 
-統計データは `race_entries` テーブルから集計し、マテリアライズドビューとして事前計算する。定義は `schemas/views.sql` に記載されている。
+統計データは `race_entries` テーブルから集計し、マテリアライズドビューとして事前計算する。MV の詳細な定義（カラム一覧・ベースライン条件・SQL関数・更新プロシージャ等）は **[34-materialized-views.md](34-materialized-views.md)** を参照すること。
 
-### 4-1. mv_horse_statistics（馬統計情報）
+### MV 一覧
 
-馬ごとのキャリア通算成績を集計する。
+| MV名 | 用途 | 主要カラム |
+|------|------|-----------|
+| `mv_ml_features` | JSONB/配列→数値展開（レースレベル） | `race_id`, `lap_time_01`〜`10`, `grade_cd`, `start_time_minutes` |
+| `mv_horse_statistics` | 馬のキャリア通算成績 | `horse_cd`, `win_rate`, `place_rate`, `show_rate` |
+| `mv_jockey_statistics` | 騎手のキャリア通算成績 | `jockey_cd`, `win_rate`, `place_rate`, `show_rate` |
+| `mv_trainer_statistics` | 調教師のキャリア通算成績 | `trainer_cd`, `win_rate`, `show_rate` |
+| `mv_jockey_trainer_statistics` | 騎手×調教師コンビ成績 | `jockey_cd`, `trainer_cd`, `win_rate` |
+| `mv_jockey_course_statistics` | 騎手別コース成績（JRA 10場） | `jockey_cd`, `course_cd`, `track_cd`, `win_rate` |
+| `mv_horse_course_statistics` | 馬別コース成績（JRA 10場） | `horse_cd`, `course_cd`, `track_cd`, `distance`, `win_rate` |
+| `mv_trainer_course_statistics` | 調教師別コース成績（JRA 10場） | `trainer_cd`, `course_cd`, `track_cd`, `win_rate` |
+| `mv_sire_statistics` | 種牡馬の産駒成績 | `sire_cd`, `sire_name`, `win_rate`, `total_offspring` |
+| `mv_sire_course_statistics` | 種牡馬コース適性（JRA 10場） | `sire_cd`, `course_cd`, `track_cd`, `distance`, `win_rate` |
+| `mv_broodmare_sire_statistics` | 母父（BMS）成績 | `broodmare_sire_cd`, `broodmare_sire_name`, `win_rate` |
 
-| カラム | 型 | 説明 |
-|-------|---|------|
-| `horse_cd` | VARCHAR | 馬コード（主キー） |
-| `total_starts` | BIGINT | 通算出走数 |
-| `total_wins` | BIGINT | 通算1着数 |
-| `total_seconds` | BIGINT | 通算2着数 |
-| `total_thirds` | BIGINT | 通算3着数 |
-| `win_rate` | DECIMAL | 勝率 |
-| `place_rate` | DECIMAL | 連対率 |
-| `show_rate` | DECIMAL | 複勝率 |
-| `last_race_date` | DATE | 最終出走日 |
+### SQL関数
 
-### 4-2. mv_jockey_statistics（騎手統計情報）
+旧 `mv_horse_statistics_recent` / `mv_jockey_statistics_period`（`CURRENT_DATE` 依存で廃止）の代替として、指定日基準の直近統計を返す SQL 関数を提供する。
 
-騎手ごとのキャリア通算成績を集計する。
-
-| カラム | 型 | 説明 |
-|-------|---|------|
-| `jockey_cd` | VARCHAR | 騎手コード（主キー） |
-| `total_starts` | BIGINT | 通算騎乗数 |
-| `total_wins` | BIGINT | 通算1着数 |
-| `total_seconds` | BIGINT | 通算2着数 |
-| `total_thirds` | BIGINT | 通算3着数 |
-| `win_rate` | DECIMAL | 勝率 |
-| `place_rate` | DECIMAL | 連対率 |
-| `show_rate` | DECIMAL | 複勝率 |
-| `last_race_date` | DATE | 最終騎乗日 |
-
-### 4-3. mv_trainer_statistics（調教師統計情報）
-
-調教師ごとのキャリア通算成績を集計する。
-
-| カラム | 型 | 説明 |
-|-------|---|------|
-| `trainer_cd` | VARCHAR | 調教師コード（主キー） |
-| `total_starts` | BIGINT | 通算出走数 |
-| `total_wins` | BIGINT | 通算1着数 |
-| `total_top3` | BIGINT | 通算3着以内数 |
-| `win_rate` | DECIMAL | 勝率 |
-| `show_rate` | DECIMAL | 複勝率 |
-| `last_race_date` | DATE | 最終出走日 |
-
-### 4-4. mv_jockey_trainer_statistics（騎手×調教師コンビ統計）
-
-騎手と調教師の組み合わせ別の成績を集計する。
-
-| カラム | 型 | 説明 |
-|-------|---|------|
-| `jockey_cd` | VARCHAR | 騎手コード |
-| `trainer_cd` | VARCHAR | 調教師コード |
-| `total_starts` | BIGINT | 通算出走数 |
-| `total_wins` | BIGINT | 通算1着数 |
-| `total_top3` | BIGINT | 通算3着以内数 |
-| `win_rate` | DECIMAL | 勝率 |
-| `last_race_date` | DATE | 最終出走日 |
-
-**ユニークキー**: `(jockey_cd, trainer_cd)`
-
-### 4-5. mv_jockey_course_statistics（騎手別コース成績統計）
-
-騎手のコース・トラック別成績を集計する。
-
-| カラム | 型 | 説明 |
-|-------|---|------|
-| `jockey_cd` | VARCHAR | 騎手コード |
-| `course_cd` | VARCHAR | 競馬場コード |
-| `track_cd` | VARCHAR | トラックコード |
-| `total_starts` | BIGINT | 通算出走数 |
-| `total_wins` | BIGINT | 通算1着数 |
-| `total_top3` | BIGINT | 通算3着以内数 |
-| `win_rate` | DECIMAL | 勝率 |
-| `last_race_date` | DATE | 最終出走日 |
-
-**ユニークキー**: `(jockey_cd, course_cd, track_cd)`
-
-### 4-6. mv_jockey_statistics_period（騎手期間別統計）
-
-騎手の直近30日 / 90日 / 365日の期間別統計を提供する。好調・不調の判定に利用する。
-
-| カラム | 型 | 説明 |
-|-------|---|------|
-| `jockey_cd` | VARCHAR | 騎手コード |
-| `period_type` | VARCHAR | 期間種別（`'30days'`, `'90days'`, `'365days'`） |
-| `total_starts` | BIGINT | 期間内出走数 |
-| `total_wins` | BIGINT | 期間内1着数 |
-| `total_top3` | BIGINT | 期間内3着以内数 |
-| `win_rate` | DECIMAL | 勝率 |
-| `show_rate` | DECIMAL | 複勝率 |
-| `last_race_date` | DATE | 期間内最終騎乗日 |
-
-**ユニークキー**: `(jockey_cd, period_type)`
-
-### 4-7. mv_broodmare_sire_statistics（母父（BMS）成績統計）
-
-母父（Broodmare Sire）の産駒成績を集計する。血統分析に利用する。
-
-| カラム | 型 | 説明 |
-|-------|---|------|
-| `broodmare_sire_cd` | VARCHAR | 母父コード（主キー） |
-| `broodmare_sire_name` | VARCHAR | 母父名 |
-| `total_starts` | BIGINT | 通算出走数 |
-| `total_wins` | BIGINT | 通算1着数 |
-| `total_top3` | BIGINT | 通算3着以内数 |
-| `win_rate` | DECIMAL | 勝率 |
-| `show_rate` | DECIMAL | 複勝率 |
-| `avg_position` | DECIMAL | 平均着順 |
-| `last_race_date` | DATE | 最終出走日 |
+| 関数名 | 用途 |
+|-------|------|
+| `fn_horse_recent_stats(horse_cd, base_date, days)` | 馬の指定日基準直近統計 |
+| `fn_jockey_recent_stats(jockey_cd, base_date, days)` | 騎手の指定日基準直近統計 |
 
 ### 一括更新
 
-すべての統計マテリアライズドビューは `refresh_all_statistics()` プロシージャで一括更新する。`REFRESH MATERIALIZED VIEW CONCURRENTLY` を使用するため、更新中も読み取りが可能である。
-
-```sql
--- 一括更新（CLI: refresh-statistics コマンドでも実行可能）
-CALL refresh_all_statistics();
-```
-
-**更新タイミング**: `load-data` や日次バッチの完了後に実行する。
-
-**実行方法**:
-
-| 方法 | コマンド | 用途 |
-|------|---------|------|
-| CLI | `jvstable refresh-statistics` | バッチスクリプトからの呼び出し（推奨） |
-| SQL | `CALL refresh_all_statistics();` | psql / PgAdmin 等からの手動実行 |
-
-**スケジュール**: pg_cron による定期実行は現時点では設定していない。日次バッチの最終ステップとして CLI コマンドを実行する運用を推奨する。pg_cron ジョブとして自動化する場合は `init.sql` の pg_cron セクションにジョブを追加すること。
+`refresh_all_statistics()` プロシージャで全 11 MV を一括更新する。詳細は [34-materialized-views.md §5](34-materialized-views.md#5-一括更新プロシージャ) を参照。
 
 ---
 
 ## 5. 機械学習用フラットビュー
 
-一般的な機械学習ライブラリ（Pandas, LightGBMなど）はJSON形式のデータを直接扱うのが苦手であるため、JSONBフィールドを数値カラムに展開したマテリアライズドビューを提供する。
+`mv_ml_features` は **レースレベル**（`races` テーブル）の JSONB / 配列カラムをフラットな数値カラムに展開する MV である。MV の詳細定義は [34-materialized-views.md §2](34-materialized-views.md#2-ml用mv-mv_ml_features) を参照。
 
-**設計方針（スコープ）**: `mv_ml_features` は **レースレベル**（`races` テーブル）の JSONB / 配列カラムをフラットな数値カラムに展開することを目的とする。`race_entries`（馬単位）のデータは含まない。理由は以下のとおりである。
+**設計方針（スコープ）**: `race_entries`（馬単位）のデータは含まない。理由は以下のとおりである。
 
 1. `race_entries` のカラムは大半が数値型であり、JSONB 展開の必要がない
 2. レースレベルと馬レベルを 1 つの MV にまとめると、行数が `レース数 × 出走頭数` に膨大化し、リフレッシュコストが増大する
 3. 馬単位の特徴量は `race_entries` から直接取得するか、`v_horse_previous_races` で前走データとして取得する設計である
 
-馬単位の特徴量とレースレベルの JSONB 展開を結合する場合は、以下のように JOIN する。
+**新カラム（再設計）**: `grade_cd`, `race_type`, `entry_count`, `starter_count`, `start_time_minutes`, `post_first_3f_time`, `race_last_3f_time`
+
+**削除カラム**: `corner_1_pos`〜`corner_4_pos`（レースレベルではなく馬単位の情報であるため）、`prize_money_4th`, `prize_money_5th`（3着まで縮小）
+
+馬単位の特徴量とレースレベルの展開を結合する場合は、以下のように JOIN する。
 
 ```sql
-SELECT re.*, ml.lap_time_01, ml.lap_time_02, ml.corner_1_pos
+SELECT re.*, ml.lap_time_01, ml.lap_time_02, ml.grade_cd
 FROM race_entries re
 JOIN mv_ml_features ml ON re.race_id = ml.race_id
 WHERE re.race_id = :race_id;
-```
-
-```sql
-CREATE MATERIALIZED VIEW mv_ml_features AS
-SELECT
-    r.race_id,
-    r.race_date,
-    r.course_cd,
-    r.distance,
-    r.track_cd,
-    r.weather_cd,
-    r.track_condition_cd,
-
-    -- ラップタイムの展開（NUMERIC[]配列から個別カラムへ）
-    r.post_lap_time[1] AS lap_time_01,
-    r.post_lap_time[2] AS lap_time_02,
-    r.post_lap_time[3] AS lap_time_03,
-    r.post_lap_time[4] AS lap_time_04,
-    r.post_lap_time[5] AS lap_time_05,
-    r.post_lap_time[6] AS lap_time_06,
-    r.post_lap_time[7] AS lap_time_07,
-    r.post_lap_time[8] AS lap_time_08,
-    r.post_lap_time[9] AS lap_time_09,
-    r.post_lap_time[10] AS lap_time_10,
-
-    -- コーナー通過順位の展開（JSONB: 実データはオブジェクト配列 {corner,syukaisu,jyuni}）
-    (CASE WHEN jsonb_typeof(r.post_corner_info->0) = 'object'
-          THEN (r.post_corner_info->0->>'corner')::INTEGER
-          ELSE (r.post_corner_info->>0)::INTEGER END) AS corner_1_pos,
-    (CASE WHEN jsonb_typeof(r.post_corner_info->1) = 'object'
-          THEN (r.post_corner_info->1->>'corner')::INTEGER
-          ELSE (r.post_corner_info->>1)::INTEGER END) AS corner_2_pos,
-    (CASE WHEN jsonb_typeof(r.post_corner_info->2) = 'object'
-          THEN (r.post_corner_info->2->>'corner')::INTEGER
-          ELSE (r.post_corner_info->>2)::INTEGER END) AS corner_3_pos,
-    (CASE WHEN jsonb_typeof(r.post_corner_info->3) = 'object'
-          THEN (r.post_corner_info->3->>'corner')::INTEGER
-          ELSE (r.post_corner_info->>3)::INTEGER END) AS corner_4_pos,
-
-    -- 払い戻し情報の展開（JSONB配列から個別カラムへ）
-    (r.post_prize_money->>0)::DECIMAL(12, 0) AS prize_money_1st,
-    (r.post_prize_money->>1)::DECIMAL(12, 0) AS prize_money_2nd,
-    (r.post_prize_money->>2)::DECIMAL(12, 0) AS prize_money_3rd,
-    (r.post_prize_money->>3)::DECIMAL(12, 0) AS prize_money_4th,
-    (r.post_prize_money->>4)::DECIMAL(12, 0) AS prize_money_5th
-
-FROM races r
-WHERE r.post_lap_time IS NOT NULL;
-
-CREATE UNIQUE INDEX idx_mv_ml_features_race_id ON mv_ml_features(race_id);
-CREATE INDEX idx_mv_ml_features_date ON mv_ml_features(race_date);
-CREATE INDEX idx_mv_ml_features_course_date ON mv_ml_features(course_cd, race_date DESC);
-```
-
-**使用例**:
-
-```sql
--- 機械学習ライブラリ（Pandas等）で直接読み込み可能
-SELECT * FROM mv_ml_features
-WHERE race_date >= '2026-01-01'
-ORDER BY race_date DESC;
 ```
 
 ---
@@ -451,12 +291,22 @@ ORDER BY race_date DESC;
 
 | VIEW名 | 目的 | 主な用途 |
 |--------|------|---------|
-| `v_race_entries_valid` | 正常出走のみフィルタ（`exception_cd = '0'`） | 学習データの基礎フィルタ |
-| `v_horse_previous_races` | 前走データフィルタ（取消・除外を除外、中止・失格・落馬再騎乗は含む） | 前走特徴量の生成 |
-| `v_race_entries_with_pedigree` | 出馬表＋3代血統データ（`horses` と1回のJOIN） | 血統特徴量の生成 |
+| `v_race_entries_valid` | JRA 正常出走のみフィルタ（`data_division` + `exception_cd = '0'`） | 学習データの基礎フィルタ |
+| `v_horse_previous_races` | 前走データフィルタ（JRA + 取消・除外を除外、中止・失格・落馬再騎乗は含む） | 前走特徴量の生成 |
+| `v_race_entries_with_pedigree` | 出馬表＋3代血統データ（JRA + プレースホルダ除外） | 血統特徴量の生成 |
 | `v_horse_race_sequence` | 馬の全レース履歴をJSON配列で集約（時系列順） | Transformer / RNN 学習データ |
 
-### 6-2. グラフ構造VIEW（GNN準備）
+### 6-2. ML用ビュー（3層構造）
+
+特徴量（レース前情報）とラベル（レース後情報）を分離した VIEW 構造である。設計書は [30-views-analysis.md §5](30-views-analysis.md#5-ml用ビュー3層構造) を参照。
+
+| VIEW名 | 目的 | 主な用途 |
+|--------|------|---------|
+| `v_ml_features` | レース前情報のみ（特徴量） | 推論時の予測対象データ取得 |
+| `v_ml_train_dataset` | 特徴量＋ラベル | 学習データセット |
+| `v_ml_entry_all_features_legacy` | 旧 `v_ml_entry_all_features` 後方互換 | 移行期間中の互換性維持 |
+
+### 6-3. グラフ構造VIEW（GNN準備）
 
 Graph Neural Networks（GNN）や Embedding（Node2Vec等）の学習データ生成を支援するエッジリスト形式のVIEWである。設計書は [31-views-graph.md](31-views-graph.md) を参照すること。
 
@@ -496,26 +346,35 @@ Graph Neural Networks（GNN）や Embedding（Node2Vec等）の学習データ�
 
 ### 統計マテリアライズドビュー
 
+詳細は [34-materialized-views.md](34-materialized-views.md) を参照。
+
 | 改善項目 | 効果 |
 |---------|------|
 | `mv_horse_statistics` | 馬のキャリア通算成績を事前集計、JOINで即時利用 |
 | `mv_jockey_statistics` | 騎手の通算成績を事前集計 |
 | `mv_trainer_statistics` | 調教師の通算成績を事前集計 |
 | `mv_jockey_trainer_statistics` | 騎手×調教師コンビの成績を事前集計 |
-| `mv_jockey_course_statistics` | 騎手のコース別成績を事前集計 |
-| `mv_jockey_statistics_period` | 騎手の直近30/90/365日の期間別成績を事前集計 |
+| `mv_jockey_course_statistics` | 騎手のコース別成績を事前集計（JRA 10場） |
+| `mv_horse_course_statistics` | 馬のコース別成績を事前集計（JRA 10場） |
+| `mv_trainer_course_statistics` | 調教師のコース別成績を事前集計（JRA 10場） |
+| `mv_sire_statistics` | 種牡馬の産駒成績を事前集計 |
+| `mv_sire_course_statistics` | 種牡馬のコース適性を事前集計（JRA 10場） |
 | `mv_broodmare_sire_statistics` | 母父（BMS）の産駒成績を事前集計 |
 | `mv_ml_features` | JSONB/配列を数値カラムに展開、Pandas/LightGBM で直接読み込み可能 |
+| `fn_horse_recent_stats()` | 馬の指定日基準直近統計（旧 `mv_horse_statistics_recent` の代替） |
+| `fn_jockey_recent_stats()` | 騎手の指定日基準直近統計（旧 `mv_jockey_statistics_period` の代替） |
 
 ### 分析用VIEW
 
 | 改善項目 | 効果 |
 |---------|------|
-| `v_race_entries_valid` | 異常データの一貫した除外 |
-| `v_horse_previous_races` | 前走データ取得の標準化 |
-| `v_race_entries_with_pedigree` | 血統データの1回JOINでの取得 |
+| `v_race_entries_valid` | JRA データの異常データの一貫した除外 |
+| `v_horse_previous_races` | 前走データ取得の標準化（JRA + `post_speed_figure_nishida` 追加） |
+| `v_race_entries_with_pedigree` | 血統データの1回JOINでの取得（JRA + プレースホルダ除外） |
 | `v_horse_race_sequence` | Transformer/RNN 向けの時系列JSON配列 |
-| グラフ構造VIEW（4種） | GNN / Node2Vec 向けエッジリスト |
+| `v_ml_features` | 推論時用特徴量ビュー（レース前情報のみ） |
+| `v_ml_train_dataset` | 学習データセット（特徴量＋ラベル） |
+| グラフ構造VIEW（4種） | GNN / Node2Vec 向けエッジリスト（JRA フィルタ追加） |
 
 ---
 
@@ -523,6 +382,7 @@ Graph Neural Networks（GNN）や Embedding（Node2Vec等）の学習データ�
 
 - [30-views-analysis.md](30-views-analysis.md): 分析用VIEW
 - [31-views-graph.md](31-views-graph.md): グラフ構造VIEW（GNN準備）
+- [34-materialized-views.md](34-materialized-views.md): マテリアライズドビュー・SQL関数定義
 - [11-tables-races.md](11-tables-races.md): レース系テーブル定義
 - [21-indexes.md](21-indexes.md): インデックス戦略（前走データ取得用インデックス等）
 - [40-etl-overview.md](40-etl-overview.md): ETL データルール・SQL パターン

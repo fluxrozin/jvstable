@@ -13,6 +13,7 @@ JVStable の起動方式と、**Windowsサービス + タスクスケジュー�
 | admin-ui | Windows | NSSM（Windowsサービス） | 常駐プロセス。OS起動時に自動開始 |
 | realtime | Windows | タスクスケジューラ | 毎日8:00に起動、プロセス内でポーリング |
 | morning (load-data) | Windows | タスクスケジューラ | 毎日9:00に起動、蓄積系データ（DM/TM・調教等）を取得して終了 |
+| realtime-once | Windows | タスクスケジューラ | 毎日20:00に起動、全レースの速報データを一括取得して終了 |
 | night (load-data) | Windows | タスクスケジューラ | 毎日20:25に起動、1回実行して終了 |
 | audit (check-integrity / check-stubs) | Windows | タスクスケジューラ | 毎日21:00に起動、整合性チェックと残留ゴースト検知を実行して終了 |
 | scraper（日次） | NAS | DSM タスクスケジューラ | 毎日21:00に起動、±3日の全レースを強制上書きで補完して終了。定期フラッシュで中間データを DB に確定し、異常終了時も自動リカバリで再開可能 |
@@ -138,12 +139,22 @@ nssm set jvstable-admin-ui AppRestartDelay 5000
 |---------|---------|---------|
 | JVStable-Realtime | 毎日 8:00 | `uv run python -m jvstable.cli realtime` |
 | JVStable-Morning | 毎日 9:00 | `uv run python -m jvstable.cli load-data --log-file logs/morning.log` |
+| JVStable-RealtimeOnce | 毎日 20:00 | `uv run python -m jvstable.cli realtime --once --log-file logs/realtime-once.log` |
 | JVStable-Night | 毎日 20:25 | `uv run python -m jvstable.cli load-data --log-file logs/night.log` |
 | JVStable-Audit | 毎日 21:00 | `uv run python -m jvstable.cli check-integrity --log-file logs/audit.log && uv run python -m jvstable.cli check-stubs --log-file logs/audit.log` |
 
 **JVStable-Realtime** は異常終了時に 5 分間隔で最大 3 回再試行する設定を持つ。正常終了（非開催日の即終了・最終レース後の終了）では再試行は発生しない。
 
 **JVStable-Morning** は朝 9:00 に蓄積系データ（DM: マイニング予測、TM: 調教データ等）を取得する。realtime（8:00〜）でリアルタイム速報取得が開始された後に、前日夜〜当日朝に提供された蓄積データを補完する役割を持つ。UPSERT の `COALESCE` 保護により、realtime で取得済みのリアルタイムデータを上書きすることはない。
+
+**JVStable-RealtimeOnce** は 20:00 に `realtime --once` を実行し、当日全レースの速報データを一括取得する。日中のポーリング（JVStable-Realtime）がタイミングウィンドウの制約で取得漏れしたデータを補完する役割を持つ。特に以下のデータは `load-data`（蓄積系）では取得できないため、このタスクで回収する:
+- **時系列オッズ履歴**（`odds_win_history` の中間150+件 — 0B41 由来）
+- **オッズ異常検知特徴量**（`race_entries.odds_anomaly`）
+- **race_events**（天候・騎手変更等のイベントログ）
+- **race_entry_snapshots**（post_race スナップショット）
+- **変更前の値**（`_before` カラム — 0B14 の JC/WE 等由来）
+
+20:00 実行は最終レース確定（通常17時前後）から十分な余裕があり、後続の JVStable-Night（20:25）までに確実に完了する。JVStable-Night の `load-data` は蓄積系の確定データで上書きするが、`COALESCE` 保護により `realtime --once` が書き込んだ `_before` カラムや `odds_anomaly` を消すことはない。
 
 **JVStable-Audit** は JVStable-Night（load-data）の完了後に整合性チェックと残留ゴースト検知を実行する。不整合やゴーストが検出された場合は `error_logs` テーブルに記録され、admin-ui ダッシュボードから確認できる。`check-integrity` は不整合時に終了コード 1 を返すため、後続の `check-stubs` はスキップされる（`&&` による連結）。
 
@@ -221,7 +232,43 @@ nssm set jvstable-admin-ui AppRestartDelay 5000
 | タスクを停止するまでの時間 | 1時間 |
 | 要求時に実行する | チェック |
 
-### 3.4 GUI での登録手順（JVStable-Night）
+### 3.4 GUI での登録手順（JVStable-RealtimeOnce）
+
+1. `taskschd.msc` を開く（または「タスク スケジューラ」で検索）
+2. 「タスクの作成」を選択（「基本タスクの作成」ではなく）
+3. 以下の設定を行う
+
+#### 全般タブ
+
+| 項目 | 設定 |
+|------|------|
+| 名前 | `JVStable-RealtimeOnce` |
+| セキュリティオプション | 「ユーザーがログオンしているかどうかにかかわらず実行する」 |
+| 最上位の特権で実行する | チェック |
+
+#### トリガータブ
+
+| 項目 | 設定 |
+|------|------|
+| 開始 | 毎日 |
+| 開始時刻 | 20:00:00 |
+
+#### 操作タブ
+
+| 項目 | 設定 |
+|------|------|
+| プログラム/スクリプト | `C:\Users\aoki\.local\bin\uv.exe` |
+| 引数の追加 | `run python -m jvstable.cli realtime --once --log-file logs/realtime-once.log` |
+| 開始（オプション） | `C:\Users\aoki\Dropbox\Projects\jvstable` |
+
+#### 設定タブ
+
+| 項目 | 設定 |
+|------|------|
+| タスクを停止するまでの時間 | 20分 |
+| 要求時に実行する | チェック |
+
+### 3.5 GUI での登録手順（JVStable-Night）
 
 1. `taskschd.msc` を開く（または「タスク スケジューラ」で検索）
 2. 「タスクの作成」を選択（「基本タスクの作成」ではなく）
@@ -257,7 +304,7 @@ nssm set jvstable-admin-ui AppRestartDelay 5000
 | タスクを停止するまでの時間 | 1時間 |
 | 要求時に実行する | チェック |
 
-### 3.5 GUI での登録手順（JVStable-Audit）
+### 3.6 GUI での登録手順（JVStable-Audit）
 
 1. `taskschd.msc` を開く（または「タスク スケジューラ」で検索）
 2. 「タスクの作成」を選択（「基本タスクの作成」ではなく）
@@ -295,7 +342,7 @@ nssm set jvstable-admin-ui AppRestartDelay 5000
 | タスクを停止するまでの時間 | 10分 |
 | 要求時に実行する | チェック |
 
-### 3.6 PowerShell での登録
+### 3.7 PowerShell での登録
 
 ```powershell
 # realtime タスク（毎日 8:00、異常終了時は5分間隔で最大3回再試行）
@@ -346,6 +393,31 @@ $principal = New-ScheduledTaskPrincipal `
 
 Register-ScheduledTask `
     -TaskName "JVStable-Morning" `
+    -Action $action `
+    -Trigger $trigger `
+    -Settings $settings `
+    -Principal $principal
+
+# realtime-once タスク（毎日 20:00、load-data の前に速報データを一括回収）
+$action = New-ScheduledTaskAction `
+    -Execute "C:\Users\aoki\.local\bin\uv.exe" `
+    -Argument "run python -m jvstable.cli realtime --once --log-file logs/realtime-once.log" `
+    -WorkingDirectory "C:\Users\aoki\Dropbox\Projects\jvstable"
+
+$trigger = New-ScheduledTaskTrigger -Daily -At 8:00PM
+
+$settings = New-ScheduledTaskSettingsSet `
+    -ExecutionTimeLimit (New-TimeSpan -Minutes 20) `
+    -AllowStartIfOnBatteries `
+    -DontStopIfGoingOnBatteries
+
+$principal = New-ScheduledTaskPrincipal `
+    -UserId $env:USERNAME `
+    -LogonType S4U `
+    -RunLevel Highest
+
+Register-ScheduledTask `
+    -TaskName "JVStable-RealtimeOnce" `
     -Action $action `
     -Trigger $trigger `
     -Settings $settings `
@@ -406,7 +478,7 @@ Register-ScheduledTask `
 
 **注意**: GUI で登録する場合は、「全般」タブで「ユーザーがログオンしているかどうかにかかわらず実行する」を選択すれば同等の動作となる（3.2節〜3.4節参照）。
 
-### 3.7 タスク管理コマンド
+### 3.8 タスク管理コマンド
 
 ```powershell
 # タスク一覧
@@ -596,9 +668,44 @@ UPSERT の `COALESCE` 保護により、morning（load-data）の実行時に re
 
 ---
 
-## 6. 日次更新（night）の詳細
+## 6. 夜間一括取得（realtime-once）の詳細
 
 ### 6.1 概要
+
+`realtime --once` コマンドで当日全レースの速報データを一括取得する。日中のポーリング（JVStable-Realtime）がタイミングウィンドウの制約で取得漏れしたデータを、`load-data`（蓄積系）では補完できないリアルタイム専用データとともに回収する。
+
+| 項目 | 内容 |
+|------|------|
+| 実行時刻 | 20:00（load-data の25分前） |
+| 所要時間 | 数分（全レース × 8〜10 dataspec） |
+| 冪等性 | あり（UPSERT） |
+| ログ | `logs/realtime-once.log` |
+
+### 6.2 load-data では取得できないデータ
+
+以下のデータはリアルタイム API（JVRTOpen）専用であり、蓄積系（JVOpen）では取得できない。`realtime --once` で回収する。
+
+| データ | 保存先 | 備考 |
+|--------|--------|------|
+| 時系列オッズ履歴 | `odds_win_history`（150+件/レース） | 0B41 由来 |
+| オッズ異常検知特徴量 | `race_entries.odds_anomaly` | 時系列から算出 |
+| 変更イベントログ | `race_events` | 天候・騎手変更・出走取消等 |
+| スナップショット | `race_entry_snapshots` | post_race タイミング |
+| 変更前の値 | `_before` カラム各種 | 0B14（JC/WE 等）由来 |
+
+### 6.3 load-data との順序関係
+
+`realtime --once`（20:00）→ `load-data`（20:25）の順で実行する。`load-data` は蓄積系の確定データで `races` / `race_entries` を上書きするが、`COALESCE` 保護により `realtime --once` が書き込んだ `odds_anomaly` や `_before` カラムを NULL に戻すことはない。
+
+### 6.4 開催日判定
+
+**判定不要**。毎日実行しても問題ない。非開催日は対象レースがなく数秒で終了する。
+
+---
+
+## 7. 日次更新（night）の詳細
+
+### 7.1 概要
 
 `load-data` コマンドで当日の確定データを取り込む。
 
@@ -608,7 +715,7 @@ UPSERT の `COALESCE` 保護により、morning（load-data）の実行時に re
 | 所要時間 | 数分〜10分 |
 | 冪等性 | あり（UPSERT） |
 
-### 6.2 開催日判定
+### 7.2 開催日判定
 
 **判定不要**。毎日実行しても問題ない。
 
@@ -617,19 +724,20 @@ UPSERT の `COALESCE` 保護により、morning（load-data）の実行時に re
 
 ---
 
-## 7. ログとモニタリング
+## 8. ログとモニタリング
 
-### 7.1 ログファイル
+### 8.1 ログファイル
 
 | アプリ | ログファイル |
 |--------|-------------|
 | admin-ui | `logs/admin-ui-out.log`, `logs/admin-ui-error.log` |
 | realtime | `logs/realtime.log`（アプリ内）、標準出力はタスク履歴 |
 | morning | `logs/morning.log` |
+| realtime-once | `logs/realtime-once.log` |
 | night | `logs/night.log` |
 | audit | `logs/audit.log` |
 
-### 7.2 タスク履歴の確認
+### 8.2 タスク履歴の確認
 
 タスクスケジューラの「履歴」タブで実行結果を確認できる。履歴が表示されない場合：
 
@@ -638,7 +746,7 @@ UPSERT の `COALESCE` 保護により、morning（load-data）の実行時に re
 wevtutil set-log Microsoft-Windows-TaskScheduler/Operational /enabled:true
 ```
 
-### 7.3 サービス状態の確認
+### 8.3 サービス状態の確認
 
 ```powershell
 # NSSMサービスの状態
@@ -650,9 +758,9 @@ services.msc
 
 ---
 
-## 8. トラブルシューティング
+## 9. トラブルシューティング
 
-### 8.1 タスクが実行されない
+### 9.1 タスクが実行されない
 
 1. **タスクスケジューラサービスの確認**
 
@@ -672,7 +780,7 @@ services.msc
    schtasks /run /tn "JVStable-Realtime"
    ```
 
-### 8.2 サービスが起動しない / SERVICE_PAUSED になる
+### 9.2 サービスが起動しない / SERVICE_PAUSED になる
 
 1. **エラーログの確認**
 
@@ -728,7 +836,7 @@ services.msc
    uv sync --link-mode=copy  # Dropbox 環境ではハードリンク問題を回避
    ```
 
-### 8.3 realtimeが途中で停止する
+### 9.3 realtimeが途中で停止する
 
 1. **ログファイルの確認**
 
@@ -751,11 +859,11 @@ services.msc
 
 ---
 
-## 9. PM2からの移行手順
+## 10. PM2からの移行手順
 
 既存のPM2環境から移行する場合の手順。
 
-### 9.1 PM2の停止・削除
+### 10.1 PM2の停止・削除
 
 ```powershell
 # 全プロセス停止
@@ -771,23 +879,23 @@ pm2-startup uninstall
 npm uninstall -g pm2 pm2-windows-startup
 ```
 
-### 9.2 新方式の設定
+### 10.2 新方式の設定
 
 1. NSSMのインストール（2.1節）
 2. admin-uiサービスの登録（2.2節）
 3. タスクスケジューラへのタスク登録（3.2節または3.3節）
 
-### 9.3 ecosystem.config.js の扱い
+### 10.3 ecosystem.config.js の扱い
 
 `ecosystem.config.js` は不要になる。削除するか、参考用に残しておく。
 
 ---
 
-## 10. 完全アンインストール手順
+## 11. 完全アンインストール手順
 
 自動化をすべて解除し、元の手動実行に戻す手順を示す。管理者権限の PowerShell で実行する。
 
-### 10.1 一括アンインストールスクリプト
+### 11.1 一括アンインストールスクリプト
 
 `installer/uninstall.ps1` を管理者権限の PowerShell で実行する。
 
@@ -797,7 +905,7 @@ npm uninstall -g pm2 pm2-windows-startup
 
 対話形式でサービス・タスク・NSSM の削除を行う。詳細は [installer/README.md](../../../installer/README.md) を参照。
 
-### 10.2 個別削除（手動）
+### 11.2 個別削除（手動）
 
 一括スクリプトを使わず個別に削除する場合の手順：
 
@@ -809,6 +917,7 @@ nssm remove jvstable-admin-ui confirm
 # --- タスクスケジューラのタスク削除 ---
 schtasks /delete /tn "JVStable-Realtime" /f
 schtasks /delete /tn "JVStable-Morning" /f
+schtasks /delete /tn "JVStable-RealtimeOnce" /f
 schtasks /delete /tn "JVStable-Night" /f
 schtasks /delete /tn "JVStable-Audit" /f
 
@@ -816,7 +925,7 @@ schtasks /delete /tn "JVStable-Audit" /f
 scoop uninstall nssm
 ```
 
-### 10.3 削除されるもの・残るもの
+### 11.3 削除されるもの・残るもの
 
 | 項目 | 削除される | 残る |
 |------|-----------|------|
@@ -831,10 +940,10 @@ scoop uninstall nssm
 **ログファイル**は自動削除しない。不要であれば手動で削除する：
 
 ```powershell
-Remove-Item logs/admin-ui-out.log, logs/admin-ui-error.log, logs/realtime.log, logs/morning.log, logs/night.log, logs/audit.log -ErrorAction SilentlyContinue
+Remove-Item logs/admin-ui-out.log, logs/admin-ui-error.log, logs/realtime.log, logs/morning.log, logs/realtime-once.log, logs/night.log, logs/audit.log -ErrorAction SilentlyContinue
 ```
 
-### 10.4 アンインストール後の動作確認
+### 11.4 アンインストール後の動作確認
 
 ```powershell
 # サービスが存在しないことを確認
@@ -853,7 +962,7 @@ uv run python -m jvstable.admin_ui.app
 
 ---
 
-## 11. 関連ドキュメント
+## 12. 関連ドキュメント
 
 - 管理 UI: [05-admin-ui.md](../extension/05-admin-ui.md)
 - リアルタイム速報コマンド設計: [10-realtime-command.md](../spec/10-realtime-command.md)

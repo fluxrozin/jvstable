@@ -927,8 +927,18 @@ def refresh_all_statistics(engine: Engine) -> None:
     """統計マテリアライズドビューを一括更新する。
 
     views.sql で定義された refresh_all_statistics() プロシージャを呼び出し、
-    mv_horse_statistics, mv_jockey_statistics 等のマテリアライズドビューを
-    REFRESH MATERIALIZED VIEW CONCURRENTLY で更新する。load-data や日次バッチ後に実行する。
+    全 11 統計マテリアライズドビュー（mv_ml_features, mv_horse_statistics,
+    mv_jockey_statistics, mv_trainer_statistics, mv_jockey_trainer_statistics,
+    mv_jockey_course_statistics, mv_broodmare_sire_statistics,
+    mv_sire_statistics, mv_horse_course_statistics,
+    mv_trainer_course_statistics, mv_sire_course_statistics）を
+    REFRESH MATERIALIZED VIEW CONCURRENTLY で更新する。
+    load-data や日次バッチ後に実行する。
+
+    .. note::
+        mv_horse_statistics_recent, mv_jockey_statistics_period は
+        CURRENT_DATE 依存の構造的欠陥のため廃止された（再設計書 §2.3.2）。
+        代替として fn_horse_recent_stats(), fn_jockey_recent_stats() 関数を使用する。
 
     Args:
         engine: SQLAlchemy エンジン
