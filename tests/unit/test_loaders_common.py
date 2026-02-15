@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from datetime import timedelta, timezone
+
 from jvstable.loaders._common import (
     announcement_timestamp_from_race_date_and_time,
     normalize_grade_cd,
     odds_from_jv_data,
     race_id_string_from_dict,
 )
+
+JST = timezone(timedelta(hours=9))
 
 
 def test_normalize_grade_cd_none() -> None:
@@ -100,7 +104,7 @@ def test_odds_from_jv_data_invalid_returns_none() -> None:
 
 
 def test_announcement_timestamp_from_race_date_and_time_ok() -> None:
-    """announcement_timestamp_from_race_date_and_time: 日付と MMDDHHMM から TIMESTAMP を返す."""
+    """announcement_timestamp_from_race_date_and_time: 日付と MMDDHHMM から JST の TIMESTAMP を返す."""
     ts = announcement_timestamp_from_race_date_and_time("2025-01-29", "01291530")
     assert ts is not None
     assert ts.year == 2025
@@ -108,6 +112,7 @@ def test_announcement_timestamp_from_race_date_and_time_ok() -> None:
     assert ts.day == 29
     assert ts.hour == 15
     assert ts.minute == 30
+    assert ts.tzinfo == JST
 
 
 def test_announcement_timestamp_from_race_date_and_time_none() -> None:

@@ -1,12 +1,15 @@
 """共通ヘルパ（race_id 文字列化、オッズ値変換、日時変換、grade_cd 正規化など）."""
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 from jvstable.infra.error_logging import log_etl_error
 
 logger = logging.getLogger(__name__)
+
+# JV-Data の時刻は日本標準時（JST = UTC+9）
+JST = timezone(timedelta(hours=9))
 
 # races.chk_grade_cd で許可されている値（JV-Data コード表 2003.グレードコード: A〜L, スペース）
 _ALLOWED_GRADE_CD = frozenset(("A", "B", "C", "D", "E", "F", "G", "H", "L", " "))
@@ -88,6 +91,6 @@ def announcement_timestamp_from_race_date_and_time(
         day = int(announcement_time[2:4])
         hour = int(announcement_time[4:6])
         minute = int(announcement_time[6:8])
-        return datetime(year, month, day, hour, minute, 0)
+        return datetime(year, month, day, hour, minute, 0, tzinfo=JST)
     except (ValueError, TypeError):
         return None
