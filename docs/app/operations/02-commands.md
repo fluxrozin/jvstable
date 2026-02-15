@@ -456,8 +456,8 @@ uv run python -m jvstable.cli realtime [オプション]
 | モード | コマンド例 | 説明 |
 |--------|-----------|------|
 | ポーリング | `uv run jvstable realtime` | 5分間隔で自動巡回。発走前2回＋発走後1回（確定値）を取得し、全レース完了または最終レース発走後60分で終了 |
-| 1回実行 | `uv run jvstable realtime --once` | 当日の全レースに対して即時取得して終了。レース終了後の一括取得に便利 |
-| オンデマンド | `uv run jvstable realtime --race-id 202602141011` | 指定レースのみ即時取得。DB の `race_id`（YYYYMMDDJJRR形式）で指定する |
+| 1回実行 | `uv run jvstable realtime --once` | 当日の全レースに対して即時取得して終了。全 dataspec + 時系列オッズ（0B41）+ 異常検知を一括取得する |
+| オンデマンド | `uv run jvstable realtime --race-id 202602141011` | 指定レースのみ即時取得。全 dataspec + 時系列オッズ（0B41）+ 異常検知を取得する。DB の `race_id`（YYYYMMDDJJRR形式）で指定する |
 
 ### 14.2 取得タイミング（ポーリングモード）
 

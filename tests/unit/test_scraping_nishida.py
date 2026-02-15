@@ -99,6 +99,7 @@ class TestFindRowByLabel:
         """
         soup = BeautifulSoup(html, "lxml")
         table = soup.find("table")
+        assert table is not None
         row = NishidaScraper._find_row_by_label(table, "馬番")
         assert row is not None
         cells = row.find_all("td")
@@ -114,6 +115,7 @@ class TestFindRowByLabel:
         """
         soup = BeautifulSoup(html, "lxml")
         table = soup.find("table")
+        assert table is not None
         row = NishidaScraper._find_row_by_label(table, "馬番")
         assert row is None
 
@@ -138,6 +140,7 @@ class TestFindSpeedFigureRow:
         """
         soup = BeautifulSoup(html, "lxml")
         table = soup.find("table")
+        assert table is not None
         row = NishidaScraper._find_speed_figure_row(table)
         assert row is not None
         cells = row.find_all("td")
@@ -153,6 +156,7 @@ class TestFindSpeedFigureRow:
         """
         soup = BeautifulSoup(html, "lxml")
         table = soup.find("table")
+        assert table is not None
         row = NishidaScraper._find_speed_figure_row(table)
         assert row is None
 

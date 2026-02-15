@@ -192,7 +192,8 @@ class TestFetchAndSaveTimeseriesOdds:
         result = _fetch_and_save_timeseries_odds(conn, api, self._make_race())
 
         assert result == 0
-        nested.rollback.assert_called_once()
+        # コンテキストマネージャの __exit__ で自動ロールバックされる
+        nested.__exit__.assert_called_once()
 
     @patch("jvstable.loaders.odds.upsert_odds_win_history_batch")
     @patch("jvstable.cli.realtime.parse_record")

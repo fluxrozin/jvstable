@@ -12,10 +12,9 @@ from jvstable.cli.scrape import (
     _collect_keibabook_training,
     _collect_netkeiba_race_names,
     _collect_nishida_speed_figure,
-    _get_dates_missing_race_names,
-    _get_race_ids_for_date,
-    _get_race_ids_missing_danwa,
-    _get_race_ids_missing_speed_figure,
+    _get_keibabook_targets,
+    _get_netkeiba_target_dates,
+    _get_nishida_targets,
     _save_danwa_to_db,
     _save_race_names_to_db,
     _save_speed_figure_to_db,
@@ -174,11 +173,11 @@ class TestSaveRaceNamesToDb:
             assert updated == 1
 
 
-class TestGetDatesMissingRaceNames:
-    """_get_dates_missing_race_names のテスト."""
+class TestGetNetkeibaTargetDates:
+    """_get_netkeiba_target_dates のテスト."""
 
-    def test_get_dates_missing_race_names_setup(self) -> None:
-        """setup=Trueの場合は全期間を対象とし、降順で取得する."""
+    def test_force_true_returns_all_dates(self) -> None:
+        """force=True の場合は IS NULL フィルタなしで降順に日付を返す."""
         engine = MagicMock()
         conn = MagicMock()
         cm = MagicMock()
@@ -200,16 +199,16 @@ class TestGetDatesMissingRaceNames:
             ),
             patch("jvstable.cli.scrape.logger") as mock_logger,
         ):
-            dates = _get_dates_missing_race_names(setup=True)
+            dates = _get_netkeiba_target_dates("2024-05-01", "2024-05-02", force=True)
 
             assert dates == [date(2024, 5, 2), date(2024, 5, 1)]
-            call_args = conn.execute.call_args
-            assert "INTERVAL" not in str(call_args[0][0])
-            assert "DESC" in str(call_args[0][0])
+            sql_text = str(conn.execute.call_args[0][0])
+            assert "DESC" in sql_text
+            assert "IS NULL" not in sql_text
             mock_logger.info.assert_called_once()
 
-    def test_get_dates_missing_race_names_daily(self) -> None:
-        """setup=Falseの場合は±3日間を対象とし、降順で取得する."""
+    def test_force_false_filters_null(self) -> None:
+        """force=False の場合は race_name_netkeiba IS NULL のみ返す."""
         engine = MagicMock()
         conn = MagicMock()
         cm = MagicMock()
@@ -228,15 +227,15 @@ class TestGetDatesMissingRaceNames:
             ),
             patch("jvstable.cli.scrape.logger") as mock_logger,
         ):
-            dates = _get_dates_missing_race_names(setup=False)
+            dates = _get_netkeiba_target_dates("2024-05-01", "2024-05-02", force=False)
 
             assert dates == [date(2024, 5, 1)]
-            call_args = conn.execute.call_args
-            assert "INTERVAL '3 days'" in str(call_args[0][0])
-            assert "DESC" in str(call_args[0][0])
+            sql_text = str(conn.execute.call_args[0][0])
+            assert "race_name_netkeiba IS NULL" in sql_text
+            assert "DESC" in sql_text
             mock_logger.info.assert_called_once()
 
-    def test_get_dates_missing_race_names_empty(self) -> None:
+    def test_empty_result(self) -> None:
         """データがない場合は空リストを返す."""
         engine = MagicMock()
         conn = MagicMock()
@@ -252,33 +251,9 @@ class TestGetDatesMissingRaceNames:
         with patch(
             "jvstable.infra.database.create_engine_from_env", return_value=engine
         ):
-            dates = _get_dates_missing_race_names(setup=False)
+            dates = _get_netkeiba_target_dates("2024-05-01", "2024-05-02")
 
             assert dates == []
-
-    def test_get_dates_missing_race_names_force(self) -> None:
-        """force=True の場合は IS NULL フィルタが除外される."""
-        engine = MagicMock()
-        conn = MagicMock()
-        cm = MagicMock()
-        cm.__enter__ = MagicMock(return_value=conn)
-        cm.__exit__ = MagicMock(return_value=False)
-        engine.connect.return_value = cm
-
-        rows = [(date(2024, 5, 1),)]
-        result = MagicMock()
-        result.fetchall.return_value = rows
-        conn.execute.return_value = result
-
-        with patch(
-            "jvstable.infra.database.create_engine_from_env", return_value=engine
-        ):
-            dates = _get_dates_missing_race_names(setup=True, force=True)
-
-            assert dates == [date(2024, 5, 1)]
-            sql_text = str(conn.execute.call_args[0][0])
-            # force=True では IS NULL が含まれない
-            assert "IS NULL" not in sql_text
 
 
 class TestSaveDanwaToDb:
@@ -374,72 +349,11 @@ class TestSaveDanwaToDb:
             assert "stable_comment_date" in sql_text
 
 
-class TestGetRaceIdsForDate:
-    """_get_race_ids_for_date のテスト."""
+class TestGetKeibabookTargets:
+    """_get_keibabook_targets のテスト."""
 
-    def test_get_race_ids_for_date_success(self) -> None:
-        """正常に (race_id, keibabook_race_id) ペアを取得できる."""
-        engine = MagicMock()
-        conn = MagicMock()
-        cm = MagicMock()
-        cm.__enter__ = MagicMock(return_value=conn)
-        cm.__exit__ = MagicMock(return_value=False)
-        engine.connect.return_value = cm
-
-        rows = [
-            ("202405010511", "202401010111"),
-            ("202405010512", "202401010112"),
-            ("202405010513", "202401010113"),
-        ]
-        result = MagicMock()
-        result.fetchall.return_value = rows
-        conn.execute.return_value = result
-
-        with (
-            patch(
-                "jvstable.infra.database.create_engine_from_env", return_value=engine
-            ),
-            patch("jvstable.cli.scrape.logger") as mock_logger,
-        ):
-            targets = _get_race_ids_for_date("2024-05-01")
-
-            assert targets == [
-                ("202405010511", "202401010111"),
-                ("202405010512", "202401010112"),
-                ("202405010513", "202401010113"),
-            ]
-            call_args = conn.execute.call_args
-            sql_text = str(call_args[0][0])
-            assert "v_race_external_ids" in sql_text
-            assert call_args[0][1]["target_date"] == "2024-05-01"
-            mock_logger.info.assert_called_once()
-
-    def test_get_race_ids_for_date_empty(self) -> None:
-        """データがない場合は空リストを返す."""
-        engine = MagicMock()
-        conn = MagicMock()
-        cm = MagicMock()
-        cm.__enter__ = MagicMock(return_value=conn)
-        cm.__exit__ = MagicMock(return_value=False)
-        engine.connect.return_value = cm
-
-        result = MagicMock()
-        result.fetchall.return_value = []
-        conn.execute.return_value = result
-
-        with patch(
-            "jvstable.infra.database.create_engine_from_env", return_value=engine
-        ):
-            targets = _get_race_ids_for_date("2024-05-01")
-
-            assert targets == []
-
-
-class TestGetRaceIdsMissingDanwa:
-    """_get_race_ids_missing_danwa のテスト."""
-
-    def test_get_race_ids_missing_danwa_setup(self) -> None:
-        """setup=Trueの場合は全期間を対象とする."""
+    def test_force_true_returns_all(self) -> None:
+        """force=True の場合は v_race_external_ids から全レースを返す."""
         engine = MagicMock()
         conn = MagicMock()
         cm = MagicMock()
@@ -461,20 +375,19 @@ class TestGetRaceIdsMissingDanwa:
             ),
             patch("jvstable.cli.scrape.logger") as mock_logger,
         ):
-            targets = _get_race_ids_missing_danwa(setup=True)
+            targets = _get_keibabook_targets("2024-05-01", "2024-05-02", force=True)
 
             assert targets == [
                 ("202405010511", "202401010111"),
                 ("202405010512", "202401010112"),
             ]
-            call_args = conn.execute.call_args
-            sql_text = str(call_args[0][0])
+            sql_text = str(conn.execute.call_args[0][0])
             assert "v_race_external_ids" in sql_text
-            assert "INTERVAL" not in sql_text
+            assert "HAVING" not in sql_text
             mock_logger.info.assert_called_once()
 
-    def test_get_race_ids_missing_danwa_daily(self) -> None:
-        """setup=Falseの場合は±3日間を対象とする."""
+    def test_force_false_filters_incomplete(self) -> None:
+        """force=False の場合は談話が不完全なレースのみ返す（HAVING 句あり）."""
         engine = MagicMock()
         conn = MagicMock()
         cm = MagicMock()
@@ -493,57 +406,33 @@ class TestGetRaceIdsMissingDanwa:
             ),
             patch("jvstable.cli.scrape.logger") as mock_logger,
         ):
-            targets = _get_race_ids_missing_danwa(setup=False)
-
-            assert targets == [("202405010511", "202401010111")]
-            call_args = conn.execute.call_args
-            assert "INTERVAL '3 days'" in str(call_args[0][0])
-            mock_logger.info.assert_called_once()
-
-    def test_get_race_ids_missing_danwa_empty(self) -> None:
-        """データがない場合は空リストを返す."""
-        engine = MagicMock()
-        conn = MagicMock()
-        cm = MagicMock()
-        cm.__enter__ = MagicMock(return_value=conn)
-        cm.__exit__ = MagicMock(return_value=False)
-        engine.connect.return_value = cm
-
-        result = MagicMock()
-        result.fetchall.return_value = []
-        conn.execute.return_value = result
-
-        with patch(
-            "jvstable.infra.database.create_engine_from_env", return_value=engine
-        ):
-            targets = _get_race_ids_missing_danwa(setup=False)
-
-            assert targets == []
-
-    def test_get_race_ids_missing_danwa_force(self) -> None:
-        """force=True の場合は HAVING 句が除外され全レースが対象になる."""
-        engine = MagicMock()
-        conn = MagicMock()
-        cm = MagicMock()
-        cm.__enter__ = MagicMock(return_value=conn)
-        cm.__exit__ = MagicMock(return_value=False)
-        engine.connect.return_value = cm
-
-        rows = [("202405010511", "202401010111")]
-        result = MagicMock()
-        result.fetchall.return_value = rows
-        conn.execute.return_value = result
-
-        with patch(
-            "jvstable.infra.database.create_engine_from_env", return_value=engine
-        ):
-            targets = _get_race_ids_missing_danwa(setup=True, force=True)
+            targets = _get_keibabook_targets("2024-05-01", "2024-05-02", force=False)
 
             assert targets == [("202405010511", "202401010111")]
             sql_text = str(conn.execute.call_args[0][0])
-            # force=True では HAVING 句や race_entries JOIN が含まれない
-            assert "HAVING" not in sql_text
+            assert "HAVING" in sql_text
             assert "v_race_external_ids" in sql_text
+            mock_logger.info.assert_called_once()
+
+    def test_empty_result(self) -> None:
+        """データがない場合は空リストを返す."""
+        engine = MagicMock()
+        conn = MagicMock()
+        cm = MagicMock()
+        cm.__enter__ = MagicMock(return_value=conn)
+        cm.__exit__ = MagicMock(return_value=False)
+        engine.connect.return_value = cm
+
+        result = MagicMock()
+        result.fetchall.return_value = []
+        conn.execute.return_value = result
+
+        with patch(
+            "jvstable.infra.database.create_engine_from_env", return_value=engine
+        ):
+            targets = _get_keibabook_targets("2024-05-01", "2024-05-02")
+
+            assert targets == []
 
 
 class TestCollectNetkeibaRaceNames:
@@ -704,11 +593,11 @@ class TestSaveSpeedFigureToDb:
         assert _save_speed_figure_to_db([]) == 0
 
 
-class TestGetRaceIdsMissingSpeedFigure:
-    """_get_race_ids_missing_speed_figure のテスト."""
+class TestGetNishidaTargets:
+    """_get_nishida_targets のテスト."""
 
-    def test_get_race_ids_missing_speed_figure_setup(self) -> None:
-        """setup=True の場合は全期間を対象とする."""
+    def test_force_true_returns_all(self) -> None:
+        """force=True の場合は v_race_external_ids から全レースを返す."""
         engine = MagicMock()
         conn = MagicMock()
         cm = MagicMock()
@@ -724,63 +613,55 @@ class TestGetRaceIdsMissingSpeedFigure:
         with patch(
             "jvstable.infra.database.create_engine_from_env", return_value=engine
         ):
-            targets = _get_race_ids_missing_speed_figure(setup=True)
-
-            assert targets == [("202405010511", "2401010111")]
-            call_args = conn.execute.call_args
-            sql_text = str(call_args[0][0])
-            assert "v_race_external_ids" in sql_text
-            assert "post_speed_figure_nishida" in sql_text
-            assert "INTERVAL" not in sql_text
-
-    def test_get_race_ids_missing_speed_figure_daily(self) -> None:
-        """setup=False の場合は ±3 日間を対象とする."""
-        engine = MagicMock()
-        conn = MagicMock()
-        cm = MagicMock()
-        cm.__enter__ = MagicMock(return_value=conn)
-        cm.__exit__ = MagicMock(return_value=False)
-        engine.connect.return_value = cm
-
-        rows = [("202405010511", "2401010111")]
-        result = MagicMock()
-        result.fetchall.return_value = rows
-        conn.execute.return_value = result
-
-        with patch(
-            "jvstable.infra.database.create_engine_from_env", return_value=engine
-        ):
-            targets = _get_race_ids_missing_speed_figure(setup=False)
-
-            assert targets == [("202405010511", "2401010111")]
-            call_args = conn.execute.call_args
-            sql_text = str(call_args[0][0])
-            assert "INTERVAL '3 days'" in sql_text
-
-    def test_get_race_ids_missing_speed_figure_force(self) -> None:
-        """force=True の場合は IS NULL フィルタが除外される."""
-        engine = MagicMock()
-        conn = MagicMock()
-        cm = MagicMock()
-        cm.__enter__ = MagicMock(return_value=conn)
-        cm.__exit__ = MagicMock(return_value=False)
-        engine.connect.return_value = cm
-
-        rows = [("202405010511", "2401010111")]
-        result = MagicMock()
-        result.fetchall.return_value = rows
-        conn.execute.return_value = result
-
-        with patch(
-            "jvstable.infra.database.create_engine_from_env", return_value=engine
-        ):
-            targets = _get_race_ids_missing_speed_figure(setup=True, force=True)
+            targets = _get_nishida_targets("2024-05-01", "2024-05-02", force=True)
 
             assert targets == [("202405010511", "2401010111")]
             sql_text = str(conn.execute.call_args[0][0])
-            # force=True では IS NULL や race_entries JOIN が含まれない
-            assert "IS NULL" not in sql_text
             assert "v_race_external_ids" in sql_text
+            assert "IS NULL" not in sql_text
+
+    def test_force_false_filters_null(self) -> None:
+        """force=False の場合は post_speed_figure_nishida IS NULL のみ返す."""
+        engine = MagicMock()
+        conn = MagicMock()
+        cm = MagicMock()
+        cm.__enter__ = MagicMock(return_value=conn)
+        cm.__exit__ = MagicMock(return_value=False)
+        engine.connect.return_value = cm
+
+        rows = [("202405010511", "2401010111")]
+        result = MagicMock()
+        result.fetchall.return_value = rows
+        conn.execute.return_value = result
+
+        with patch(
+            "jvstable.infra.database.create_engine_from_env", return_value=engine
+        ):
+            targets = _get_nishida_targets("2024-05-01", "2024-05-02", force=False)
+
+            assert targets == [("202405010511", "2401010111")]
+            sql_text = str(conn.execute.call_args[0][0])
+            assert "post_speed_figure_nishida IS NULL" in sql_text
+
+    def test_empty_result(self) -> None:
+        """データがない場合は空リストを返す."""
+        engine = MagicMock()
+        conn = MagicMock()
+        cm = MagicMock()
+        cm.__enter__ = MagicMock(return_value=conn)
+        cm.__exit__ = MagicMock(return_value=False)
+        engine.connect.return_value = cm
+
+        result = MagicMock()
+        result.fetchall.return_value = []
+        conn.execute.return_value = result
+
+        with patch(
+            "jvstable.infra.database.create_engine_from_env", return_value=engine
+        ):
+            targets = _get_nishida_targets("2024-05-01", "2024-05-02")
+
+            assert targets == []
 
 
 class TestCollectKeibabookTraining:

@@ -161,6 +161,7 @@ class TestParseSvgFillClasses:
         html = "<svg><style>.st0{fill:none;} .st1{fill:#111;}</style></svg>"
         soup = BeautifulSoup(html, "lxml")
         svg = soup.find("svg")
+        assert svg is not None
         result = _parse_svg_fill_classes(svg)
         assert result == {"st0": False, "st1": True}
 
@@ -168,6 +169,7 @@ class TestParseSvgFillClasses:
         html = "<svg><circle/></svg>"
         soup = BeautifulSoup(html, "lxml")
         svg = soup.find("svg")
+        assert svg is not None
         result = _parse_svg_fill_classes(svg)
         assert result == {}
 
@@ -179,30 +181,35 @@ class TestSvgElementHasFill:
         html = '<svg><circle style="fill:none;"/></svg>'
         soup = BeautifulSoup(html, "lxml")
         el = soup.find("circle")
+        assert el is not None
         assert _svg_element_has_fill(el, {}) is False
 
     def test_inline_fill_color(self) -> None:
         html = '<svg><circle style="fill:#000;"/></svg>'
         soup = BeautifulSoup(html, "lxml")
         el = soup.find("circle")
+        assert el is not None
         assert _svg_element_has_fill(el, {}) is True
 
     def test_fill_attribute_none(self) -> None:
         html = '<svg><circle fill="none"/></svg>'
         soup = BeautifulSoup(html, "lxml")
         el = soup.find("circle")
+        assert el is not None
         assert _svg_element_has_fill(el, {}) is False
 
     def test_fill_attribute_color(self) -> None:
         html = '<svg><circle fill="#333"/></svg>'
         soup = BeautifulSoup(html, "lxml")
         el = soup.find("circle")
+        assert el is not None
         assert _svg_element_has_fill(el, {}) is True
 
     def test_css_class(self) -> None:
         html = '<svg><circle class="st0"/></svg>'
         soup = BeautifulSoup(html, "lxml")
         el = soup.find("circle")
+        assert el is not None
         assert _svg_element_has_fill(el, {"st0": False}) is False
         assert _svg_element_has_fill(el, {"st0": True}) is True
 
@@ -210,6 +217,7 @@ class TestSvgElementHasFill:
         html = "<svg><circle/></svg>"
         soup = BeautifulSoup(html, "lxml")
         el = soup.find("circle")
+        assert el is not None
         assert _svg_element_has_fill(el, {}) is True
 
 
@@ -220,60 +228,70 @@ class TestClassifySvgEval:
         html = '<svg><circle style="fill:none;"/><circle style="fill:none;"/></svg>'
         soup = BeautifulSoup(html, "lxml")
         svg = soup.find("svg")
+        assert svg is not None
         assert _classify_svg_eval(svg) == "◎"
 
     def test_double_circle_inner_fill(self) -> None:
         html = '<svg><circle style="fill:none;"/><circle style="fill:#000;"/></svg>'
         soup = BeautifulSoup(html, "lxml")
         svg = soup.find("svg")
+        assert svg is not None
         assert _classify_svg_eval(svg) == "◉"
 
     def test_single_circle_no_fill(self) -> None:
         html = '<svg><circle style="fill:none;"/></svg>'
         soup = BeautifulSoup(html, "lxml")
         svg = soup.find("svg")
+        assert svg is not None
         assert _classify_svg_eval(svg) == "○"
 
     def test_single_circle_fill(self) -> None:
         html = '<svg><circle style="fill:#000;"/></svg>'
         soup = BeautifulSoup(html, "lxml")
         svg = soup.find("svg")
+        assert svg is not None
         assert _classify_svg_eval(svg) == "●"
 
     def test_two_lines(self) -> None:
         html = "<svg><line/><line/></svg>"
         soup = BeautifulSoup(html, "lxml")
         svg = soup.find("svg")
+        assert svg is not None
         assert _classify_svg_eval(svg) == "×"
 
     def test_polygon_no_fill(self) -> None:
         html = '<svg><polygon style="fill:none;"/></svg>'
         soup = BeautifulSoup(html, "lxml")
         svg = soup.find("svg")
+        assert svg is not None
         assert _classify_svg_eval(svg) == "△"
 
     def test_polygon_fill(self) -> None:
         html = '<svg><polygon style="fill:#000;"/></svg>'
         soup = BeautifulSoup(html, "lxml")
         svg = soup.find("svg")
+        assert svg is not None
         assert _classify_svg_eval(svg) == "▲"
 
     def test_path_no_fill(self) -> None:
         html = '<svg><path style="fill:none;"/></svg>'
         soup = BeautifulSoup(html, "lxml")
         svg = soup.find("svg")
+        assert svg is not None
         assert _classify_svg_eval(svg) == "☆"
 
     def test_path_fill(self) -> None:
         html = '<svg><path style="fill:#000;"/></svg>'
         soup = BeautifulSoup(html, "lxml")
         svg = soup.find("svg")
+        assert svg is not None
         assert _classify_svg_eval(svg) == "★"
 
     def test_empty_svg(self) -> None:
         html = "<svg></svg>"
         soup = BeautifulSoup(html, "lxml")
         svg = soup.find("svg")
+        assert svg is not None
         assert _classify_svg_eval(svg) is None
 
 

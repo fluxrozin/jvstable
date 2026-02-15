@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
@@ -37,6 +37,9 @@ DATASPECS_RACE_UNIT = ["0B31", "0B32", "0B33", "0B34", "0B20", "0B15", "0B13", "
 DATASPEC_BODY_WEIGHT = "0B11"
 DATASPEC_KAISAI = "0B14"
 DATASPEC_TIMESERIES_ODDS = "0B41"
+
+# JV-Data の時刻は日本標準時（JST = UTC+9）
+_JST = timezone(timedelta(hours=9))
 
 
 def _insert_race_event(
@@ -102,7 +105,7 @@ def _save_snapshot(
                     re.horse_number,
                     :snapshot_timing,
                     CURRENT_TIMESTAMP,
-                    row_to_json(re.*)::jsonb
+                    CAST(row_to_json(re.*) AS jsonb)
                 FROM race_entries re
                 WHERE re.race_id = :race_id
                   AND re.horse_number IS NOT NULL
@@ -279,12 +282,10 @@ def save_realtime_records(
                 refunds = parsed.get("refunds") or {}
                 if race_id and totals:
                     try:
-                        nested = conn.begin_nested()
-                        update_race_ticket_pools(conn, race_id, totals, refunds)
-                        nested.commit()
+                        with conn.begin_nested():
+                            update_race_ticket_pools(conn, race_id, totals, refunds)
                         logger.debug("post_ticket_pools を更新（race_id=%s）", race_id)
                     except Exception as e:
-                        nested.rollback()
                         logger.warning("post_ticket_pools 更新に失敗: %s", e)
 
             # DM（タイム型マイニング予想）→ dm_mining_predictions UPSERT
@@ -336,14 +337,13 @@ def save_realtime_records(
             # SE もなく RA 本体もない（minimal のみ）場合はスキップ
             continue
         try:
-            nested = conn.begin_nested()
-            flush_race_and_entries(
-                engine=None,  # type: ignore[arg-type]
-                race_data=race_data,
-                se_list=se_list,
-                conn=conn,
-            )
-            nested.commit()
+            with conn.begin_nested():
+                flush_race_and_entries(
+                    engine=None,  # type: ignore[arg-type]
+                    race_data=race_data,
+                    se_list=se_list,
+                    conn=conn,
+                )
             logger.debug(
                 "races/race_entries 保存: race_id=%s, SE %d件",
                 race_id,
@@ -353,7 +353,6 @@ def save_realtime_records(
             if any(se.get("data_division") == "7" for se in se_list):
                 post_race_snapshot_ids.append(race_id)
         except Exception as e:
-            nested.rollback()
             logger.warning("races/race_entries 保存に失敗: race_id=%s, %s", race_id, e)
 
     # ── 成績確定レースの post_race スナップショット ──
@@ -363,92 +362,78 @@ def save_realtime_records(
     # ── O1-O4 → odds テーブル UPSERT ──
     if all_odds_rows:
         try:
-            nested = conn.begin_nested()
-            upsert_odds_batch(
-                engine=None,  # type: ignore[arg-type]
-                rows=all_odds_rows,
-                race_exists_cb=_race_exists_cb,
-                conn=conn,
-            )
-            nested.commit()
+            with conn.begin_nested():
+                upsert_odds_batch(
+                    engine=None,  # type: ignore[arg-type]
+                    rows=all_odds_rows,
+                    race_exists_cb=_race_exists_cb,
+                    conn=conn,
+                )
             logger.debug("odds に %d 件保存", len(all_odds_rows))
         except Exception as e:
-            nested.rollback()
             logger.warning("odds 保存に失敗: %s", e)
 
     # ── O1 win → odds_win_history INSERT ──
     if odds_win_history_rows:
         try:
-            nested = conn.begin_nested()
-            upsert_odds_win_history_batch(
-                engine=None,  # type: ignore[arg-type]
-                rows=odds_win_history_rows,
-                race_exists_cb=_race_exists_cb,
-                conn=conn,
-            )
-            nested.commit()
+            with conn.begin_nested():
+                upsert_odds_win_history_batch(
+                    engine=None,  # type: ignore[arg-type]
+                    rows=odds_win_history_rows,
+                    race_exists_cb=_race_exists_cb,
+                    conn=conn,
+                )
             logger.debug("odds_win_history に %d 件保存", len(odds_win_history_rows))
         except Exception as e:
-            nested.rollback()
             logger.warning("オッズ履歴保存に失敗: %s", e)
 
     # ── O1 win → race_entries.odds UPDATE ──
     if win_odds_updates:
         try:
-            nested = conn.begin_nested()
-            _update_race_entries_odds(conn, win_odds_updates)
-            nested.commit()
+            with conn.begin_nested():
+                _update_race_entries_odds(conn, win_odds_updates)
             logger.debug("race_entries.odds を %d 件更新", len(win_odds_updates))
         except Exception as e:
-            nested.rollback()
             logger.warning("race_entries.odds 更新に失敗: %s", e)
 
     # ── HR → payouts テーブル UPSERT ──
     if payout_rows:
         try:
-            nested = conn.begin_nested()
-            upsert_payout_batch(
-                engine=None,  # type: ignore[arg-type]
-                rows=payout_rows,
-                race_exists_cb=_race_exists_cb,
-                conn=conn,
-            )
-            nested.commit()
+            with conn.begin_nested():
+                upsert_payout_batch(
+                    engine=None,  # type: ignore[arg-type]
+                    rows=payout_rows,
+                    race_exists_cb=_race_exists_cb,
+                    conn=conn,
+                )
             logger.debug("payouts に %d 件保存", len(payout_rows))
         except Exception as e:
-            nested.rollback()
             logger.warning("payouts 保存に失敗: %s", e)
 
     # ── DM → dm_mining_predictions UPSERT ──
     if dm_rows:
         try:
-            nested = conn.begin_nested()
-            upsert_dm_mining_predictions_batch(conn, dm_rows)
-            nested.commit()
+            with conn.begin_nested():
+                upsert_dm_mining_predictions_batch(conn, dm_rows)
             logger.debug("dm_mining_predictions に %d 件保存", len(dm_rows))
         except Exception as e:
-            nested.rollback()
             logger.warning("dm_mining_predictions 保存に失敗: %s", e)
 
     # ── TM → tm_mining_predictions UPSERT ──
     if tm_rows:
         try:
-            nested = conn.begin_nested()
-            upsert_tm_mining_predictions_batch(conn, tm_rows)
-            nested.commit()
+            with conn.begin_nested():
+                upsert_tm_mining_predictions_batch(conn, tm_rows)
             logger.debug("tm_mining_predictions に %d 件保存", len(tm_rows))
         except Exception as e:
-            nested.rollback()
             logger.warning("tm_mining_predictions 保存に失敗: %s", e)
 
     # ── 馬体重を更新 ──
     if wh_rows:
         try:
-            nested = conn.begin_nested()
-            _update_body_weight(conn, wh_rows)
-            nested.commit()
+            with conn.begin_nested():
+                _update_body_weight(conn, wh_rows)
         except Exception as e:
-            nested.rollback()
             logger.warning("馬体重一括更新に失敗: %s", e)
 
     # 天候馬場を更新
@@ -852,7 +837,7 @@ def _detect_and_save_anomalies(conn: Connection, race_id: str) -> None:
                 conn.execute(
                     text("""
                         UPDATE race_entries
-                        SET odds_anomaly = :anomaly_json::jsonb
+                        SET odds_anomaly = CAST(:anomaly_json AS jsonb)
                         WHERE race_id = :race_id AND horse_number = :horse_number
                     """),
                     {
@@ -1052,7 +1037,7 @@ def _detect_and_save_anomalies_v2(conn: Connection, race_id: str) -> None:
             )
             return
 
-        race_start = datetime.combine(race_row[1], race_row[0])
+        race_start = datetime.combine(race_row[1], race_row[0], tzinfo=_JST)
 
         # 馬番ごとに集計
         from collections import defaultdict
@@ -1097,7 +1082,7 @@ def _detect_and_save_anomalies_v2(conn: Connection, race_id: str) -> None:
             conn.execute(
                 text("""
                     UPDATE race_entries
-                    SET odds_anomaly = :anomaly_json::jsonb
+                    SET odds_anomaly = CAST(:anomaly_json AS jsonb)
                     WHERE race_id = :race_id AND horse_number = :horse_number
                 """),
                 {
@@ -1348,21 +1333,19 @@ def _fetch_and_save_timeseries_odds(
 
     # odds_win_history に一括 UPSERT
     try:
-        nested = conn.begin_nested()
-        upsert_odds_win_history_batch(
-            engine=None,  # type: ignore[arg-type]
-            rows=win_history_rows,
-            race_exists_cb=_race_exists_cb,
-            conn=conn,
-        )
-        nested.commit()
+        with conn.begin_nested():
+            upsert_odds_win_history_batch(
+                engine=None,  # type: ignore[arg-type]
+                rows=win_history_rows,
+                race_exists_cb=_race_exists_cb,
+                conn=conn,
+            )
         logger.info(
             "  0B41 時系列オッズ: %d 行保存（race=%s）",
             len(win_history_rows),
             race["race_id"],
         )
     except Exception as e:
-        nested.rollback()
         logger.warning("0B41 オッズ履歴保存に失敗: race=%s, %s", race["race_id"], e)
         return 0
 
@@ -1374,6 +1357,8 @@ def process_race_realtime(
     api: JRAVanAPI,
     race: dict,
     fetch_type: str,
+    *,
+    fetch_all: bool = False,
 ) -> bool:
     """1レースのリアルタイムデータを取得・処理する.
 
@@ -1382,6 +1367,8 @@ def process_race_realtime(
         api: JRAVanAPIインスタンス
         race: レース情報
         fetch_type: "first", "second", または "result"
+        fetch_all: Trueの場合、取得可能な全 dataspec + 時系列オッズを取得する
+                   （once / オンデマンドモード用）
 
     Returns:
         成功した場合True
@@ -1395,7 +1382,12 @@ def process_race_realtime(
     jvlink_key = f"{race_date.strftime('%Y%m%d')}{course_cd}{race_number:02d}"
 
     # fetch_type に応じて取得する dataspec を決定
-    if fetch_type == "result":
+    if fetch_all:
+        # once / オンデマンド: 取得可能な全 dataspec を取得
+        dataspecs = DATASPECS_RACE_UNIT.copy()
+        if DATASPEC_BODY_WEIGHT not in dataspecs:
+            dataspecs.append(DATASPEC_BODY_WEIGHT)
+    elif fetch_type == "result":
         # 確定値: レース情報（着順・タイム・払戻）+ 確定オッズ・票数 + 馬体重
         dataspecs = ["0B15", "0B31", "0B20", DATASPEC_BODY_WEIGHT]
     else:
@@ -1445,12 +1437,11 @@ def process_race_realtime(
             # 全リトライ失敗
             success = False
 
-    # result フェーズでは 0B41（時系列オッズ）を専用パスで取得し、
-    # 拡張異常検知（8特徴量）を実行する
-    if fetch_type == "result":
+    # result フェーズ、または fetch_all の場合は 0B41（時系列オッズ）を
+    # 専用パスで取得し、拡張異常検知（8特徴量）を実行する
+    if fetch_type == "result" or fetch_all:
         ts_count = _fetch_and_save_timeseries_odds(conn, api, race)
         if ts_count > 0:
-            logger.info("  0B41 時系列オッズ: %d 行保存", ts_count)
             _detect_and_save_anomalies_v2(conn, race_id)
 
     return success
@@ -1641,7 +1632,7 @@ def realtime(
                         "race_date": row.race_date,
                     }
 
-                    process_race_realtime(conn, api, race, "second")
+                    process_race_realtime(conn, api, race, "second", fetch_all=True)
                 conn.commit()
 
         elif once:
@@ -1664,9 +1655,15 @@ def realtime(
 
                 # レース単位の取得
                 all_races = get_races_for_date(conn, dt)
+                if not all_races:
+                    logger.warning(
+                        "当日のレースが見つかりません（race_date=%s）。"
+                        "蓄積系データ（load-data）が未実行の可能性がある",
+                        dt,
+                    )
 
                 for race in all_races:
-                    process_race_realtime(conn, api, race, "second")
+                    process_race_realtime(conn, api, race, "second", fetch_all=True)
                 conn.commit()
 
         else:

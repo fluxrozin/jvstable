@@ -10,7 +10,7 @@ announcement_timestamp_from_race_date_and_time 等をテストする。
 
 from __future__ import annotations
 
-from datetime import datetime, time as datetime_time
+from datetime import datetime, time as datetime_time, timedelta, timezone
 from unittest.mock import MagicMock
 
 import pytest
@@ -1103,7 +1103,8 @@ class TestAnnouncementTimestamp:
         result = loaders_common.announcement_timestamp_from_race_date_and_time(
             "2025-06-15", "06151430"
         )
-        assert result == datetime(2025, 6, 15, 14, 30, 0)
+        jst = timezone(timedelta(hours=9))
+        assert result == datetime(2025, 6, 15, 14, 30, 0, tzinfo=jst)
 
     def test_empty_race_date(self) -> None:
         assert (

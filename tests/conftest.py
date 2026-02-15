@@ -8,6 +8,7 @@ import logging
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -35,7 +36,7 @@ def pytest_configure(config: pytest.Config) -> None:
         lock = filelock.FileLock(_SCHEMA_INIT_LOCK, timeout=600)
 
         @functools.wraps(original_init)
-        def _serialized_init(*args: object, **kwargs: object) -> None:
+        def _serialized_init(*args: Any, **kwargs: Any) -> None:
             with lock:
                 original_init(*args, **kwargs)
 

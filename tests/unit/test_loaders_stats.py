@@ -193,12 +193,14 @@ class TestJsonb:
     def test_nested_list(self) -> None:
         """ネストされたリストもシリアライズされる."""
         result = _jsonb([[1, 2], [3, 4]])
+        assert result is not None
         parsed = json.loads(result)
         assert parsed == [[1, 2], [3, 4]]
 
     def test_dict_value(self) -> None:
         """辞書も JSON 文字列に変換される."""
         result = _jsonb({"key": "value"})
+        assert result is not None
         assert json.loads(result) == {"key": "value"}
 
 
