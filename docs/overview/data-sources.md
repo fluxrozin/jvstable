@@ -34,7 +34,7 @@ JV-Link の `JVOpen` メソッドの `option` 引数を使い分け、取得対�
 
 option=1 は「指定期間のスナップショット」を取得する方式のため、取得タイミングは実行時刻に依存する。レース当日のオッズ・馬体重・変更情報を取りたい場合は、option=1 を定間隔で実行する運用で対応する。
 
-**日付範囲（start と end が同一日）**: 開始日と終了日に同一日を指定することは有効である。実装では「開始日の前日 00:00:00」を fromtime の起点とし、RACE 用には `YYYYMMDDhhmmss-YYYYMMDDhhmmss` の範囲（終了日 23:59:59 まで）を JVOpen に渡す。そのため同一日指定でもその日は取得対象に含まれる。詳細は [commands.md](../operations/commands.md) の「start と end に同一日を指定した場合」を参照。
+**日付範囲（start と end が同一日）**: 開始日と終了日に同一日を指定することは有効である。実装では「開始日の前日 00:00:00」を fromtime の起点とし、RACE 用には `YYYYMMDDhhmmss-YYYYMMDDhhmmss` の範囲（終了日 23:59:59 まで）を JVOpen に渡す。そのため同一日指定でもその日は取得対象に含まれる。詳細は [commands.md](../operations/commands.md) の load-data セクションを参照。
 
 ### 2.1 初回構築時
 
@@ -42,10 +42,10 @@ option=1 は「指定期間のスナップショット」を取得する方式�
 
 ```bash
 # マスタ（全件）
-uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 1986-01-01 --phase masters --setup
+uv run jvstable load-data --start-date 1986-01-01 --end-date 1986-01-01 --phase masters --setup
 
 # レース・オッズ・マイニング（全履歴）
-uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 2025-12-31 --setup
+uv run jvstable load-data --start-date 1986-01-01 --end-date 2025-12-31 --setup
 ```
 
 ### 2.2 通常更新時
@@ -53,7 +53,7 @@ uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 2025-
 `--setup` なしで期間を指定すると option=1 で増分取得する。
 
 ```bash
-uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-12-31
+uv run jvstable load-data --start-date 2025-01-01 --end-date 2025-12-31
 ```
 
 ---
@@ -65,17 +65,18 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 | phase | 取得対象 | データ種別 | 保存先 |
 |-------|---------|-----------|--------|
 | **省略** | 一連実行。--setup でないときは masters → pedigree → races → stats → odds → mining。--setup 時は races → stats → odds → mining のみ（マスタ・血統は別コマンドで1回だけ） | - | - |
-| **masters** | マスタ（DIFF → DIFN） | UM, KS, CH, BN, BR | horses, jockeys, trainers, owners, breeders |
-| **pedigree** | 血統（BLDN） | HN | breeding_horses |
-| **races** | レース・出走馬 | RA, SE, CS, HC, WC | races, race_entries, courses, training_records |
+| **masters** | マスタ（DIFF → DIFN） | UM, KS, CH, BN, BR, RC | horses, jockeys, trainers, owners, breeders, course_records |
+| **pedigree** | 血統（BLOD → BLDN） | HN | breeding_horses |
+| **races** | レース・出走馬（RACE） | RA, SE, CS, DM, TM, JG, YS | races, race_entries, courses, dm/tm_mining_predictions |
 | **stats** | 出走別着度数（SNAP → SNPN） | CK | race_entry_stats |
-| **odds** | オッズ・払戻・票数 | O1〜O4, HR, H1, H6 | odds, odds_win_history, payouts |
-| **mining** | マイニング予想 | DM, TM | dm_mining_predictions, tm_mining_predictions |
+| **odds** | オッズ・払戻・票数（RACE option=2） | O1〜O4, HR, H1, H6 | odds, odds_win_history, payouts, races.post_ticket_pools |
+| **mining** | マイニング予想（MING） | DM, TM | dm_mining_predictions, tm_mining_predictions |
 
 ### 3.1 推奨する実行順序
 
 1. **masters** を最初に実行（騎手名・調教師名の冗長化に必要）
 2. **masters** → **pedigree** → **races** → **stats** → **odds** → **mining** の順（`--phase` 省略で一連実行される）
+3. mining フェーズ完了後、**apply-views** → **refresh-statistics** が自動実行される
 
 ---
 
@@ -102,8 +103,8 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 | BR | 生産者マスタ | JV_BR_BREEDER | 随時 | ✅ |
 | BN | 馬主マスタ | JV_BN_BANUSI | 随時 | ✅ |
 | CS | コース情報 | JV_CS_COURSE | 随時 | ✅ |
-| HC | 坂路調教 | JV_HC_HANRO | 毎日 | ✅ |
-| WC | ウッドチップ調教 | JV_WC_WOOD | 毎日 | ✅ |
+| HC | 坂路調教 | JV_HC_HANRO | 毎日 | ❌（将来実装予定） |
+| WC | ウッドチップ調教 | JV_WC_WOOD | 毎日 | ❌（将来実装予定） |
 | DM | タイム型マイニング予想 | JV_DM_INFO | 前日〜当日 | ✅ |
 | TM | 対戦型マイニング予想 | JV_TM_INFO | 前日〜当日 | ✅ |
 
@@ -122,7 +123,7 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 
 ## 5. JV-Data構造体のテーブルマッピング
 
-JV-Dataの30以上の構造体を、テーブル統合・分離の判断を経て27テーブル + 8MV + 8VIEW に整理している。以下に構造体とテーブルの対応を示す。
+JV-Dataの30以上の構造体を、テーブル統合・分離の判断を経て25テーブル + 11MV + 12VIEW に整理している。以下に構造体とテーブルの対応を示す。
 
 ### 5.1 racesテーブルに統合（5構造体）
 
@@ -197,7 +198,7 @@ JV-Dataの30以上の構造体を、テーブル統合・分離の判断を経�
 
 ### 5.6 統合のメリット
 
-1. **テーブル数の最適化**: JV-Dataの30以上の構造体を27テーブル + 8MV + 8VIEW に整理
+1. **テーブル数の最適化**: JV-Dataの30以上の構造体を25テーブル + 11MV + 12VIEW に整理
 2. **クエリの簡素化**: JOINの回数を削減、関連データを1つのテーブルから取得可能
 3. **データの整合性**: 関連データを同じテーブルに保存することで整合性を確保
 4. **I/O効率の向上**: 使用頻度の低いデータを分離し、テーブルスキャン効率を改善

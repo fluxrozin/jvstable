@@ -50,7 +50,7 @@ CREATE TABLE pedigree_closure (
 
 **更新タイミング**:
 
-- **手動実行**: 閉包を再構築するときは `uv run python -m jvstable.cli refresh-pedigree [GENERATIONS]` を実行する。世代数は 3, 4, 5 のいずれか（省略時は 4）。3 を指定すると horses テーブルの非正規化カラムのみを使用し高速に構築できる。マスタ投入後に閉包を更新したいときや、日次夜間バッチでマスタを流さずに閉包だけ更新する場合などに使用する。
+- **手動実行**: 閉包を再構築するときは `uv run jvstable refresh-pedigree [GENERATIONS]` を実行する。世代数は 3, 4, 5 のいずれか（省略時は 4）。3 を指定すると horses テーブルの非正規化カラムのみを使用し高速に構築できる。マスタ投入後に閉包を更新したいときや、日次夜間バッチでマスタを流さずに閉包だけ更新する場合などに使用する。
 
 **リフレッシュ頻度とパフォーマンス**:
 
@@ -97,7 +97,7 @@ CREATE TABLE pedigree_closure (
 
 **重複の除去**: 同一の (ancestor_cd, descendant_cd, generation) が複数経路で生成される可能性がある（父系・母系両方に現れる祖先など）。主キー制約違反を防ぐため、各 INSERT 文に `ON CONFLICT (ancestor_cd, descendant_cd, generation) DO NOTHING` を付与している。
 
-**既存 DB での更新**: `uv run python -m jvstable.cli refresh-pedigree`（4 代まで）または `refresh-pedigree 5`（5 代まで）を実行すると、**常に init.sql の最新プロシージャ定義を DB に適用してから** CALL する。手動で `CREATE OR REPLACE PROCEDURE` を流す必要はない。
+**既存 DB での更新**: `uv run jvstable refresh-pedigree`（4 代まで）または `refresh-pedigree 5`（5 代まで）を実行すると、**常に init.sql の最新プロシージャ定義を DB に適用してから** CALL する。手動で `CREATE OR REPLACE PROCEDURE` を流す必要はない。
 
 ### 4・5 代投入の設計原則
 
@@ -188,7 +188,7 @@ JV-Data 仕様（HN 項番6）では、血統登録番号の**初期値**は `0`
 
 ### データ取得と運用
 
-- **取得**: `uv run python -m jvstable.cli load-data --start-date 1986-01-01 --end-date 2099-12-31 --phase pedigree [--setup]`。BLDN を 1986 年起点で開き、HN レコードをパースして `breeding_horses` に UPSERT する。
+- **取得**: `uv run jvstable load-data --start-date 1986-01-01 --end-date 2099-12-31 --phase pedigree [--setup]`。BLDN を 1986 年起点で開き、HN レコードをパースして `breeding_horses` に UPSERT する。
 - **閉包の 4・5 代**: `refresh_pedigree_closure(p_max_generation)` は、1〜3 代を horses（UM）から構築したあと、**breeding_horses が存在する場合**に 3 代目の祖先の繁殖登録番号で父・母を辿り、4 代目・5 代目を INSERT（ON CONFLICT DO NOTHING）する。曾祖父母が horses に無くても breeding_horses にいれば 4・5 代が埋まる。
 - **運用順**: masters（DIFF/DIFN）→ **pedigree（BLDN）** → refresh-pedigree 5。
 

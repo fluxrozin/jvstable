@@ -142,9 +142,9 @@ Write-Step "4/4" "ログファイルの削除（オプション）..."
 $LogFiles = @(
     "logs/admin-ui-out.log",
     "logs/admin-ui-error.log",
-    "logs/realtime.log",
+    "logs/real-time.log",
     "logs/morning.log",
-    "logs/realtime-once.log",
+    "logs/real-time-once.log",
     "logs/night.log",
     "logs/audit.log"
 )
@@ -179,9 +179,9 @@ Write-Host "============================================" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "手動実行に戻す場合:" -ForegroundColor White
 Write-Host "  admin-ui : uv run python -m jvstable.admin_ui.app" -ForegroundColor White
-Write-Host "  realtime : uv run python -m jvstable.cli realtime" -ForegroundColor White
-Write-Host "  morning  : uv run python -m jvstable.cli load-data" -ForegroundColor White
-Write-Host "  night    : uv run python -m jvstable.cli load-data" -ForegroundColor White
+Write-Host "  realtime : uv run jvstable realtime" -ForegroundColor White
+Write-Host "  morning  : uv run jvstable load-data" -ForegroundColor White
+Write-Host "  night    : uv run jvstable load-data" -ForegroundColor White
 
 # ─────────────────────────────────────────────
 # 検証

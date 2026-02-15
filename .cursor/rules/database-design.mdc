@@ -64,7 +64,7 @@ alwaysApply: true
 
 - 複数の要素を結合して生成された識別子
 - **型**: VARCHAR（文字列型）または数値型のいずれも可能
-- 例: `race_id` (VARCHAR(12)) = YYYYKKJJRRNN形式（年+競馬場コード+回次+日次+レース番号）
+- 例: `race_id` (VARCHAR(12)) = YYYYMMDDJJRR形式（年+月日+場コード+レース番号）
 - 用途: 複合キーを文字列結合した識別子（主にレースID）
 - **注意**: `_id`サフィックスは数値型を意味するわけではない（`race_id`はVARCHAR型）
 
@@ -178,7 +178,7 @@ alwaysApply: true
 **ナチュラルキー**:
 
 - マスターデータ: JV-Dataで定義された一意識別子をそのまま使用
-  - `races.race_id`: VARCHAR(12)（YYYYKKJJRRNN形式）
+  - `races.race_id`: VARCHAR(12)（YYYYMMDDJJRR形式）
   - `horses.horse_cd`: VARCHAR(10)（血統登録番号）
   - `jockeys.jockey_cd`: VARCHAR(5)（騎手コード）
 
@@ -207,16 +207,17 @@ alwaysApply: true
 
 **データ量が膨大になるテーブルは年単位でパーティショニングし、`pg_partman` で自動管理する。**
 
-**パーティショニング対象（pg_partman 管理、1986年〜）**:
+**パーティショニング対象（pg_partman 管理、9テーブル）**:
 
-- `race_entries`: 年単位（`race_date`カラム）
-- `race_entries_extra`: 年単位（`race_date`カラム）
-- `odds`: 年単位（`race_date`カラム）
-- `odds_win_history`: 年単位（`race_date`カラム）
-- `payouts`: 年単位（`race_date`カラム）
-- `training_records`: 年単位（`training_date`カラム）
-- `race_events`: 年単位（`happened_at`カラム）
-- `race_entry_snapshots`: 年単位（`snapshot_time`カラム）
+- `race_entries`: 年単位（`race_date`カラム、1986年〜）
+- `race_entries_extra`: 年単位（`race_date`カラム、1986年〜）
+- `odds`: 年単位（`race_date`カラム、1986年〜）
+- `odds_win_history`: 年単位（`race_date`カラム、1986年〜）
+- `payouts`: 年単位（`race_date`カラム、1986年〜）
+- `training_records`: 年単位（`training_date`カラム、1986年〜）
+- `race_entry_stats`: 年単位（`race_date`カラム、2004年〜）
+- `race_events`: 年単位（`happened_at`カラム、1986年〜）
+- `race_entry_snapshots`: 年単位（`snapshot_time`カラム、1986年〜）
 
 **パーティション管理**:
 

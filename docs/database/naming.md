@@ -131,7 +131,7 @@
 
 **コンテキストが明確な場合（省略）**:
 
-- `races.year`, `races.month_day`: `races`テーブル内で`date`から自動生成されるため、コンテキストが明確である
+- `races.year`, `races.month_day`: `races`テーブル内で`race_date`から自動生成されるため、コンテキストが明確である
 - `race_entries.interval_days`: `race_entries`テーブル内で前走からの日数を表すため、コンテキストが明確である
 
 **コンテキストが不明確な場合（プレフィックス付与）**:
@@ -291,8 +291,8 @@ $$ LANGUAGE plpgsql IMMUTABLE;
 
 | カラム      | 生成元                          | 説明                                             |
 | ----------- | ------------------------------- | ------------------------------------------------ |
-| `year`      | `EXTRACT(YEAR FROM date)`       | 年（VARCHAR(4)、パーティション・ユニーク制約用） |
-| `month_day` | `EXTRACT(MONTH, DAY FROM date)` | 月日（VARCHAR(4)、ユニーク制約用）               |
+| `year`      | `EXTRACT(YEAR FROM race_date)`                                          | 年（VARCHAR(4)、パーティション・ユニーク制約用） |
+| `month_day` | `EXTRACT(MONTH FROM race_date)` \|\| `EXTRACT(DAY FROM race_date)` | 月日（VARCHAR(4)、ユニーク制約用）               |
 
 ### 出走馬情報（race_entries）
 
@@ -328,7 +328,7 @@ $$ LANGUAGE plpgsql IMMUTABLE;
 | （派生）             | `is_cancelled`                         | 出走取消フラグ（exception_cdから導出）                                                                                                                                                               |
 | `Odds`               | `odds`                                 | 単勝オッズ（DECIMAL(10,2), ETLで÷10）                                                                                                                                                                |
 | `Ninki`              | `popularity`                           | 人気順                                                                                                                                                                                               |
-| （計算値）           | `odds_anomaly`                         | オッズ異常検知結果（VARCHAR(10)、`realtime` コマンドで投入。`drop`:急落/-50%以上, `surge`:急騰/+100%以上, NULL:正常。詳細は [10-realtime-command.md](../app/spec/10-realtime-command.md) §6.3 参照） |
+| （計算値）           | `odds_anomaly`                         | オッズ異常検知結果（JSONB、`realtime` コマンドで投入。`drop`:急落/-50%以上, `surge`:急騰/+100%以上, NULL:正常。詳細は [realtime.md](../operations/realtime.md) §6.3 参照） |
 | `NyusenJyuni`        | `post_finish_order`                    | 入線順位（事後情報）                                                                                                                                                                                 |
 | `KakuteiJyuni`       | `post_final_position`                  | 確定着順（事後情報）                                                                                                                                                                                 |
 | `Time`               | `post_time`                            | 走破タイム（VARCHAR(4)、事後情報）                                                                                                                                                                   |
@@ -553,7 +553,7 @@ $$ LANGUAGE plpgsql IMMUTABLE;
 | -------------- | ------------------------------------------- | ---------------------------------------------------------------------------------- |
 | `RaceId`       | `race_id`                                   | レースID                                                                           |
 | `Umaban`       | `horse_number`                              | 馬番（SMALLINT）                                                                   |
-| `DataKubun`    | `data_division`                             | データ区分                                                                         |
+| `DataKubun`    | `prediction_phase`                          | 予想フェーズ（`dm_mining_predictions` / `tm_mining_predictions` での名称）         |
 | `DMTime`       | `post_dm_time`（`race_entries`）            | 予想タイム（DM）。`race_entries` は確定値として `post_dm_time` を使用              |
 | `DMTime`       | `dm_time`（`dm_mining_predictions`）        | 予想タイム（DM）。`dm_mining_predictions` は速報値として `dm_time` を使用          |
 | `DMErrorPlus`  | `post_dm_error_plus`（`race_entries`）      | 誤差プラス（DM）。`race_entries` は確定値として `post_dm_error_plus` を使用        |

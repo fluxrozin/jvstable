@@ -38,7 +38,7 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 |---|---------|-----------|---------|------------|------|
 | 1 | **masters** | DIFF → DIFN | UM, KS, CH, BN, BR, RC | `horses`, `jockeys`, `trainers`, `owners`, `breeders`, `course_records` | `load_masters_phase()` |
 | 2 | **pedigree** | BLOD → BLDN | HN | `breeding_horses` | `load_pedigree_phase()` |
-| 3 | **races** | RACE | RA, SE, CS, DM, TM, JG | `races`, `race_entries`, `courses`, `dm/tm_mining_predictions` | `load_races_phase()` |
+| 3 | **races** | RACE | RA, SE, CS, DM, TM, JG, YS | `races`, `race_entries`, `courses`, `dm/tm_mining_predictions` | `load_races_phase()` |
 | 4 | **stats** | SNAP → SNPN | CK | `race_entry_stats` | `load_stats_phase()` |
 | 5 | **odds** | RACE (option=2) | O1-O4, HR, H1, H6, WH/WE/AV/JC/TC/CC | `odds`, `odds_win_history`, `payouts`, `races`, `race_entries` | `load_odds_phase()` |
 | 6 | **mining** | MING | DM, TM | `dm_mining_predictions`, `tm_mining_predictions` | `load_mining_phase()` |
@@ -287,7 +287,7 @@ WHERE race_id = :race_id;
 | `ODDS_BATCH_SIZE` | 10000 | オッズ一括投入のバッチサイズ |
 | `ODDS_COMMIT_EVERY_BATCHES` | 10 | オッズコミット間隔（バッチ回数） |
 | `ODDS_USE_COPY_STRATEGY` | True | COPY 戦略の有効化フラグ |
-| `MINING_BATCH_UPSERT_SIZE` | 200 | マイニングバッチ UPSERT |
+| `MINING_BATCH_UPSERT_SIZE` | 200 | マイニングバッチ UPSERT（※現在 MiningBuffer は `MASTER_BATCH_UPSERT_SIZE`(500) を使用） |
 | `BREEDING_BATCH_UPSERT_SIZE` | 200 | 血統バッチ UPSERT |
 | `BREEDING_BATCH_COMMIT_SIZE` | 1000 | 血統コミット間隔 |
 | `STATS_BATCH_UPSERT_SIZE` | 2000 | CK バッチ UPSERT（COPY 戦略） |

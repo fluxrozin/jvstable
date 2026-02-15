@@ -203,7 +203,7 @@ CREATE TABLE race_entries (
     -- オッズ・人気
     odds DECIMAL(10, 2),                  -- 単勝オッズ（999.9倍。出走取消時は初期値）
     popularity INTEGER,                   -- 単勝人気順（出走取消時は初期値）
-    odds_anomaly JSONB,                   -- オッズ異常検知結果（JSONB: type, change_rate_60_30, acceleration 等。詳細は 10-realtime-command.md §6.3 参照）
+    odds_anomaly JSONB,                   -- オッズ異常検知結果（JSONB: type, change_rate_60_30, acceleration 等。詳細は docs/operations/realtime.md §6.3 参照）
 
     -- ============================================
     -- 事後情報（post_プレフィックス）
@@ -495,7 +495,7 @@ LEFT JOIN race_entries_extra rex
 CREATE TABLE race_events (
     id SERIAL,
     race_id VARCHAR(12) NOT NULL,
-    event_type VARCHAR(20) NOT NULL,    -- 'WEATHER', 'JOCKEY_CHANGE', 'WEIGHT', 'CANCEL', 'COURSE_CHANGE'
+    event_type VARCHAR(20) NOT NULL,    -- 'WEATHER', 'JOCKEY_CHANGE', 'WEIGHT', 'CANCEL', 'START_TIME_CHANGE', 'COURSE_CHANGE'
     happened_at TIMESTAMP WITH TIME ZONE NOT NULL,
     payload JSONB NOT NULL,
 
@@ -517,7 +517,8 @@ CREATE TABLE race_events (
 | JOCKEY_CHANGE | JV_JC_INFO     | `{"horse_no": 5, "old": "01088", "new": "05339"}`       | 騎手変更直後の人気変動検知     |
 | CANCEL        | JV_AV_INFO     | `{"horse_no": 3, "reason": "疾病", "type": "出走取消"}` | 有力馬取消による票数流出先分析 |
 | WEIGHT        | JV_WH_BATAIJYU | `[{"horse": 1, "weight": 480, "diff": +2}]`             | 馬体重発表後のオッズ急変分析   |
-| COURSE_CHANGE | JV_TC_INFO     | `{"type": "TIME", "old": "1530", "new": "1540"}`        | 発走遅延時の影響分析           |
+| START_TIME_CHANGE | JV_TC_INFO | `{"old": "1530", "new": "1540"}`                         | 発走遅延時の影響分析           |
+| COURSE_CHANGE | JV_TC_INFO     | `{"type": "COURSE", "distance_before": 2000, "distance": 1800}` | コース変更時の影響分析   |
 
 ---
 

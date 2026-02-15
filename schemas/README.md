@@ -57,7 +57,7 @@ jvstable のデータベーススキーマ定義・インデックス・ビュ�
 
 ```bash
 # CLI 経由
-uv run python -m jvstable.cli apply-indexes
+uv run jvstable apply-indexes
 
 # psql 経由
 psql -f schemas/indexes.sql
@@ -76,7 +76,7 @@ psql -f schemas/indexes.sql
 
 ```bash
 # CLI 経由
-uv run python -m jvstable.cli apply-views
+uv run jvstable apply-views
 
 # psql 経由
 psql -f schemas/views.sql
@@ -106,7 +106,7 @@ psql -f schemas/views.sql
 
 - ビューはテーブル構造に依存するため、`init-db` 実行後に作成する。
 - データロードのパフォーマンスには影響しないため、データ投入前後どちらでも実行可能。
-- MV の更新: `uv run python -m jvstable.cli refresh-statistics` または `CALL refresh_all_statistics()`。
+- MV の更新: `uv run jvstable refresh-statistics` または `CALL refresh_all_statistics()`。
 
 ---
 
@@ -117,7 +117,7 @@ psql -f schemas/views.sql
 | `seeds/code_masters.sql` | コードマスター初期データ（code_type / code_value / code_name 等） | [90-code-reference.md](../docs/database/90-code-reference.md), [JVData_Specifications_code.csv](../references/JVData_Specifications_code.csv) |
 
 - `init-db` はデフォルトで code_masters シードを投入する（`--no-seed-code-masters` で抑止可能）。
-- 単体で投入・更新する場合: `uv run python -m jvstable.cli seed-code-masters` または `psql -f schemas/seeds/code_masters.sql`（ON CONFLICT で冪等）。
+- 単体で投入・更新する場合: `uv run jvstable seed-code-masters` または `psql -f schemas/seeds/code_masters.sql`（ON CONFLICT で冪等）。
 
 ---
 
@@ -239,7 +239,7 @@ psql -f schemas/views.sql
 
 ## CLI コマンド一覧
 
-スキーマ関連の CLI コマンド（`uv run python -m jvstable.cli <command>`）:
+スキーマ関連の CLI コマンド（`uv run jvstable <command>`）:
 
 | コマンド | 説明 |
 |----------|------|

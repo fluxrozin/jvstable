@@ -283,7 +283,7 @@
 
 | カラム | 状態 | 備考 |
 |--------|------|------|
-| id (SERIAL), race_id (VARCHAR(12)), event_type (VARCHAR(20)), happened_at (TIMESTAMP WITH TIME ZONE) | 🔄 リアルタイム | `realtime` コマンドで速報受信時に INSERT。event_type: WEATHER / CANCEL / JOCKEY_CHANGE / TIME / COURSE_CHANGE |
+| id (SERIAL), race_id (VARCHAR(12)), event_type (VARCHAR(20)), happened_at (TIMESTAMP WITH TIME ZONE) | 🔄 リアルタイム | `realtime` コマンドで速報受信時に INSERT。event_type: WEATHER / CANCEL / JOCKEY_CHANGE / START_TIME_CHANGE / COURSE_CHANGE |
 | payload (JSONB) | 🔄 リアルタイム | イベント内容を JSON で格納（変更前後の値等） |
 | created_at | 🔄 リアルタイム | DEFAULT CURRENT_TIMESTAMP |
 
@@ -358,7 +358,7 @@
 
 ### 8. リアルタイム投入テーブル
 
-- **race_events**: `realtime` コマンドで速報受信時に INSERT（WEATHER / CANCEL / JOCKEY_CHANGE / TIME / COURSE_CHANGE）。`_insert_race_event()` で投入
+- **race_events**: `realtime` コマンドで速報受信時に INSERT（WEATHER / CANCEL / JOCKEY_CHANGE / START_TIME_CHANGE / COURSE_CHANGE）。`_insert_race_event()` で投入
 - **race_entry_snapshots**: `realtime` コマンドで `_save_snapshot()` により race_entries の全カラムを JSONB 化して INSERT（pre_race / post_race）
 
 ### 9. スクレイピング投入テーブル

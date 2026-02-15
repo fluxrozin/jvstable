@@ -174,7 +174,7 @@ if ($existingTask) {
 if ($doRegisterRealtime) {
     $action = New-ScheduledTaskAction `
         -Execute $UvExe `
-        -Argument "run python -m jvstable.cli realtime" `
+        -Argument "run jvstable realtime" `
         -WorkingDirectory $ProjectRoot
 
     $trigger = New-ScheduledTaskTrigger -Daily -At 8:00AM
@@ -225,7 +225,7 @@ if ($existingTask) {
 if ($doRegisterMorning) {
     $action = New-ScheduledTaskAction `
         -Execute $UvExe `
-        -Argument "run python -m jvstable.cli load-data --log-file logs/morning.log" `
+        -Argument "run jvstable load-data --log-file logs/morning.log" `
         -WorkingDirectory $ProjectRoot
 
     $trigger = New-ScheduledTaskTrigger -Daily -At 9:00AM
@@ -273,7 +273,7 @@ if ($existingTask) {
 if ($doRegisterRealtimeOnce) {
     $action = New-ScheduledTaskAction `
         -Execute $UvExe `
-        -Argument "run python -m jvstable.cli realtime --once --log-file logs/realtime-once.log" `
+        -Argument "run jvstable realtime --once --log-file logs/real-time-once.log" `
         -WorkingDirectory $ProjectRoot
 
     $trigger = New-ScheduledTaskTrigger -Daily -At 8:00PM
@@ -321,7 +321,7 @@ if ($existingTask) {
 if ($doRegisterNight) {
     $action = New-ScheduledTaskAction `
         -Execute $UvExe `
-        -Argument "run python -m jvstable.cli load-data --log-file logs/night.log" `
+        -Argument "run jvstable load-data --log-file logs/night.log" `
         -WorkingDirectory $ProjectRoot
 
     $trigger = New-ScheduledTaskTrigger -Daily -At 8:25PM
@@ -370,7 +370,7 @@ if ($doRegisterAudit) {
     # check-integrity && check-stubs を連結実行（check-integrity 失敗時は check-stubs をスキップ）
     $action = New-ScheduledTaskAction `
         -Execute "cmd.exe" `
-        -Argument "/c `"$UvExe`" run python -m jvstable.cli check-integrity --log-file logs/audit.log && `"$UvExe`" run python -m jvstable.cli check-stubs --log-file logs/audit.log" `
+        -Argument "/c `"$UvExe`" run jvstable check-integrity --log-file logs/audit.log && `"$UvExe`" run jvstable check-stubs --log-file logs/audit.log" `
         -WorkingDirectory $ProjectRoot
 
     $trigger = New-ScheduledTaskTrigger -Daily -At 9:00PM
@@ -415,8 +415,8 @@ Write-Host "アンインストール: .\installer\uninstall.ps1" -ForegroundColo
 Write-Host ""
 Write-Host "ログファイル:" -ForegroundColor White
 Write-Host "  admin-ui : $LogDir\admin-ui-out.log" -ForegroundColor White
-Write-Host "  realtime : $LogDir\realtime.log" -ForegroundColor White
+Write-Host "  realtime : $LogDir\real-time.log" -ForegroundColor White
 Write-Host "  morning  : $LogDir\morning.log" -ForegroundColor White
-Write-Host "  rt-once  : $LogDir\realtime-once.log" -ForegroundColor White
+Write-Host "  rt-once  : $LogDir\real-time-once.log" -ForegroundColor White
 Write-Host "  night    : $LogDir\night.log" -ForegroundColor White
 Write-Host "  audit    : $LogDir\audit.log" -ForegroundColor White

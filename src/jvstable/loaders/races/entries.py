@@ -1130,7 +1130,7 @@ def upsert_race_entries_batch(
                 body_weight = COALESCE(EXCLUDED.body_weight, race_entries.body_weight),
                 weight_diff_sign = COALESCE(EXCLUDED.weight_diff_sign, race_entries.weight_diff_sign),
                 weight_diff = COALESCE(EXCLUDED.weight_diff, race_entries.weight_diff),
-                odds = EXCLUDED.odds,
+                odds = COALESCE(EXCLUDED.odds, race_entries.odds),
                 popularity = EXCLUDED.popularity,
                 exception_cd = CASE WHEN EXCLUDED.exception_cd IN ('1', '2', '3') THEN EXCLUDED.exception_cd ELSE race_entries.exception_cd END,
                 is_cancelled = CASE WHEN EXCLUDED.exception_cd IN ('1', '2', '3') THEN EXCLUDED.is_cancelled ELSE race_entries.is_cancelled END,

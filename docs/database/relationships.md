@@ -403,6 +403,10 @@ ORDER BY created_at ASC;
 **実装箇所**: `schemas/init.sql`
 
 ```sql
+-- レースステータス（SCHEDULED/COMPLETED/CANCELLED）
+ALTER TABLE races ADD CONSTRAINT chk_race_status
+CHECK (status IN ('SCHEDULED', 'COMPLETED', 'CANCELLED'));
+
 -- レース番号（1-14R）
 ALTER TABLE races ADD CONSTRAINT chk_race_number
 CHECK (race_number >= 1 AND race_number <= 14);
@@ -473,7 +477,7 @@ CHECK (status IS NULL OR status IN ('active', 'retired', 'deceased', 'deleted'))
 **実装箇所**: `schemas/init.sql`
 
 ```sql
--- レコード種別（1: コースレコード, 2: タイムレコード）
+-- レコード区分（1: 基準タイム, 2: コースレコード）
 ALTER TABLE course_records ADD CONSTRAINT chk_course_records_record_category
 CHECK (record_category IN ('1', '2'));
 ```
@@ -534,10 +538,12 @@ CREATE UNIQUE INDEX idx_race_entries_tentative ON race_entries (race_id, horse_c
 | トリガー名                                | テーブル       | タイミング                         | 目的                           | 関数名                         |
 | ----------------------------------------- | -------------- | ---------------------------------- | ------------------------------ | ------------------------------ |
 | `trg_update_descendant_pedigree`          | `horses`       | AFTER UPDATE（`horse_name`変更時） | 血統名称の更新伝播             | `update_descendant_pedigree()` |
+| `trg_ensure_horse_master_refs`            | `horses`       | BEFORE INSERT OR UPDATE            | ゴーストレコード作成（調教師・生産者・馬主） | `ensure_horse_master_refs()` |
 | `trg_ensure_jockey_exists_before_insert`  | `race_entries` | BEFORE INSERT OR UPDATE            | ゴーストレコード作成（騎手）   | `ensure_jockey_exists()`       |
 | `trg_ensure_trainer_exists_before_insert` | `race_entries` | BEFORE INSERT OR UPDATE            | ゴーストレコード作成（調教師） | `ensure_trainer_exists()`      |
 | `trg_ensure_owner_exists_before_insert`   | `race_entries` | BEFORE INSERT OR UPDATE            | ゴーストレコード作成（馬主）   | `ensure_owner_exists()`        |
 | `trg_ensure_horse_exists_before_insert`   | `race_entries` | BEFORE INSERT OR UPDATE            | ゴーストレコード作成（馬）     | `ensure_horse_exists()`        |
+| `trg_ensure_trainer_exists_on_jockeys`    | `jockeys`      | BEFORE INSERT OR UPDATE            | ゴーストレコード作成（所属調教師） | `ensure_trainer_exists()`  |
 
 ### 8.2 ユーティリティ関数（トリガー未使用）
 

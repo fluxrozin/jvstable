@@ -117,7 +117,7 @@ CI にはパフォーマンス閾値を設けず、必要に応じて**手動**�
 
 1. **対象期間を決める**: 例: 1 年（`--start-date YYYY-01-01 --end-date YYYY-12-31`）または 1 ヶ月。phase 別に計測する場合は `--phase masters` / `--phase races` / `--phase odds` を個別に実行する。
 2. **事前準備**: `init-db` 済みであること。races / odds の計測前にマスタ（`--phase masters`）を実行しておく。
-3. **所要時間の計測**: load-data 実行後、ログに出力される **METRICS**（`run_summary` の `elapsed_sec`）で計測する。`--log-file` でログを保存し、`grep "METRICS " logs/jvstable.log` で該当行を抽出する。Windows の場合は `Measure-Command { uv run python -m jvstable.cli load-data ... }` でラップすることも可能である。
+3. **所要時間の計測**: load-data 実行後、ログに出力される **METRICS**（`run_summary` の `elapsed_sec`）で計測する。`--log-file` でログを保存し、`grep "METRICS " logs/jvstable.log` で該当行を抽出する。Windows の場合は `Measure-Command { uv run jvstable load-data ... }` でラップすることも可能である。
 4. **メモリ使用量の計測**: タスクマネージャーで「python」プロセスのメモリを確認する。または `Get-Process -Name python | Select-Object WorkingSet64` で取得する。
 5. **結果の記録**: 実測値が得られた場合は、本項の「目安」に追記する。
 
@@ -238,7 +238,7 @@ CREATE TABLE IF NOT EXISTS error_logs (
 
 | サービス | イメージ | 用途 |
 |---|---|---|
-| `db` | `jvstable-postgres:18.1`（カスタムビルド） | PostgreSQL 本体。`pg_partman`, `pg_cron`, `pgvector` を含む |
+| `db` | `jvstable-postgres:18.2`（カスタムビルド） | PostgreSQL 本体。`pg_partman`, `pg_cron`, `pgvector` を含む |
 | `backups` | `prodrigestivill/postgres-backup-local:18` | 自動バックアップ（週次、60 日保持） |
 | `pgadmin` | `dpage/pgadmin4:latest` | DB 管理 UI（ポート 5050） |
 | `scraper` | `jvstable-scraper`（カスタムビルド） | Web スクレイピング（NordVPN 対応） |

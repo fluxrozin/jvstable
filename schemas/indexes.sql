@@ -27,6 +27,15 @@ CREATE INDEX IF NOT EXISTS idx_horses_dam_sire_cd ON horses(dam_sire_cd);
 CREATE INDEX IF NOT EXISTS idx_horses_sire_sire_cd ON horses(sire_sire_cd);
 CREATE INDEX IF NOT EXISTS idx_horses_sire_dam_cd ON horses(sire_dam_cd);
 CREATE INDEX IF NOT EXISTS idx_horses_dam_dam_cd ON horses(dam_dam_cd);
+-- 3代目血統コード（血統名称更新トリガー update_descendant_pedigree 用）
+CREATE INDEX IF NOT EXISTS idx_horses_sire_sire_sire_cd ON horses(sire_sire_sire_cd);
+CREATE INDEX IF NOT EXISTS idx_horses_sire_sire_dam_cd ON horses(sire_sire_dam_cd);
+CREATE INDEX IF NOT EXISTS idx_horses_sire_dam_sire_cd ON horses(sire_dam_sire_cd);
+CREATE INDEX IF NOT EXISTS idx_horses_sire_dam_dam_cd ON horses(sire_dam_dam_cd);
+CREATE INDEX IF NOT EXISTS idx_horses_dam_sire_sire_cd ON horses(dam_sire_sire_cd);
+CREATE INDEX IF NOT EXISTS idx_horses_dam_sire_dam_cd ON horses(dam_sire_dam_cd);
+CREATE INDEX IF NOT EXISTS idx_horses_dam_dam_sire_cd ON horses(dam_dam_sire_cd);
+CREATE INDEX IF NOT EXISTS idx_horses_dam_dam_dam_cd ON horses(dam_dam_dam_cd);
 CREATE INDEX IF NOT EXISTS idx_horses_breeder_cd ON horses(breeder_cd);
 CREATE INDEX IF NOT EXISTS idx_horses_trainer_cd ON horses(trainer_cd);
 CREATE INDEX IF NOT EXISTS idx_horses_owner_cd ON horses(owner_cd);

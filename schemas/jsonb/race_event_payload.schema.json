@@ -63,15 +63,10 @@
       }
     },
     {
-      "title": "COURSE_CHANGE (TIME)",
+      "title": "START_TIME_CHANGE",
       "description": "発走時刻変更イベント",
       "type": "object",
-      "required": ["type"],
       "properties": {
-        "type": {
-          "type": "string",
-          "const": "TIME"
-        },
         "old": {
           "type": ["string", "null"],
           "description": "変更前の発走時刻（HHMM形式）"

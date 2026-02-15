@@ -23,7 +23,7 @@
                                         ▼
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │  PhaseLoader (orchestration/phase_loaders/*.py)                              │
-│  フェーズ固有のストリーム管理（DIFF/DIFN/RACE/SNAP/SNPN/MING/BLDN の open/close）│
+│  フェーズ固有のストリーム管理（DIFF/DIFN/RACE/SNAP/SNPN/MING/BLOD/BLDN の open/close）│
 └─────────────────────────────────────────────────────────────────────────────┘
                                         │
                                         ▼
@@ -110,7 +110,7 @@ DataLoader から抽出された責務別モジュール群。
 |--------|------|--------------|
 | RaceBuffer | レース・出走馬（RA/SE） | 20 レースごとにバッチコミット |
 | MasterBuffer | マスタ（BR/BN/KS/CH/UM/RC） | 種別ごと 500 件で UPSERT、1,000 件でコミット |
-| OddsBuffer | オッズ・払戻・票数（O1〜O6/HR/H1/H6） | 5,000 件以上で並列フラッシュ、10 バッチごとにコミット |
+| OddsBuffer | オッズ・払戻・票数（O1〜O4/HR/H1/H6） | 10,000 件ごとにバッチ UPSERT、10 バッチごとにコミット |
 | MiningBuffer | マイニング予想（DM/TM） | 200 件でバッチ UPSERT |
 | StatsBuffer | 出走別着度数（CK） | 2,000 件で COPY UPSERT、5,000 件でコミット |
 | BreedingBuffer | 繁殖馬（HN） | 200 件で UPSERT、1,000 件でコミット |

@@ -29,7 +29,7 @@ JRA-VAN Data Lab. SDK（JV-Link）および補完的な外部ソースから競�
 |------|------|
 | データソース（主） | JV-Link (JV-Data) を一次ソースとする |
 | データソース（副） | JV-Data に存在しない特定項目の Web スクレイピング（netkeiba・競馬ブック・西田式） |
-| 対象レコード種別 | **蓄積系**: RA, SE, UM, KS, CH, BN, BR, CS, CK, O1〜O6, HR, H1, H6, HC, WC, DM, TM, HN, YS, RC, JG 等。**速報系**: O1, H1, WH, WE, AV, JC, TC, CC 等 |
+| 対象レコード種別 | **蓄積系**: RA, SE, UM, KS, CH, BN, BR, CS, CK, O1〜O4, HR, H1, H6, DM, TM, HN, YS, RC, JG 等（O5/O6 はパースのみ・DB 投入しない。HC/WC は将来実装予定）。**速報系**: O1, H1, WH, WE, AV, JC, TC, CC 等 |
 | 保存先 | PostgreSQL（スキーマ設計は [データベース設計](../database/README.md) を参照） |
 | 実行環境 | Windows + Python 3.13（64bit）。JV-Link COM は C# ブリッジ（32bit）が処理する |
 | リアルタイム運用 | 開催当日のオッズ・票数・変更情報の時系列取得（インターバル実行） |
@@ -55,7 +55,7 @@ JRA-VAN Data Lab. SDK（JV-Link）および補完的な外部ソースから競�
 
 ### 3.2 データ取得・保存（load-data）
 
-指定期間のレース・出走馬・マスタ・オッズ等を JV-Link から取得し、DB に保存する。全 6 フェーズ（masters → pedigree → races → stats → odds → mining）を一連実行するほか、フェーズ単体での実行も可能である。`--setup` で 1986 年以降の全履歴を一括取得できる。
+指定期間のレース・出走馬・マスタ・オッズ等を JV-Link から取得し、DB に保存する。全 6 フェーズ（masters → pedigree → races → stats → odds → mining）を一連実行するほか、フェーズ単体での実行も可能である。`--setup` で 1986 年以降の全履歴を一括取得できる。`--phase` 省略かつ `--setup` 指定時は races → stats → odds → mining の 4 フェーズのみ実行される（masters と pedigree は別コマンドで個別に実行する）。mining フェーズ完了後、**apply-views** → **refresh-statistics** が自動実行される。
 
 ### 3.3 code_masters シード更新（seed-code-masters）
 
@@ -71,9 +71,9 @@ JRA-VAN Data Lab. SDK（JV-Link）および補完的な外部ソースから競�
 |------------|--------------|----------------|
 | マスタ（masters） | UM, KS, CH, BN, BR, RC | horses, jockeys, trainers, owners, breeders, course_records |
 | 血統（pedigree） | HN | breeding_horses |
-| レース（races） | RA, SE, CS, HC, WC, DM, TM, JG, YS | races, race_entries, courses, training_records, dm/tm_mining_predictions |
+| レース（races） | RA, SE, CS, DM, TM, JG, YS | races, race_entries, courses, dm/tm_mining_predictions |
 | 出走別着度数（stats） | CK | race_entry_stats |
-| オッズ・払戻（odds） | O1〜O6, HR, H1, H6 | odds, odds_win_history, payouts, races.post_ticket_pools |
+| オッズ・払戻（odds） | O1〜O4, HR, H1, H6 | odds, odds_win_history, payouts, races.post_ticket_pools |
 | マイニング予想（mining） | DM, TM | dm_mining_predictions, tm_mining_predictions |
 
 ### 3.6 DB メンテナンスコマンド

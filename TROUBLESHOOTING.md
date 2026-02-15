@@ -59,8 +59,8 @@
 **解決方法**: スキーマを再作成する。`init-db` を実行すると既存データは消えるため、続けて `load-data` で再投入する。
 
 ```bash
-uv run python -m jvstable.cli init-db
-uv run python -m jvstable.cli load-data --start-date YYYY-MM-DD --end-date YYYY-MM-DD
+uv run jvstable init-db
+uv run jvstable load-data --start-date YYYY-MM-DD --end-date YYYY-MM-DD
 ```
 
 ## race_entries の chk_distance 違反（距離 3600m 超）
@@ -294,8 +294,8 @@ DB のみ利用する処理（例: init-db をリモート DB に対して実行
 **使い方**:
 
 ```bash
-uv run python -m jvstable.cli init-db --log-file logs/init-db.log
-uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-12-31 --log-file logs/load-data.log
+uv run jvstable init-db --log-file logs/init-db.log
+uv run jvstable load-data --start-date 2025-01-01 --end-date 2025-12-31 --log-file logs/load-data.log
 ```
 
 指定したパスの親ディレクトリは自動作成される。コンソール出力に加えて、同じ内容がファイルに追記される。
@@ -333,8 +333,8 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 
 **改善**: ロード中はインデックスを貼らず、ロード完了後にまとめて CREATE INDEX する。
 
-1. `uv run python -m jvstable.cli init-db` … テーブルのみ作成（インデックスは作成しない）
-2. `uv run python -m jvstable.cli load-data --start-date ... --end-date ...` … データ投入
+1. `uv run jvstable init-db` … テーブルのみ作成（インデックスは作成しない）
+2. `uv run jvstable load-data --start-date ... --end-date ...` … データ投入
 3. ロード完了後、`psql` で `schemas/indexes.sql` を実行してインデックスを一括作成
 
    ```bash
@@ -388,7 +388,7 @@ uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-
 
      ```bash
      set LOG_LEVEL=DEBUG
-     uv run python -m jvstable.cli load-data --start-date 2025-01-01 --end-date 2025-01-07
+     uv run jvstable load-data --start-date 2025-01-01 --end-date 2025-01-07
      ```
 
 **対処**: 実データの RA が常に 985 未満である場合は、`jv_data_parser.parse_race_record` で「読めるオフセットまで」段階的に読むように拡張する必要がある。仕様書（JVData_Struct.cs）で RA の最小レコード長を確認し、614〜890 付近のフィールドをより短いレコード長でも読むようにする。

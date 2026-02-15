@@ -288,7 +288,7 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 2. **処理フロー**:
    - `OddsBuffer` にレコードを蓄積し、`ODDS_BATCH_SIZE`（10000行）ごとにバッチ UPSERT
-   - `ODDS_PARALLEL_THRESHOLD`（5000行）以上で並列処理（最大 `ODDS_PARALLEL_MAX_WORKERS`=4 ワーカー）
+   - `ODDS_PARALLEL_THRESHOLD`（5000行）以上で並列処理（最大 `ODDS_PARALLEL_MAX_WORKERS`=1 ワーカー。デッドロック回避のため 1 に設定）
    - `ODDS_COMMIT_EVERY_BATCHES`（10バッチ）ごとにコミット
    - キー: `(race_id, odds_type, horse_numbers, race_date)`
 

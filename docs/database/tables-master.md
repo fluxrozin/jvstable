@@ -1,6 +1,6 @@
 # マスタテーブル定義
 
-本ドキュメントでは、マスタ系テーブル（コース、馬、騎手、調教師、生産者、馬主、コードマスター）の詳細な設計を定義する。PostgreSQL 18を必須とし、パーティションテーブルに対する外部キー制約の完全サポートを活用する。
+本ドキュメントでは、マスタ系テーブル（コース、馬、騎手、調教師、生産者、馬主、コードマスター）の詳細な設計を定義する。PostgreSQL 18（最新安定版）を採用している。
 
 ---
 
@@ -556,12 +556,12 @@ CREATE TABLE code_masters (
 
 ### 初期データ投入手順
 
-`code_masters`テーブルへの初期データ投入は、**JV-Data仕様書（`materials/JVData_Specifications_code.csv`）を正本**として行う。コード種別ごとの説明・使用箇所・値の対応は [codes.md](../reference/codes.md) を参照すること。
+`code_masters`テーブルへの初期データ投入は、**JV-Data仕様書（`references/csv/JVData_Specifications_code.csv`）を正本**として行う。コード種別ごとの説明・使用箇所・値の対応は [codes.md](../reference/codes.md) を参照すること。
 
 **投入手順**:
 
 1. **コードリファレンスの確認**: [codes.md](../reference/codes.md) で code_type と JV コード表番号の対応を確認
-2. **CSV の確認**: `references/JVData_Specifications_code.csv` で該当コード表の値を確認
+2. **CSV の確認**: `references/csv/JVData_Specifications_code.csv` で該当コード表の値を確認
 3. **SQLスクリプトの生成**: CSV から INSERT 文を生成（手動またはスクリプト）。推奨: スクリプトで一括生成
 4. **データ投入**: 生成したSQLスクリプトを実行
 

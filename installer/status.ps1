@@ -129,9 +129,9 @@ Write-Host "`n--- ログファイル ---" -ForegroundColor Yellow
 $logFiles = @(
     @{ Name = "admin-ui (stdout)"; File = "admin-ui-out.log" },
     @{ Name = "admin-ui (stderr)"; File = "admin-ui-error.log" },
-    @{ Name = "realtime";          File = "realtime.log" },
+    @{ Name = "realtime";          File = "real-time.log" },
     @{ Name = "morning";           File = "morning.log" },
-    @{ Name = "realtime-once";     File = "realtime-once.log" },
+    @{ Name = "realtime-once";     File = "real-time-once.log" },
     @{ Name = "night";             File = "night.log" },
     @{ Name = "audit";             File = "audit.log" }
 )

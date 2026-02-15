@@ -42,7 +42,7 @@
 | 最新マスタ正の方針               | 名称変更履歴を持たず、常に最新情報を正とする（YAGNI適用）                |
 | ゴーストレコードパターン         | データロード順序依存を解消しつつFK制約を維持する                         |
 | データ品質モニタリング           | 残留ゴースト検知など、システムの健全性を維持する                         |
-| パーティショニング               | 6テーブルを年単位でレンジパーティション（pg_partman + pg_cron 自動管理） |
+| パーティショニング               | 9テーブルを年単位でレンジパーティション（pg_partman + pg_cron 自動管理） |
 | 速報データ統合                   | 6種の速報（WH/WE/AV/JC/TC/CC）を既存テーブルに統合する                   |
 | グラフ分析対応                   | 血統・人脈・異質・競走関係のVIEWを提供する                               |
 | 機械学習対応                     | MV によるフラットビュー、時系列JSON、統計の事前計算を行う                |
@@ -51,10 +51,10 @@
 
 ## 対象データベース
 
-**PostgreSQL 18**を採用する。以下のPostgreSQL固有機能を使用するためである。
+**PostgreSQL 18**（最新安定版）を採用する。以下のPostgreSQL固有機能を使用する。
 
 - `JSONB`型による柔軟なデータ構造
-- 宣言的レンジパーティショニング（パーティションテーブルに対するFK制約のサポート）
+- 宣言的レンジパーティショニング（パーティションテーブルからのFK制約を含む）
 - GINインデックスによるJSONB検索最適化
 - `GENERATED ALWAYS AS ... STORED` による導出カラム
 - マテリアライズドビューの `CONCURRENTLY` リフレッシュ
@@ -74,7 +74,7 @@ JV-Dataで定義された一意識別子をそのまま主キーとして使用�
 
 | テーブル          | 主キー            | 型          | 説明                                 |
 | ----------------- | ----------------- | ----------- | ------------------------------------ |
-| `races`           | `race_id`         | VARCHAR(12) | 複合キー（YYYYKKJJRRNN）を文字列結合 |
+| `races`           | `race_id`         | VARCHAR(12) | 複合キー（YYYYMMDDJJRR）を文字列結合 |
 | `horses`          | `horse_cd`        | VARCHAR(10) | 血統登録番号                         |
 | `jockeys`         | `jockey_cd`       | VARCHAR(5)  | 騎手コード                           |
 | `trainers`        | `trainer_cd`      | VARCHAR(5)  | 調教師コード                         |
@@ -185,7 +185,7 @@ SERIAL/BIGSERIAL を主キーとし、複合ユニーク制約で一意性を保
 
 ## JV-Data構造体の統合方針
 
-JV-Dataの30以上の構造体を24テーブル + 8MV + 8VIEW に統合している。各構造体がどのテーブルに対応するかのマッピングは、アプリケーション設計書を参照する。
+JV-Dataの30以上の構造体を25テーブル + 11MV + 12VIEW に統合している。各構造体がどのテーブルに対応するかのマッピングは、アプリケーション設計書を参照する。
 
 → 詳細: [03-data-sources.md](../overview/data-sources.md) セクション 5「JV-Data構造体のテーブルマッピング」
 
@@ -199,12 +199,15 @@ JV-Dataの30以上の構造体を24テーブル + 8MV + 8VIEW に統合してい
 
 | テーブル               | パーティションキー | 型                       | 範囲                     |
 | ---------------------- | ------------------ | ------------------------ | ------------------------ |
-| `race_entries`         | `race_date`        | DATE                     | 2020～現在年+2 + DEFAULT |
-| `odds`                 | `race_date`        | DATE                     | 2020～現在年+2 + DEFAULT |
-| `odds_win_history`     | `race_date`        | DATE                     | 2020～現在年+2 + DEFAULT |
-| `training_records`     | `training_date`    | DATE                     | 2020～現在年+2 + DEFAULT |
-| `race_events`          | `happened_at`      | TIMESTAMP WITH TIME ZONE | 2020～現在年+2 + DEFAULT |
-| `race_entry_snapshots` | `snapshot_time`    | TIMESTAMP WITH TIME ZONE | 2020～現在年+2 + DEFAULT |
+| `race_entries`         | `race_date`        | DATE                     | 1986～現在年+2 + DEFAULT |
+| `race_entries_extra`   | `race_date`        | DATE                     | 1986～現在年+2 + DEFAULT |
+| `odds`                 | `race_date`        | DATE                     | 1986～現在年+2 + DEFAULT |
+| `odds_win_history`     | `race_date`        | DATE                     | 1986～現在年+2 + DEFAULT |
+| `payouts`              | `race_date`        | DATE                     | 1986～現在年+2 + DEFAULT |
+| `training_records`     | `training_date`    | DATE                     | 1986～現在年+2 + DEFAULT |
+| `race_entry_stats`     | `race_date`        | DATE                     | 2004～現在年+2 + DEFAULT |
+| `race_events`          | `happened_at`      | TIMESTAMP WITH TIME ZONE | 1986～現在年+2 + DEFAULT |
+| `race_entry_snapshots` | `snapshot_time`    | TIMESTAMP WITH TIME ZONE | 1986～現在年+2 + DEFAULT |
 
 ### パーティション管理方式
 
@@ -356,19 +359,18 @@ GNN・Embedding 向けにリレーショナルデータからエッジリスト�
 
 ## テーブル構成
 
-### マスタテーブル（9テーブル）
+### マスタテーブル（8テーブル）
 
-| #   | テーブル          | 説明                              | 主キー                                             |
-| --- | ----------------- | --------------------------------- | -------------------------------------------------- |
-| 1   | `horses`          | 馬情報（3代血統・統計データ含む） | `horse_cd`                                         |
-| 2   | `jockeys`         | 騎手情報（成績統計JSONB含む）     | `jockey_cd`                                        |
-| 3   | `trainers`        | 調教師情報（成績統計JSONB含む）   | `trainer_cd`                                       |
-| 4   | `breeders`        | 生産者情報                        | `breeder_cd`                                       |
-| 5   | `owners`          | 馬主情報                          | `owner_cd`                                         |
-| 6   | `courses`         | コース物理特性                    | `(course_cd, track_cd, distance)`                  |
-| 7   | `course_records`  | コースレコードタイム              | `(course_cd, track_cd, distance, record_category)` |
-| 8   | `breeding_horses` | 繁殖馬マスタ（血統閉包4・5代用）  | `breeding_reg_no`                                  |
-| 9   | `code_masters`    | 各種コード値の意味を管理          | `(code_type, code_value)`                          |
+| #   | テーブル         | 説明                              | 主キー                                             |
+| --- | ---------------- | --------------------------------- | -------------------------------------------------- |
+| 1   | `horses`         | 馬情報（3代血統・統計データ含む） | `horse_cd`                                         |
+| 2   | `jockeys`        | 騎手情報（成績統計JSONB含む）     | `jockey_cd`                                        |
+| 3   | `trainers`       | 調教師情報（成績統計JSONB含む）   | `trainer_cd`                                       |
+| 4   | `breeders`       | 生産者情報                        | `breeder_cd`                                       |
+| 5   | `owners`         | 馬主情報                          | `owner_cd`                                         |
+| 6   | `courses`        | コース物理特性                    | `(course_cd, track_cd, distance)`                  |
+| 7   | `course_records` | コースレコードタイム              | `(course_cd, track_cd, distance, record_category)` |
+| 8   | `code_masters`   | 各種コード値の意味を管理          | `(code_type, code_value)`                          |
 
 → 参照: [tables-master.md](tables-master.md)
 
@@ -394,17 +396,19 @@ GNN・Embedding 向けにリレーショナルデータからエッジリスト�
 
 → 参照: [tables-odds.md](tables-odds.md)
 
-### 補助テーブル（7テーブル）
+### 補助テーブル（9テーブル）
 
 | #   | テーブル                | 説明                                                       |
 | --- | ----------------------- | ---------------------------------------------------------- |
-| 1   | `training_records`      | 調教記録（坂路・ウッド）、`training_date` でパーティション |
-| 2   | `dm_mining_predictions` | タイム型データマイニング予想                               |
-| 3   | `tm_mining_predictions` | 対戦型データマイニング予想                                 |
+| 1   | `race_entry_stats`      | 出走別着度数スナップショット、`race_date` でパーティション |
+| 2   | `training_records`      | 調教記録（坂路・ウッド）、`training_date` でパーティション |
+| 3   | `breeding_horses`       | 繁殖馬マスタ（血統閉包4・5代用）                           |
 | 4   | `pedigree_closure`      | 血統閉包テーブル（5代対応）                                |
-| 5   | `error_logs`            | エラーログ                                                 |
-| 6   | `audit_logs`            | データ監査ログ                                             |
-| 7   | `etl_watermarks`        | 増分取得用水準                                             |
+| 5   | `dm_mining_predictions` | タイム型データマイニング予想                               |
+| 6   | `tm_mining_predictions` | 対戦型データマイニング予想                                 |
+| 7   | `error_logs`            | エラーログ                                                 |
+| 8   | `audit_logs`            | データ監査ログ                                             |
+| 9   | `etl_watermarks`        | 増分取得用水準                                             |
 
 → 参照: [tables-auxiliary.md](tables-auxiliary.md)
 

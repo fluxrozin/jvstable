@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -165,7 +166,7 @@ def save_realtime_records(
 ) -> dict[str, int]:
     """リアルタイムレコードをパースしてDBに保存する.
 
-    設計書 10-realtime-command.md §4.1 に基づき、
+    設計書 docs/operations/realtime.md §4.1 に基づき、
     各レコード種別を対応するテーブルへ UPSERT する。
 
     Args:
@@ -460,12 +461,14 @@ def save_realtime_records(
 
 
 def _update_race_entries_odds(conn: Connection, rows: list[dict[str, Any]]) -> None:
-    """O1 単勝オッズを race_entries.odds に反映する.
+    """O1 単勝オッズを race_entries.odds にバルク反映する.
 
     Args:
         conn: DBコネクション
         rows: O1 win の行リスト（race_id, horse_numbers=[n], odds_value）
     """
+    # バリデーション済みの更新対象を収集
+    updates: list[tuple[str, int, float]] = []
     for row in rows:
         race_id = row.get("race_id")
         horse_numbers = row.get("horse_numbers")
@@ -474,24 +477,35 @@ def _update_race_entries_odds(conn: Connection, rows: list[dict[str, Any]]) -> N
         if not race_id or not horse_numbers or odds_value is None:
             continue
 
-        horse_number = horse_numbers[0]
+        updates.append((race_id, horse_numbers[0], float(odds_value)))
 
-        conn.execute(
-            text("""
-                UPDATE race_entries
-                SET odds = :odds_value
-                WHERE race_id = :race_id AND horse_number = :horse_number
-            """),
-            {
-                "race_id": race_id,
-                "horse_number": horse_number,
-                "odds_value": float(odds_value),
-            },
-        )
+    if not updates:
+        return
+
+    conn.execute(
+        text("""
+            UPDATE race_entries re
+            SET odds = v.odds_value
+            FROM (
+                SELECT
+                    unnest(:race_ids) AS race_id,
+                    unnest(:horse_numbers) AS horse_number,
+                    unnest(:odds_values) AS odds_value
+            ) v
+            WHERE re.race_id = v.race_id AND re.horse_number = v.horse_number
+        """),
+        {
+            "race_ids": [u[0] for u in updates],
+            "horse_numbers": [u[1] for u in updates],
+            "odds_values": [u[2] for u in updates],
+        },
+    )
 
 
 def _update_body_weight(conn: Connection, rows: list[dict[str, Any]]) -> None:
-    """馬体重を race_entries に更新する."""
+    """馬体重を race_entries にバルク更新する."""
+    # バリデーション・正規化済みの更新対象を収集
+    updates: list[tuple[str, int, int | None, int | None]] = []
     for row in rows:
         race_id = row.get("race_id")
         horse_number = row.get("horse_number")
@@ -515,20 +529,32 @@ def _update_body_weight(conn: Connection, rows: list[dict[str, Any]]) -> None:
             if weight_diff_sign == "-":
                 weight_diff = -weight_diff
 
-        conn.execute(
-            text("""
-                UPDATE race_entries
-                SET body_weight = :body_weight,
-                    weight_diff = :weight_diff
-                WHERE race_id = :race_id AND horse_number = :horse_number
-            """),
-            {
-                "race_id": race_id,
-                "horse_number": horse_number,
-                "body_weight": body_weight,
-                "weight_diff": weight_diff,
-            },
-        )
+        updates.append((race_id, horse_number, body_weight, weight_diff))
+
+    if not updates:
+        return
+
+    conn.execute(
+        text("""
+            UPDATE race_entries re
+            SET body_weight = v.body_weight,
+                weight_diff = v.weight_diff
+            FROM (
+                SELECT
+                    unnest(:race_ids) AS race_id,
+                    unnest(:horse_numbers) AS horse_number,
+                    unnest(:body_weights) AS body_weight,
+                    unnest(:weight_diffs) AS weight_diff
+            ) v
+            WHERE re.race_id = v.race_id AND re.horse_number = v.horse_number
+        """),
+        {
+            "race_ids": [u[0] for u in updates],
+            "horse_numbers": [u[1] for u in updates],
+            "body_weights": [u[2] for u in updates],
+            "weight_diffs": [u[3] for u in updates],
+        },
+    )
 
 
 def _update_weather(conn: Connection, parsed: dict[str, Any]) -> None:
@@ -544,7 +570,7 @@ def _update_weather(conn: Connection, parsed: dict[str, Any]) -> None:
     }
 
     try:
-        conn.execute(
+        result = conn.execute(
             text("""
                 UPDATE races
                 SET weather_cd = COALESCE(:weather_cd, weather_cd),
@@ -554,6 +580,7 @@ def _update_weather(conn: Connection, parsed: dict[str, Any]) -> None:
                     track_condition_cd_before = COALESCE(:track_condition_cd_before, track_condition_cd_before),
                     track_moisture_before = COALESCE(:track_moisture_before, track_moisture_before)
                 WHERE race_id LIKE :race_id_prefix || '%'
+                RETURNING race_id
             """),
             {
                 "race_id_prefix": race_id_prefix,
@@ -566,11 +593,7 @@ def _update_weather(conn: Connection, parsed: dict[str, Any]) -> None:
             },
         )
 
-        # 該当する全レースに対してイベントを記録
-        result = conn.execute(
-            text("SELECT race_id FROM races WHERE race_id LIKE :prefix || '%'"),
-            {"prefix": race_id_prefix},
-        )
+        # 更新された全レースに対してイベントを記録
         for row in result.fetchall():
             _insert_race_event(conn, row[0], "WEATHER", payload)
 
@@ -698,9 +721,8 @@ def _update_start_time(conn: Connection, parsed: dict[str, Any]) -> None:
         _insert_race_event(
             conn,
             race_id,
-            "COURSE_CHANGE",
+            "START_TIME_CHANGE",
             {
-                "type": "TIME",
                 "old": start_time_before,
                 "new": start_time,
             },
@@ -777,10 +799,11 @@ def detect_anomaly(odds_old: float, odds_new: float) -> str | None:
 def _detect_and_save_anomalies(conn: Connection, race_id: str) -> None:
     """オッズ履歴から簡易異常検知を実行し、race_entries に保存する.
 
-    second フェーズ（発走30分前）で呼び出される。
+    0B41 が取得できなかった場合のフォールバックとして使用する。
     odds_win_history から60分前と30分前のオッズを取得し、
     異常変動を検知して race_entries.odds_anomaly に JSONB で保存する。
-    result フェーズで _detect_and_save_anomalies_v2() がフル特徴量で上書きする。
+    通常は process_race_realtime() 内で _detect_and_save_anomalies_v2() が
+    フル特徴量を算出・保存するため、この関数は呼ばれない。
     """
     try:
         # odds_win_historyから時系列オッズを取得（馬番ごと）
@@ -799,8 +822,6 @@ def _detect_and_save_anomalies(conn: Connection, race_id: str) -> None:
             return
 
         # 馬番ごとに集計
-        from collections import defaultdict
-
         horse_odds: dict[int, list[tuple[float, Any]]] = defaultdict(list)
         for row in rows:
             horse_num = row[0]
@@ -1002,7 +1023,9 @@ def _compute_odds_features(
 def _detect_and_save_anomalies_v2(conn: Connection, race_id: str) -> None:
     """0B41 の全時系列データから多次元特徴量を算出し race_entries に保存する.
 
-    result フェーズで 0B41 データ保存後に呼び出される。
+    second フェーズで 0B41 データ保存後に呼び出される。
+    T6（発走30分前）が最も遅い時点であり、second フェーズの時点で
+    データが揃っているため、レース前に算出を完了する。
     odds_win_history の全レコードから T1-T6 相当の時点を特定し、
     8つの特徴量を算出して race_entries.odds_anomaly（JSONB）に保存する。
     """
@@ -1040,8 +1063,6 @@ def _detect_and_save_anomalies_v2(conn: Connection, race_id: str) -> None:
         race_start = datetime.combine(race_row[1], race_row[0], tzinfo=_JST)
 
         # 馬番ごとに集計
-        from collections import defaultdict
-
         horse_data: dict[int, list[tuple[float, datetime, int | None]]] = defaultdict(
             list
         )
@@ -1052,7 +1073,9 @@ def _detect_and_save_anomalies_v2(conn: Connection, race_id: str) -> None:
             popularity: int | None = row[3]
             horse_data[horse_num].append((odds_val, timestamp, popularity))
 
-        # 各馬について特徴量を算出
+        # 各馬について特徴量を算出し、バルク更新用に収集
+        bulk_horse_numbers: list[int] = []
+        bulk_anomaly_jsons: list[str] = []
         for horse_num, odds_series in horse_data.items():
             if len(odds_series) < 2:
                 continue
@@ -1078,17 +1101,26 @@ def _detect_and_save_anomalies_v2(conn: Connection, race_id: str) -> None:
                     features.get("data_points", 0),
                 )
 
-            # race_entries.odds_anomaly に JSONB で保存
+            bulk_horse_numbers.append(horse_num)
+            bulk_anomaly_jsons.append(json.dumps(features, ensure_ascii=False))
+
+        # race_entries.odds_anomaly にバルク保存
+        if bulk_horse_numbers:
             conn.execute(
                 text("""
-                    UPDATE race_entries
-                    SET odds_anomaly = CAST(:anomaly_json AS jsonb)
-                    WHERE race_id = :race_id AND horse_number = :horse_number
+                    UPDATE race_entries re
+                    SET odds_anomaly = CAST(v.anomaly_json AS jsonb)
+                    FROM (
+                        SELECT
+                            unnest(:horse_numbers) AS horse_number,
+                            unnest(:anomaly_jsons) AS anomaly_json
+                    ) v
+                    WHERE re.race_id = :race_id AND re.horse_number = v.horse_number
                 """),
                 {
                     "race_id": race_id,
-                    "horse_number": horse_num,
-                    "anomaly_json": json.dumps(features, ensure_ascii=False),
+                    "horse_numbers": bulk_horse_numbers,
+                    "anomaly_jsons": bulk_anomaly_jsons,
                 },
             )
 
@@ -1437,12 +1469,17 @@ def process_race_realtime(
             # 全リトライ失敗
             success = False
 
-    # result フェーズ、または fetch_all の場合は 0B41（時系列オッズ）を
-    # 専用パスで取得し、拡張異常検知（8特徴量）を実行する
-    if fetch_type == "result" or fetch_all:
+    # second フェーズ、または fetch_all の場合は 0B41（時系列オッズ）を
+    # 専用パスで取得し、拡張異常検知（8特徴量）を実行する。
+    # T6（発走30分前）が最も遅い時点であり、second フェーズ（発走25〜35分前）
+    # の時点でデータが揃っているため、レース前に算出を完了する。
+    # 0B41 が取得できなかった場合は、0B31 由来の2点比較（簡易検知）にフォールバックする。
+    if fetch_type == "second" or fetch_all:
         ts_count = _fetch_and_save_timeseries_odds(conn, api, race)
         if ts_count > 0:
             _detect_and_save_anomalies_v2(conn, race_id)
+        else:
+            _detect_and_save_anomalies(conn, race_id)
 
     return success
 
@@ -1475,7 +1512,7 @@ def run_polling_loop(
     fetched_result: set[str] = set()
 
     while True:
-        now = datetime.now()
+        now = datetime.now(_JST)
         logger.info("ポーリング開始: %s", now.strftime("%Y-%m-%d %H:%M:%S"))
 
         # イテレーションごとにコネクションを取得（長時間保持を避ける）
@@ -1513,11 +1550,10 @@ def run_polling_loop(
                             fetched_first.add(race_id)
                             conn.commit()  # レースごとにコミット
                     elif fetch_type == "second" and race_id not in fetched_second:
-                        # 異常検知のため、まず現在のオッズを取得してから更新
+                        # second フェーズ: オッズ・馬体重取得 + 0B41 時系列取得
+                        # + 拡張異常検知（8特徴量）は process_race_realtime 内で実行
                         if process_race_realtime(conn, api, race, "second"):
                             fetched_second.add(race_id)
-                            # 異常検知を実行
-                            _detect_and_save_anomalies(conn, race_id)
                             # pre_race スナップショットを保存
                             _save_snapshot(conn, race_id, "pre_race")
                             conn.commit()  # レースごとにコミット

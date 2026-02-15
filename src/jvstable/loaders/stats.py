@@ -419,13 +419,13 @@ def _upsert_copy(conn: Conn, rows: List[Dict[str, Any]]) -> tuple[int, int]:
                     buf,
                 )
             else:
-                logger.debug("COPY 非対応ドライバのため text() にフォールバック")
+                logger.warning("COPY 非対応ドライバのため text() にフォールバック")
                 n = _upsert_text(conn, rows)
                 return (n, 0)
         finally:
             raw_cur.close()
     else:
-        logger.debug("COPY 非対応ドライバのため text() にフォールバック")
+        logger.warning("COPY 非対応ドライバのため text() にフォールバック")
         n = _upsert_text(conn, rows)
         return (n, 0)
 

@@ -340,7 +340,7 @@ def _upsert_odds_copy(
             )
     else:
         # COPY 非対応ドライバの場合は insertmanyvalues にフォールバック
-        logger.debug("COPY 非対応ドライバのため insertmanyvalues にフォールバック")
+        logger.warning("COPY 非対応ドライバのため insertmanyvalues にフォールバック")
         _upsert_odds_insertmanyvalues(conn, valid_rows)
         return
 

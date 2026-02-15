@@ -17,7 +17,7 @@
 
 | 種別 | パス | 内容 |
 |------|------|------|
-| JV-Data コード表（一次情報） | `references/JVData_Specifications_code.csv` | 各コードの値と内容の公式定義 |
+| JV-Data コード表（一次情報） | `references/csv/JVData_Specifications_code.csv` | 各コードの値と内容の公式定義 |
 | JV-Data IF 仕様書 | `references/JVData_IF_Specifications.pdf` | IF・データ形式の公式仕様 |
 | code_masters テーブル定義 | [../database/tables-master.md](../database/tables-master.md) | テーブル構造と FK 方針 |
 
@@ -846,5 +846,5 @@ CREATE TABLE IF NOT EXISTS code_masters (
 ## 関連ドキュメント
 
 - マスタテーブル定義: [../database/tables-master.md](../database/tables-master.md)
-- JV-Data コード表: `references/JVData_Specifications_code.csv`
+- JV-Data コード表: `references/csv/JVData_Specifications_code.csv`
 - 用語集: [glossary.md](glossary.md)

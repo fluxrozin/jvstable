@@ -102,11 +102,11 @@ nssm remove jvstable-admin-ui confirm
 
 | タスク名 | 実行時刻 | 制限時間 | 再試行 | コマンド |
 |---------|---------|---------|--------|---------|
-| JVStable-Realtime | 毎日 8:00 | 12 時間 | 5 分間隔×3 回 | `uv run python -m jvstable.cli realtime` |
-| JVStable-Morning | 毎日 9:00 | 1 時間 | — | `uv run python -m jvstable.cli load-data --log-file logs/morning.log` |
-| JVStable-RealtimeOnce | 毎日 20:00 | 20 分 | — | `uv run python -m jvstable.cli realtime --once --log-file logs/realtime-once.log` |
-| JVStable-Night | 毎日 20:25 | 1 時間 | — | `uv run python -m jvstable.cli load-data --log-file logs/night.log` |
-| JVStable-Audit | 毎日 21:00 | 10 分 | — | `check-integrity && check-stubs`（cmd.exe 経由） |
+| JVStable-Realtime | 毎日 8:00 | 12 時間 | 5 分間隔×3 回 | `uv run jvstable realtime` |
+| JVStable-Morning | 毎日 9:00 | 1 時間 | — | `uv run jvstable load-data --log-file logs/morning.log` |
+| JVStable-RealtimeOnce | 毎日 20:00 | 20 分 | — | `uv run jvstable realtime --once --log-file logs/real-time-once.log` |
+| JVStable-Night | 毎日 20:25 | 1 時間 | — | `uv run jvstable load-data --log-file logs/night.log` |
+| JVStable-Audit | 毎日 21:00 | 10 分 | — | `uv run jvstable check-integrity && uv run jvstable check-stubs`（cmd.exe 経由） |
 
 ### 3.2 各タスクの役割
 
@@ -168,7 +168,7 @@ schtasks /delete /tn "JVStable-Realtime" /f
 | admin-ui | `logs/admin-ui-out.log`, `logs/admin-ui-error.log` |
 | realtime | 標準出力はタスク履歴 |
 | morning | `logs/morning.log` |
-| realtime-once | `logs/realtime-once.log` |
+| realtime-once | `logs/real-time-once.log` |
 | night | `logs/night.log` |
 | audit | `logs/audit.log` |
 

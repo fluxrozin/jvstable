@@ -6,7 +6,7 @@ JRA-VAN Data Lab. SDK（JV-Link）および Web スクレイピングで競馬�
 
 | 項目 | 要件 |
 |------|------|
-| Python | 3.12〜3.13 |
+| Python | 3.13 |
 | uv | パッケージ管理・実行 |
 | PostgreSQL | 18 推奨（Docker または直接インストール） |
 | JV-Link | JV-Data 取得時のみ必要（Windows 専用・32bit COM）。C# ブリッジ経由で呼び出す |
@@ -38,7 +38,7 @@ uv run jvstable load-data --start-date 2025-01-01 --end-date 2025-12-31
 uv run jvstable apply-indexes
 ```
 
-> **初回フルロード（5 年分以上）**: 5 年を超える期間は **5 年 x N 回** の分割実行を推奨する。`--setup` フラグでセットアップデータとして一括取得する。所要時間の目安は [docs/database/60-capacity-operations.md](docs/database/60-capacity-operations.md) を参照。
+> **初回フルロード（5 年分以上）**: 5 年を超える期間は **5 年 x N 回** の分割実行を推奨する。`--setup` フラグでセットアップデータとして一括取得する。所要時間の目安は [docs/database/capacity.md](docs/database/capacity.md) を参照。
 
 ## 主なコマンド
 
@@ -52,6 +52,7 @@ CLI は `uv run jvstable <command>` で実行する（`uv run python -m jvstable
 | `load-data` | JV-Link 経由で指定期間のデータ取得（Windows 専用）。`--phase` で段階指定（masters / races / stats / odds / mining / pedigree）、`--setup` で初回構築用、`--force` で完了済みフェーズを再実行 |
 | `realtime` | 開催当日の速報データ取得（Windows 専用）。`--once` でポーリングせず 1 回実行、`--race-id` で特定レースを指定 |
 | `scrape` | Web スクレイピング（Docker コンテナ内で実行推奨）。`--source` で対象指定（netkeiba / keibabook / nishida / all） |
+| `probe-odds` | JRA 中間オッズ発行間隔を観測（Windows 専用）。`--once` で 1 回実行、`--interval` でポーリング間隔指定 |
 
 ### メンテナンス
 
@@ -146,10 +147,11 @@ docker compose run --rm scraper bash
 | admin-ui | NSSM サービス | OS 起動時 |
 | realtime | タスクスケジューラ | 毎日 8:00 |
 | load-data（朝） | タスクスケジューラ | 毎日 9:00 |
+| realtime --once | タスクスケジューラ | 毎日 20:00 |
 | load-data（夜） | タスクスケジューラ | 毎日 20:25 |
 | audit | タスクスケジューラ | 毎日 21:00 |
 
-詳細は [docs/app/operations/07-startup-automation.md](docs/app/operations/07-startup-automation.md) を参照。
+詳細は [docs/operations/automation.md](docs/operations/automation.md) を参照。
 
 ## マイグレーション
 
@@ -160,7 +162,7 @@ uv run alembic upgrade head    # 未適用リビジョンを適用
 uv run alembic current         # 現在のリビジョンを確認
 ```
 
-詳細は [docs/app/operations/04-migration.md](docs/app/operations/04-migration.md) を参照。
+詳細は [docs/operations/migration.md](docs/operations/migration.md) を参照。
 
 ## プロジェクト構成
 
@@ -193,14 +195,16 @@ jvstable/
 
 | ドキュメント | 内容 |
 |------------|------|
-| [docs/app/operations/01-setup.md](docs/app/operations/01-setup.md) | 初回セットアップ |
-| [docs/app/operations/02-commands.md](docs/app/operations/02-commands.md) | コマンド一覧・詳細オプション |
-| [docs/app/operations/03-scenarios.md](docs/app/operations/03-scenarios.md) | 運用シナリオ |
-| [docs/app/operations/07-startup-automation.md](docs/app/operations/07-startup-automation.md) | 起動方式・自動化 |
-| [docs/app/spec/](docs/app/spec/) | プロダクト仕様・アーキテクチャ |
+| [docs/operations/setup.md](docs/operations/setup.md) | 初回セットアップ |
+| [docs/operations/commands.md](docs/operations/commands.md) | コマンド一覧・詳細オプション |
+| [docs/operations/scenarios.md](docs/operations/scenarios.md) | 運用シナリオ |
+| [docs/operations/automation.md](docs/operations/automation.md) | 起動方式・自動化 |
+| [docs/operations/docker.md](docs/operations/docker.md) | Docker・PostgreSQL 構築 |
+| [docs/overview/](docs/overview/) | プロダクト概要・アーキテクチャ |
 | [docs/database/](docs/database/) | データベース設計・テーブル定義 |
-| [docs/app/operations/09-postgresql-server.md](docs/app/operations/09-postgresql-server.md) | PostgreSQL の構築 |
-| [docs/app/extension/](docs/app/extension/) | スクレイピング設計・管理 UI 設計 |
+| [docs/etl/](docs/etl/) | ETL パイプライン・JV-Link ブリッジ |
+| [docs/scraping/](docs/scraping/) | スクレイピング設計・運用 |
+| [docs/admin-ui/](docs/admin-ui/) | 管理 UI 設計 |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | トラブルシューティング |
 
 ## ライセンス
