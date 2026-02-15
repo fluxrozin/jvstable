@@ -366,9 +366,18 @@ class NishidaScraper:
 
         if not entries:
             logger.warning("スピード指数が 0 件: race_id=%s", race_id)
-        else:
-            logger.info("スピード指数を %d 件取得: race_id=%s", len(entries), race_id)
+            return entries
 
+        # 全馬のスピード指数が 0 の場合はまだ確定していないとみなす
+        if all(e.speed_figure == 0 for e in entries):
+            logger.info(
+                "全馬のスピード指数が 0 のため未確定と判定: race_id=%s (%d 頭)",
+                race_id,
+                len(entries),
+            )
+            return []
+
+        logger.info("スピード指数を %d 件取得: race_id=%s", len(entries), race_id)
         return entries
 
     async def close(self) -> None:

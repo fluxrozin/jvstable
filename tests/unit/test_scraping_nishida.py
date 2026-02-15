@@ -221,6 +221,39 @@ class TestParseSpeedFigureHtml:
         result = NishidaScraper._parse_speed_figure_html("R001", html)
         assert result == []
 
+    def test_all_zero_treated_as_undetermined(self) -> None:
+        """全馬のスピード指数が 0 の場合は未確定と判定して空リストを返す."""
+        html = """
+        <html><body>
+        <table class="c1">
+            <tr><td class="c22">3</td><td class="c22">2</td><td class="c22">1</td><td>馬番</td></tr>
+            <tr><td>header</td><td>レース結果</td></tr>
+            <tr><td>0</td><td>0</td><td>0</td><td></td></tr>
+            <tr><td>next</td><td>次のセクション</td></tr>
+        </table>
+        </body></html>
+        """
+        result = NishidaScraper._parse_speed_figure_html("R001", html)
+        assert result == []
+
+    def test_partial_zero_not_treated_as_undetermined(self) -> None:
+        """一部の馬だけ 0 の場合は有効なデータとして返す."""
+        html = """
+        <html><body>
+        <table class="c1">
+            <tr><td class="c22">3</td><td class="c22">2</td><td class="c22">1</td><td>馬番</td></tr>
+            <tr><td>header</td><td>レース結果</td></tr>
+            <tr><td>72.5</td><td>0</td><td>65.3</td><td></td></tr>
+            <tr><td>next</td><td>次のセクション</td></tr>
+        </table>
+        </body></html>
+        """
+        result = NishidaScraper._parse_speed_figure_html("R001", html)
+        assert len(result) == 3
+        assert result[0].speed_figure == 72.5
+        assert result[1].speed_figure == 0
+        assert result[2].speed_figure == 65.3
+
 
 # ------------------------------------------------------------------
 # NishidaScraper async
