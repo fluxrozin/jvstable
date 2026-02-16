@@ -27,7 +27,7 @@ from .prompts import (
 logger = logging.getLogger(__name__)
 
 # Gemini モデル名（環境変数でオーバーライド可能）
-DEFAULT_LLM_MODEL = "gemini-2.0-flash"
+DEFAULT_LLM_MODEL = "gemini-2.5-flash"
 
 
 class CommentAnalyzer:

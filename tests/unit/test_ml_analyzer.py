@@ -20,10 +20,11 @@ from jvstable.ml.prompts import (
 class TestCommentAnalyzerInit:
     """CommentAnalyzer の初期化テスト."""
 
-    def test_default_values(self) -> None:
+    def test_default_values(self, mocker: MockerFixture) -> None:
         """デフォルト値で初期化できる."""
+        mocker.patch.dict("os.environ", {}, clear=True)
         analyzer = CommentAnalyzer()
-        assert analyzer.llm_model == "gemini-2.0-flash"
+        assert analyzer.llm_model == "gemini-2.5-flash"
         assert analyzer.prompt_version == PROMPT_VERSION
         assert analyzer.dry_run is False
 

@@ -198,7 +198,7 @@ race_entries_extra (DB)
 ```python
 import google.generativeai as genai
 
-model = genai.GenerativeModel("gemini-2.0-flash")
+model = genai.GenerativeModel("gemini-2.5-flash")
 
 response = model.generate_content(
     contents=[system_prompt + user_prompt],

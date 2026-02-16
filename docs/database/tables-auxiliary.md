@@ -568,7 +568,7 @@ CREATE TABLE race_comments_features (
 
     -- 分析メタデータ
     target_column VARCHAR(50) NOT NULL,       -- 分析対象カラム名（例: 'kb_stable_comment', 'nk_training_brief'）
-    llm_model VARCHAR(50) NOT NULL,           -- LLM モデル名（例: 'gemini-2.0-flash', 'gpt-4o-2024-08-06'）
+    llm_model VARCHAR(50) NOT NULL,           -- LLM モデル名（例: 'gemini-2.5-flash', 'gpt-4o-2024-08-06'）
     prompt_version VARCHAR(20) NOT NULL DEFAULT 'v1.0', -- プロンプトバージョン
 
     -- LLM 出力（JSONB で柔軟性を確保）
