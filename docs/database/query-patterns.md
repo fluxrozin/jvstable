@@ -598,7 +598,7 @@ ORDER BY re.post_final_position, winner_info->>'horse_cd';
 | `v_horse_race_sequence` | Transformer/RNN 学習用の JSONB 時系列配列 |
 | `v_ml_features` | ML 特徴量（レース前情報のみ、推論用） |
 | `v_ml_train_dataset` | ML 学習データセット（特徴量 + ラベル） |
-| `v_ml_entry_all_features_legacy` | 旧 `v_ml_entry_all_features` 後方互換 |
+| ~~`v_ml_entry_all_features_legacy`~~ | 廃止済み（2026-02-17） |
 | `v_graph_pedigree_edges` | 血統グラフエッジ（親子関係） |
 | `v_graph_human_edges` | 人脈グラフエッジ（騎手-調教師の所属・共演関係、JRA フィルタ） |
 | `v_graph_hetero_edges` | 異質グラフエッジ（馬-騎手-調教師-コース、JRA フィルタ） |

@@ -269,35 +269,11 @@ FROM v_ml_train_dataset
 WHERE race_date BETWEEN '2020-01-01' AND '2025-12-31';
 ```
 
-### 5-3. v_ml_entry_all_features_legacy（後方互換）
+### 5-3. v_ml_entry_all_features_legacy（廃止済み）
 
-旧 `v_ml_entry_all_features` と互換性を保つビューである。`v_ml_train_dataset` のエイリアスとして定義されている。新規実装では `v_ml_features`（推論時）または `v_ml_train_dataset`（学習時）を使用すること。
-
-**JOIN構造:**
-
-```
-race_entries re
-├── JOIN mv_ml_features ml ON race_id
-├── JOIN horses h ON horse_cd
-├── LEFT JOIN mv_horse_statistics hs ON horse_cd
-├── LEFT JOIN mv_jockey_statistics js ON jockey_cd
-├── LEFT JOIN mv_trainer_statistics ts ON trainer_cd
-├── LEFT JOIN mv_jockey_trainer_statistics jts ON jockey_cd + trainer_cd
-├── LEFT JOIN mv_jockey_course_statistics jcs ON jockey_cd + course_cd + track_cd
-├── LEFT JOIN mv_broodmare_sire_statistics bms ON dam_sire_cd
-├── LEFT JOIN LATERAL p1 (前走1)
-├── LEFT JOIN LATERAL p2 (前走2, p1依存)
-├── LEFT JOIN LATERAL p3 (前走3, p2依存)
-├── LEFT JOIN LATERAL p4 (前走4, p3依存)
-└── LEFT JOIN LATERAL p5 (前走5, p4依存)
-WHERE is_cancelled = FALSE AND data_division IN ('7', '6')
-```
-
-**パフォーマンス特性:**
-
-- **統計MV**: `REFRESH MATERIALIZED VIEW CONCURRENTLY` で事前計算済み。JOIN コストは最小
-- **前走LATERAL JOIN**: `idx_race_entries_horse_date` インデックスを使用し、馬ごとに高速取得
-- **注意**: 全データ取得時は前走 LATERAL JOIN が支配的なコストとなる。日付範囲でのフィルタリングを推奨
+> **廃止日**: 2026-02-17。Python コードからの参照がなく、移行完了と判断した。
+> バックテスト用途では `v_backtest_base` / `mv_backtest_feature_vector` を使用すること。
+> リアルタイム推論では `v_ml_features`（推論時）または `v_ml_train_dataset`（学習時）を使用すること。
 
 ---
 
@@ -671,7 +647,7 @@ SELECT * FROM fn_jockey_recent_stats('01234', '2026-02-15', 90);
 | 4 | `v_horse_race_sequence` | VIEW | Deep Learning 用シーケンス |
 | 5 | `v_ml_features` | VIEW | ML 特徴量（レース前情報のみ、推論用） |
 | 6 | `v_ml_train_dataset` | VIEW | ML 学習データセット（特徴量 + ラベル） |
-| 7 | `v_ml_entry_all_features_legacy` | VIEW | 旧 `v_ml_entry_all_features` の後方互換 |
+| ~~7~~ | ~~`v_ml_entry_all_features_legacy`~~ | ~~VIEW~~ | 廃止済み（2026-02-17） |
 | 8 | `v_graph_pedigree_edges` | VIEW | 血統グラフエッジ（[views-graph.md](views-graph.md) §1） |
 | 9 | `v_graph_human_edges` | VIEW | 人脈グラフエッジ（[views-graph.md](views-graph.md) §2） |
 | 10 | `v_graph_hetero_edges` | VIEW | 異質グラフエッジ（[views-graph.md](views-graph.md) §3） |

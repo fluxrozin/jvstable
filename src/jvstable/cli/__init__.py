@@ -25,6 +25,7 @@ from .scrape import scrape
 from .seed import (
     apply_indexes_cmd,
     apply_views_cmd,
+    refresh_backtest_statistics_cmd,
     refresh_derived_cmd,
     refresh_pedigree_cmd,
     refresh_statistics_cmd,
@@ -57,6 +58,7 @@ __all__ = [
     "apply_views_cmd",
     "apply_indexes_cmd",
     "refresh_statistics_cmd",
+    "refresh_backtest_statistics_cmd",
     "check_stubs_cmd",
     "check_integrity_cmd",
     "link_postponed_cmd",
@@ -292,6 +294,21 @@ def main() -> None:
     )
     refresh_stats_parser.set_defaults(
         func=lambda args: refresh_statistics_cmd(
+            log_file=getattr(args, "log_file", None)
+        ),
+    )
+
+    # refresh-backtest-statisticsコマンド
+    refresh_bt_parser = subparsers.add_parser(
+        "refresh-backtest-statistics",
+        help="バックテスト用 MV（mv_payout_normalized, mv_multi_race_trends, mv_backtest_feature_vector, mv_price_drift）を一括更新する",
+    )
+    refresh_bt_parser.add_argument(
+        "--log-file",
+        help="ログ出力先ファイルパス",
+    )
+    refresh_bt_parser.set_defaults(
+        func=lambda args: refresh_backtest_statistics_cmd(
             log_file=getattr(args, "log_file", None)
         ),
     )

@@ -935,85 +935,11 @@ JOIN race_entries re ON f.race_id = re.race_id
                     AND f.race_date = re.race_date        -- パーティションプルーニング用
 WHERE re.post_final_position > 0;
 
--- 7-3. v_ml_entry_all_features_legacy（後方互換用、移行期間のみ）
--- 旧 v_ml_entry_all_features の代替。新規コードでは v_ml_features / v_ml_train_dataset を使用すること。
--- LATERAL JOIN（過去走参照）は廃止されているため、prev1〜prev5 カラムは含まない。
-CREATE OR REPLACE VIEW v_ml_entry_all_features_legacy AS
-SELECT
-    f.race_id,
-    f.horse_number,
-    f.bracket_number,
-    f.horse_cd,
-    f.horse_sex_cd,
-    f.horse_age,
-    f.jockey_cd,
-    f.trainer_cd,
-    f.owner_cd,
-    f.impost_weight,
-    f.body_weight,
-    f.weight_diff,
-    f.odds,
-    f.popularity,
-    f.interval_days,
-    f.blinker,
-    f.apprentice_cd,
-    -- 事後情報（学習時のターゲット）
-    re.post_final_position,
-    re.post_time_sec,
-    re.post_margin_length,
-    re.post_position_4c,
-    re.post_last_3f_time,
-    re.post_speed_figure,
-    re.post_speed_figure_nishida,
-    re.post_pace_position_4c_ratio,
-    f.dm_time  AS post_dm_time,
-    f.dm_rank  AS post_dm_rank,
-    re.running_style_type,
-    -- 冗長カラム
-    f.race_date,
-    f.course_cd,
-    f.track_cd,
-    f.distance,
-    f.track_condition_cd,
-    -- レースレベル特徴量
-    f.weather_cd,
-    f.lap_time_01, f.lap_time_02, f.lap_time_03,
-    f.lap_time_04, f.lap_time_05,
-    -- 血統情報
-    f.sire_cd,
-    f.dam_cd,
-    f.dam_sire_cd,
-    f.sire_sire_cd,
-    f.breed_cd,
-    -- 馬統計
-    f.horse_total_starts,
-    f.horse_win_rate,
-    f.horse_place_rate,
-    f.horse_show_rate,
-    -- 騎手統計
-    f.jockey_total_starts,
-    f.jockey_win_rate,
-    f.jockey_place_rate,
-    -- 調教師統計
-    f.trainer_total_starts,
-    f.trainer_win_rate,
-    f.trainer_show_rate,
-    -- 騎手×調教師コンビ統計
-    f.jt_total_starts,
-    f.jt_win_rate,
-    -- 騎手コース統計
-    f.jockey_course_starts AS jockey_course_total_starts,
-    f.jockey_course_win_rate,
-    -- BMS統計
-    f.bms_total_starts,
-    f.bms_win_rate,
-    f.bms_show_rate,
-    f.bms_avg_position
-FROM v_ml_features f
-JOIN race_entries re ON f.race_id = re.race_id
-                    AND f.horse_number = re.horse_number
-                    AND f.race_date = re.race_date
-WHERE re.is_cancelled = FALSE;
+-- 7-3. v_ml_entry_all_features_legacy: 廃止（2026-02-17）
+-- 後方互換用として残されていたが、Python コードからの参照がなく移行完了と判断し廃止する。
+-- 新規コードでは v_ml_features（推論時）または v_ml_train_dataset（学習時）を使用すること。
+-- バックテスト用途では v_backtest_base / mv_backtest_feature_vector を使用すること。
+DROP VIEW IF EXISTS v_ml_entry_all_features_legacy CASCADE;
 
 -- =============================================================================
 -- 8. 統計MV一括更新プロシージャ
@@ -1041,5 +967,780 @@ BEGIN
     REFRESH MATERIALIZED VIEW CONCURRENTLY mv_horse_course_statistics;
     REFRESH MATERIALIZED VIEW CONCURRENTLY mv_trainer_course_statistics;
     REFRESH MATERIALIZED VIEW CONCURRENTLY mv_sire_course_statistics;
+END;
+$$;
+
+-- =============================================================================
+-- 9. JSONB パース用 SQL 関数（db-views-proposal.md §2.3）
+-- =============================================================================
+-- race_entry_stats の JSONB 配列 [1着,2着,3着,4着,5着,着外] を解析するための
+-- 共通関数群。全ビュー/MV の基盤として使用する。
+
+-- 合計出走数: 6 要素の合計
+CREATE OR REPLACE FUNCTION jsonb_finish_total_starts(arr JSONB)
+RETURNS INT AS $$
+    SELECT COALESCE((arr->>0)::int, 0) + COALESCE((arr->>1)::int, 0)
+         + COALESCE((arr->>2)::int, 0) + COALESCE((arr->>3)::int, 0)
+         + COALESCE((arr->>4)::int, 0) + COALESCE((arr->>5)::int, 0)
+$$ LANGUAGE SQL IMMUTABLE STRICT;
+
+-- 勝利数: 1着の回数
+CREATE OR REPLACE FUNCTION jsonb_finish_wins(arr JSONB)
+RETURNS INT AS $$
+    SELECT COALESCE((arr->>0)::int, 0)
+$$ LANGUAGE SQL IMMUTABLE STRICT;
+
+-- 複勝圏内数: 1着+2着+3着の合計
+CREATE OR REPLACE FUNCTION jsonb_finish_show(arr JSONB)
+RETURNS INT AS $$
+    SELECT COALESCE((arr->>0)::int, 0) + COALESCE((arr->>1)::int, 0)
+         + COALESCE((arr->>2)::int, 0)
+$$ LANGUAGE SQL IMMUTABLE STRICT;
+
+-- 安全な比率計算: ゼロ除算を回避する
+CREATE OR REPLACE FUNCTION safe_rate(numerator INT, denominator INT)
+RETURNS FLOAT AS $$
+    SELECT CASE WHEN denominator > 0
+                THEN numerator::float / denominator
+                ELSE 0.0 END
+$$ LANGUAGE SQL IMMUTABLE;
+
+-- =============================================================================
+-- 10. バックテスト・推論用 VIEW（db-views-proposal.md §3）
+-- =============================================================================
+-- race_entry_stats（CK レコード = 出走時点スナップショット）をデータソースとし、
+-- Look-ahead Bias が発生しない設計。バックテスト・リアルタイム推論の両方で使用可能。
+--
+-- トラックコード判定の基準（JV-Data コード表 2009 より）:
+--   芝:   track_cd::int BETWEEN 10 AND 22
+--   ダート: track_cd::int BETWEEN 23 AND 29
+--   障害:  track_cd::int >= 51
+-- 障害レースは年間約 100 レースと少数であり、予測対象から除外する。
+
+-- 10-1. v_entry_stats_decoded — JSONB 解析済み出走時点統計
+-- race_entry_stats の JSONB カラムをスカラー値に展開する。
+DROP VIEW IF EXISTS v_entry_stats_decoded CASCADE;
+
+CREATE VIEW v_entry_stats_decoded AS
+WITH base AS (
+    SELECT
+        res.race_id,
+        res.horse_cd,
+        -- 馬通算
+        jsonb_finish_total_starts(res.horse_finish_total) AS horse_total_starts,
+        jsonb_finish_wins(res.horse_finish_total)         AS horse_total_wins,
+        jsonb_finish_show(res.horse_finish_total)         AS horse_total_show,
+        -- 馬脚質
+        COALESCE(res.horse_race_count, 0)              AS horse_race_count,
+        COALESCE(res.horse_running_style_front, 0)     AS horse_running_style_front,
+        COALESCE(res.horse_running_style_stalker, 0)   AS horse_running_style_stalker,
+        COALESCE(res.horse_running_style_closer, 0)    AS horse_running_style_closer,
+        COALESCE(res.horse_running_style_finisher, 0)  AS horse_running_style_finisher,
+        -- 騎手通算（芝+ダ）
+        jsonb_finish_total_starts(res.jockey_career_finish_turf)
+          + jsonb_finish_total_starts(res.jockey_career_finish_dirt) AS jockey_career_starts,
+        jsonb_finish_wins(res.jockey_career_finish_turf)
+          + jsonb_finish_wins(res.jockey_career_finish_dirt)         AS jockey_career_wins,
+        -- 騎手年間
+        jsonb_finish_total_starts(res.jockey_year_finish_turf)
+          + jsonb_finish_total_starts(res.jockey_year_finish_dirt) AS jockey_year_starts,
+        jsonb_finish_wins(res.jockey_year_finish_turf)
+          + jsonb_finish_wins(res.jockey_year_finish_dirt)         AS jockey_year_wins,
+        -- 調教師通算
+        jsonb_finish_total_starts(res.trainer_career_finish_turf)
+          + jsonb_finish_total_starts(res.trainer_career_finish_dirt) AS trainer_career_starts,
+        jsonb_finish_wins(res.trainer_career_finish_turf)
+          + jsonb_finish_wins(res.trainer_career_finish_dirt)         AS trainer_career_wins
+    FROM race_entry_stats res
+)
+SELECT
+    race_id,
+    horse_cd,
+    horse_total_starts,
+    horse_total_wins,
+    horse_total_show,
+    safe_rate(horse_total_wins, horse_total_starts)  AS horse_win_rate,
+    safe_rate(horse_total_show, horse_total_starts)  AS horse_show_rate,
+    horse_race_count,
+    horse_running_style_front,
+    horse_running_style_stalker,
+    horse_running_style_closer,
+    horse_running_style_finisher,
+    safe_rate(horse_running_style_front, GREATEST(horse_race_count, 1))
+        AS horse_front_runner_prob,
+    safe_rate(horse_running_style_stalker, GREATEST(horse_race_count, 1))
+        AS horse_stalker_prob,
+    safe_rate(horse_running_style_closer, GREATEST(horse_race_count, 1))
+        AS horse_closer_prob,
+    jockey_career_starts,
+    jockey_career_wins,
+    safe_rate(jockey_career_wins, jockey_career_starts)  AS jockey_career_win_rate,
+    jockey_year_starts,
+    jockey_year_wins,
+    safe_rate(jockey_year_wins, jockey_year_starts)      AS jockey_year_win_rate,
+    trainer_career_starts,
+    trainer_career_wins,
+    safe_rate(trainer_career_wins, trainer_career_starts) AS trainer_career_win_rate
+FROM base;
+
+-- 10-2. v_entry_course_stats — コース別成績の動的マッチ
+-- race_entry_stats のコース別 JSONB をレース条件にマッチさせて展開する。
+-- 競馬場コード: 01=札幌, 02=函館, 03=福島, 04=新潟, 05=東京,
+--               06=中山, 07=中京, 08=京都, 09=阪神, 10=小倉
+DROP VIEW IF EXISTS v_entry_course_stats CASCADE;
+
+CREATE VIEW v_entry_course_stats AS
+SELECT
+    sub.race_id,
+    sub.horse_cd,
+    -- 馬 × コース
+    jsonb_finish_total_starts(sub.horse_course_arr)  AS horse_course_starts,
+    safe_rate(
+        jsonb_finish_show(sub.horse_course_arr),
+        jsonb_finish_total_starts(sub.horse_course_arr)
+    ) AS horse_course_show_rate,
+    safe_rate(
+        jsonb_finish_wins(sub.horse_course_arr),
+        jsonb_finish_total_starts(sub.horse_course_arr)
+    ) AS horse_course_win_rate,
+    -- 騎手 × コース
+    jsonb_finish_total_starts(sub.jockey_course_arr) AS jockey_course_starts,
+    safe_rate(
+        jsonb_finish_wins(sub.jockey_course_arr),
+        jsonb_finish_total_starts(sub.jockey_course_arr)
+    ) AS jockey_course_win_rate
+FROM (
+    SELECT
+        res.race_id,
+        res.horse_cd,
+        -- 馬コース別 JSONB（10場 × 芝/ダ = 20 パターン）
+        -- 障害（track_cd >= 51）は対象外: CASE の ELSE = NULL となる
+        CASE
+            WHEN re.course_cd = '01' AND re.track_cd::int BETWEEN 10 AND 22 THEN res.horse_finish_sapporo_turf
+            WHEN re.course_cd = '01' AND re.track_cd::int BETWEEN 23 AND 29 THEN res.horse_finish_sapporo_dirt
+            WHEN re.course_cd = '02' AND re.track_cd::int BETWEEN 10 AND 22 THEN res.horse_finish_hakodate_turf
+            WHEN re.course_cd = '02' AND re.track_cd::int BETWEEN 23 AND 29 THEN res.horse_finish_hakodate_dirt
+            WHEN re.course_cd = '03' AND re.track_cd::int BETWEEN 10 AND 22 THEN res.horse_finish_fukushima_turf
+            WHEN re.course_cd = '03' AND re.track_cd::int BETWEEN 23 AND 29 THEN res.horse_finish_fukushima_dirt
+            WHEN re.course_cd = '04' AND re.track_cd::int BETWEEN 10 AND 22 THEN res.horse_finish_niigata_turf
+            WHEN re.course_cd = '04' AND re.track_cd::int BETWEEN 23 AND 29 THEN res.horse_finish_niigata_dirt
+            WHEN re.course_cd = '05' AND re.track_cd::int BETWEEN 10 AND 22 THEN res.horse_finish_tokyo_turf
+            WHEN re.course_cd = '05' AND re.track_cd::int BETWEEN 23 AND 29 THEN res.horse_finish_tokyo_dirt
+            WHEN re.course_cd = '06' AND re.track_cd::int BETWEEN 10 AND 22 THEN res.horse_finish_nakayama_turf
+            WHEN re.course_cd = '06' AND re.track_cd::int BETWEEN 23 AND 29 THEN res.horse_finish_nakayama_dirt
+            WHEN re.course_cd = '07' AND re.track_cd::int BETWEEN 10 AND 22 THEN res.horse_finish_chukyo_turf
+            WHEN re.course_cd = '07' AND re.track_cd::int BETWEEN 23 AND 29 THEN res.horse_finish_chukyo_dirt
+            WHEN re.course_cd = '08' AND re.track_cd::int BETWEEN 10 AND 22 THEN res.horse_finish_kyoto_turf
+            WHEN re.course_cd = '08' AND re.track_cd::int BETWEEN 23 AND 29 THEN res.horse_finish_kyoto_dirt
+            WHEN re.course_cd = '09' AND re.track_cd::int BETWEEN 10 AND 22 THEN res.horse_finish_hanshin_turf
+            WHEN re.course_cd = '09' AND re.track_cd::int BETWEEN 23 AND 29 THEN res.horse_finish_hanshin_dirt
+            WHEN re.course_cd = '10' AND re.track_cd::int BETWEEN 10 AND 22 THEN res.horse_finish_kokura_turf
+            WHEN re.course_cd = '10' AND re.track_cd::int BETWEEN 23 AND 29 THEN res.horse_finish_kokura_dirt
+        END AS horse_course_arr,
+        -- 騎手コース別 JSONB（同 20 パターン）
+        CASE
+            WHEN re.course_cd = '01' AND re.track_cd::int BETWEEN 10 AND 22 THEN res.jockey_career_finish_sapporo_turf
+            WHEN re.course_cd = '01' AND re.track_cd::int BETWEEN 23 AND 29 THEN res.jockey_career_finish_sapporo_dirt
+            WHEN re.course_cd = '02' AND re.track_cd::int BETWEEN 10 AND 22 THEN res.jockey_career_finish_hakodate_turf
+            WHEN re.course_cd = '02' AND re.track_cd::int BETWEEN 23 AND 29 THEN res.jockey_career_finish_hakodate_dirt
+            WHEN re.course_cd = '03' AND re.track_cd::int BETWEEN 10 AND 22 THEN res.jockey_career_finish_fukushima_turf
+            WHEN re.course_cd = '03' AND re.track_cd::int BETWEEN 23 AND 29 THEN res.jockey_career_finish_fukushima_dirt
+            WHEN re.course_cd = '04' AND re.track_cd::int BETWEEN 10 AND 22 THEN res.jockey_career_finish_niigata_turf
+            WHEN re.course_cd = '04' AND re.track_cd::int BETWEEN 23 AND 29 THEN res.jockey_career_finish_niigata_dirt
+            WHEN re.course_cd = '05' AND re.track_cd::int BETWEEN 10 AND 22 THEN res.jockey_career_finish_tokyo_turf
+            WHEN re.course_cd = '05' AND re.track_cd::int BETWEEN 23 AND 29 THEN res.jockey_career_finish_tokyo_dirt
+            WHEN re.course_cd = '06' AND re.track_cd::int BETWEEN 10 AND 22 THEN res.jockey_career_finish_nakayama_turf
+            WHEN re.course_cd = '06' AND re.track_cd::int BETWEEN 23 AND 29 THEN res.jockey_career_finish_nakayama_dirt
+            WHEN re.course_cd = '07' AND re.track_cd::int BETWEEN 10 AND 22 THEN res.jockey_career_finish_chukyo_turf
+            WHEN re.course_cd = '07' AND re.track_cd::int BETWEEN 23 AND 29 THEN res.jockey_career_finish_chukyo_dirt
+            WHEN re.course_cd = '08' AND re.track_cd::int BETWEEN 10 AND 22 THEN res.jockey_career_finish_kyoto_turf
+            WHEN re.course_cd = '08' AND re.track_cd::int BETWEEN 23 AND 29 THEN res.jockey_career_finish_kyoto_dirt
+            WHEN re.course_cd = '09' AND re.track_cd::int BETWEEN 10 AND 22 THEN res.jockey_career_finish_hanshin_turf
+            WHEN re.course_cd = '09' AND re.track_cd::int BETWEEN 23 AND 29 THEN res.jockey_career_finish_hanshin_dirt
+            WHEN re.course_cd = '10' AND re.track_cd::int BETWEEN 10 AND 22 THEN res.jockey_career_finish_kokura_turf
+            WHEN re.course_cd = '10' AND re.track_cd::int BETWEEN 23 AND 29 THEN res.jockey_career_finish_kokura_dirt
+        END AS jockey_course_arr
+    FROM race_entry_stats res
+    JOIN race_entries re
+        ON res.race_id = re.race_id
+       AND res.horse_cd = re.horse_cd
+       AND res.race_date = re.race_date  -- パーティションプルーニング用
+) sub;
+
+-- 10-3. v_condition_match_stats — レース条件マッチ成績
+-- 馬場状態・距離帯・回り方向にマッチする成績をスカラー値で提供する。
+-- スパースな条件マッチ特徴量のため、使用時は starts >= N のフィルタと組み合わせること。
+--
+-- 馬場状態コード（JV-Data コード表 2010）:
+--   1=良, 2=稍重, 3=重, 4=不良
+-- 距離帯（JV-Data CK レコード仕様）:
+--   d1200: ≤1200m, d1400: 1201-1400m, d1600: 1401-1600m, d1800: 1601-1800m,
+--   d2000: 1801-2000m, d2200: 2001-2200m, d2400: 2201-2400m,
+--   d2800: 2401-2800m, d2801: ≥2801m
+-- 回り方向（トラックコードから判定）:
+--   芝直線: track_cd = '10'
+--   芝左:   track_cd::int BETWEEN 11 AND 16
+--   芝右:   track_cd::int BETWEEN 17 AND 22
+--   ダ左:   track_cd IN ('23', '25', '27')
+--   ダ右:   track_cd IN ('24', '26', '28')
+--   ダ直線: track_cd = '29'
+DROP VIEW IF EXISTS v_condition_match_stats CASCADE;
+
+CREATE VIEW v_condition_match_stats AS
+SELECT
+    sub.race_id,
+    sub.horse_cd,
+    -- 馬場状態マッチ
+    safe_rate(
+        jsonb_finish_show(sub.condition_arr),
+        jsonb_finish_total_starts(sub.condition_arr)
+    ) AS horse_condition_show_rate,
+    jsonb_finish_total_starts(sub.condition_arr) AS horse_condition_starts,
+    -- 距離帯マッチ
+    safe_rate(
+        jsonb_finish_show(sub.distance_arr),
+        jsonb_finish_total_starts(sub.distance_arr)
+    ) AS horse_distance_show_rate,
+    safe_rate(
+        jsonb_finish_wins(sub.distance_arr),
+        jsonb_finish_total_starts(sub.distance_arr)
+    ) AS horse_distance_win_rate,
+    jsonb_finish_total_starts(sub.distance_arr) AS horse_distance_starts,
+    -- 回り方向マッチ
+    safe_rate(
+        jsonb_finish_show(sub.turn_arr),
+        jsonb_finish_total_starts(sub.turn_arr)
+    ) AS horse_turn_show_rate,
+    jsonb_finish_total_starts(sub.turn_arr) AS horse_turn_starts,
+    -- 賞金合計
+    COALESCE(sub.horse_prize_flat, 0) + COALESCE(sub.horse_prize_steeple, 0)
+        AS horse_total_prize
+FROM (
+    SELECT
+        res.race_id,
+        res.horse_cd,
+        res.horse_prize_flat,
+        res.horse_prize_steeple,
+        -- 馬場状態マッチ JSONB
+        CASE
+            WHEN re.track_cd::int BETWEEN 10 AND 22 THEN
+                CASE re.track_condition_cd
+                    WHEN '1' THEN res.horse_finish_turf_good
+                    WHEN '2' THEN res.horse_finish_turf_yielding
+                    WHEN '3' THEN res.horse_finish_turf_heavy
+                    WHEN '4' THEN res.horse_finish_turf_soft
+                END
+            WHEN re.track_cd::int BETWEEN 23 AND 29 THEN
+                CASE re.track_condition_cd
+                    WHEN '1' THEN res.horse_finish_dirt_good
+                    WHEN '2' THEN res.horse_finish_dirt_yielding
+                    WHEN '3' THEN res.horse_finish_dirt_heavy
+                    WHEN '4' THEN res.horse_finish_dirt_soft
+                END
+        END AS condition_arr,
+        -- 距離帯マッチ JSONB
+        CASE
+            WHEN re.track_cd::int BETWEEN 10 AND 22 THEN
+                CASE
+                    WHEN re.distance <= 1200 THEN res.horse_finish_turf_d1200
+                    WHEN re.distance <= 1400 THEN res.horse_finish_turf_d1400
+                    WHEN re.distance <= 1600 THEN res.horse_finish_turf_d1600
+                    WHEN re.distance <= 1800 THEN res.horse_finish_turf_d1800
+                    WHEN re.distance <= 2000 THEN res.horse_finish_turf_d2000
+                    WHEN re.distance <= 2200 THEN res.horse_finish_turf_d2200
+                    WHEN re.distance <= 2400 THEN res.horse_finish_turf_d2400
+                    WHEN re.distance <= 2800 THEN res.horse_finish_turf_d2800
+                    ELSE res.horse_finish_turf_d2801
+                END
+            WHEN re.track_cd::int BETWEEN 23 AND 29 THEN
+                CASE
+                    WHEN re.distance <= 1200 THEN res.horse_finish_dirt_d1200
+                    WHEN re.distance <= 1400 THEN res.horse_finish_dirt_d1400
+                    WHEN re.distance <= 1600 THEN res.horse_finish_dirt_d1600
+                    WHEN re.distance <= 1800 THEN res.horse_finish_dirt_d1800
+                    WHEN re.distance <= 2000 THEN res.horse_finish_dirt_d2000
+                    WHEN re.distance <= 2200 THEN res.horse_finish_dirt_d2200
+                    WHEN re.distance <= 2400 THEN res.horse_finish_dirt_d2400
+                    WHEN re.distance <= 2800 THEN res.horse_finish_dirt_d2800
+                    ELSE res.horse_finish_dirt_d2801
+                END
+        END AS distance_arr,
+        -- 回り方向マッチ JSONB
+        CASE
+            WHEN re.track_cd = '10'                     THEN res.horse_finish_turf_straight
+            WHEN re.track_cd::int BETWEEN 11 AND 16     THEN res.horse_finish_turf_left
+            WHEN re.track_cd::int BETWEEN 17 AND 22     THEN res.horse_finish_turf_right
+            WHEN re.track_cd IN ('23', '25', '27')      THEN res.horse_finish_dirt_left
+            WHEN re.track_cd IN ('24', '26', '28')      THEN res.horse_finish_dirt_right
+            WHEN re.track_cd = '29'                     THEN res.horse_finish_dirt_straight
+        END AS turn_arr
+    FROM race_entry_stats res
+    JOIN race_entries re
+        ON res.race_id = re.race_id
+       AND res.horse_cd = re.horse_cd
+       AND res.race_date = re.race_date  -- パーティションプルーニング用
+) sub;
+
+-- 10-4. v_previous_race_ranked — 前走データ（順位付き・正結合キー保証）
+-- 前走データの結合ロジックを標準化し、バグ再発を防止する。
+-- ⚠ パフォーマンス注意: 不等条件 JOIN のため、必ず
+--   WHERE target_race_id = ? で絞り込むこと。フィルタなしの全件スキャンは禁止。
+--   バッチ処理で全馬分が必要な場合は mv_multi_race_trends を使用すること。
+DROP VIEW IF EXISTS v_previous_race_ranked CASCADE;
+
+CREATE VIEW v_previous_race_ranked AS
+SELECT
+    vhp.horse_cd,
+    target.race_id   AS target_race_id,
+    target.race_date AS target_race_date,
+    vhp.race_id      AS prev_race_id,
+    vhp.race_date    AS prev_race_date,
+    vhp.post_final_position  AS prev_position,
+    vhp.post_time_sec        AS prev_time_sec,
+    vhp.post_last_3f_time    AS prev_last_3f,
+    vhp.post_speed_figure    AS prev_speed_figure,
+    vhp.post_speed_figure_nishida AS prev_speed_nishida,
+    vhp.distance     AS prev_distance,
+    vhp.track_cd     AS prev_track_cd,
+    vhp.track_condition_cd   AS prev_condition,
+    vhp.odds         AS prev_odds,
+    vhp.popularity   AS prev_popularity,
+    vhp.grade_cd     AS prev_grade_cd,
+    ROW_NUMBER() OVER (
+        PARTITION BY vhp.horse_cd, target.race_id
+        ORDER BY vhp.race_date DESC, vhp.race_id DESC
+    ) AS prev_rank
+FROM v_horse_previous_races vhp
+JOIN race_entries target
+    ON vhp.horse_cd = target.horse_cd
+   AND vhp.race_date < target.race_date
+WHERE target.data_division = '7'
+  AND target.is_cancelled = false
+  AND target.exception_cd = '0';
+
+-- 10-5. v_odds_with_zone — オッズゾーン分類付きビュー
+-- B ゾーン（5-20 倍）の識別を標準化する。
+DROP VIEW IF EXISTS v_odds_with_zone CASCADE;
+
+CREATE VIEW v_odds_with_zone AS
+SELECT
+    re.race_id,
+    re.horse_number,
+    re.horse_cd,
+    re.odds,
+    re.popularity,
+    -- ゾーン分類
+    CASE
+        WHEN re.odds BETWEEN 1.0 AND 4.9  THEN 'A'
+        WHEN re.odds BETWEEN 5.0 AND 19.9 THEN 'B'
+        WHEN re.odds >= 20.0               THEN 'C'
+    END AS odds_zone,
+    -- 市場暗黙確率
+    1.0 / GREATEST(re.odds, 1.0) AS implied_prob,
+    -- 対数オッズ
+    LN(1.0 + GREATEST(re.odds, 1.0)) AS log_odds,
+    -- レース内オッズ百分位
+    PERCENT_RANK() OVER (
+        PARTITION BY re.race_id ORDER BY re.odds
+    ) AS odds_rank_ratio,
+    -- キャップ後オッズ（50倍上限）
+    LEAST(re.odds, 50.0) AS capped_odds
+FROM race_entries re
+WHERE re.data_division = '7'
+  AND re.is_cancelled = false
+  AND re.odds > 0;
+
+-- 10-6. v_race_field_summary — レース単位の集約統計
+-- フィールド強度・ペース圧・脚質分布をレース単位で集約する。
+DROP VIEW IF EXISTS v_race_field_summary CASCADE;
+
+CREATE VIEW v_race_field_summary AS
+SELECT
+    es.race_id,
+    r.starter_count,
+    -- フィールド強度（出走馬の平均勝率）
+    AVG(es.horse_win_rate)        AS field_strength,
+    -- ペース圧（逃げ馬の頭数比率）
+    SUM(es.horse_front_runner_prob) / GREATEST(r.starter_count, 1)
+                                  AS pace_pressure,
+    -- 脚質分布
+    SUM(es.horse_front_runner_prob) AS n_front_runners,
+    SUM(es.horse_stalker_prob)      AS n_stalkers,
+    -- 平均オッズ・中央値オッズ
+    AVG(re.odds)                  AS avg_odds,
+    PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY re.odds) AS median_odds
+FROM v_entry_stats_decoded es
+JOIN race_entries re ON es.race_id = re.race_id AND es.horse_cd = re.horse_cd
+JOIN races r ON es.race_id = r.race_id
+WHERE re.data_division = '7'
+  AND re.is_cancelled = false
+  AND re.exception_cd = '0'
+GROUP BY es.race_id, r.starter_count;
+
+-- 10-7. v_backtest_base — バックテスト用統合ビュー
+-- 出馬表 + 出走時点統計 + コース別 + オッズ + コース形態 + フィールド統計を統合する。
+-- 前走・払戻・トレンドの結合は MV 側（mv_backtest_feature_vector）で行う。
+DROP VIEW IF EXISTS v_backtest_base CASCADE;
+
+CREATE VIEW v_backtest_base AS
+SELECT
+    re.race_id,
+    re.horse_cd,
+    re.race_date,
+    re.course_cd,
+    re.track_cd,
+    re.distance,
+    re.track_condition_cd,
+    re.bracket_number,
+    re.horse_number,
+    re.horse_sex_cd,
+    re.horse_age,
+    re.jockey_cd,
+    re.trainer_cd,
+    re.impost_weight,
+    re.body_weight,
+    -- 符号付き体重差
+    CASE
+        WHEN re.weight_diff_sign = '-' THEN -1 * COALESCE(re.weight_diff, 0)
+        ELSE COALESCE(re.weight_diff, 0)
+    END AS signed_weight_diff,
+    re.interval_days,
+    re.odds,
+    re.popularity,
+    re.post_final_position,
+    re.post_last_3f_time,
+    re.post_speed_figure_nishida,
+    re.post_dm_rank,
+    r.starter_count,
+    r.grade_cd,
+    -- ゾーン・オッズ特徴量
+    oz.odds_zone,
+    oz.implied_prob,
+    oz.log_odds,
+    oz.odds_rank_ratio,
+    oz.capped_odds,
+    -- 出走時点統計（リーク防止済み）
+    es.horse_win_rate,
+    es.horse_show_rate,
+    es.horse_total_starts,
+    es.horse_front_runner_prob,
+    es.horse_stalker_prob,
+    es.horse_closer_prob,
+    es.horse_race_count,
+    es.jockey_career_win_rate,
+    es.jockey_career_starts,
+    es.jockey_year_win_rate,
+    es.jockey_year_starts,
+    es.trainer_career_win_rate,
+    es.trainer_career_starts,
+    -- コース別成績
+    cs.horse_course_starts,
+    cs.horse_course_show_rate,
+    cs.jockey_course_starts,
+    cs.jockey_course_win_rate,
+    -- 談話評価（競馬ブック）
+    rex.kb_discourse_evaluation,
+    -- コース物理特性
+    c.straight_distance,
+    c.elevation_diff,
+    -- フィールド統計
+    fs.field_strength,
+    fs.pace_pressure
+FROM race_entries re
+JOIN races r ON re.race_id = r.race_id
+LEFT JOIN v_entry_stats_decoded es
+    ON re.race_id = es.race_id AND re.horse_cd = es.horse_cd
+LEFT JOIN v_entry_course_stats cs
+    ON re.race_id = cs.race_id AND re.horse_cd = cs.horse_cd
+LEFT JOIN v_odds_with_zone oz
+    ON re.race_id = oz.race_id AND re.horse_number = oz.horse_number
+LEFT JOIN race_entries_extra rex
+    ON re.race_id = rex.race_id
+   AND re.horse_number = rex.horse_number
+   AND re.race_date = rex.race_date  -- パーティションプルーニング用
+LEFT JOIN courses c
+    ON re.course_cd = c.course_cd AND re.track_cd = c.track_cd AND re.distance = c.distance
+LEFT JOIN v_race_field_summary fs
+    ON re.race_id = fs.race_id
+WHERE re.data_division = '7'
+  AND re.is_cancelled = false
+  AND re.exception_cd = '0'
+  AND re.odds > 0;
+
+-- =============================================================================
+-- 11. バックテスト・推論用 MATERIALIZED VIEW（db-views-proposal.md §4）
+-- =============================================================================
+-- リフレッシュ順序: mv_payout_normalized → mv_multi_race_trends
+--   → mv_backtest_feature_vector → mv_price_drift（独立）
+-- ⚠ Look-ahead Bias 防止: MV は「現在時点の最新データ」で算出する。
+--   バックテストには race_entry_stats を正本とし、MV は使用禁止。
+--   リアルタイム推論では VIEW/MV の両方を使用可能。
+
+-- 11-1. mv_payout_normalized — 払戻データの正規化
+-- 同着（dead heat）による行膨張を事前に解決する。
+CREATE MATERIALIZED VIEW IF NOT EXISTS mv_payout_normalized AS
+-- 単勝
+SELECT
+    race_id,
+    (horse_numbers->>0)::int AS horse_number,
+    payout_amount,
+    'win'::text AS payout_type
+FROM payouts
+WHERE payout_type = 'win'
+
+UNION ALL
+
+-- 複勝（同着時は同一馬番の合算）
+SELECT
+    race_id,
+    horse_number,
+    SUM(payout_amount) AS payout_amount,
+    'place'::text AS payout_type
+FROM (
+    SELECT
+        race_id,
+        (horse_numbers->>0)::int AS horse_number,
+        payout_amount
+    FROM payouts
+    WHERE payout_type = 'place'
+) sub
+GROUP BY race_id, horse_number
+WITH DATA;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_payout_normalized_pk
+    ON mv_payout_normalized (race_id, horse_number, payout_type);
+
+-- 11-2. mv_multi_race_trends — 複数走トレンド特徴量
+-- 直近 3-5 走のスピード指数トレンド・安定性・ベストを事前計算する。
+-- REGR_SLOPE() で回帰係数を SQL 内で算出。
+CREATE MATERIALIZED VIEW IF NOT EXISTS mv_multi_race_trends AS
+WITH ranked AS (
+    SELECT
+        vhp.horse_cd,
+        target.race_id AS target_race_id,
+        vhp.post_speed_figure_nishida,
+        vhp.post_final_position,
+        vhp.post_last_3f_time,
+        ROW_NUMBER() OVER (
+            PARTITION BY vhp.horse_cd, target.race_id
+            ORDER BY vhp.race_date DESC
+        ) AS rn
+    FROM v_horse_previous_races vhp
+    JOIN race_entries target
+        ON vhp.horse_cd = target.horse_cd
+       AND vhp.race_date < target.race_date
+    WHERE target.data_division = '7'
+      AND target.is_cancelled = false
+      AND target.exception_cd = '0'
+),
+agg_r5 AS (
+    SELECT
+        horse_cd,
+        target_race_id,
+        -- 直近 3 走の平均スピード指数
+        AVG(CASE WHEN rn <= 3 THEN post_speed_figure_nishida END) AS avg_speed_3r,
+        -- 直近 3 走のスピード指数の標準偏差（安定性）
+        STDDEV(CASE WHEN rn <= 3 THEN post_speed_figure_nishida END) AS consistency_3r,
+        -- 直近 5 走のベスト
+        MAX(post_speed_figure_nishida) AS best_speed_5r
+    FROM ranked
+    WHERE rn <= 5
+    GROUP BY horse_cd, target_race_id
+),
+agg_r3 AS (
+    SELECT
+        horse_cd,
+        target_race_id,
+        -- トレンド（回帰係数）: rn を反転（1=最新→3=最古 → x=0,1,2 古い順に）
+        REGR_SLOPE(post_speed_figure_nishida, 3 - rn) AS speed_trend_3r,
+        REGR_SLOPE(post_final_position::float, 3 - rn) AS position_trend_3r,
+        REGR_SLOPE(post_last_3f_time, 3 - rn) AS last3f_trend_3r
+    FROM ranked
+    WHERE rn <= 3
+    GROUP BY horse_cd, target_race_id
+)
+SELECT
+    r5.horse_cd,
+    r5.target_race_id,
+    r5.avg_speed_3r,
+    r5.consistency_3r,
+    r5.best_speed_5r,
+    r3.speed_trend_3r,
+    r3.position_trend_3r,
+    r3.last3f_trend_3r
+FROM agg_r5 r5
+LEFT JOIN agg_r3 r3
+    ON r5.horse_cd = r3.horse_cd
+   AND r5.target_race_id = r3.target_race_id
+WITH DATA;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_multi_race_trends_pk
+    ON mv_multi_race_trends (target_race_id, horse_cd);
+
+-- 11-3. mv_price_drift — オッズ変動分析
+-- odds_anomaly.snapshots（t1〜t6）から発走前オッズと確定オッズの乖離を分析する。
+-- ⚠ snapshots は realtime コマンド運用開始後のレースでのみ利用可能。
+--   運用前のデータには snapshots が存在しないため、MV のレコード数は運用開始日以降に限定される。
+CREATE MATERIALIZED VIEW IF NOT EXISTS mv_price_drift AS
+SELECT
+    re.race_id,
+    re.horse_number,
+    re.horse_cd,
+    -- 発走前オッズ（snapshots から抽出）
+    (re.odds_anomaly->'snapshots'->>'t1')::float AS odds_t1,
+    (re.odds_anomaly->'snapshots'->>'t2')::float AS odds_t2,
+    (re.odds_anomaly->'snapshots'->>'t3')::float AS odds_t3,
+    (re.odds_anomaly->'snapshots'->>'t4')::float AS odds_t4,
+    (re.odds_anomaly->'snapshots'->>'t5')::float AS odds_t5,
+    (re.odds_anomaly->'snapshots'->>'t6')::float AS odds_t6,
+    -- 確定オッズ
+    re.odds AS odds_final,
+    -- 乖離比率: t6（発走30分前）vs 確定
+    CASE WHEN re.odds > 0
+         THEN (re.odds_anomaly->'snapshots'->>'t6')::float / re.odds
+         ELSE NULL END AS drift_ratio_30m,
+    -- 乖離比率: t5（発走60分前）vs 確定
+    CASE WHEN re.odds > 0
+         THEN (re.odds_anomaly->'snapshots'->>'t5')::float / re.odds
+         ELSE NULL END AS drift_ratio_60m,
+    -- 異常検知結果
+    re.odds_anomaly->>'type' AS anomaly_type,
+    (re.odds_anomaly->>'change_rate_60_30')::float AS change_rate_60_30,
+    (re.odds_anomaly->>'overall_trend')::float AS overall_trend,
+    (re.odds_anomaly->>'timing_ratio')::float AS timing_ratio,
+    -- ゾーン分類（発走30分前オッズ基準）
+    CASE
+        WHEN (re.odds_anomaly->'snapshots'->>'t6')::float BETWEEN 1.0 AND 4.9  THEN 'A'
+        WHEN (re.odds_anomaly->'snapshots'->>'t6')::float BETWEEN 5.0 AND 19.9 THEN 'B'
+        WHEN (re.odds_anomaly->'snapshots'->>'t6')::float >= 20.0               THEN 'C'
+    END AS pre_odds_zone
+FROM race_entries re
+WHERE re.data_division = '7'
+  AND re.is_cancelled = false
+  AND re.odds_anomaly IS NOT NULL
+  AND re.odds_anomaly->'snapshots' IS NOT NULL
+  AND re.odds > 0
+WITH DATA;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_price_drift_pk
+    ON mv_price_drift (race_id, horse_number);
+CREATE INDEX IF NOT EXISTS idx_mv_price_drift_zone
+    ON mv_price_drift (pre_odds_zone);
+
+-- 11-4. mv_backtest_feature_vector — 完全な特徴量ベクトル
+-- v_backtest_base + 前走 + トレンド + 払戻を統合し、モデル学習に即座に使用可能な
+-- データセットを提供する。
+-- ターゲット変数（target_win, target_show）は含めない。定義変更時の REFRESH を避けるため、
+-- クエリ時に post_final_position から動的に算出すること:
+--   CASE WHEN post_final_position = 1 THEN 1 ELSE 0 END AS target_win
+--   CASE WHEN post_final_position <= 3 THEN 1 ELSE 0 END AS target_show
+CREATE MATERIALIZED VIEW IF NOT EXISTS mv_backtest_feature_vector AS
+SELECT
+    bb.race_id,
+    bb.horse_cd,
+    bb.race_date,
+    bb.course_cd,
+    bb.track_cd,
+    bb.distance,
+    bb.track_condition_cd,
+    bb.bracket_number,
+    bb.horse_number,
+    bb.horse_sex_cd,
+    bb.horse_age,
+    bb.jockey_cd,
+    bb.trainer_cd,
+    bb.impost_weight,
+    bb.body_weight,
+    bb.signed_weight_diff,
+    bb.interval_days,
+    bb.odds,
+    bb.popularity,
+    bb.post_final_position,
+    bb.post_last_3f_time,
+    bb.post_speed_figure_nishida,
+    bb.post_dm_rank,
+    bb.starter_count,
+    bb.grade_cd,
+    bb.odds_zone,
+    bb.implied_prob,
+    bb.log_odds,
+    bb.odds_rank_ratio,
+    bb.capped_odds,
+    bb.horse_win_rate,
+    bb.horse_show_rate,
+    bb.horse_total_starts,
+    bb.horse_front_runner_prob,
+    bb.horse_stalker_prob,
+    bb.horse_closer_prob,
+    bb.horse_race_count,
+    bb.jockey_career_win_rate,
+    bb.jockey_career_starts,
+    bb.jockey_year_win_rate,
+    bb.jockey_year_starts,
+    bb.trainer_career_win_rate,
+    bb.trainer_career_starts,
+    bb.horse_course_starts,
+    bb.horse_course_show_rate,
+    bb.jockey_course_starts,
+    bb.jockey_course_win_rate,
+    bb.kb_discourse_evaluation,
+    bb.straight_distance,
+    bb.elevation_diff,
+    bb.field_strength,
+    bb.pace_pressure,
+    -- 前走（直近1走）
+    pr.prev_position,
+    pr.prev_last_3f,
+    pr.prev_speed_nishida,
+    pr.prev_grade_cd,
+    -- トレンド
+    mt.speed_trend_3r,
+    mt.position_trend_3r,
+    mt.last3f_trend_3r,
+    mt.avg_speed_3r,
+    mt.best_speed_5r,
+    mt.consistency_3r,
+    -- 払戻
+    COALESCE(pw.payout_amount, 0) AS win_payout,
+    COALESCE(pp.payout_amount, 0) AS place_payout
+FROM v_backtest_base bb
+LEFT JOIN v_previous_race_ranked pr
+    ON bb.race_id = pr.target_race_id
+   AND bb.horse_cd = pr.horse_cd
+   AND pr.prev_rank = 1
+LEFT JOIN mv_multi_race_trends mt
+    ON bb.race_id = mt.target_race_id
+   AND bb.horse_cd = mt.horse_cd
+LEFT JOIN mv_payout_normalized pw
+    ON bb.race_id = pw.race_id
+   AND bb.horse_number = pw.horse_number
+   AND pw.payout_type = 'win'
+LEFT JOIN mv_payout_normalized pp
+    ON bb.race_id = pp.race_id
+   AND bb.horse_number = pp.horse_number
+   AND pp.payout_type = 'place'
+WITH DATA;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_backtest_fv_pk
+    ON mv_backtest_feature_vector (race_id, horse_number);
+CREATE INDEX IF NOT EXISTS idx_mv_backtest_fv_date
+    ON mv_backtest_feature_vector (race_date);
+CREATE INDEX IF NOT EXISTS idx_mv_backtest_fv_zone
+    ON mv_backtest_feature_vector (odds_zone);
+
+-- =============================================================================
+-- 12. バックテスト用 MV 一括更新プロシージャ（db-views-proposal.md §6）
+-- =============================================================================
+-- 依存関係を考慮した順序で MV をリフレッシュする。
+-- レース確定データの取り込み後に呼び出すこと。
+
+CREATE OR REPLACE PROCEDURE refresh_backtest_statistics()
+LANGUAGE plpgsql AS $$
+BEGIN
+    REFRESH MATERIALIZED VIEW CONCURRENTLY mv_payout_normalized;
+    REFRESH MATERIALIZED VIEW CONCURRENTLY mv_multi_race_trends;
+    REFRESH MATERIALIZED VIEW CONCURRENTLY mv_backtest_feature_vector;
+    -- mv_price_drift は独立（odds_anomaly 依存）
+    REFRESH MATERIALIZED VIEW CONCURRENTLY mv_price_drift;
 END;
 $$;

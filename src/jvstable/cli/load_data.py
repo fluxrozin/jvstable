@@ -12,7 +12,11 @@ from sqlalchemy.engine import Engine
 from jvstable.cli._common import DAYS_10_YEARS, PROJECT_ROOT, add_log_file_handler
 from jvstable.data_loader import DataLoader
 from jvstable.exceptions import DatabaseConnectionError
-from jvstable.infra.database import refresh_all_statistics, run_sql_file
+from jvstable.infra.database import (
+    refresh_all_statistics,
+    refresh_backtest_statistics,
+    run_sql_file,
+)
 from jvstable.orchestration.derived_columns import update_all_derived_columns
 from jvstable.orchestration.metrics import METRICS_PREFIX
 from jvstable.orchestration.progress import (
@@ -80,7 +84,8 @@ def _run_post_mining_tasks(engine: Engine) -> None:
 
     1. apply-views: ビュー・MV 定義を作成/更新
     2. refresh-statistics: 統計 MV を最新化
-    3. refresh-derived: 派生カラムを未計算分のみ更新
+    3. refresh-backtest-statistics: バックテスト用 MV を最新化
+    4. refresh-derived: 派生カラムを未計算分のみ更新
 
     各ステップは独立して try/except し、一方が失敗しても他方は実行する。
     """
@@ -91,12 +96,12 @@ def _run_post_mining_tasks(engine: Engine) -> None:
         logger.info("ビュー定義の適用が完了した")
     except Exception:
         logger.warning(
-            "ビュー定義の適用に失敗した（統計 MV の更新はスキップする）",
+            "ビュー定義の適用に失敗した（MV の更新はスキップする）",
             exc_info=True,
         )
         return
 
-    # 2. refresh-statistics: MV データを最新化（REFRESH MATERIALIZED VIEW）
+    # 2. refresh-statistics: 統計 MV を最新化（REFRESH MATERIALIZED VIEW）
     logger.info("統計マテリアライズドビューを更新しています...")
     try:
         refresh_all_statistics(engine)
@@ -107,7 +112,18 @@ def _run_post_mining_tasks(engine: Engine) -> None:
             exc_info=True,
         )
 
-    # 3. refresh-derived: 派生カラムを未計算分のみ更新（force=False）
+    # 3. refresh-backtest-statistics: バックテスト用 MV を最新化
+    logger.info("バックテスト用マテリアライズドビューを更新しています...")
+    try:
+        refresh_backtest_statistics(engine)
+        logger.info("バックテスト用マテリアライズドビューの更新が完了した")
+    except Exception:
+        logger.warning(
+            "バックテスト用マテリアライズドビューの更新に失敗した",
+            exc_info=True,
+        )
+
+    # 4. refresh-derived: 派生カラムを未計算分のみ更新（force=False）
     logger.info("派生カラム（未計算分）を更新しています...")
     try:
         results = update_all_derived_columns(engine, force=False)

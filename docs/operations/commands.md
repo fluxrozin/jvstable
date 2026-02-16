@@ -19,6 +19,7 @@ JVStable の全 CLI コマンドとオプションを説明する。正本は `s
 | 7 | [refresh-pedigree](#7-refresh-pedigree) | 血統閉包の再構築 | — |
 | 8 | [refresh-training-race-ids](#8-refresh-training-race-ids) | 調教レコードの race_id 推定 | — |
 | 9 | [refresh-statistics](#9-refresh-statistics) | 統計 MV の一括更新 | — |
+| 9b | [refresh-backtest-statistics](#9b-refresh-backtest-statistics) | バックテスト用 MV の一括更新 | — |
 | 10 | [refresh-derived](#10-refresh-derived) | 派生カラムの更新 | — |
 | 11 | [check-stubs](#11-check-stubs) | 残留ゴースト検知 | — |
 | 12 | [check-integrity](#12-check-integrity) | DB 整合性チェック | — |
@@ -118,7 +119,8 @@ mining フェーズ完了後、以下が自動実行される。
 
 1. **apply-views**: `schemas/views.sql` を実行し、ビュー・MV 定義を作成/更新する
 2. **refresh-statistics**: 統計 MV のデータを最新化する
-3. **refresh-derived**: 派生カラム（`interval_days`, `post_pace_position_4c_ratio`, `post_speed_figure`）を未計算分のみ更新する
+3. **refresh-backtest-statistics**: バックテスト用 MV（`mv_payout_normalized`, `mv_multi_race_trends`, `mv_backtest_feature_vector`, `mv_price_drift`）のデータを最新化する
+4. **refresh-derived**: 派生カラム（`interval_days`, `post_pace_position_4c_ratio`, `post_speed_figure`）を未計算分のみ更新する
 
 ### 実行例
 
@@ -280,6 +282,27 @@ uv run jvstable refresh-statistics [--log-file PATH]
 | `--log-file PATH` | ログ出力先ファイル |
 
 > **注**: load-data の mining フェーズ完了後に自動実行される。特定のタイミングで MV をリフレッシュしたい場合は本コマンドを個別実行する。
+
+---
+
+## 9b. refresh-backtest-statistics
+
+バックテスト用マテリアライズドビューを一括更新する。依存順序を考慮して以下の順で REFRESH する。
+
+1. `mv_payout_normalized`（払戻データの正規化）
+2. `mv_multi_race_trends`（複数走トレンド特徴量）
+3. `mv_backtest_feature_vector`（完全な特徴量ベクトル、1 と 2 に依存）
+4. `mv_price_drift`（オッズ変動分析、独立）
+
+```powershell
+uv run jvstable refresh-backtest-statistics [--log-file PATH]
+```
+
+| オプション | 説明 |
+|-----------|------|
+| `--log-file PATH` | ログ出力先ファイル |
+
+> **注**: load-data の mining フェーズ完了後に自動実行される。バックテスト実行前に最新化したい場合は本コマンドを個別実行する。設計の詳細は [../db-views-proposal.md](../db-views-proposal.md) を参照する。
 
 ---
 

@@ -7,6 +7,7 @@ from jvstable.cli._common import PROJECT_ROOT, add_log_file_handler
 from jvstable.infra.database import (
     create_engine_from_env,
     refresh_all_statistics,
+    refresh_backtest_statistics,
     refresh_pedigree_closure,
     refresh_training_record_race_ids,
     run_indexes_with_progress,
@@ -111,6 +112,15 @@ def refresh_statistics_cmd(log_file: str | None = None) -> None:
     engine = create_engine_from_env()
     refresh_all_statistics(engine)
     logger.info("統計マテリアライズドビューの更新が完了しました")
+
+
+def refresh_backtest_statistics_cmd(log_file: str | None = None) -> None:
+    """バックテスト用マテリアライズドビュー（mv_payout_normalized 等）を一括更新する。"""
+    add_log_file_handler(log_file)
+    logger.info("バックテスト用マテリアライズドビューを更新しています...")
+    engine = create_engine_from_env()
+    refresh_backtest_statistics(engine)
+    logger.info("バックテスト用マテリアライズドビューの更新が完了しました")
 
 
 def refresh_derived_cmd(

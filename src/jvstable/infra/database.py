@@ -942,3 +942,20 @@ def refresh_all_statistics(engine: Engine) -> None:
     """
     with engine.begin() as conn:
         conn.execute(text("CALL refresh_all_statistics()"))
+
+
+def refresh_backtest_statistics(engine: Engine) -> None:
+    """バックテスト用マテリアライズドビューを一括更新する。
+
+    views.sql で定義された refresh_backtest_statistics() プロシージャを呼び出し、
+    バックテスト・推論用の 4 MV（mv_payout_normalized, mv_multi_race_trends,
+    mv_backtest_feature_vector, mv_price_drift）を依存順序を考慮して
+    REFRESH MATERIALIZED VIEW CONCURRENTLY で更新する。
+
+    レース確定データの取り込み後に実行する。
+
+    Args:
+        engine: SQLAlchemy エンジン
+    """
+    with engine.begin() as conn:
+        conn.execute(text("CALL refresh_backtest_statistics()"))

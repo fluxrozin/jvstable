@@ -427,7 +427,7 @@ GNN・Embedding 向けにリレーショナルデータからエッジリスト�
 | 4   | `v_horse_race_sequence`             | 馬の全レース履歴を時系列JSON配列に集約（Transformer/RNN用） |
 | 5   | `v_ml_features`                     | ML 特徴量（レース前情報のみ、推論用）                       |
 | 6   | `v_ml_train_dataset`                | ML 学習データセット（特徴量 + ラベル）                      |
-| 7   | `v_ml_entry_all_features_legacy`    | 旧 `v_ml_entry_all_features` 後方互換                       |
+| ~~7~~   | ~~`v_ml_entry_all_features_legacy`~~    | 廃止済み（2026-02-17）                                     |
 | 8   | `v_graph_pedigree_edges`            | 血統グラフエッジリスト                                      |
 | 9   | `v_graph_human_edges`               | 人脈グラフエッジリスト（JRA フィルタ）                      |
 | 10  | `v_graph_hetero_edges`              | 異質グラフエッジリスト（JRA フィルタ）                      |
