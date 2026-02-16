@@ -24,8 +24,7 @@ JVStable の全 CLI コマンドとオプションを説明する。正本は `s
 | 12 | [check-integrity](#12-check-integrity) | DB 整合性チェック | — |
 | 13 | [link-postponed](#13-link-postponed) | 順延レースのリンク設定 | — |
 | 14 | [realtime](#14-realtime) | リアルタイム速報データ取得 | Windows |
-| 15 | [probe-odds](#15-probe-odds) | 中間オッズ発行間隔の観測 | Windows |
-| 16 | [scrape](#16-scrape) | Web スクレイピング | — |
+| 15 | [scrape](#15-scrape) | Web スクレイピング | — |
 
 **Windows 制限**: JV-Link COM が Windows 専用のため、C# ブリッジ経由でデータを取得するコマンドは Windows 環境でのみ使用可能である。
 
@@ -117,6 +116,7 @@ mining フェーズ完了後、以下が自動実行される。
 
 1. **apply-views**: `schemas/views.sql` を実行し、ビュー・MV 定義を作成/更新する
 2. **refresh-statistics**: 統計 MV のデータを最新化する
+3. **refresh-derived**: 派生カラム（`interval_days`, `post_pace_position_4c_ratio`, `post_speed_figure`）を未計算分のみ更新する
 
 ### 実行例
 
@@ -303,7 +303,7 @@ uv run jvstable refresh-derived [オプション]
 | `post_pace_position_4c_ratio` | 4 コーナー順位率（0〜1 の比率） |
 | `post_speed_figure` | 簡易スピード指数（距離・馬場補正済み） |
 
-**用途**: load-data 後に手動実行し、新規投入分の派生カラムを計算する（自動実行はされない）。計算ロジック変更後は `--force` で全件再計算する。
+**用途**: load-data の mining フェーズ完了後に自動実行される（未計算分のみ）。計算ロジック変更後は `--force` で全件再計算する。個別に実行したい場合は本コマンドを使用する。
 
 ```powershell
 # 全派生カラムを未計算分のみ更新（既定）
@@ -438,38 +438,7 @@ uv run jvstable realtime [オプション]
 
 ---
 
-## 15. probe-odds
-
-JRA 中間オッズの発行間隔を観測する。6 点キャプチャ設計の前提検証に使用する。**Windows 専用**（JV-Link COM 依存）。
-
-```powershell
-uv run jvstable probe-odds [オプション]
-```
-
-| オプション | 説明 |
-|-----------|------|
-| `--target-date YYYY-MM-DD` | 対象日。省略時は当日 |
-| `--interval INT` | ポーリング間隔（分）。既定: `10` |
-| `--output-dir PATH` | 出力先ディレクトリ。既定: `data/probe` |
-| `--log-file PATH` | ログ出力先ファイル（既定: `logs/probe-odds.log`） |
-| `--once` | ポーリングせず 1 回だけ実行して終了 |
-
-**用途**: リアルタイムオッズの取得間隔・精度を事前検証するための調査コマンドである。通常の運用では使用しない。
-
-```powershell
-# 当日のオッズを10分間隔で観測
-uv run jvstable probe-odds
-
-# 1回だけ観測
-uv run jvstable probe-odds --once
-
-# 5分間隔で観測
-uv run jvstable probe-odds --interval 5
-```
-
----
-
-## 16. scrape
+## 15. scrape
 
 Web サイトからデータをスクレイピングする。
 

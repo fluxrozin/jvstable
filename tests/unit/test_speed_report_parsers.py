@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from tests.helpers import sjis
 from jvstable.parsers.speed_report import (
     parse_av,
     parse_cc,
@@ -10,10 +11,6 @@ from jvstable.parsers.speed_report import (
     parse_we,
     parse_wh,
 )
-
-
-def _sjis(s: str) -> bytes:
-    return s.encode("shift_jis")
 
 
 def test_parse_wh_minimal() -> None:
@@ -100,9 +97,9 @@ def test_parse_jc_minimal() -> None:
     base[11:27] = b"202605010111 "
     base[35:37] = b"3"
     base[76:81] = b"05339"
-    base[81:115] = _sjis("新騎手").ljust(34)
+    base[81:115] = sjis("新騎手").ljust(34)
     base[119:124] = b"01088"
-    base[124:158] = _sjis("旧騎手").ljust(34)
+    base[124:158] = sjis("旧騎手").ljust(34)
     data = bytes(base)
     result = parse_jc(data)
     assert result is not None

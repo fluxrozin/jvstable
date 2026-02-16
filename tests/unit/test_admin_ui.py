@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
+
+from pytest_mock import MockerFixture
 
 
 # --- services/log_reader ---
@@ -14,7 +16,7 @@ from unittest.mock import MagicMock, patch
 class TestLogReader:
     """admin_ui.services.log_reader のテスト."""
 
-    def test_list_log_files(self, tmp_path: Path) -> None:
+    def test_list_log_files(self, mocker: MockerFixture, tmp_path: Path) -> None:
         """logs フォルダの .log ファイル一覧を返す."""
         from jvstable.admin_ui.services import log_reader
 
@@ -22,21 +24,23 @@ class TestLogReader:
         (tmp_path / "error.log").write_text("test")
         (tmp_path / "other.txt").write_text("test")
 
-        with patch.object(log_reader, "LOGS_DIR", tmp_path):
-            result = log_reader.list_log_files()
+        mocker.patch.object(log_reader, "LOGS_DIR", tmp_path)
+        result = log_reader.list_log_files()
         assert "app.log" in result
         assert "error.log" in result
         assert "other.txt" not in result
 
-    def test_list_log_files_empty_dir(self, tmp_path: Path) -> None:
+    def test_list_log_files_empty_dir(
+        self, mocker: MockerFixture, tmp_path: Path
+    ) -> None:
         """logs フォルダが空の場合は空リスト."""
         from jvstable.admin_ui.services import log_reader
 
-        with patch.object(log_reader, "LOGS_DIR", tmp_path):
-            result = log_reader.list_log_files()
+        mocker.patch.object(log_reader, "LOGS_DIR", tmp_path)
+        result = log_reader.list_log_files()
         assert result == []
 
-    def test_read_log_page(self, tmp_path: Path) -> None:
+    def test_read_log_page(self, mocker: MockerFixture, tmp_path: Path) -> None:
         """ログファイルをページネーション付きで読み込む."""
         from jvstable.admin_ui.services import log_reader
 
@@ -44,11 +48,13 @@ class TestLogReader:
         lines = [f"2024-01-01 00:00:{i:02d} INFO line {i}" for i in range(10)]
         log_file.write_text("\n".join(lines) + "\n")
 
-        with patch.object(log_reader, "LOGS_DIR", tmp_path):
-            result = log_reader.read_log_page(page_size=5, filename="test.log")
+        mocker.patch.object(log_reader, "LOGS_DIR", tmp_path)
+        result = log_reader.read_log_page(page_size=5, filename="test.log")
         assert len(result["entries"]) == 5
 
-    def test_read_log_page_with_level_filter(self, tmp_path: Path) -> None:
+    def test_read_log_page_with_level_filter(
+        self, mocker: MockerFixture, tmp_path: Path
+    ) -> None:
         """ログレベルフィルタが動作する."""
         from jvstable.admin_ui.services import log_reader
 
@@ -59,34 +65,36 @@ class TestLogReader:
             "2024-01-01 00:00:03 WARNING warn line\n"
         )
 
-        with patch.object(log_reader, "LOGS_DIR", tmp_path):
-            result = log_reader.read_log_page(
-                page_size=10, level_filter="ERROR", filename="test.log"
-            )
+        mocker.patch.object(log_reader, "LOGS_DIR", tmp_path)
+        result = log_reader.read_log_page(
+            page_size=10, level_filter="ERROR", filename="test.log"
+        )
         assert len(result["entries"]) == 1
 
-    def test_read_progress_json(self, tmp_path: Path) -> None:
+    def test_read_progress_json(self, mocker: MockerFixture, tmp_path: Path) -> None:
         """load_progress.json の内容を読み込む."""
         from jvstable.admin_ui.services import log_reader
 
         progress_file = tmp_path / "load_progress.json"
         progress_file.write_text(json.dumps({"phase": "races", "status": "done"}))
 
-        with patch.object(log_reader, "PROGRESS_FILE_PATH", progress_file):
-            result = log_reader.read_progress_json()
+        mocker.patch.object(log_reader, "PROGRESS_FILE_PATH", progress_file)
+        result = log_reader.read_progress_json()
         assert result["phase"] == "races"
 
-    def test_read_progress_json_missing(self, tmp_path: Path) -> None:
+    def test_read_progress_json_missing(
+        self, mocker: MockerFixture, tmp_path: Path
+    ) -> None:
         """load_progress.json が存在しない場合."""
         from jvstable.admin_ui.services import log_reader
 
-        with patch.object(
+        mocker.patch.object(
             log_reader, "PROGRESS_FILE_PATH", tmp_path / "nonexistent.json"
-        ):
-            result = log_reader.read_progress_json()
+        )
+        result = log_reader.read_progress_json()
         assert result == {} or "error" in result
 
-    def test_get_log_stats(self, tmp_path: Path) -> None:
+    def test_get_log_stats(self, mocker: MockerFixture, tmp_path: Path) -> None:
         """ログファイルの統計情報を返す."""
         from jvstable.admin_ui.services import log_reader
 
@@ -98,8 +106,8 @@ class TestLogReader:
             "2024-01-01 WARNING line4\n"
         )
 
-        with patch.object(log_reader, "LOGS_DIR", tmp_path):
-            result = log_reader.get_log_stats(filename="test.log")
+        mocker.patch.object(log_reader, "LOGS_DIR", tmp_path)
+        result = log_reader.get_log_stats(filename="test.log")
         assert result.get("ERROR", 0) == 2
         assert result.get("WARNING", 0) == 1
 
@@ -150,11 +158,11 @@ class TestCommandRunner:
 class TestDbStats:
     """admin_ui.services.db_stats のテスト."""
 
-    @patch("jvstable.admin_ui.services.db_stats.create_engine_from_env")
-    def test_get_record_counts(self, mock_engine_fn: MagicMock) -> None:
+    def test_get_record_counts(self, mocker: MockerFixture) -> None:
         """主要テーブルのレコード数を取得する."""
         from jvstable.admin_ui.services import db_stats
 
+        mocker.patch("jvstable.admin_ui.services.db_stats.create_engine_from_env")
         mock_engine = MagicMock()
         mock_conn = MagicMock()
         mock_engine.connect.return_value.__enter__ = MagicMock(return_value=mock_conn)
@@ -165,11 +173,11 @@ class TestDbStats:
         result = db_stats.get_record_counts(engine=mock_engine)
         assert isinstance(result, dict)
 
-    @patch("jvstable.admin_ui.services.db_stats.create_engine_from_env")
-    def test_get_ghost_counts(self, mock_engine_fn: MagicMock) -> None:
+    def test_get_ghost_counts(self, mocker: MockerFixture) -> None:
         """ゴースト件数を取得する."""
         from jvstable.admin_ui.services import db_stats
 
+        mocker.patch("jvstable.admin_ui.services.db_stats.create_engine_from_env")
         mock_engine = MagicMock()
         mock_conn = MagicMock()
         mock_engine.connect.return_value.__enter__ = MagicMock(return_value=mock_conn)
@@ -179,23 +187,23 @@ class TestDbStats:
         result = db_stats.get_ghost_counts(engine=mock_engine)
         assert isinstance(result, dict)
 
-    def test_get_load_progress(self, tmp_path: Path) -> None:
+    def test_get_load_progress(self, mocker: MockerFixture, tmp_path: Path) -> None:
         """load_progress.json の内容を返す."""
         from jvstable.admin_ui.services import db_stats
 
         progress_file = tmp_path / "load_progress.json"
         progress_file.write_text(json.dumps({"status": "completed"}))
 
-        with patch("jvstable.admin_ui.services.db_stats.get_load_progress") as mock_fn:
-            mock_fn.return_value = {"status": "completed"}
-            result = db_stats.get_load_progress()
+        mock_fn = mocker.patch("jvstable.admin_ui.services.db_stats.get_load_progress")
+        mock_fn.return_value = {"status": "completed"}
+        result = db_stats.get_load_progress()
         assert result["status"] == "completed"
 
-    @patch("jvstable.admin_ui.services.db_stats.create_engine_from_env")
-    def test_get_error_logs(self, mock_engine_fn: MagicMock) -> None:
+    def test_get_error_logs(self, mocker: MockerFixture) -> None:
         """error_logs テーブルからレコードを取得する."""
         from jvstable.admin_ui.services import db_stats
 
+        mocker.patch("jvstable.admin_ui.services.db_stats.create_engine_from_env")
         mock_engine = MagicMock()
         mock_conn = MagicMock()
         mock_engine.connect.return_value.__enter__ = MagicMock(return_value=mock_conn)
@@ -205,11 +213,11 @@ class TestDbStats:
         result = db_stats.get_error_logs(engine=mock_engine)
         assert isinstance(result, list)
 
-    @patch("jvstable.admin_ui.services.db_stats.create_engine_from_env")
-    def test_get_error_logs_summary(self, mock_engine_fn: MagicMock) -> None:
+    def test_get_error_logs_summary(self, mocker: MockerFixture) -> None:
         """error_logs のサマリを返す."""
         from jvstable.admin_ui.services import db_stats
 
+        mocker.patch("jvstable.admin_ui.services.db_stats.create_engine_from_env")
         mock_engine = MagicMock()
         mock_conn = MagicMock()
         mock_engine.connect.return_value.__enter__ = MagicMock(return_value=mock_conn)
@@ -219,11 +227,11 @@ class TestDbStats:
         result = db_stats.get_error_logs_summary(engine=mock_engine)
         assert isinstance(result, dict)
 
-    @patch("jvstable.admin_ui.services.db_stats.create_engine_from_env")
-    def test_resolve_error_log(self, mock_engine_fn: MagicMock) -> None:
+    def test_resolve_error_log(self, mocker: MockerFixture) -> None:
         """error_logs の指定レコードを解決済みにする."""
         from jvstable.admin_ui.services import db_stats
 
+        mocker.patch("jvstable.admin_ui.services.db_stats.create_engine_from_env")
         mock_engine = MagicMock()
         mock_conn = MagicMock()
         mock_engine.begin.return_value.__enter__ = MagicMock(return_value=mock_conn)

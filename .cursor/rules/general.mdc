@@ -53,6 +53,14 @@ alwaysApply: true
 - `Any` 型の使用は最小限とし、可能な限り具体的な型を使用すること
 - 未使用のインポート・変数は残さないこと（ruff が検出する）
 
+### 型ヒントの詳細規約
+
+- **標準 `typing` を使うこと** — Python 3.13 では `TypedDict`, `NotRequired`, `ReadOnly`, `TypeIs`, `Protocol`, `override` 等はすべて標準ライブラリで利用可能である。`typing_extensions` からのインポートは禁止する
+- **組み込み型を使うこと** — `typing.Dict`, `typing.List`, `typing.Tuple`, `typing.Optional` 等の旧スタイルは使用しない。`dict`, `list`, `tuple`, `X | None` を使うこと
+- **`dict[str, Any]` を安易に使わないこと** — 構造が決まっている辞書には `TypedDict` を定義して使用する。特にパーサー戻り値・ローダー入力・バッファ蓄積データなど、モジュール間の境界で受け渡す辞書は型を明示すること
+- **`override` デコレーターを使うこと** — 親クラスのメソッドをオーバーライドする場合は `from typing import override` を付けて、シグネチャ不一致を型チェッカーで検出できるようにすること
+- **`Protocol` でインターフェースを定義すること** — 複数の実装が同一のインターフェースを満たす場合（イテレーター、データソース等）は `Protocol` で型を定義し、構造的部分型として利用すること
+
 ## ファイル構成の原則
 
 - ソースコードは `src/jvstable/` 配下に配置する（src layout）

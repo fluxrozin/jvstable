@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from datetime import date
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
+from pytest_mock import MockerFixture
 
 from jvstable.orchestration.phases._context import PhaseContext
 from jvstable.orchestration.phases._handlers import (
@@ -67,50 +68,52 @@ def test_race_in_date_range_none_race_data(ctx_races) -> None:
     assert _race_in_date_range(ctx_races, None) is True
 
 
-def test_race_in_date_range_in_range(ctx_races) -> None:
+def test_race_in_date_range_in_range(ctx_races, mocker: MockerFixture) -> None:
     """期間内のレースは True."""
     ctx_races.start_date = date(2022, 6, 1)
     ctx_races.end_date = date(2022, 6, 30)
     race_data = {"race_id": {"year": "2022", "month": "06", "day": "15"}}
-    with patch(
+    m = mocker.patch(
         "jvstable.orchestration.phases._handlers.loaders_races.build_race_context"
-    ) as m:
-        m.return_value = ("x", "2022-06-15", None, None)
-        assert _race_in_date_range(ctx_races, race_data) is True
+    )
+    m.return_value = ("x", "2022-06-15", None, None)
+    assert _race_in_date_range(ctx_races, race_data) is True
 
 
-def test_race_in_date_range_out_of_range(ctx_races) -> None:
+def test_race_in_date_range_out_of_range(ctx_races, mocker: MockerFixture) -> None:
     """期間外のレースは False."""
     ctx_races.start_date = date(2022, 6, 1)
     ctx_races.end_date = date(2022, 6, 30)
     race_data = {}
-    with patch(
+    m = mocker.patch(
         "jvstable.orchestration.phases._handlers.loaders_races.build_race_context"
-    ) as m:
-        m.return_value = ("x", "2022-07-01", None, None)
-        assert _race_in_date_range(ctx_races, race_data) is False
+    )
+    m.return_value = ("x", "2022-07-01", None, None)
+    assert _race_in_date_range(ctx_races, race_data) is False
 
 
-def test_race_in_date_range_build_context_returns_none(ctx_races) -> None:
+def test_race_in_date_range_build_context_returns_none(
+    ctx_races, mocker: MockerFixture
+) -> None:
     """build_race_context が None のとき True（フィルタしない）."""
     ctx_races.start_date = date(2022, 1, 1)
     ctx_races.end_date = date(2022, 12, 31)
-    with patch(
+    m = mocker.patch(
         "jvstable.orchestration.phases._handlers.loaders_races.build_race_context"
-    ) as m:
-        m.return_value = None
-        assert _race_in_date_range(ctx_races, {}) is True
+    )
+    m.return_value = None
+    assert _race_in_date_range(ctx_races, {}) is True
 
 
-def test_race_in_date_range_invalid_date(ctx_races) -> None:
+def test_race_in_date_range_invalid_date(ctx_races, mocker: MockerFixture) -> None:
     """日付パース失敗時は True（フィルタしない）."""
     ctx_races.start_date = date(2022, 1, 1)
     ctx_races.end_date = date(2022, 12, 31)
-    with patch(
+    m = mocker.patch(
         "jvstable.orchestration.phases._handlers.loaders_races.build_race_context"
-    ) as m:
-        m.return_value = ("x", "invalid", None, None)
-        assert _race_in_date_range(ctx_races, {}) is True
+    )
+    m.return_value = ("x", "invalid", None, None)
+    assert _race_in_date_range(ctx_races, {}) is True
 
 
 # --- PhaseContext ---
@@ -279,46 +282,50 @@ def test_handle_master_record_invalid_spec(ctx_masters) -> None:
     assert handle_master_record(ctx_masters, "O1", {}) is False
 
 
-def test_handle_master_record_phase_masters(ctx_masters) -> None:
+def test_handle_master_record_phase_masters(ctx_masters, mocker: MockerFixture) -> None:
     """phase=masters のとき MasterBuffer に add する."""
     mock_buf = MagicMock()
-    with patch.object(ctx_masters, "ensure_master_buffer", return_value=mock_buf):
-        assert handle_master_record(ctx_masters, "BR", {"breeder_cd": "123"}) is True
+    mocker.patch.object(ctx_masters, "ensure_master_buffer", return_value=mock_buf)
+    assert handle_master_record(ctx_masters, "BR", {"breeder_cd": "123"}) is True
     mock_buf.add.assert_called_once_with("BR", {"breeder_cd": "123"})
     assert ctx_masters.record_count_by_spec.get("BR") == 1
 
 
-def test_handle_master_record_phase_races_calls_upsert(ctx_races) -> None:
+def test_handle_master_record_phase_races_calls_upsert(
+    ctx_races, mocker: MockerFixture
+) -> None:
     """phase=races のとき個別 upsert が呼ばれる（BR）."""
-    with patch(
+    m = mocker.patch(
         "jvstable.orchestration.phases._handlers.loaders_masters.upsert_breeder"
-    ) as m:
-        assert handle_master_record(ctx_races, "BR", {"x": 1}) is True
-        m.assert_called_once_with(ctx_races.engine, {"x": 1})
+    )
+    assert handle_master_record(ctx_races, "BR", {"x": 1}) is True
+    m.assert_called_once_with(ctx_races.engine, {"x": 1})
 
 
-def test_handle_master_record_phase_races_bn_ks_ch_um(ctx_races) -> None:
+def test_handle_master_record_phase_races_bn_ks_ch_um(
+    ctx_races, mocker: MockerFixture
+) -> None:
     """phase=races で BN/KS/CH/UM はそれぞれの upsert を呼ぶ."""
-    with patch(
+    m = mocker.patch(
         "jvstable.orchestration.phases._handlers.loaders_masters.upsert_owner"
-    ) as m:
-        handle_master_record(ctx_races, "BN", {})
-        m.assert_called_once()
-    with patch(
+    )
+    handle_master_record(ctx_races, "BN", {})
+    m.assert_called_once()
+    m = mocker.patch(
         "jvstable.orchestration.phases._handlers.loaders_masters.upsert_jockey"
-    ) as m:
-        handle_master_record(ctx_races, "KS", {})
-        m.assert_called_once()
-    with patch(
+    )
+    handle_master_record(ctx_races, "KS", {})
+    m.assert_called_once()
+    m = mocker.patch(
         "jvstable.orchestration.phases._handlers.loaders_masters.upsert_trainer"
-    ) as m:
-        handle_master_record(ctx_races, "CH", {})
-        m.assert_called_once()
-    with patch(
+    )
+    handle_master_record(ctx_races, "CH", {})
+    m.assert_called_once()
+    m = mocker.patch(
         "jvstable.orchestration.phases._handlers.loaders_masters.upsert_horse"
-    ) as m:
-        handle_master_record(ctx_races, "UM", {})
-        m.assert_called_once()
+    )
+    handle_master_record(ctx_races, "UM", {})
+    m.assert_called_once()
 
 
 # --- handle_race_record ---
@@ -329,7 +336,7 @@ def test_handle_race_record_invalid_spec(ctx_races) -> None:
     assert handle_race_record(ctx_races, "O1", {}, b"") is False
 
 
-def test_handle_race_record_ra_short_data(ctx_races) -> None:
+def test_handle_race_record_ra_short_data(ctx_races, mocker: MockerFixture) -> None:
     """RA で data が 985 未満のとき warning ログは出るが処理は続行（buffer_race が呼ばれる）."""
     parsed = {"race_id": {"jyo_cd": "01"}}
     rbuf = MagicMock()
@@ -337,8 +344,8 @@ def test_handle_race_record_ra_short_data(ctx_races) -> None:
     rbuf.buffered_race_data = None
     rbuf.buffered_se_count = 0
     rbuf.current_race_id = ""
-    with patch.object(ctx_races, "ensure_race_buffer", return_value=rbuf):
-        result = handle_race_record(ctx_races, "RA", parsed, b"x" * 100)
+    mocker.patch.object(ctx_races, "ensure_race_buffer", return_value=rbuf)
+    result = handle_race_record(ctx_races, "RA", parsed, b"x" * 100)
     assert result is True
     rbuf.buffer_race.assert_called_once_with(parsed)
 
@@ -354,60 +361,58 @@ def test_handle_race_record_ra_courses_filter_out(ctx_races) -> None:
     rbuf.clear_buffer.assert_called_once()
 
 
-def test_handle_race_record_se_no_race_id(ctx_races) -> None:
+def test_handle_race_record_se_no_race_id(ctx_races, mocker: MockerFixture) -> None:
     """SE で race_id が取れないと False."""
-    with patch(
+    mocker.patch(
         "jvstable.orchestration.phases._handlers.loaders_common.race_id_string_from_dict",
         return_value="",
-    ):
-        assert handle_race_record(ctx_races, "SE", {}, b"") is False
+    )
+    assert handle_race_record(ctx_races, "SE", {}, b"") is False
 
 
-def test_handle_race_record_se_same_race_id(ctx_races) -> None:
+def test_handle_race_record_se_same_race_id(ctx_races, mocker: MockerFixture) -> None:
     """SE で同じ race_id なら add_entry のみ."""
     rbuf = MagicMock()
     rbuf.current_race_id = "202206010101"
     rbuf.has_buffered_race = True
     rbuf.buffered_race_data = None
     rbuf.buffered_se_count = 0
-    with (
-        patch(
-            "jvstable.orchestration.phases._handlers.loaders_common.race_id_string_from_dict",
-            return_value="202206010101",
-        ),
-        patch.object(ctx_races, "ensure_race_buffer", return_value=rbuf),
-    ):
-        parsed = {"race_id": {}}
-        result = handle_race_record(ctx_races, "SE", parsed, b"")
+    mocker.patch(
+        "jvstable.orchestration.phases._handlers.loaders_common.race_id_string_from_dict",
+        return_value="202206010101",
+    )
+    mocker.patch.object(ctx_races, "ensure_race_buffer", return_value=rbuf)
+    parsed = {"race_id": {}}
+    result = handle_race_record(ctx_races, "SE", parsed, b"")
     assert result is True
     rbuf.add_entry.assert_called_once_with(parsed)
     assert ctx_races.record_count_by_spec.get("SE") == 1
 
 
-def test_handle_race_record_se_different_race_id_flush(ctx_races) -> None:
+def test_handle_race_record_se_different_race_id_flush(
+    ctx_races, mocker: MockerFixture
+) -> None:
     """SE で別 race_id ならフラッシュしてから buffer_race + add_entry."""
     rbuf = MagicMock()
     rbuf.current_race_id = "202206010101"
     rbuf.has_buffered_race = True
     rbuf.buffered_race_data = {}
     rbuf.buffered_se_count = 5
-    with (
-        patch(
-            "jvstable.orchestration.phases._handlers.loaders_common.race_id_string_from_dict",
-            return_value="202206010102",
-        ),
-        patch(
-            "jvstable.orchestration.phases._handlers.loaders_races.minimal_race_data_from_se",
-            return_value={"race_id": {}},
-        ),
-        patch(
-            "jvstable.orchestration.phases._handlers._race_in_date_range",
-            return_value=True,
-        ),
-        patch.object(ctx_races, "ensure_race_buffer", return_value=rbuf),
-    ):
-        parsed = {"race_id": {}}
-        result = handle_race_record(ctx_races, "SE", parsed, b"")
+    mocker.patch(
+        "jvstable.orchestration.phases._handlers.loaders_common.race_id_string_from_dict",
+        return_value="202206010102",
+    )
+    mocker.patch(
+        "jvstable.orchestration.phases._handlers.loaders_races.minimal_race_data_from_se",
+        return_value={"race_id": {}},
+    )
+    mocker.patch(
+        "jvstable.orchestration.phases._handlers._race_in_date_range",
+        return_value=True,
+    )
+    mocker.patch.object(ctx_races, "ensure_race_buffer", return_value=rbuf)
+    parsed = {"race_id": {}}
+    result = handle_race_record(ctx_races, "SE", parsed, b"")
     assert result is True
     rbuf.flush.assert_called_once()
     rbuf.buffer_race.assert_called_once()
@@ -440,21 +445,21 @@ def test_handle_courses_record_invalid_spec(ctx_races) -> None:
     assert handle_courses_record(ctx_races, "RA", {}) is False
 
 
-def test_handle_courses_record_phase_races(ctx_races) -> None:
+def test_handle_courses_record_phase_races(ctx_races, mocker: MockerFixture) -> None:
     """phase=races のとき CoursesBuffer に add."""
     mock_buf = MagicMock()
-    with patch.object(ctx_races, "ensure_courses_buffer", return_value=mock_buf):
-        assert handle_courses_record(ctx_races, "CS", {"course_cd": "01"}) is True
+    mocker.patch.object(ctx_races, "ensure_courses_buffer", return_value=mock_buf)
+    assert handle_courses_record(ctx_races, "CS", {"course_cd": "01"}) is True
     mock_buf.add.assert_called_once_with({"course_cd": "01"})
     assert ctx_races.record_count_by_spec.get("CS") == 1
 
 
-def test_handle_courses_record_phase_not_races(engine) -> None:
+def test_handle_courses_record_phase_not_races(engine, mocker: MockerFixture) -> None:
     """phase が races でないときは upsert_course を直接呼ぶ."""
     ctx = PhaseContext(engine=engine, phase="masters")
-    with patch("jvstable.orchestration.phases._handlers.upsert_course") as m:
-        assert handle_courses_record(ctx, "CS", {"x": 1}) is True
-        m.assert_called_once_with(engine, {"x": 1})
+    m = mocker.patch("jvstable.orchestration.phases._handlers.upsert_course")
+    assert handle_courses_record(ctx, "CS", {"x": 1}) is True
+    m.assert_called_once_with(engine, {"x": 1})
 
 
 # --- handle_mining_record ---
@@ -478,37 +483,41 @@ def test_handle_mining_record_dm_empty_entries(ctx_mining) -> None:
     assert ctx_mining.mining_buf is None
 
 
-def test_handle_mining_record_dm_with_entries(ctx_mining) -> None:
+def test_handle_mining_record_dm_with_entries(
+    ctx_mining, mocker: MockerFixture
+) -> None:
     """DM で entries があると MiningBuffer.extend_dm が呼ばれる."""
     mock_buf = MagicMock()
     entries = [{"race_id": "1", "horse_number": 1}]
-    with patch.object(ctx_mining, "ensure_mining_buffer", return_value=mock_buf):
-        assert handle_mining_record(ctx_mining, "DM", {"entries": entries}) is True
+    mocker.patch.object(ctx_mining, "ensure_mining_buffer", return_value=mock_buf)
+    assert handle_mining_record(ctx_mining, "DM", {"entries": entries}) is True
     mock_buf.extend_dm.assert_called_once_with(entries)
     assert ctx_mining.record_count_by_spec.get("DM") == 1
 
 
-def test_handle_mining_record_tm_with_entries(ctx_mining) -> None:
+def test_handle_mining_record_tm_with_entries(
+    ctx_mining, mocker: MockerFixture
+) -> None:
     """TM で entries があると MiningBuffer.extend_tm が呼ばれる."""
     mock_buf = MagicMock()
     entries = [{"race_id": "1"}]
-    with patch.object(ctx_mining, "ensure_mining_buffer", return_value=mock_buf):
-        assert handle_mining_record(ctx_mining, "TM", {"entries": entries}) is True
+    mocker.patch.object(ctx_mining, "ensure_mining_buffer", return_value=mock_buf)
+    assert handle_mining_record(ctx_mining, "TM", {"entries": entries}) is True
     mock_buf.extend_tm.assert_called_once_with(entries)
 
 
 # --- handle_odds_record ---
 
 
-def test_handle_odds_record_invalid_spec(ctx_odds) -> None:
+def test_handle_odds_record_invalid_spec(ctx_odds, mocker: MockerFixture) -> None:
     """O1〜O4/HR/H1 以外は False."""
     mock_buf = MagicMock()
-    with patch.object(ctx_odds, "ensure_odds_buffer", return_value=mock_buf):
-        result = handle_odds_record(ctx_odds, "RA", {})
+    mocker.patch.object(ctx_odds, "ensure_odds_buffer", return_value=mock_buf)
+    result = handle_odds_record(ctx_odds, "RA", {})
     assert result is False
 
 
-def test_handle_odds_record_o1_append_only(ctx_odds) -> None:
+def test_handle_odds_record_o1_append_only(ctx_odds, mocker: MockerFixture) -> None:
     """O1 で OddsBuffer.add_odds / add_timeseries が呼び出される."""
     mock_buf = MagicMock()
     parsed = {
@@ -522,8 +531,8 @@ def test_handle_odds_record_o1_append_only(ctx_odds) -> None:
             {"odds_type": "place", "race_date": "2022-01-01"},
         ],
     }
-    with patch.object(ctx_odds, "ensure_odds_buffer", return_value=mock_buf):
-        result = handle_odds_record(ctx_odds, "O1", parsed)
+    mocker.patch.object(ctx_odds, "ensure_odds_buffer", return_value=mock_buf)
+    result = handle_odds_record(ctx_odds, "O1", parsed)
     assert result is True
     # 2行とも add_odds が呼ばれる
     assert mock_buf.add_odds.call_count == 2
@@ -536,29 +545,29 @@ def test_handle_odds_record_o1_append_only(ctx_odds) -> None:
     assert ts_row["data_kbn"] == "1"
 
 
-def test_handle_odds_record_o2_o3_o4(ctx_odds) -> None:
+def test_handle_odds_record_o2_o3_o4(ctx_odds, mocker: MockerFixture) -> None:
     """O2/O3/O4 で OddsBuffer.add_odds が呼び出される."""
     mock_buf = MagicMock()
     parsed = {"rows": [{"race_id": "1"}, {"race_id": "2"}]}
-    with patch.object(ctx_odds, "ensure_odds_buffer", return_value=mock_buf):
-        result = handle_odds_record(ctx_odds, "O2", parsed)
+    mocker.patch.object(ctx_odds, "ensure_odds_buffer", return_value=mock_buf)
+    result = handle_odds_record(ctx_odds, "O2", parsed)
     assert result is True
     assert mock_buf.add_odds.call_count == 2
     assert ctx_odds.odds_rows_in_file == 2
 
 
-def test_handle_odds_record_hr(ctx_odds) -> None:
+def test_handle_odds_record_hr(ctx_odds, mocker: MockerFixture) -> None:
     """HR で OddsBuffer.add_payout が呼び出される."""
     mock_buf = MagicMock()
     parsed = {"rows": [{"race_id": "1"}, {"race_id": "2"}]}
-    with patch.object(ctx_odds, "ensure_odds_buffer", return_value=mock_buf):
-        result = handle_odds_record(ctx_odds, "HR", parsed)
+    mocker.patch.object(ctx_odds, "ensure_odds_buffer", return_value=mock_buf)
+    result = handle_odds_record(ctx_odds, "HR", parsed)
     assert result is True
     assert mock_buf.add_payout.call_count == 2
     assert ctx_odds.payout_rows_in_file == 2
 
 
-def test_handle_odds_record_h1(ctx_odds) -> None:
+def test_handle_odds_record_h1(ctx_odds, mocker: MockerFixture) -> None:
     """H1 で OddsBuffer.update_ticket_pools が呼び出される."""
     mock_buf = MagicMock()
     parsed = {
@@ -566,8 +575,8 @@ def test_handle_odds_record_h1(ctx_odds) -> None:
         "totals": {"win": 100, "place": 200},
         "refunds": {"win": 0, "place": 0},
     }
-    with patch.object(ctx_odds, "ensure_odds_buffer", return_value=mock_buf):
-        result = handle_odds_record(ctx_odds, "H1", parsed)
+    mocker.patch.object(ctx_odds, "ensure_odds_buffer", return_value=mock_buf)
+    result = handle_odds_record(ctx_odds, "H1", parsed)
     assert result is True
     mock_buf.update_ticket_pools.assert_called_once_with(
         "202506010101",

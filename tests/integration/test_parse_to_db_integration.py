@@ -17,7 +17,7 @@ from jvstable.parsers import parse_cs, parse_race_record, parse_se
 from .conftest import truncate_core
 
 
-def _sjis(s: str) -> bytes:
+def sjis(s: str) -> bytes:
     """Shift-JIS エンコードのヘルパー."""
     return s.encode("shift_jis")
 
@@ -81,13 +81,13 @@ def _build_se_bytes(
     buf[27:28] = b"1"
     buf[28:30] = f"{horse_number:02d}".encode()
     buf[30:40] = horse_cd.encode().ljust(10)
-    buf[40:76] = _sjis(horse_name).ljust(36)
+    buf[40:76] = sjis(horse_name).ljust(36)
     buf[85:90] = jockey_cd.encode().ljust(5)
-    buf[90:98] = _sjis("調教師").ljust(8)
+    buf[90:98] = sjis("調教師").ljust(8)
     buf[296:301] = trainer_cd.encode().ljust(5)
-    buf[306:314] = _sjis("騎手略").ljust(8)
+    buf[306:314] = sjis("騎手略").ljust(8)
     buf[98:104] = owner_cd.encode().ljust(6)
-    buf[104:168] = _sjis("馬主名").ljust(64)
+    buf[104:168] = sjis("馬主名").ljust(64)
     return bytes(buf)
 
 

@@ -5,7 +5,9 @@ apply_ys_schedule, _apply_graded_races をテストする。
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
+
+from pytest_mock import MockerFixture
 
 from jvstable.loaders.schedule import _apply_graded_races, apply_ys_schedule
 
@@ -92,9 +94,11 @@ class TestApplyYsSchedule:
         )
         assert result == 0
 
-    @patch("jvstable.loaders.schedule.sync_race_entries_redundant_by_prefix")
-    def test_normal_update_weekday(self, mock_sync: MagicMock) -> None:
+    def test_normal_update_weekday(self, mocker: MockerFixture) -> None:
         """通常更新: weekday_cd を反映."""
+        mock_sync = mocker.patch(
+            "jvstable.loaders.schedule.sync_race_entries_redundant_by_prefix"
+        )
         conn = MagicMock()
         mock_result = MagicMock()
         mock_result.rowcount = 12
@@ -110,9 +114,11 @@ class TestApplyYsSchedule:
         assert result == 12
         mock_sync.assert_called_once_with(conn, "2025060308")
 
-    @patch("jvstable.loaders.schedule.sync_race_entries_redundant_by_prefix")
-    def test_normal_update_no_weekday(self, mock_sync: MagicMock) -> None:
+    def test_normal_update_no_weekday(self, mocker: MockerFixture) -> None:
         """weekday_cd なしの場合は weekday 更新はスキップ."""
+        mock_sync = mocker.patch(
+            "jvstable.loaders.schedule.sync_race_entries_redundant_by_prefix"
+        )
         conn = MagicMock()
         mock_result = MagicMock()
         mock_result.rowcount = 0
@@ -127,12 +133,10 @@ class TestApplyYsSchedule:
         assert result == 0
         mock_sync.assert_called_once()
 
-    @patch("jvstable.loaders.schedule._apply_graded_races")
-    @patch("jvstable.loaders.schedule.sync_race_entries_redundant_by_prefix")
-    def test_with_graded_races(
-        self, mock_sync: MagicMock, mock_graded: MagicMock
-    ) -> None:
+    def test_with_graded_races(self, mocker: MockerFixture) -> None:
         """重賞案内がある場合."""
+        mocker.patch("jvstable.loaders.schedule.sync_race_entries_redundant_by_prefix")
+        mock_graded = mocker.patch("jvstable.loaders.schedule._apply_graded_races")
         mock_graded.return_value = 2
         conn = MagicMock()
         mock_result = MagicMock()

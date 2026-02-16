@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
+from pytest_mock import MockerFixture
 
 from jvstable.exceptions import DatabaseConnectionError
 from jvstable.orchestration.buffers import CoursesBuffer
@@ -20,11 +21,11 @@ class TestCoursesBuffer:
         buf = CoursesBuffer(engine)
         assert buf.total_count == 0
 
-    @patch(
-        "jvstable.orchestration.buffers.courses.loaders_courses.upsert_courses_batch"
-    )
-    def test_add_triggers_flush_at_threshold(self, mock_upsert: MagicMock) -> None:
+    def test_add_triggers_flush_at_threshold(self, mocker: MockerFixture) -> None:
         """閾値に達すると flush される."""
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.courses.loaders_courses.upsert_courses_batch"
+        )
         engine = MagicMock()
         mock_conn = MagicMock()
         mock_trans = MagicMock()
@@ -41,11 +42,11 @@ class TestCoursesBuffer:
 class TestCoursesBufferExtended:
     """CoursesBuffer の拡張テスト."""
 
-    @patch(
-        "jvstable.orchestration.buffers.courses.loaders_courses.upsert_courses_batch"
-    )
-    def test_close_flushes_remaining(self, mock_upsert: MagicMock) -> None:
+    def test_close_flushes_remaining(self, mocker: MockerFixture) -> None:
         """close が残りバッファをフラッシュする."""
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.courses.loaders_courses.upsert_courses_batch"
+        )
         engine = MagicMock()
         mock_conn = MagicMock()
         mock_trans = MagicMock()
@@ -80,9 +81,11 @@ class TestCoursesBufferConnFailure:
             buf.add({"course_cd": "02"})
         engine.connect.assert_not_called()
 
-    @patch("jvstable.orchestration.buffers.courses.log_etl_error")
-    def test_close_when_conn_failed(self, mock_log_etl: MagicMock) -> None:
+    def test_close_when_conn_failed(self, mocker: MockerFixture) -> None:
         """接続失敗済みで close するとクリーンアップする."""
+        mock_log_etl = mocker.patch(
+            "jvstable.orchestration.buffers.courses.log_etl_error"
+        )
         engine = MagicMock()
         buf = CoursesBuffer(engine)
         buf._conn_failed = True
@@ -102,11 +105,11 @@ class TestCoursesBufferConnFailure:
             buf.close()
         mock_trans.rollback.assert_called_once()
 
-    @patch(
-        "jvstable.orchestration.buffers.courses.loaders_courses.upsert_courses_batch"
-    )
-    def test_commit_at_threshold(self, mock_upsert: MagicMock) -> None:
+    def test_commit_at_threshold(self, mocker: MockerFixture) -> None:
         """コミット閾値に達するとコミットされる."""
+        mocker.patch(
+            "jvstable.orchestration.buffers.courses.loaders_courses.upsert_courses_batch"
+        )
         engine, _, mock_trans = _make_working_engine()
         buf = CoursesBuffer(engine, batch_upsert_size=2, batch_commit_size=2)
         buf.add({"course_cd": "01"})

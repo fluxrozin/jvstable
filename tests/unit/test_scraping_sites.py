@@ -546,42 +546,45 @@ class TestKeibabookCredentials:
         assert creds.username == "test_user"
         assert creds.password == "test_pass"
 
-    def test_keibabook_credentials_from_env_success(self) -> None:
+    def test_keibabook_credentials_from_env_success(self, mocker) -> None:
         """環境変数から認証情報を取得する."""
         import os
-        from unittest.mock import patch
+        from pytest_mock import MockerFixture
 
-        with patch.dict(
+        mocker: MockerFixture
+        mocker.patch.dict(
             os.environ,
             {"KEIBABOOK_USERNAME": "env_user", "KEIBABOOK_PASSWORD": "env_pass"},
-        ):
-            creds = KeibabookCredentials.from_env()
-            assert creds is not None
-            assert creds.username == "env_user"
-            assert creds.password == "env_pass"
+        )
+        creds = KeibabookCredentials.from_env()
+        assert creds is not None
+        assert creds.username == "env_user"
+        assert creds.password == "env_pass"
 
-    def test_keibabook_credentials_from_env_none(self) -> None:
+    def test_keibabook_credentials_from_env_none(self, mocker) -> None:
         """環境変数が未設定の場合 None を返す."""
         import os
-        from unittest.mock import patch
+        from pytest_mock import MockerFixture
 
-        with patch.dict(os.environ, {}, clear=True):
-            creds = KeibabookCredentials.from_env()
-            assert creds is None
+        mocker: MockerFixture
+        mocker.patch.dict(os.environ, {}, clear=True)
+        creds = KeibabookCredentials.from_env()
+        assert creds is None
 
-    def test_keibabook_credentials_from_env_partial(self) -> None:
+    def test_keibabook_credentials_from_env_partial(self, mocker) -> None:
         """環境変数が一部のみ設定されている場合 None を返す."""
         import os
-        from unittest.mock import patch
+        from pytest_mock import MockerFixture
 
+        mocker: MockerFixture
         # 環境変数を削除してから一部のみ設定
-        with patch.dict(os.environ, {}, clear=True):
-            os.environ["KEIBABOOK_USERNAME"] = "env_user"
-            # KEIBABOOK_PASSWORD は設定しない
-            creds = KeibabookCredentials.from_env()
-            assert creds is None
-            # クリーンアップ
-            del os.environ["KEIBABOOK_USERNAME"]
+        mocker.patch.dict(os.environ, {}, clear=True)
+        os.environ["KEIBABOOK_USERNAME"] = "env_user"
+        # KEIBABOOK_PASSWORD は設定しない
+        creds = KeibabookCredentials.from_env()
+        assert creds is None
+        # クリーンアップ
+        del os.environ["KEIBABOOK_USERNAME"]
 
 
 class TestParseTrainingHtml:

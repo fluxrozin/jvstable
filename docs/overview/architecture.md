@@ -72,7 +72,7 @@
 
 | モジュール | 責務 |
 |------------|------|
-| `cli/` | コマンド解析パッケージ。サブモジュール: `init_db`, `load_data`, `realtime`, `scrape`, `seed`, `audit`, `check_stubs`, `probe_odds`, `_common`（共通設定）。`load-data` / `realtime` は Windows 専用（JV-Link COM 依存）。サブコマンド一覧は [コマンドリファレンス](../operations/commands.md) 参照 |
+| `cli/` | コマンド解析パッケージ。サブモジュール: `init_db`, `load_data`, `realtime`, `scrape`, `seed`, `audit`, `check_stubs`, `_common`（共通設定）。`load-data` / `realtime` は Windows 専用（JV-Link COM 依存）。サブコマンド一覧は [コマンドリファレンス](../operations/commands.md) 参照 |
 | `core/` | `retry`（リトライ付き実行）、`models`（データモデル `ReadAndSaveOptions`）、`types`（型定義 `PhaseLiteral`, `MastersFormatLiteral`） |
 | `infra/` | 基盤モジュールパッケージ。`jra_api`（C# ブリッジ経由の JV-Link ラッパー）、`database`（接続・エンジン作成・スキーマ初期化・watermark 管理）、`dump_manager`（ダンプファイル管理・リトライ付きダンプ実行）、`dump_reader`（JSONL ダンプファイル読み取り `DumpFileIterator`）、`bridge_process`（`BridgeProcessManager` 再エクスポート）、`error_logging`（error_logs テーブルへのエラー記録） |
 | `data_loader` | 期間・競馬場・phase に基づく取得オーケストレーション、fromtime/watermark 計算、レース存在キャッシュ |
@@ -163,7 +163,7 @@ ETL パイプラインの詳細は [etl/](../etl/README.md) を参照するこ�
 | 5 | **odds** | RACE（option=2） | O1〜O4, HR, H1, H6 | odds, odds_win_history, payouts, races.post_ticket_pools |
 | 6 | **mining** | MING | DM, TM | dm_mining_predictions, tm_mining_predictions |
 
-mining フェーズ完了後、自動的に **apply-views** → **refresh-statistics** が順に実行される。
+mining フェーズ完了後、自動的に **apply-views** → **refresh-statistics** → **refresh-derived** が順に実行される。
 
 ### 5.2 フェーズ依存関係
 
@@ -200,7 +200,7 @@ ETL の実行進捗は `logs/load_progress.json` に保存される。
 
 ## 7. 派生カラム計算
 
-`orchestration/derived_columns.py` で派生カラムを一括計算・更新する。`refresh-derived` コマンドで手動実行する。
+`orchestration/derived_columns.py` で派生カラムを一括計算・更新する。`load-data` の mining フェーズ完了後に自動実行される（未計算分のみ）。`refresh-derived` コマンドで個別に実行することも可能である。
 
 | カラム | 計算ロジック |
 |--------|------------|

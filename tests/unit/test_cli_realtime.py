@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 from datetime import date, datetime, time
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
+
+from pytest_mock import MockerFixture
 
 
 from jvstable.cli.realtime import (
@@ -37,7 +39,7 @@ class TestInsertRaceEvent:
         assert call_args[0][1]["event_type"] == event_type
         assert call_args[0][1]["payload"] == json.dumps(payload, ensure_ascii=False)
 
-    def test_insert_exception_handled(self) -> None:
+    def test_insert_exception_handled(self, mocker: MockerFixture) -> None:
         """例外発生時は警告ログを出力して継続する."""
         conn = MagicMock()
         conn.execute.side_effect = Exception("DB error")
@@ -45,9 +47,9 @@ class TestInsertRaceEvent:
         event_type = "JOCKEY_CHANGE"
         payload = {"horse_no": 1, "old": "12345", "new": "67890"}
 
-        with patch("jvstable.cli.realtime.logger") as mock_logger:
-            _insert_race_event(conn, race_id, event_type, payload)
-            mock_logger.warning.assert_called_once()
+        mock_logger = mocker.patch("jvstable.cli.realtime.logger")
+        _insert_race_event(conn, race_id, event_type, payload)
+        mock_logger.warning.assert_called_once()
 
 
 class TestSaveSnapshot:
@@ -85,17 +87,17 @@ class TestSaveSnapshot:
 
         assert rowcount == 0
 
-    def test_save_snapshot_exception_handled(self) -> None:
+    def test_save_snapshot_exception_handled(self, mocker: MockerFixture) -> None:
         """例外発生時は警告ログを出力して0を返す."""
         conn = MagicMock()
         conn.execute.side_effect = Exception("DB error")
         race_id = "202405010511"
         snapshot_timing = "pre_race"
 
-        with patch("jvstable.cli.realtime.logger") as mock_logger:
-            rowcount = _save_snapshot(conn, race_id, snapshot_timing)
-            assert rowcount == 0
-            mock_logger.warning.assert_called_once()
+        mock_logger = mocker.patch("jvstable.cli.realtime.logger")
+        rowcount = _save_snapshot(conn, race_id, snapshot_timing)
+        assert rowcount == 0
+        mock_logger.warning.assert_called_once()
 
 
 class TestDetectAnomaly:

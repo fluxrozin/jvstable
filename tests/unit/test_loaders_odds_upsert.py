@@ -8,9 +8,10 @@ _upsert_payout_impl, upsert_payout_batch をテストする。
 from __future__ import annotations
 
 from datetime import date
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
+from pytest_mock import MockerFixture
 
 import jvstable.loaders.odds as _odds_mod
 
@@ -103,7 +104,9 @@ class TestUpsertOddsCopy:
         # copy_expert が呼ばれる
         mock_cursor.copy_expert.assert_called_once()
 
-    def test_fallback_to_insertmanyvalues(self, odds_mod) -> None:
+    def test_fallback_to_insertmanyvalues(
+        self, odds_mod, mocker: MockerFixture
+    ) -> None:
         """COPY 非対応ドライバの場合は insertmanyvalues にフォールバック."""
         conn = MagicMock()
         # copy_expert を持たないドライバを模擬
@@ -137,11 +140,11 @@ class TestUpsertOddsCopy:
                 "jv_created_date": None,
             }
         ]
-        with patch.object(
+        mock_insertmanyvalues = mocker.patch.object(
             odds_mod, "_upsert_odds_insertmanyvalues"
-        ) as mock_insertmanyvalues:
-            odds_mod._upsert_odds_copy(conn, valid_rows)
-            mock_insertmanyvalues.assert_called_once_with(conn, valid_rows)
+        )
+        odds_mod._upsert_odds_copy(conn, valid_rows)
+        mock_insertmanyvalues.assert_called_once_with(conn, valid_rows)
 
 
 # =============================================================================
@@ -156,8 +159,14 @@ class TestUpsertOddsImpl:
         odds_mod._upsert_odds_impl(conn, [])
         conn.execute.assert_not_called()
 
-    def test_with_race_exists_cb(self, odds_mod) -> None:
+    def test_with_race_exists_cb(self, odds_mod, mocker: MockerFixture) -> None:
         """race_exists_cb が使用される."""
+        mock_get = mocker.patch.object(
+            odds_mod, "_get_existing_race_ids", return_value={"R1"}
+        )
+        mock_prepare = mocker.patch.object(
+            odds_mod, "_prepare_odds_rows", return_value=[]
+        )
         conn = MagicMock()
         race_exists_cb = MagicMock(return_value=True)
         rows = [
@@ -168,18 +177,17 @@ class TestUpsertOddsImpl:
                 "race_date": "2025-06-15",
             }
         ]
-        with patch.object(
-            odds_mod, "_get_existing_race_ids", return_value={"R1"}
-        ) as mock_get:
-            with patch.object(
-                odds_mod, "_prepare_odds_rows", return_value=[]
-            ) as mock_prepare:
-                odds_mod._upsert_odds_impl(conn, rows, race_exists_cb=race_exists_cb)
-                mock_get.assert_called_once()
-                mock_prepare.assert_called_once()
+        odds_mod._upsert_odds_impl(conn, rows, race_exists_cb=race_exists_cb)
+        mock_get.assert_called_once()
+        mock_prepare.assert_called_once()
 
-    def test_use_copy_true(self, odds_mod) -> None:
+    def test_use_copy_true(self, odds_mod, mocker: MockerFixture) -> None:
         """use_copy=True の場合は _upsert_odds_copy が呼ばれる."""
+        mocker.patch.object(odds_mod, "_get_existing_race_ids", return_value={"R1"})
+        mocker.patch.object(
+            odds_mod, "_prepare_odds_rows", return_value=[{"race_id": "R1"}]
+        )
+        mock_copy = mocker.patch.object(odds_mod, "_upsert_odds_copy")
         conn = MagicMock()
         rows = [
             {
@@ -189,16 +197,18 @@ class TestUpsertOddsImpl:
                 "race_date": "2025-06-15",
             }
         ]
-        with patch.object(odds_mod, "_get_existing_race_ids", return_value={"R1"}):
-            with patch.object(
-                odds_mod, "_prepare_odds_rows", return_value=[{"race_id": "R1"}]
-            ):
-                with patch.object(odds_mod, "_upsert_odds_copy") as mock_copy:
-                    odds_mod._upsert_odds_impl(conn, rows, use_copy=True)
-                    mock_copy.assert_called_once()
+        odds_mod._upsert_odds_impl(conn, rows, use_copy=True)
+        mock_copy.assert_called_once()
 
-    def test_use_copy_false(self, odds_mod) -> None:
+    def test_use_copy_false(self, odds_mod, mocker: MockerFixture) -> None:
         """use_copy=False の場合は _upsert_odds_insertmanyvalues が呼ばれる."""
+        mocker.patch.object(odds_mod, "_get_existing_race_ids", return_value={"R1"})
+        mocker.patch.object(
+            odds_mod, "_prepare_odds_rows", return_value=[{"race_id": "R1"}]
+        )
+        mock_insertmanyvalues = mocker.patch.object(
+            odds_mod, "_upsert_odds_insertmanyvalues"
+        )
         conn = MagicMock()
         rows = [
             {
@@ -208,15 +218,8 @@ class TestUpsertOddsImpl:
                 "race_date": "2025-06-15",
             }
         ]
-        with patch.object(odds_mod, "_get_existing_race_ids", return_value={"R1"}):
-            with patch.object(
-                odds_mod, "_prepare_odds_rows", return_value=[{"race_id": "R1"}]
-            ):
-                with patch.object(
-                    odds_mod, "_upsert_odds_insertmanyvalues"
-                ) as mock_insertmanyvalues:
-                    odds_mod._upsert_odds_impl(conn, rows, use_copy=False)
-                    mock_insertmanyvalues.assert_called_once()
+        odds_mod._upsert_odds_impl(conn, rows, use_copy=False)
+        mock_insertmanyvalues.assert_called_once()
 
 
 # =============================================================================
@@ -232,29 +235,29 @@ class TestUpsertOddsBatch:
         odds_mod.upsert_odds_batch(engine, [], race_exists_cb)
         engine.begin.assert_not_called()
 
-    def test_with_conn(self, odds_mod) -> None:
+    def test_with_conn(self, odds_mod, mocker: MockerFixture) -> None:
         """conn が提供されている場合は engine.begin を使わない."""
+        mock_impl = mocker.patch.object(odds_mod, "_upsert_odds_impl")
         engine = MagicMock()
         conn = MagicMock()
         race_exists_cb = MagicMock(return_value=True)
         rows = [{"race_id": "R1"}]
-        with patch.object(odds_mod, "_upsert_odds_impl") as mock_impl:
-            odds_mod.upsert_odds_batch(engine, rows, race_exists_cb, conn=conn)
-            mock_impl.assert_called_once()
-            engine.begin.assert_not_called()
+        odds_mod.upsert_odds_batch(engine, rows, race_exists_cb, conn=conn)
+        mock_impl.assert_called_once()
+        engine.begin.assert_not_called()
 
-    def test_without_conn(self, odds_mod) -> None:
+    def test_without_conn(self, odds_mod, mocker: MockerFixture) -> None:
         """conn が提供されていない場合は engine.begin を使用."""
+        mock_impl = mocker.patch.object(odds_mod, "_upsert_odds_impl")
         engine = MagicMock()
         mock_conn = MagicMock()
         engine.begin.return_value.__enter__ = MagicMock(return_value=mock_conn)
         engine.begin.return_value.__exit__ = MagicMock(return_value=False)
         race_exists_cb = MagicMock(return_value=True)
         rows = [{"race_id": "R1"}]
-        with patch.object(odds_mod, "_upsert_odds_impl") as mock_impl:
-            odds_mod.upsert_odds_batch(engine, rows, race_exists_cb)
-            mock_impl.assert_called_once()
-            engine.begin.assert_called_once()
+        odds_mod.upsert_odds_batch(engine, rows, race_exists_cb)
+        mock_impl.assert_called_once()
+        engine.begin.assert_called_once()
 
 
 # =============================================================================
@@ -269,8 +272,14 @@ class TestUpsertOddsWinHistoryImpl:
         odds_mod._upsert_odds_win_history_impl(conn, [])
         conn.execute.assert_not_called()
 
-    def test_normal_rows(self, odds_mod) -> None:
+    def test_normal_rows(self, odds_mod, mocker: MockerFixture) -> None:
         """正常な行で conn.execute が呼ばれる."""
+        mocker.patch.object(odds_mod, "_get_existing_race_ids", return_value={"R1"})
+        mocker.patch.object(
+            odds_mod,
+            "_prepare_odds_win_history_rows",
+            return_value=[{"race_id": "R1"}],
+        )
         conn = MagicMock()
         rows = [
             {
@@ -281,14 +290,8 @@ class TestUpsertOddsWinHistoryImpl:
                 "race_date": "2025-06-15",
             }
         ]
-        with patch.object(odds_mod, "_get_existing_race_ids", return_value={"R1"}):
-            with patch.object(
-                odds_mod,
-                "_prepare_odds_win_history_rows",
-                return_value=[{"race_id": "R1"}],
-            ):
-                odds_mod._upsert_odds_win_history_impl(conn, rows)
-                conn.execute.assert_called_once()
+        odds_mod._upsert_odds_win_history_impl(conn, rows)
+        conn.execute.assert_called_once()
 
 
 # =============================================================================
@@ -304,31 +307,29 @@ class TestUpsertOddsWinHistoryBatch:
         odds_mod.upsert_odds_win_history_batch(engine, [], race_exists_cb)
         engine.begin.assert_not_called()
 
-    def test_with_conn(self, odds_mod) -> None:
+    def test_with_conn(self, odds_mod, mocker: MockerFixture) -> None:
         """conn が提供されている場合は engine.begin を使わない."""
+        mock_impl = mocker.patch.object(odds_mod, "_upsert_odds_win_history_impl")
         engine = MagicMock()
         conn = MagicMock()
         race_exists_cb = MagicMock(return_value=True)
         rows = [{"race_id": "R1"}]
-        with patch.object(odds_mod, "_upsert_odds_win_history_impl") as mock_impl:
-            odds_mod.upsert_odds_win_history_batch(
-                engine, rows, race_exists_cb, conn=conn
-            )
-            mock_impl.assert_called_once()
-            engine.begin.assert_not_called()
+        odds_mod.upsert_odds_win_history_batch(engine, rows, race_exists_cb, conn=conn)
+        mock_impl.assert_called_once()
+        engine.begin.assert_not_called()
 
-    def test_without_conn(self, odds_mod) -> None:
+    def test_without_conn(self, odds_mod, mocker: MockerFixture) -> None:
         """conn が提供されていない場合は engine.begin を使用."""
+        mock_impl = mocker.patch.object(odds_mod, "_upsert_odds_win_history_impl")
         engine = MagicMock()
         mock_conn = MagicMock()
         engine.begin.return_value.__enter__ = MagicMock(return_value=mock_conn)
         engine.begin.return_value.__exit__ = MagicMock(return_value=False)
         race_exists_cb = MagicMock(return_value=True)
         rows = [{"race_id": "R1"}]
-        with patch.object(odds_mod, "_upsert_odds_win_history_impl") as mock_impl:
-            odds_mod.upsert_odds_win_history_batch(engine, rows, race_exists_cb)
-            mock_impl.assert_called_once()
-            engine.begin.assert_called_once()
+        odds_mod.upsert_odds_win_history_batch(engine, rows, race_exists_cb)
+        mock_impl.assert_called_once()
+        engine.begin.assert_called_once()
 
 
 # =============================================================================
@@ -343,8 +344,12 @@ class TestUpsertPayoutImpl:
         odds_mod._upsert_payout_impl(conn, [])
         conn.execute.assert_not_called()
 
-    def test_normal_rows(self, odds_mod) -> None:
+    def test_normal_rows(self, odds_mod, mocker: MockerFixture) -> None:
         """正常な行で conn.execute が呼ばれる."""
+        mocker.patch.object(odds_mod, "_get_existing_race_ids", return_value={"R1"})
+        mocker.patch.object(
+            odds_mod, "_prepare_payout_rows", return_value=[{"race_id": "R1"}]
+        )
         conn = MagicMock()
         rows = [
             {
@@ -354,12 +359,8 @@ class TestUpsertPayoutImpl:
                 "race_date": "2025-06-15",
             }
         ]
-        with patch.object(odds_mod, "_get_existing_race_ids", return_value={"R1"}):
-            with patch.object(
-                odds_mod, "_prepare_payout_rows", return_value=[{"race_id": "R1"}]
-            ):
-                odds_mod._upsert_payout_impl(conn, rows)
-                conn.execute.assert_called_once()
+        odds_mod._upsert_payout_impl(conn, rows)
+        conn.execute.assert_called_once()
 
 
 # =============================================================================
@@ -375,26 +376,26 @@ class TestUpsertPayoutBatch:
         odds_mod.upsert_payout_batch(engine, [], race_exists_cb)
         engine.begin.assert_not_called()
 
-    def test_with_conn(self, odds_mod) -> None:
+    def test_with_conn(self, odds_mod, mocker: MockerFixture) -> None:
         """conn が提供されている場合は engine.begin を使わない."""
+        mock_impl = mocker.patch.object(odds_mod, "_upsert_payout_impl")
         engine = MagicMock()
         conn = MagicMock()
         race_exists_cb = MagicMock(return_value=True)
         rows = [{"race_id": "R1"}]
-        with patch.object(odds_mod, "_upsert_payout_impl") as mock_impl:
-            odds_mod.upsert_payout_batch(engine, rows, race_exists_cb, conn=conn)
-            mock_impl.assert_called_once()
-            engine.begin.assert_not_called()
+        odds_mod.upsert_payout_batch(engine, rows, race_exists_cb, conn=conn)
+        mock_impl.assert_called_once()
+        engine.begin.assert_not_called()
 
-    def test_without_conn(self, odds_mod) -> None:
+    def test_without_conn(self, odds_mod, mocker: MockerFixture) -> None:
         """conn が提供されていない場合は engine.begin を使用."""
+        mock_impl = mocker.patch.object(odds_mod, "_upsert_payout_impl")
         engine = MagicMock()
         mock_conn = MagicMock()
         engine.begin.return_value.__enter__ = MagicMock(return_value=mock_conn)
         engine.begin.return_value.__exit__ = MagicMock(return_value=False)
         race_exists_cb = MagicMock(return_value=True)
         rows = [{"race_id": "R1"}]
-        with patch.object(odds_mod, "_upsert_payout_impl") as mock_impl:
-            odds_mod.upsert_payout_batch(engine, rows, race_exists_cb)
-            mock_impl.assert_called_once()
-            engine.begin.assert_called_once()
+        odds_mod.upsert_payout_batch(engine, rows, race_exists_cb)
+        mock_impl.assert_called_once()
+        engine.begin.assert_called_once()

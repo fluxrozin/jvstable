@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from tests.helpers import pad, sjis
 from jvstable.parsers import (
     parse_bn,
     parse_br,
@@ -28,14 +29,6 @@ from jvstable.parsers import (
 )
 
 
-def _sjis(s: str) -> bytes:
-    return s.encode("shift_jis")
-
-
-def _pad(length: int, char: str = " ") -> bytes:
-    return _sjis(char * length)
-
-
 def test_parse_um_minimal() -> None:
     """parse_um: 最小限の UM バイト列で horse_cd / horse_name / birth_date が取れる."""
     # UM レコード1609バイト: 競走馬マスタフル対応のため 1607 バイト以上必要
@@ -45,7 +38,7 @@ def test_parse_um_minimal() -> None:
     base[3:11] = b"20240101"
     base[11:21] = b"1234567890"  # horse_cd (0-based 11)
     base[38:46] = b"19900501"  # birth_date (仕様位置39 → 0-based 38)
-    base[46:82] = _sjis("サンプル馬").ljust(36)  # 馬名 (仕様位置47 → 0-based 46)
+    base[46:82] = sjis("サンプル馬").ljust(36)  # 馬名 (仕様位置47 → 0-based 46)
     data = bytes(base)
     result = parse_um(data)
     assert result is not None
@@ -63,7 +56,7 @@ def test_parse_um_deletion_type() -> None:
     base[11:21] = b"1234567890"
     base[21:22] = b"0"  # 位置22 DelKubun 0:現役
     base[38:46] = b"19900501"
-    base[46:82] = _sjis("サンプル馬").ljust(36)
+    base[46:82] = sjis("サンプル馬").ljust(36)
     data = bytes(base)
     result = parse_um(data)
     assert result is not None
@@ -76,7 +69,7 @@ def test_parse_um_deletion_type() -> None:
 
 def test_parse_um_wrong_spec_returns_none() -> None:
     """parse_um: record_spec が UM でない場合は None."""
-    data = b"RA" + b"1" + b"20240101" + _pad(1000)
+    data = b"RA" + b"1" + b"20240101" + pad(1000)
     assert parse_um(data) is None
 
 
@@ -95,7 +88,7 @@ def test_parse_ks_minimal() -> None:
     base[3:11] = b"20240101"
     base[11:16] = b"01234"  # jockey_cd
     base[34:42] = b"19900815"  # birth_date
-    base[42:76] = _sjis("山田 太郎").ljust(34)
+    base[42:76] = sjis("山田 太郎").ljust(34)
     data = bytes(base)
     result = parse_ks(data)
     assert result is not None
@@ -114,17 +107,17 @@ def test_parse_ks_all_fields() -> None:
     base[17:25] = b"20150401"  # issue_date
     base[25:33] = b"00000000"  # deletion_date (未抹消)
     base[33:41] = b"19920820"  # birth_date
-    base[41:75] = _sjis("武 豊").ljust(34)  # jockey_name
-    base[109:139] = _sjis("タケユタカ").ljust(30)  # jockey_name_kana
-    base[139:147] = _sjis("武").ljust(8)  # jockey_short_name
+    base[41:75] = sjis("武 豊").ljust(34)  # jockey_name
+    base[109:139] = sjis("タケユタカ").ljust(30)  # jockey_name_kana
+    base[139:147] = sjis("武").ljust(8)  # jockey_short_name
     base[147:227] = b"Yutaka Take".ljust(80)  # jockey_name_eng
     base[227:228] = b"1"  # gender_cd
     base[228:229] = b"1"  # license_cd
     base[229:230] = b"0"  # apprentice_cd
     base[230:231] = b"1"  # region_cd (東西)
-    base[231:251] = _sjis("関西").ljust(20)  # invitation_area
+    base[231:251] = sjis("関西").ljust(20)  # invitation_area
     base[251:256] = b"00123"  # trainer_cd
-    base[256:264] = _sjis("佐藤").ljust(8)  # trainer_short_name
+    base[256:264] = sjis("佐藤").ljust(8)  # trainer_short_name
     data = bytes(base)
     result = parse_ks(data)
     assert result is not None
@@ -162,7 +155,7 @@ def test_parse_ks_all_fields() -> None:
 
 def test_parse_ks_wrong_spec_returns_none() -> None:
     """parse_ks: record_spec が KS でない場合は None."""
-    data = b"UM" + b"1" + b"20240101" + _pad(250)
+    data = b"UM" + b"1" + b"20240101" + pad(250)
     assert parse_ks(data) is None
 
 
@@ -175,7 +168,7 @@ def test_parse_ch_minimal() -> None:
     base[3:11] = b"20240101"
     base[11:16] = b"99999"  # trainer_cd
     base[34:42] = b"19600301"  # birth_date
-    base[42:76] = _sjis("鈴木 一郎").ljust(34)
+    base[42:76] = sjis("鈴木 一郎").ljust(34)
     data = bytes(base)
     result = parse_ch(data)
     assert result is not None
@@ -194,9 +187,9 @@ def test_parse_ch_all_fields() -> None:
     base[17:25] = b"19900401"  # issue_date
     base[25:33] = b"00000000"  # deletion_date
     base[33:41] = b"19550810"  # birth_date
-    base[41:75] = _sjis("藤原 英明").ljust(34)  # trainer_name
-    base[75:105] = _sjis("フジワラヒデアキ").ljust(30)  # trainer_name_kana
-    base[105:113] = _sjis("藤原").ljust(8)  # trainer_short_name
+    base[41:75] = sjis("藤原 英明").ljust(34)  # trainer_name
+    base[75:105] = sjis("フジワラヒデアキ").ljust(30)  # trainer_name_kana
+    base[105:113] = sjis("藤原").ljust(8)  # trainer_short_name
     base[113:193] = b"Hideaki Fujiwara".ljust(80)  # trainer_name_eng
     base[194:195] = b"1"  # region_cd (TozaiCD 東西)
     data = bytes(base)
@@ -229,7 +222,7 @@ def test_parse_bn_minimal() -> None:
     base[2:3] = b"1"
     base[3:11] = b"20240101"
     base[11:17] = b"123456"  # owner_cd (6)
-    base[82:146] = _sjis("有限会社サンプル").ljust(64)  # owner_name 位置82, 64
+    base[82:146] = sjis("有限会社サンプル").ljust(64)  # owner_name 位置82, 64
     data = bytes(base)
     result = parse_bn(data)
     assert result is not None
@@ -244,11 +237,11 @@ def test_parse_bn_full() -> None:
     base[2:3] = b"1"
     base[3:11] = b"20240101"
     base[11:17] = b"999888"  # owner_cd
-    base[17:81] = _sjis("有限会社テスト馬主").ljust(64)  # owner_name_co 位置18, 64
-    base[81:145] = _sjis("テスト馬主").ljust(64)  # owner_name 位置82, 64
-    base[145:195] = _sjis("テストバヌシ").ljust(50)  # owner_name_kana 位置146, 50
+    base[17:81] = sjis("有限会社テスト馬主").ljust(64)  # owner_name_co 位置18, 64
+    base[81:145] = sjis("テスト馬主").ljust(64)  # owner_name 位置82, 64
+    base[145:195] = sjis("テストバヌシ").ljust(50)  # owner_name_kana 位置146, 50
     base[195:295] = b"Test Owner Co.".ljust(100)  # owner_name_eng 位置196, 100
-    base[295:355] = _sjis("青・白").ljust(60)  # racing_colors 位置296, 60
+    base[295:355] = sjis("青・白").ljust(60)  # racing_colors 位置296, 60
     base[355:359] = b"2024"  # HonRuikei[0] set_year
     base[359:369] = b"1111111111"  # hon_syokin_total
     base[369:379] = b"2222222222"  # fuka_syokin
@@ -283,7 +276,7 @@ def test_parse_br_minimal() -> None:
     base[2:3] = b"1"
     base[3:11] = b"20240101"
     base[11:19] = b"12345678"  # breeder_cd (8桁)
-    base[91:163] = _sjis("テスト牧場").ljust(72)  # breeder_name (0-based 91, 72バイト)
+    base[91:163] = sjis("テスト牧場").ljust(72)  # breeder_name (0-based 91, 72バイト)
     data = bytes(base)
     result = parse_br(data)
     assert result is not None
@@ -302,13 +295,13 @@ def test_parse_br_full() -> None:
     base[2:3] = b"1"
     base[3:11] = b"20240101"
     base[11:19] = b"87654321"  # breeder_cd
-    base[19:91] = _sjis("有限会社テスト牧場").ljust(
+    base[19:91] = sjis("有限会社テスト牧場").ljust(
         72
     )  # breeder_name_co (0-based 19, 72)
-    base[91:163] = _sjis("テスト牧場").ljust(72)  # breeder_name
-    base[163:235] = _sjis("テストボクジョウ").ljust(72)  # breeder_name_kana
+    base[91:163] = sjis("テスト牧場").ljust(72)  # breeder_name
+    base[163:235] = sjis("テストボクジョウ").ljust(72)  # breeder_name_kana
     base[235:403] = b"Test Farm Co.".ljust(168)  # breeder_name_eng
-    base[403:423] = _sjis("北海道").ljust(20)  # address
+    base[403:423] = sjis("北海道").ljust(20)  # address
     # HonRuikei[0]: 本年
     base[423:427] = b"2024"  # set_year
     base[427:437] = b"1234567890"  # hon_syokin_total
@@ -455,7 +448,7 @@ def test_parse_record_routes_um() -> None:
     base[3:11] = b"20240101"
     base[11:21] = b"9999888777"
     base[39:47] = b"20100401"
-    base[47:83] = _sjis("ルーティング馬").ljust(36)
+    base[47:83] = sjis("ルーティング馬").ljust(36)
     data = bytes(base)
     result = parse_record(data)
     assert result is not None
@@ -468,7 +461,7 @@ def test_parse_record_routes_ks() -> None:
     base = bytearray(4173)
     base[0:2] = b"KS"
     base[11:16] = b"11111"
-    base[42:76] = _sjis("騎手名").ljust(34)
+    base[42:76] = sjis("騎手名").ljust(34)
     data = bytes(base)
     result = parse_record(data)
     assert result is not None
@@ -478,7 +471,7 @@ def test_parse_record_routes_ks() -> None:
 
 def test_parse_record_unknown_spec_returns_none() -> None:
     """parse_record: 未対応の record_spec は None."""
-    data = b"XX" + b"1" + b"20240101" + _pad(100)
+    data = b"XX" + b"1" + b"20240101" + pad(100)
     assert parse_record(data) is None
 
 
@@ -503,7 +496,7 @@ def test_parse_cs_minimal() -> None:
 
 def test_parse_cs_wrong_spec_returns_none() -> None:
     """parse_cs: record_spec が CS でない場合は None."""
-    data = b"RA" + b"1" + b"20240101" + _pad(50)
+    data = b"RA" + b"1" + b"20240101" + pad(50)
     assert parse_cs(data) is None
 
 
@@ -556,7 +549,7 @@ def test_parse_hc_minimal() -> None:
 
 def test_parse_hc_wrong_spec_returns_none() -> None:
     """parse_hc: record_spec が HC でない場合は None."""
-    data = b"WC" + b"1" + b"20240101" + _pad(60)
+    data = b"WC" + b"1" + b"20240101" + pad(60)
     assert parse_hc(data) is None
 
 
@@ -649,13 +642,13 @@ def test_parse_se_minimal() -> None:
     base[27:28] = b"3"  # bracket_number
     base[28:30] = b"07"  # horse_number (Umaban 2 bytes)
     base[30:40] = b"1234567890"  # horse_cd (KettoNum)
-    base[40:76] = _sjis("サンプル馬").ljust(36)  # horse_name
+    base[40:76] = sjis("サンプル馬").ljust(36)  # horse_name
     base[85:90] = b"99999"  # trainer_cd
-    base[90:98] = _sjis("調教師").ljust(8)  # trainer_short_name
+    base[90:98] = sjis("調教師").ljust(8)  # trainer_short_name
     base[296:301] = b"01234"  # jockey_cd
-    base[306:314] = _sjis("騎手略").ljust(8)  # jockey_short_name
+    base[306:314] = sjis("騎手略").ljust(8)  # jockey_short_name
     base[98:104] = b"123456"  # owner_cd
-    base[104:168] = _sjis("馬主名").ljust(64)  # owner_name
+    base[104:168] = sjis("馬主名").ljust(64)  # owner_name
     data = bytes(base)
     result = parse_se(data)
     assert result is not None
@@ -1047,13 +1040,13 @@ def test_parse_o3_minimal() -> None:
 
 def test_parse_o3_wrong_spec_returns_none() -> None:
     """parse_o3: record_spec が O3 でない場合は None."""
-    data = b"O1" + b"1" + b"20240101" + _pad(2700)
+    data = b"O1" + b"1" + b"20240101" + pad(2700)
     assert parse_o3(data) is None
 
 
 def test_parse_o3_too_short() -> None:
     """parse_o3: 長さ不足で None."""
-    data = b"O3" + b"1" + b"20240101" + _pad(100)
+    data = b"O3" + b"1" + b"20240101" + pad(100)
     assert parse_o3(data) is None
 
 
@@ -1084,13 +1077,13 @@ def test_parse_o4_minimal() -> None:
 
 def test_parse_o4_wrong_spec_returns_none() -> None:
     """parse_o4: record_spec が O4 でない場合は None."""
-    data = b"O1" + b"1" + b"20240101" + _pad(4100)
+    data = b"O1" + b"1" + b"20240101" + pad(4100)
     assert parse_o4(data) is None
 
 
 def test_parse_o4_too_short() -> None:
     """parse_o4: 長さ不足で None."""
-    data = b"O4" + b"1" + b"20240101" + _pad(100)
+    data = b"O4" + b"1" + b"20240101" + pad(100)
     assert parse_o4(data) is None
 
 
@@ -1121,13 +1114,13 @@ def test_parse_o5_minimal() -> None:
 
 def test_parse_o5_wrong_spec_returns_none() -> None:
     """parse_o5: record_spec が O5 でない場合は None."""
-    data = b"O1" + b"1" + b"20240101" + _pad(12400)
+    data = b"O1" + b"1" + b"20240101" + pad(12400)
     assert parse_o5(data) is None
 
 
 def test_parse_o5_too_short() -> None:
     """parse_o5: 長さ不足で None."""
-    data = b"O5" + b"1" + b"20240101" + _pad(100)
+    data = b"O5" + b"1" + b"20240101" + pad(100)
     assert parse_o5(data) is None
 
 
@@ -1158,13 +1151,13 @@ def test_parse_o6_minimal() -> None:
 
 def test_parse_o6_wrong_spec_returns_none() -> None:
     """parse_o6: record_spec が O6 でない場合は None."""
-    data = b"O1" + b"1" + b"20240101" + _pad(73600)
+    data = b"O1" + b"1" + b"20240101" + pad(73600)
     assert parse_o6(data) is None
 
 
 def test_parse_o6_too_short() -> None:
     """parse_o6: 長さ不足で None."""
-    data = b"O6" + b"1" + b"20240101" + _pad(100)
+    data = b"O6" + b"1" + b"20240101" + pad(100)
     assert parse_o6(data) is None
 
 
@@ -1205,13 +1198,13 @@ def test_parse_dm_minimal() -> None:
 
 def test_parse_dm_wrong_spec_returns_none() -> None:
     """parse_dm: record_spec が DM でない場合は None."""
-    data = b"TM" + b"1" + b"20240101" + _pad(310)
+    data = b"TM" + b"1" + b"20240101" + pad(310)
     assert parse_dm(data) is None
 
 
 def test_parse_dm_too_short() -> None:
     """parse_dm: 長さ不足で None."""
-    data = b"DM" + b"1" + b"20240101" + _pad(50)
+    data = b"DM" + b"1" + b"20240101" + pad(50)
     assert parse_dm(data) is None
 
 
@@ -1275,13 +1268,13 @@ def test_parse_tm_minimal() -> None:
 
 def test_parse_tm_wrong_spec_returns_none() -> None:
     """parse_tm: record_spec が TM でない場合は None."""
-    data = b"DM" + b"1" + b"20240101" + _pad(150)
+    data = b"DM" + b"1" + b"20240101" + pad(150)
     assert parse_tm(data) is None
 
 
 def test_parse_tm_too_short() -> None:
     """parse_tm: 長さ不足で None."""
-    data = b"TM" + b"1" + b"20240101" + _pad(50)
+    data = b"TM" + b"1" + b"20240101" + pad(50)
     assert parse_tm(data) is None
 
 

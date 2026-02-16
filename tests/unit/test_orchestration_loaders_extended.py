@@ -7,7 +7,9 @@ from __future__ import annotations
 
 from datetime import date
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
+
+from pytest_mock import MockerFixture
 
 from jvstable.orchestration.phase_loaders._config import ExecutionContext, LoadConfig
 from tests.helpers import make_dump_result
@@ -56,22 +58,20 @@ def _make_config(
 class TestLoadPedigreePhase:
     """load_pedigree_phase のテスト（BLOD → BLDN 2 段階取得）."""
 
-    @patch(
-        "jvstable.orchestration.phase_loaders.pedigree.set_etl_watermark",
-    )
-    @patch(
-        "jvstable.orchestration.phase_loaders.pedigree.save_progress_run",
-    )
-    @patch(
-        "jvstable.orchestration.phase_loaders.pedigree.load_progress",
-        return_value={},
-    )
-    def test_no_data_returns_metrics(
-        self, mock_progress: MagicMock, mock_save: MagicMock, mock_wm: MagicMock
-    ) -> None:
+    def test_no_data_returns_metrics(self, mocker: MockerFixture) -> None:
         """BLOD/BLDN 両方データなしのときメトリクス辞書を返す."""
         from jvstable.orchestration.phase_loaders.pedigree import load_pedigree_phase
 
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.pedigree.set_etl_watermark",
+        )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.pedigree.save_progress_run",
+        )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.pedigree.load_progress",
+            return_value={},
+        )
         api = MagicMock()
         api.dump_data.return_value = make_dump_result(read_count=0)
         config = _make_config(api=api, phase="pedigree")
@@ -81,22 +81,20 @@ class TestLoadPedigreePhase:
         # BLOD と BLDN の 2 回ダンプが試行される
         assert api.dump_data.call_count == 2
 
-    @patch(
-        "jvstable.orchestration.phase_loaders.pedigree.set_etl_watermark",
-    )
-    @patch(
-        "jvstable.orchestration.phase_loaders.pedigree.save_progress_run",
-    )
-    @patch(
-        "jvstable.orchestration.phase_loaders.pedigree.load_progress",
-        return_value={},
-    )
-    def test_with_data_calls_read_and_save_twice(
-        self, mock_progress: MagicMock, mock_save: MagicMock, mock_wm: MagicMock
-    ) -> None:
+    def test_with_data_calls_read_and_save_twice(self, mocker: MockerFixture) -> None:
         """BLOD/BLDN 両方にデータがあるとき read_and_save_data が 2 回呼ばれる."""
         from jvstable.orchestration.phase_loaders.pedigree import load_pedigree_phase
 
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.pedigree.set_etl_watermark",
+        )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.pedigree.save_progress_run",
+        )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.pedigree.load_progress",
+            return_value={},
+        )
         api = MagicMock()
         api.dump_data.return_value = make_dump_result(
             read_count=5, output_path="pedigree.jsonl"
@@ -105,8 +103,8 @@ class TestLoadPedigreePhase:
         ctx = ExecutionContext(read_and_save_data=read_and_save)
         config = _make_config(api=api, phase="pedigree", ctx=ctx)
 
-        with patch("os.path.exists", return_value=False):
-            result = load_pedigree_phase(config, 0.0)
+        mocker.patch("os.path.exists", return_value=False)
+        result = load_pedigree_phase(config, 0.0)
         assert result is not None
         # BLOD + BLDN で 2 回呼ばれる
         assert read_and_save.call_count == 2
@@ -117,22 +115,20 @@ class TestLoadPedigreePhase:
         second_call_opts = read_and_save.call_args_list[1][0][0]
         assert second_call_opts.current_dataspec == "BLDN"
 
-    @patch(
-        "jvstable.orchestration.phase_loaders.pedigree.set_etl_watermark",
-    )
-    @patch(
-        "jvstable.orchestration.phase_loaders.pedigree.save_progress_run",
-    )
-    @patch(
-        "jvstable.orchestration.phase_loaders.pedigree.load_progress",
-        return_value={},
-    )
-    def test_blod_only_data(
-        self, mock_progress: MagicMock, mock_save: MagicMock, mock_wm: MagicMock
-    ) -> None:
+    def test_blod_only_data(self, mocker: MockerFixture) -> None:
         """BLOD のみデータがある場合でも正常終了する."""
         from jvstable.orchestration.phase_loaders.pedigree import load_pedigree_phase
 
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.pedigree.set_etl_watermark",
+        )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.pedigree.save_progress_run",
+        )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.pedigree.load_progress",
+            return_value={},
+        )
         api = MagicMock()
         blod_result = make_dump_result(read_count=3, output_path="blod.jsonl")
         bldn_result = make_dump_result(read_count=0)
@@ -141,54 +137,52 @@ class TestLoadPedigreePhase:
         ctx = ExecutionContext(read_and_save_data=read_and_save)
         config = _make_config(api=api, phase="pedigree", ctx=ctx)
 
-        with patch("os.path.exists", return_value=False):
-            result = load_pedigree_phase(config, 0.0)
+        mocker.patch("os.path.exists", return_value=False)
+        result = load_pedigree_phase(config, 0.0)
         assert result is not None
         # BLOD のみ処理
         read_and_save.assert_called_once()
         opts = read_and_save.call_args[0][0]
         assert opts.current_dataspec == "BLOD"
 
-    @patch(
-        "jvstable.orchestration.phase_loaders.pedigree.set_etl_watermark",
-    )
-    @patch(
-        "jvstable.orchestration.phase_loaders.pedigree.save_progress_run",
-    )
-    @patch(
-        "jvstable.orchestration.phase_loaders.pedigree.load_progress",
-        return_value={},
-    )
     def test_dump_error_both_streams_returns_metrics(
-        self, mock_progress: MagicMock, mock_save: MagicMock, mock_wm: MagicMock
+        self, mocker: MockerFixture
     ) -> None:
         """BLOD/BLDN 両方でダンプエラー時もメトリクスを返す."""
         from jvstable.orchestration.phase_loaders.pedigree import load_pedigree_phase
 
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.pedigree.set_etl_watermark",
+        )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.pedigree.save_progress_run",
+        )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.pedigree.load_progress",
+            return_value={},
+        )
         api = MagicMock()
         api.dump_data.side_effect = RuntimeError("dump error")
         config = _make_config(api=api, phase="pedigree")
-        with patch("os.path.exists", return_value=False):
-            result = load_pedigree_phase(config, 0.0)
+        mocker.patch("os.path.exists", return_value=False)
+        result = load_pedigree_phase(config, 0.0)
         assert result is not None
         assert result["phase"] == "pedigree"
 
-    @patch(
-        "jvstable.orchestration.phase_loaders.pedigree.set_etl_watermark",
-    )
-    @patch(
-        "jvstable.orchestration.phase_loaders.pedigree.save_progress_run",
-    )
-    @patch(
-        "jvstable.orchestration.phase_loaders.pedigree.load_progress",
-        return_value={},
-    )
-    def test_blod_error_bldn_ok(
-        self, mock_progress: MagicMock, mock_save: MagicMock, mock_wm: MagicMock
-    ) -> None:
+    def test_blod_error_bldn_ok(self, mocker: MockerFixture) -> None:
         """BLOD がエラーでも BLDN で処理を継続する."""
         from jvstable.orchestration.phase_loaders.pedigree import load_pedigree_phase
 
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.pedigree.set_etl_watermark",
+        )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.pedigree.save_progress_run",
+        )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.pedigree.load_progress",
+            return_value={},
+        )
         api = MagicMock()
         bldn_result = make_dump_result(read_count=5, output_path="bldn.jsonl")
         api.dump_data.side_effect = [RuntimeError("blod error"), bldn_result]
@@ -196,8 +190,8 @@ class TestLoadPedigreePhase:
         ctx = ExecutionContext(read_and_save_data=read_and_save)
         config = _make_config(api=api, phase="pedigree", ctx=ctx)
 
-        with patch("os.path.exists", return_value=False):
-            result = load_pedigree_phase(config, 0.0)
+        mocker.patch("os.path.exists", return_value=False)
+        result = load_pedigree_phase(config, 0.0)
         assert result is not None
         # BLDN のみ処理
         read_and_save.assert_called_once()
@@ -213,22 +207,20 @@ class TestLoadPedigreePhase:
 class TestLoadMiningPhase:
     """load_mining_phase のテスト."""
 
-    @patch(
-        "jvstable.orchestration.phase_loaders.mining.flush_mining_missing",
-    )
-    @patch(
-        "jvstable.orchestration.phase_loaders.mining.save_progress_run",
-    )
-    @patch(
-        "jvstable.orchestration.phase_loaders.mining.load_progress",
-        return_value={},
-    )
-    def test_no_data_returns_metrics(
-        self, mock_progress: MagicMock, mock_save: MagicMock, mock_flush: MagicMock
-    ) -> None:
+    def test_no_data_returns_metrics(self, mocker: MockerFixture) -> None:
         """データなしのときメトリクス辞書を返す."""
         from jvstable.orchestration.phase_loaders.mining import load_mining_phase
 
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.mining.flush_mining_missing",
+        )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.mining.save_progress_run",
+        )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.mining.load_progress",
+            return_value={},
+        )
         api = MagicMock()
         api.dump_data.return_value = make_dump_result(read_count=0)
         config = _make_config(api=api, phase="mining")
@@ -236,22 +228,20 @@ class TestLoadMiningPhase:
         assert result is not None
         assert result["phase"] == "mining"
 
-    @patch(
-        "jvstable.orchestration.phase_loaders.mining.flush_mining_missing",
-    )
-    @patch(
-        "jvstable.orchestration.phase_loaders.mining.save_progress_run",
-    )
-    @patch(
-        "jvstable.orchestration.phase_loaders.mining.load_progress",
-        return_value={},
-    )
-    def test_with_data_calls_read_and_save(
-        self, mock_progress: MagicMock, mock_save: MagicMock, mock_flush: MagicMock
-    ) -> None:
+    def test_with_data_calls_read_and_save(self, mocker: MockerFixture) -> None:
         """データがあるとき read_and_save_data が呼ばれる."""
         from jvstable.orchestration.phase_loaders.mining import load_mining_phase
 
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.mining.flush_mining_missing",
+        )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.mining.save_progress_run",
+        )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.mining.load_progress",
+            return_value={},
+        )
         api = MagicMock()
         api.dump_data.return_value = make_dump_result(
             read_count=5, output_path="mining.jsonl"
@@ -259,32 +249,30 @@ class TestLoadMiningPhase:
         read_and_save = MagicMock()
         ctx = ExecutionContext(read_and_save_data=read_and_save)
         config = _make_config(api=api, phase="mining", ctx=ctx)
-        with patch("os.path.exists", return_value=False):
-            result = load_mining_phase(config, 0.0)
+        mocker.patch("os.path.exists", return_value=False)
+        result = load_mining_phase(config, 0.0)
         assert result is not None
         read_and_save.assert_called_once()
 
-    @patch(
-        "jvstable.orchestration.phase_loaders.mining.flush_mining_missing",
-    )
-    @patch(
-        "jvstable.orchestration.phase_loaders.mining.save_progress_run",
-    )
-    @patch(
-        "jvstable.orchestration.phase_loaders.mining.load_progress",
-        return_value={},
-    )
-    def test_dump_error_returns_metrics(
-        self, mock_progress: MagicMock, mock_save: MagicMock, mock_flush: MagicMock
-    ) -> None:
+    def test_dump_error_returns_metrics(self, mocker: MockerFixture) -> None:
         """ダンプエラー時もメトリクスを返す."""
         from jvstable.orchestration.phase_loaders.mining import load_mining_phase
 
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.mining.flush_mining_missing",
+        )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.mining.save_progress_run",
+        )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.mining.load_progress",
+            return_value={},
+        )
         api = MagicMock()
         api.dump_data.side_effect = RuntimeError("dump error")
         config = _make_config(api=api, phase="mining")
-        with patch("os.path.exists", return_value=False):
-            result = load_mining_phase(config, 0.0)
+        mocker.patch("os.path.exists", return_value=False)
+        result = load_mining_phase(config, 0.0)
         assert result is not None
         assert result["phase"] == "mining"
 
@@ -297,19 +285,17 @@ class TestLoadMiningPhase:
 class TestLoadOddsPhase:
     """load_odds_phase のテスト."""
 
-    @patch(
-        "jvstable.orchestration.phase_loaders.odds.flush_missing_race_id_summary",
-    )
-    @patch(
-        "jvstable.orchestration.phase_loaders.odds.load_progress",
-        return_value={},
-    )
-    def test_calls_read_and_save(
-        self, mock_progress: MagicMock, mock_flush: MagicMock
-    ) -> None:
+    def test_calls_read_and_save(self, mocker: MockerFixture) -> None:
         """read_and_save_data が呼ばれる."""
         from jvstable.orchestration.phase_loaders.odds import load_odds_phase
 
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.odds.flush_missing_race_id_summary",
+        )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.odds.load_progress",
+            return_value={},
+        )
         read_and_save = MagicMock()
         ctx = ExecutionContext(read_and_save_data=read_and_save)
         config = _make_config(phase="odds", ctx=ctx, dump_file="odds.jsonl")
@@ -318,19 +304,17 @@ class TestLoadOddsPhase:
         assert result["phase"] == "odds"
         read_and_save.assert_called_once()
 
-    @patch(
-        "jvstable.orchestration.phase_loaders.odds.flush_missing_race_id_summary",
-    )
-    @patch(
-        "jvstable.orchestration.phase_loaders.odds.load_progress",
-        return_value={},
-    )
-    def test_without_ctx_no_error(
-        self, mock_progress: MagicMock, mock_flush: MagicMock
-    ) -> None:
+    def test_without_ctx_no_error(self, mocker: MockerFixture) -> None:
         """ctx が None でもエラーにならない."""
         from jvstable.orchestration.phase_loaders.odds import load_odds_phase
 
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.odds.flush_missing_race_id_summary",
+        )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.odds.load_progress",
+            return_value={},
+        )
         config = _make_config(phase="odds", dump_file="odds.jsonl")
         result = load_odds_phase(config, 0.0, 5, 0, "")
         assert result is not None
@@ -344,19 +328,17 @@ class TestLoadOddsPhase:
 class TestLoadRacesPhase:
     """load_races_phase のテスト."""
 
-    @patch(
-        "jvstable.orchestration.phase_loaders.races.clear_name_caches",
-    )
-    @patch(
-        "jvstable.orchestration.phase_loaders.races.load_progress",
-        return_value={},
-    )
-    def test_calls_read_and_save(
-        self, mock_progress: MagicMock, mock_clear: MagicMock
-    ) -> None:
+    def test_calls_read_and_save(self, mocker: MockerFixture) -> None:
         """read_and_save_data が呼ばれる."""
         from jvstable.orchestration.phase_loaders.races import load_races_phase
 
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.races.clear_name_caches",
+        )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.races.load_progress",
+            return_value={},
+        )
         read_and_save = MagicMock()
         load_aux = MagicMock()
         ctx = ExecutionContext(
@@ -369,19 +351,17 @@ class TestLoadRacesPhase:
         read_and_save.assert_called_once()
         load_aux.assert_called_once()
 
-    @patch(
-        "jvstable.orchestration.phase_loaders.races.clear_name_caches",
-    )
-    @patch(
-        "jvstable.orchestration.phase_loaders.races.load_progress",
-        return_value={},
-    )
-    def test_without_ctx_no_error(
-        self, mock_progress: MagicMock, mock_clear: MagicMock
-    ) -> None:
+    def test_without_ctx_no_error(self, mocker: MockerFixture) -> None:
         """ctx が None でもエラーにならない."""
         from jvstable.orchestration.phase_loaders.races import load_races_phase
 
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.races.clear_name_caches",
+        )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.races.load_progress",
+            return_value={},
+        )
         config = _make_config(phase="races", dump_file="races.jsonl")
         result = load_races_phase(config, 0.0, 10, 0, "")
         assert result is not None

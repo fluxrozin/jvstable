@@ -10,13 +10,10 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from dotenv import load_dotenv
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Connection, Engine
 
-# プロジェクトルートの.envファイルを読み込む
 _project_root = Path(__file__).parent.parent.parent.parent
-load_dotenv(dotenv_path=_project_root / ".env")
 
 # 既定のスキーマファイル（Phase 1 設計書 DDL）
 _DEFAULT_SCHEMA_PATH = _project_root / "schemas" / "init.sql"

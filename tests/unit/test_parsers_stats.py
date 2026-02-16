@@ -5,6 +5,7 @@ parse_ck() および内部関数のテストを行う。
 
 from __future__ import annotations
 
+from dirty_equals import IsPartialDict
 from jvstable.parsers.stats import (
     CK_SIZE_NEW,
     CK_SIZE_OLD,
@@ -217,10 +218,12 @@ class TestParseHorseSection:
     def test_running_style_keys(self) -> None:
         data = _build_ck_record()
         result = _parse_horse_section(data)
-        assert result["horse_running_style_front"] == 10
-        assert result["horse_running_style_stalker"] == 5
-        assert result["horse_running_style_closer"] == 3
-        assert result["horse_running_style_finisher"] == 1
+        assert result == IsPartialDict(
+            horse_running_style_front=10,
+            horse_running_style_stalker=5,
+            horse_running_style_closer=3,
+            horse_running_style_finisher=1,
+        )
 
     def test_race_count(self) -> None:
         data = _build_ck_record()
@@ -321,12 +324,14 @@ class TestParseCk:
         data = _build_ck_record(new_format=True)
         result = parse_ck(data)
         assert result is not None
-        assert result["record_spec"] == "CK"
-        assert result["horse_cd"] == "1234567890"
-        assert result["jockey_cd"] == "00001"
-        assert result["trainer_cd"] == "00002"
-        assert result["owner_cd"] == "000003"
-        assert result["breeder_cd"] == "00000004"
+        assert result == IsPartialDict(
+            record_spec="CK",
+            horse_cd="1234567890",
+            jockey_cd="00001",
+            trainer_cd="00002",
+            owner_cd="000003",
+            breeder_cd="00000004",
+        )
 
     def test_old_format_parses_successfully(self) -> None:
         data = _build_ck_record(new_format=False)
@@ -340,12 +345,14 @@ class TestParseCk:
         result = parse_ck(data)
         assert result is not None
         race_id = result["race_id"]
-        assert race_id["year"] == "2025"
-        assert race_id["month_day"] == "0601"
-        assert race_id["jyo_cd"] == "05"
-        assert race_id["kaiji"] == "03"
-        assert race_id["nichiji"] == "02"
-        assert race_id["race_num"] == "11"
+        assert race_id == IsPartialDict(
+            year="2025",
+            month_day="0601",
+            jyo_cd="05",
+            kaiji="03",
+            nichiji="02",
+            race_num="11",
+        )
 
     def test_jockey_section(self) -> None:
         data = _build_ck_record()

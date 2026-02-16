@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
+
+from pytest_mock import MockerFixture
 
 from jvstable.infra.database import (
     format_duration,
@@ -30,17 +32,17 @@ def test_get_db_connection_string() -> None:
     assert "myuser:mypass@db.example.com:5433/mydb" in s
 
 
-def test_get_test_database_name_default() -> None:
+def test_get_test_database_name_default(mocker: MockerFixture) -> None:
     """get_test_database_name: DB_NAME が jvstable_db のとき jvstable_db_test を返す."""
-    with patch.dict("os.environ", {"DB_NAME": "jvstable_db"}, clear=False):
-        name = get_test_database_name()
+    mocker.patch.dict("os.environ", {"DB_NAME": "jvstable_db"}, clear=False)
+    name = get_test_database_name()
     assert name == "jvstable_db_test"
 
 
-def test_get_test_database_name_from_env() -> None:
+def test_get_test_database_name_from_env(mocker: MockerFixture) -> None:
     """get_test_database_name: DB_NAME が設定されていればその値に _test を付ける."""
-    with patch.dict("os.environ", {"DB_NAME": "custom_db"}, clear=False):
-        name = get_test_database_name()
+    mocker.patch.dict("os.environ", {"DB_NAME": "custom_db"}, clear=False)
+    name = get_test_database_name()
     assert name == "custom_db_test"
 
 

@@ -13,6 +13,7 @@ from jvstable.cli._common import DAYS_10_YEARS, PROJECT_ROOT, add_log_file_handl
 from jvstable.data_loader import DataLoader
 from jvstable.exceptions import DatabaseConnectionError
 from jvstable.infra.database import refresh_all_statistics, run_sql_file
+from jvstable.orchestration.derived_columns import update_all_derived_columns
 from jvstable.orchestration.metrics import METRICS_PREFIX
 from jvstable.orchestration.progress import (
     clear_progress_run,
@@ -74,10 +75,13 @@ def _is_phase_stale(engine: Engine, start: date, end: date, phase: str) -> bool:
     return (count or 0) == 0
 
 
-def _apply_views_and_refresh_statistics(engine: Engine) -> None:
-    """ビュー定義の適用と統計マテリアライズドビューの更新を順に実行する.
+def _run_post_mining_tasks(engine: Engine) -> None:
+    """mining フェーズ完了後の後処理を順に実行する.
 
-    mining フェーズ完了後に自動呼び出しされる。
+    1. apply-views: ビュー・MV 定義を作成/更新
+    2. refresh-statistics: 統計 MV を最新化
+    3. refresh-derived: 派生カラムを未計算分のみ更新
+
     各ステップは独立して try/except し、一方が失敗しても他方は実行する。
     """
     # 1. apply-views: ビュー・MV 定義を作成/更新（DDL）
@@ -100,6 +104,22 @@ def _apply_views_and_refresh_statistics(engine: Engine) -> None:
     except Exception:
         logger.warning(
             "統計マテリアライズドビューの更新に失敗した",
+            exc_info=True,
+        )
+
+    # 3. refresh-derived: 派生カラムを未計算分のみ更新（force=False）
+    logger.info("派生カラム（未計算分）を更新しています...")
+    try:
+        results = update_all_derived_columns(engine, force=False)
+        total = sum(results.values())
+        logger.info(
+            "派生カラムの更新が完了した（合計 %s 件: %s）",
+            total,
+            ", ".join(f"{k}: {v}" for k, v in results.items()),
+        )
+    except Exception:
+        logger.warning(
+            "派生カラムの更新に失敗した",
             exc_info=True,
         )
 
@@ -255,10 +275,10 @@ def load_data(
         }
         logger.info("%s%s", METRICS_PREFIX, json.dumps(run_summary, ensure_ascii=False))
 
-        # mining フェーズ完了後: apply-views → refresh-statistics を自動実行
+        # mining フェーズ完了後: apply-views → refresh-statistics → refresh-derived を自動実行
         executed_phases = {p["phase"] for p in phase_results}
         if "mining" in executed_phases:
-            _apply_views_and_refresh_statistics(loader.engine)
+            _run_post_mining_tasks(loader.engine)
     except DatabaseConnectionError as e:
         logger.error("%s", e)
         raise SystemExit(1) from e

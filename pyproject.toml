@@ -6,7 +6,7 @@ readme = "README.md"
 authors = [
     { name = "fluxrozin", email = "fluxrozin@gmail.com" }
 ]
-requires-python = ">=3.12,<3.14"
+requires-python = ">=3.13,<3.14"
 dependencies = [
     "alembic>=1.18.3",
     "beautifulsoup4>=4.14.3",
@@ -25,7 +25,6 @@ dependencies = [
     "python-multipart>=0.0.22",
     "sqlalchemy>=2.0.46",
     "structlog>=25.5.0",
-    "typing-extensions>=4.15.0",
     "uvicorn>=0.30.0",
 ]
 
@@ -71,10 +70,33 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
+testpaths = ["tests"]
 markers = [
-    "integration",
+    "integration: 結合テスト（PostgreSQL 接続が必要）",
+    "anyio: 非同期テスト（anyio プラグイン提供）",
 ]
-addopts = "-n auto --dist worksteal"
+addopts = [
+    "-n", "auto",              # pytest-xdist: 並列実行
+    "--dist", "worksteal",     # pytest-xdist: ワークスティール分散
+    "--strict-markers",        # 未登録マーカーをエラーにする
+    "--tb=short",              # トレースバックを短縮表示
+]
+# pytest-timeout: ハングしたテストを強制終了
+timeout = 30
+timeout_method = "thread"
+
+[tool.coverage.run]
+source = ["src/jvstable"]
+omit = ["src/jvstable/admin_ui/templates/*"]
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 60
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "if __name__ == .__main__.",
+]
 
 [tool.uv]
 link-mode = "copy"

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from dirty_equals import IsPartialDict
+from tests.helpers import pad, sjis
+
 from jvstable.parsers import (
     parse_bn,
     parse_br,
@@ -30,14 +33,6 @@ from jvstable.parsers import (
 )
 
 
-def _sjis(s: str) -> bytes:
-    return s.encode("shift_jis")
-
-
-def _pad(length: int, char: str = " ") -> bytes:
-    return _sjis(char * length)
-
-
 def test_parse_um_minimal() -> None:
     """parse_um: 最小限の UM バイト列で horse_cd / horse_name / birth_date が取れる."""
     # UM レコード1609バイト: 競走馬マスタフル対応のため 1607 バイト以上必要
@@ -47,14 +42,16 @@ def test_parse_um_minimal() -> None:
     base[3:11] = b"20240101"
     base[11:21] = b"1234567890"  # horse_cd (0-based 11)
     base[38:46] = b"19900501"  # birth_date (仕様位置39 → 0-based 38)
-    base[46:82] = _sjis("サンプル馬").ljust(36)  # 馬名 (仕様位置47 → 0-based 46)
+    base[46:82] = sjis("サンプル馬").ljust(36)  # 馬名 (仕様位置47 → 0-based 46)
     data = bytes(base)
     result = parse_um(data)
     assert result is not None
-    assert result.get("horse_cd") == "1234567890"
+    assert result == IsPartialDict(
+        horse_cd="1234567890",
+        birth_date="1990-05-01",
+        jv_created_date="2024-01-01",
+    )
     assert "サンプル馬" in (result.get("horse_name") or "")
-    assert result.get("birth_date") == "1990-05-01"
-    assert result.get("jv_created_date") == "2024-01-01"
 
 
 def test_parse_um_deletion_type() -> None:
@@ -66,7 +63,7 @@ def test_parse_um_deletion_type() -> None:
     base[11:21] = b"1234567890"
     base[21:22] = b"0"  # 位置22 DelKubun 0:現役
     base[38:46] = b"19900501"
-    base[46:82] = _sjis("サンプル馬").ljust(36)
+    base[46:82] = sjis("サンプル馬").ljust(36)
     data = bytes(base)
     result = parse_um(data)
     assert result is not None
@@ -79,7 +76,7 @@ def test_parse_um_deletion_type() -> None:
 
 def test_parse_um_wrong_spec_returns_none() -> None:
     """parse_um: record_spec が UM でない場合は None."""
-    data = b"RA" + b"1" + b"20240101" + _pad(1000)
+    data = b"RA" + b"1" + b"20240101" + pad(1000)
     assert parse_um(data) is None
 
 
@@ -98,13 +95,15 @@ def test_parse_ks_minimal() -> None:
     base[3:11] = b"20240101"
     base[11:16] = b"01234"  # jockey_cd
     base[34:42] = b"19900815"  # birth_date
-    base[42:76] = _sjis("山田 太郎").ljust(34)
+    base[42:76] = sjis("山田 太郎").ljust(34)
     data = bytes(base)
     result = parse_ks(data)
     assert result is not None
-    assert result.get("jockey_cd") == "01234"
+    assert result == IsPartialDict(
+        jockey_cd="01234",
+        jv_created_date="2024-01-01",
+    )
     assert "山田" in (result.get("jockey_name") or "")
-    assert result.get("jv_created_date") == "2024-01-01"
 
 
 def test_parse_ks_all_fields() -> None:
@@ -118,55 +117,42 @@ def test_parse_ks_all_fields() -> None:
     base[17:25] = b"20150401"  # issue_date
     base[25:33] = b"00000000"  # deletion_date (未抹消)
     base[33:41] = b"19920820"  # birth_date
-    base[41:75] = _sjis("武 豊").ljust(34)  # jockey_name
-    base[109:139] = _sjis("タケユタカ").ljust(30)  # jockey_name_kana
-    base[139:147] = _sjis("武").ljust(8)  # jockey_short_name
+    base[41:75] = sjis("武 豊").ljust(34)  # jockey_name
+    base[109:139] = sjis("タケユタカ").ljust(30)  # jockey_name_kana
+    base[139:147] = sjis("武").ljust(8)  # jockey_short_name
     base[147:227] = b"Yutaka Take".ljust(80)  # jockey_name_eng
     base[227:228] = b"1"  # gender_cd
     base[228:229] = b"1"  # license_cd
     base[229:230] = b"0"  # apprentice_cd
     base[230:231] = b"1"  # region_cd (東西)
-    base[231:251] = _sjis("関西").ljust(20)  # invitation_area
+    base[231:251] = sjis("関西").ljust(20)  # invitation_area
     base[251:256] = b"00123"  # trainer_cd
-    base[256:264] = _sjis("佐藤").ljust(8)  # trainer_short_name
+    base[256:264] = sjis("佐藤").ljust(8)  # trainer_short_name
     data = bytes(base)
     result = parse_ks(data)
     assert result is not None
-    assert result["jockey_cd"] == "05678"
+    assert result == IsPartialDict(
+        jockey_cd="05678",
+        birth_date="1992-08-20",
+        gender_cd="1",
+        license_cd="1",
+        apprentice_cd="0",
+        region_cd="1",
+        trainer_cd="00123",
+        issue_date="2015-04-01",
+        deletion_type="0",
+    )
     assert "武" in (result.get("jockey_name") or "")
-    assert (
-        result.get("jockey_name_phonetic") is not None
-        and "タケ" in result["jockey_name_phonetic"]
-    )
-    assert (
-        result.get("jockey_short_name") is not None
-        and "武" in result["jockey_short_name"]
-    )
-    assert (
-        result.get("jockey_name_eng") is not None
-        and "Take" in result["jockey_name_eng"]
-    )
-    assert result.get("birth_date") == "1992-08-20"
-    assert result.get("gender_cd") == "1"
-    assert result.get("license_cd") == "1"
-    assert result.get("apprentice_cd") == "0"
-    assert result.get("region_cd") == "1"
-    assert (
-        result.get("invitation_area") is not None
-        and "関西" in result["invitation_area"]
-    )
-    assert result.get("trainer_cd") == "00123"
-    assert (
-        result.get("trainer_short_name") is not None
-        and "佐藤" in result["trainer_short_name"]
-    )
-    assert result.get("issue_date") == "2015-04-01"
-    assert result.get("deletion_type") == "0"
+    assert "タケ" in (result.get("jockey_name_phonetic") or "")
+    assert "武" in (result.get("jockey_short_name") or "")
+    assert "Take" in (result.get("jockey_name_eng") or "")
+    assert "関西" in (result.get("invitation_area") or "")
+    assert "佐藤" in (result.get("trainer_short_name") or "")
 
 
 def test_parse_ks_wrong_spec_returns_none() -> None:
     """parse_ks: record_spec が KS でない場合は None."""
-    data = b"UM" + b"1" + b"20240101" + _pad(250)
+    data = b"UM" + b"1" + b"20240101" + pad(250)
     assert parse_ks(data) is None
 
 
@@ -179,13 +165,15 @@ def test_parse_ch_minimal() -> None:
     base[3:11] = b"20240101"
     base[11:16] = b"99999"  # trainer_cd
     base[34:42] = b"19600301"  # birth_date
-    base[42:76] = _sjis("鈴木 一郎").ljust(34)
+    base[42:76] = sjis("鈴木 一郎").ljust(34)
     data = bytes(base)
     result = parse_ch(data)
     assert result is not None
-    assert result.get("trainer_cd") == "99999"
+    assert result == IsPartialDict(
+        trainer_cd="99999",
+        jv_created_date="2024-01-01",
+    )
     assert "鈴木" in (result.get("trainer_name") or "")
-    assert result.get("jv_created_date") == "2024-01-01"
 
 
 def test_parse_ch_all_fields() -> None:
@@ -199,32 +187,25 @@ def test_parse_ch_all_fields() -> None:
     base[17:25] = b"19900401"  # issue_date
     base[25:33] = b"00000000"  # deletion_date
     base[33:41] = b"19550810"  # birth_date
-    base[41:75] = _sjis("藤原 英明").ljust(34)  # trainer_name
-    base[75:105] = _sjis("フジワラヒデアキ").ljust(30)  # trainer_name_kana
-    base[105:113] = _sjis("藤原").ljust(8)  # trainer_short_name
+    base[41:75] = sjis("藤原 英明").ljust(34)  # trainer_name
+    base[75:105] = sjis("フジワラヒデアキ").ljust(30)  # trainer_name_kana
+    base[105:113] = sjis("藤原").ljust(8)  # trainer_short_name
     base[113:193] = b"Hideaki Fujiwara".ljust(80)  # trainer_name_eng
     base[194:195] = b"1"  # region_cd (TozaiCD 東西)
     data = bytes(base)
     result = parse_ch(data)
     assert result is not None
-    assert result["trainer_cd"] == "00123"
+    assert result == IsPartialDict(
+        trainer_cd="00123",
+        birth_date="1955-08-10",
+        region_cd="1",
+        issue_date="1990-04-01",
+        deletion_type="0",
+    )
     assert "藤原" in (result.get("trainer_name") or "")
-    assert (
-        result.get("trainer_name_phonetic") is not None
-        and "フジワラ" in result["trainer_name_phonetic"]
-    )
-    assert (
-        result.get("trainer_short_name") is not None
-        and "藤原" in result["trainer_short_name"]
-    )
-    assert (
-        result.get("trainer_name_eng") is not None
-        and "Fujiwara" in result["trainer_name_eng"]
-    )
-    assert result.get("birth_date") == "1955-08-10"
-    assert result.get("region_cd") == "1"
-    assert result.get("issue_date") == "1990-04-01"
-    assert result.get("deletion_type") == "0"
+    assert "フジワラ" in (result.get("trainer_name_phonetic") or "")
+    assert "藤原" in (result.get("trainer_short_name") or "")
+    assert "Fujiwara" in (result.get("trainer_name_eng") or "")
 
 
 def test_parse_bn_minimal() -> None:
@@ -234,13 +215,15 @@ def test_parse_bn_minimal() -> None:
     base[2:3] = b"1"
     base[3:11] = b"20240101"
     base[11:17] = b"123456"  # owner_cd (6)
-    base[82:146] = _sjis("有限会社サンプル").ljust(64)  # owner_name 位置82, 64
+    base[82:146] = sjis("有限会社サンプル").ljust(64)  # owner_name 位置82, 64
     data = bytes(base)
     result = parse_bn(data)
     assert result is not None
-    assert result.get("owner_cd") == "123456"
+    assert result == IsPartialDict(
+        owner_cd="123456",
+        jv_created_date="2024-01-01",
+    )
     assert "サンプル" in (result.get("owner_name") or "")
-    assert result.get("jv_created_date") == "2024-01-01"
 
 
 def test_parse_bn_full() -> None:
@@ -250,11 +233,11 @@ def test_parse_bn_full() -> None:
     base[2:3] = b"1"
     base[3:11] = b"20240101"
     base[11:17] = b"999888"  # owner_cd
-    base[17:81] = _sjis("有限会社テスト馬主").ljust(64)  # owner_name_co 位置18, 64
-    base[81:145] = _sjis("テスト馬主").ljust(64)  # owner_name 位置82, 64
-    base[145:195] = _sjis("テストバヌシ").ljust(50)  # owner_name_kana 位置146, 50
+    base[17:81] = sjis("有限会社テスト馬主").ljust(64)  # owner_name_co 位置18, 64
+    base[81:145] = sjis("テスト馬主").ljust(64)  # owner_name 位置82, 64
+    base[145:195] = sjis("テストバヌシ").ljust(50)  # owner_name_kana 位置146, 50
     base[195:295] = b"Test Owner Co.".ljust(100)  # owner_name_eng 位置196, 100
-    base[295:355] = _sjis("青・白").ljust(60)  # racing_colors 位置296, 60
+    base[295:355] = sjis("青・白").ljust(60)  # racing_colors 位置296, 60
     base[355:359] = b"2024"  # HonRuikei[0] set_year
     base[359:369] = b"1111111111"  # hon_syokin_total
     base[369:379] = b"2222222222"  # fuka_syokin
@@ -266,20 +249,22 @@ def test_parse_bn_full() -> None:
     data = bytes(base)
     result = parse_bn(data)
     assert result is not None
-    assert result.get("owner_cd") == "999888"
+    assert result == IsPartialDict(
+        owner_cd="999888",
+        current_season_record=IsPartialDict(
+            set_year="2024",
+            main_prize_total="1111111111",
+        ),
+        career_record=IsPartialDict(
+            set_year="0000",
+            main_prize_total="9999999999",
+        ),
+    )
     assert "テスト馬主" in (result.get("owner_name") or "")
     assert "有限会社" in (result.get("owner_name_co") or "")
     assert "テストバヌシ" in (result.get("owner_name_phonetic") or "")
     assert "Test Owner" in (result.get("owner_name_eng") or "")
     assert "青" in (result.get("racing_colors") or "")
-    hon = result.get("current_season_record")
-    assert isinstance(hon, dict)
-    assert hon.get("set_year") == "2024"
-    assert hon.get("main_prize_total") == "1111111111"
-    career = result.get("career_record")
-    assert isinstance(career, dict)
-    assert career.get("set_year") == "0000"
-    assert career.get("main_prize_total") == "9999999999"
 
 
 def test_parse_hn_minimal() -> None:
@@ -288,18 +273,20 @@ def test_parse_hn_minimal() -> None:
     base[0:2] = b"HN"
     base[11:21] = b"1234567890"  # 繁殖登録番号 (12/10 → 0-based 11)
     base[29:39] = b"0000123456"  # 血統登録番号 (30/10 → 0-based 29)
-    base[40:76] = _sjis("サンプル馬").ljust(36)  # 馬名 (41/36 → 0-based 40)
+    base[40:76] = sjis("サンプル馬").ljust(36)  # 馬名 (41/36 → 0-based 40)
     base[229:239] = b"1111111111"  # 父馬繁殖登録番号 (230/10 → 0-based 229)
     base[239:249] = b"2222222222"  # 母馬繁殖登録番号 (240/10 → 0-based 239)
     data = bytes(base)
     result = parse_hn(data)
     assert result is not None
-    assert result.get("record_spec") == "HN"
-    assert result.get("breeding_reg_no") == "1234567890"
-    assert result.get("horse_cd") == "0000123456"
+    assert result == IsPartialDict(
+        record_spec="HN",
+        breeding_reg_no="1234567890",
+        horse_cd="0000123456",
+        sire_breeding_reg_no="1111111111",
+        dam_breeding_reg_no="2222222222",
+    )
     assert "サンプル馬" in (result.get("horse_name") or "")
-    assert result.get("sire_breeding_reg_no") == "1111111111"
-    assert result.get("dam_breeding_reg_no") == "2222222222"
 
 
 def test_parse_hn_full_fields() -> None:
@@ -310,7 +297,7 @@ def test_parse_hn_full_fields() -> None:
     base[3:11] = b"20240315"  # MakeDate (4/8 → 0-based 3)
     base[11:21] = b"1234567890"  # 繁殖登録番号 (12/10 → 0-based 11)
     base[29:39] = b"0000123456"  # 血統登録番号 (30/10 → 0-based 29)
-    base[40:76] = _sjis("サンプル馬").ljust(36)  # 馬名 (41/36 → 0-based 40)
+    base[40:76] = sjis("サンプル馬").ljust(36)  # 馬名 (41/36 → 0-based 40)
     base[76:116] = b"SANPURUUMA".ljust(40)  # 馬名カナ (77/40 → 0-based 76)
     base[116:196] = b"Sample Horse".ljust(80)  # 馬名英字 (117/80 → 0-based 116)
     base[196:200] = b"2020"  # 生年 (197/4 → 0-based 196)
@@ -318,32 +305,34 @@ def test_parse_hn_full_fields() -> None:
     base[202:204] = b"01"  # 毛色コード (203/2 → 0-based 202)
     base[204:205] = b"1"  # 繁殖馬持込区分 (205/1 → 0-based 204)
     base[205:209] = b"2018"  # 輸入年 (206/4 → 0-based 205)
-    base[209:229] = _sjis("北海道").ljust(20)  # 産地名 (210/20 → 0-based 209)
+    base[209:229] = sjis("北海道").ljust(20)  # 産地名 (210/20 → 0-based 209)
     base[229:239] = b"1111111111"  # 父馬繁殖登録番号 (230/10 → 0-based 229)
     base[239:249] = b"2222222222"  # 母馬繁殖登録番号 (240/10 → 0-based 239)
     data = bytes(base)
     result = parse_hn(data)
     assert result is not None
-    assert result.get("record_spec") == "HN"
-    assert result.get("breeding_reg_no") == "1234567890"
-    assert result.get("horse_cd") == "0000123456"
+    assert result == IsPartialDict(
+        record_spec="HN",
+        breeding_reg_no="1234567890",
+        horse_cd="0000123456",
+        horse_name_kana="SANPURUUMA",
+        horse_name_eng="Sample Horse",
+        birth_year="2020",
+        sex_cd="1",
+        coat_color_cd="01",
+        broodmare_type="1",
+        import_year="2018",
+        sire_breeding_reg_no="1111111111",
+        dam_breeding_reg_no="2222222222",
+        jv_created_date="2024-03-15",
+    )
     assert "サンプル馬" in (result.get("horse_name") or "")
-    assert result.get("horse_name_kana") == "SANPURUUMA"
-    assert result.get("horse_name_eng") == "Sample Horse"
-    assert result.get("birth_year") == "2020"
-    assert result.get("sex_cd") == "1"
-    assert result.get("coat_color_cd") == "01"
-    assert result.get("broodmare_type") == "1"
-    assert result.get("import_year") == "2018"
     assert "北海道" in (result.get("birthplace_name") or "")
-    assert result.get("sire_breeding_reg_no") == "1111111111"
-    assert result.get("dam_breeding_reg_no") == "2222222222"
-    assert result.get("jv_created_date") == "2024-03-15"
 
 
 def test_parse_hn_too_short_returns_none() -> None:
     """parse_hn: 250バイト未満は None を返す."""
-    short_data = b"HN" + _pad(248)
+    short_data = b"HN" + pad(248)
     assert len(short_data) == 250
     assert parse_hn(short_data) is None
 
@@ -355,17 +344,18 @@ def test_parse_br_minimal() -> None:
     base[2:3] = b"1"
     base[3:11] = b"20240101"
     base[11:19] = b"12345678"  # breeder_cd (8)、DBは5文字
-    base[91:163] = _sjis("テスト牧場").ljust(72)  # breeder_name (0-based 91, 72バイト)
+    base[91:163] = sjis("テスト牧場").ljust(72)  # breeder_name (0-based 91, 72バイト)
     data = bytes(base)
     result = parse_br(data)
     assert result is not None
-    assert result.get("breeder_cd") == "12345678"  # 8文字
+    assert result == IsPartialDict(
+        breeder_cd="12345678",
+        breeder_name_co=None,
+        jv_created_date="2024-01-01",
+    )
     assert "テスト" in (result.get("breeder_name") or "")
-    assert result.get("breeder_name_co") is None  # 91バイト未満で name_co は取らない
-    assert (
-        "current_season_record" not in result and "career_record" not in result
-    )  # 544未満なので成績なし
-    assert result.get("jv_created_date") == "2024-01-01"
+    assert "current_season_record" not in result
+    assert "career_record" not in result
 
 
 def test_parse_br_full() -> None:
@@ -375,13 +365,13 @@ def test_parse_br_full() -> None:
     base[2:3] = b"1"
     base[3:11] = b"20240101"
     base[11:19] = b"87654321"  # breeder_cd
-    base[19:91] = _sjis("有限会社テスト牧場").ljust(
+    base[19:91] = sjis("有限会社テスト牧場").ljust(
         72
     )  # breeder_name_co (0-based 19, 72)
-    base[91:163] = _sjis("テスト牧場").ljust(72)  # breeder_name
-    base[163:235] = _sjis("テストボクジョウ").ljust(72)  # breeder_name_kana
+    base[91:163] = sjis("テスト牧場").ljust(72)  # breeder_name
+    base[163:235] = sjis("テストボクジョウ").ljust(72)  # breeder_name_kana
     base[235:403] = b"Test Farm Co.".ljust(168)  # breeder_name_eng
-    base[403:423] = _sjis("北海道").ljust(20)  # address
+    base[403:423] = sjis("北海道").ljust(20)  # address
     # HonRuikei[0]: 本年
     base[423:427] = b"2024"  # set_year
     base[427:437] = b"1234567890"  # hon_syokin_total
@@ -395,31 +385,31 @@ def test_parse_br_full() -> None:
     data = bytes(base)
     result = parse_br(data)
     assert result is not None
-    assert result.get("breeder_cd") == "87654321"
+    assert result == IsPartialDict(
+        breeder_cd="87654321",
+        current_season_record=IsPartialDict(
+            set_year="2024",
+            main_prize_total="1234567890",
+            additional_prize_total="0000123456",
+            finish_count=[
+                "000000",
+                "000001",
+                "000002",
+                "000003",
+                "000004",
+                "000005",
+            ],
+        ),
+        career_record=IsPartialDict(
+            set_year="0000",
+            main_prize_total="9999999999",
+        ),
+    )
     assert "テスト牧場" in (result.get("breeder_name") or "")
     assert "有限会社" in (result.get("breeder_name_co") or "")
     assert "テストボクジョウ" in (result.get("breeder_name_phonetic") or "")
     assert "Test Farm" in (result.get("breeder_name_eng") or "")
     assert "北海道" in (result.get("address") or "")
-    hon = result.get("current_season_record")
-    assert isinstance(hon, dict), (
-        "current_season_record は1件オブジェクト（1段ネストなし）"
-    )
-    assert hon.get("set_year") == "2024"
-    assert hon.get("main_prize_total") == "1234567890"
-    assert hon.get("additional_prize_total") == "0000123456"
-    assert hon.get("finish_count") == [
-        "000000",
-        "000001",
-        "000002",
-        "000003",
-        "000004",
-        "000005",
-    ]
-    career = result.get("career_record")
-    assert isinstance(career, dict), "career_record は1件オブジェクト（1段ネストなし）"
-    assert career.get("set_year") == "0000"
-    assert career.get("main_prize_total") == "9999999999"
 
 
 def test_parse_rc_minimal() -> None:
@@ -442,14 +432,16 @@ def test_parse_rc_minimal() -> None:
     data = bytes(base)
     result = parse_rc(data)
     assert result is not None
-    assert result.get("record_spec") == "RC"
-    assert result.get("course_cd") == "05"
-    assert result.get("track_cd") == "01"
-    assert result.get("distance") == 1200
-    assert result.get("record_category") == "1"
-    assert result.get("record_time") == "1085"
-    assert result.get("set_race_id") == "202401070511"
-    assert result.get("set_date") == "2024-01-07"
+    assert result == IsPartialDict(
+        record_spec="RC",
+        course_cd="05",
+        track_cd="01",
+        distance=1200,
+        record_category="1",
+        record_time="1085",
+        set_race_id="202401070511",
+        set_date="2024-01-07",
+    )
 
 
 def test_parse_rc_record_category_2() -> None:
@@ -468,9 +460,11 @@ def test_parse_rc_record_category_2() -> None:
     data = bytes(base)
     result = parse_rc(data)
     assert result is not None
-    assert result.get("record_category") == "2"
-    assert result.get("distance") == 1800
-    assert result.get("record_time") == "1092"
+    assert result == IsPartialDict(
+        record_category="2",
+        distance=1800,
+        record_time="1092",
+    )
 
 
 def test_parse_rc_returns_none_for_data_kubun_0() -> None:
@@ -528,7 +522,7 @@ def test_parse_record_routes_um() -> None:
     base[3:11] = b"20240101"
     base[11:21] = b"9999888777"
     base[39:47] = b"20100401"
-    base[47:83] = _sjis("ルーティング馬").ljust(36)
+    base[47:83] = sjis("ルーティング馬").ljust(36)
     data = bytes(base)
     result = parse_record(data)
     assert result is not None
@@ -541,7 +535,7 @@ def test_parse_record_routes_ks() -> None:
     base = bytearray(4173)
     base[0:2] = b"KS"
     base[11:16] = b"11111"
-    base[42:76] = _sjis("騎手名").ljust(34)
+    base[42:76] = sjis("騎手名").ljust(34)
     data = bytes(base)
     result = parse_record(data)
     assert result is not None
@@ -551,7 +545,7 @@ def test_parse_record_routes_ks() -> None:
 
 def test_parse_record_unknown_spec_returns_none() -> None:
     """parse_record: 未対応の record_spec は None."""
-    data = b"XX" + b"1" + b"20240101" + _pad(100)
+    data = b"XX" + b"1" + b"20240101" + pad(100)
     assert parse_record(data) is None
 
 
@@ -568,16 +562,18 @@ def test_parse_cs_minimal() -> None:
     data = bytes(base)
     result = parse_cs(data)
     assert result is not None
-    assert result.get("course_cd") == "05"
-    assert result.get("track_cd") == "11"
-    assert result.get("distance") == 2400
-    assert result.get("modification_date") == "2020-01-01"
-    assert result.get("jv_created_date") == "2024-01-01"
+    assert result == IsPartialDict(
+        course_cd="05",
+        track_cd="11",
+        distance=2400,
+        modification_date="2020-01-01",
+        jv_created_date="2024-01-01",
+    )
 
 
 def test_parse_cs_wrong_spec_returns_none() -> None:
     """parse_cs: record_spec が CS でない場合は None."""
-    data = b"RA" + b"1" + b"20240101" + _pad(50)
+    data = b"RA" + b"1" + b"20240101" + pad(50)
     assert parse_cs(data) is None
 
 
@@ -614,24 +610,26 @@ def test_parse_hc_minimal() -> None:
     data = bytes(base)
     result = parse_hc(data)
     assert result is not None
-    assert result.get("horse_cd") == "1234567890"
-    assert result.get("training_date") == "2025-01-15"
-    assert result.get("training_time") == "0930"
-    assert result.get("course_type") == "HANRO"
-    assert result.get("training_course_cd") is None
-    assert result.get("training_center_type") == "1"
+    assert result == IsPartialDict(
+        horse_cd="1234567890",
+        training_date="2025-01-15",
+        training_time="0930",
+        course_type="HANRO",
+        training_course_cd=None,
+        training_center_type="1",
+        source_type="HC",
+        track_condition=None,
+        evaluation_rank=None,
+        training_comment=None,
+        race_id=None,
+        jv_created_date="2024-01-01",
+    )
     assert result.get("lap_times") is not None
-    assert result.get("source_type") == "HC"
-    assert result.get("track_condition") is None
-    assert result.get("evaluation_rank") is None
-    assert result.get("training_comment") is None
-    assert result.get("race_id") is None
-    assert result.get("jv_created_date") == "2024-01-01"
 
 
 def test_parse_hc_wrong_spec_returns_none() -> None:
     """parse_hc: record_spec が HC でない場合は None."""
-    data = b"WC" + b"1" + b"20240101" + _pad(60)
+    data = b"WC" + b"1" + b"20240101" + pad(60)
     assert parse_hc(data) is None
 
 
@@ -652,19 +650,21 @@ def test_parse_wc_minimal() -> None:
     data = bytes(base)
     result = parse_wc(data)
     assert result is not None
-    assert result.get("horse_cd") == "9876543210"
-    assert result.get("training_date") == "2025-06-01"
-    assert result.get("training_time") == "1000"
-    assert result.get("course_type") == "WOOD"
-    assert result.get("training_course_cd") == "0"
-    assert result.get("track_direction") == "1"
-    assert result.get("training_center_type") == "0"
-    assert result.get("source_type") == "WC"
-    assert result.get("track_condition") == "1"  # BabaAround (1-based 36)
-    assert result.get("evaluation_rank") is None
-    assert result.get("training_comment") is None
-    assert result.get("race_id") is None
-    assert result.get("jv_created_date") == "2024-01-01"
+    assert result == IsPartialDict(
+        horse_cd="9876543210",
+        training_date="2025-06-01",
+        training_time="1000",
+        course_type="WOOD",
+        training_course_cd="0",
+        track_direction="1",
+        training_center_type="0",
+        source_type="WC",
+        track_condition="1",
+        evaluation_rank=None,
+        training_comment=None,
+        race_id=None,
+        jv_created_date="2024-01-01",
+    )
 
 
 def test_parse_wc_course_type_b() -> None:
@@ -725,13 +725,13 @@ def test_parse_se_minimal() -> None:
     base[27:28] = b"3"  # bracket_number
     base[28:30] = b"07"  # horse_number (Umaban 2 bytes)
     base[30:40] = b"1234567890"  # horse_cd (KettoNum)
-    base[40:76] = _sjis("サンプル馬").ljust(36)  # horse_name
+    base[40:76] = sjis("サンプル馬").ljust(36)  # horse_name
     base[85:90] = b"99999"  # trainer_cd
-    base[90:98] = _sjis("調教師").ljust(8)  # trainer_short_name
+    base[90:98] = sjis("調教師").ljust(8)  # trainer_short_name
     base[296:301] = b"01234"  # jockey_cd
-    base[306:314] = _sjis("騎手略").ljust(8)  # jockey_short_name
+    base[306:314] = sjis("騎手略").ljust(8)  # jockey_short_name
     base[98:104] = b"123456"  # owner_cd
-    base[104:168] = _sjis("馬主名").ljust(64)  # owner_name
+    base[104:168] = sjis("馬主名").ljust(64)  # owner_name
     data = bytes(base)
     result = parse_se(data)
     assert result is not None
@@ -762,7 +762,7 @@ def test_parse_jg_minimal() -> None:
     base[23:25] = b"02"
     base[25:27] = b"11"
     base[27:37] = b"1234567890"
-    base[37:73] = _sjis("サンプル馬").ljust(36)
+    base[37:73] = sjis("サンプル馬").ljust(36)
     base[73:76] = b"001"
     base[76:77] = b"2"  # 出走区分: 締切での除外馬
     base[77:78] = b"1"  # 除外状態区分: 非抽選馬
@@ -770,18 +770,20 @@ def test_parse_jg_minimal() -> None:
     data = bytes(base)
     result = parse_jg(data)
     assert result is not None
-    assert result.get("record_spec") == "JG"
-    assert result.get("race_id") == "202501290511"
-    assert result.get("horse_cd") == "1234567890"
-    assert result.get("horse_name") == "サンプル馬"
-    assert result.get("entry_status") == "2"
-    assert result.get("exclusion_status") == "1"
-    assert result.get("entry_reception_order") == "001"
+    assert result == IsPartialDict(
+        record_spec="JG",
+        race_id="202501290511",
+        horse_cd="1234567890",
+        horse_name="サンプル馬",
+        entry_status="2",
+        exclusion_status="1",
+        entry_reception_order="001",
+    )
 
 
 def test_parse_jg_wrong_spec_returns_none() -> None:
     """parse_jg: 先頭が JG でない場合は None."""
-    data = b"RA" + b"1" + b"20240101" + _pad(80 - 11)
+    data = b"RA" + b"1" + b"20240101" + pad(80 - 11)
     assert parse_jg(data) is None
 
 
@@ -803,7 +805,7 @@ def test_parse_record_routes_jg() -> None:
     base[23:25] = b"01"
     base[25:27] = b"01"
     base[27:37] = b"0000111111"
-    base[37:73] = _pad(36)
+    base[37:73] = pad(36)
     base[76:77] = b"1"
     base[77:78] = b"0"
     base[78:80] = b"\r\n"
@@ -859,13 +861,15 @@ def test_parse_record_ra_extended_fields_985_bytes() -> None:
     data = bytes(base)
     result = parse_record(data)
     assert result is not None
-    assert result.get("record_spec") == "RA"
-    assert result.get("distance") == 1800
-    assert result.get("track_cd") == "10"
-    assert result.get("weather_cd") == "1"
-    assert result.get("track_condition_cd") == "2"
-    assert result.get("entry_count") == 16
-    assert result.get("start_time") == "1030"
+    assert result == IsPartialDict(
+        record_spec="RA",
+        distance=1800,
+        track_cd="10",
+        weather_cd="1",
+        track_condition_cd="2",
+        entry_count=16,
+        start_time="1030",
+    )
 
 
 def test_parse_o1_minimal() -> None:
@@ -895,11 +899,13 @@ def test_parse_o1_minimal() -> None:
     data = bytes(base)
     result = parse_o1(data)
     assert result is not None
-    assert result.get("record_spec") == "O1"
-    assert result.get("race_id") == "202501290511"
-    assert result.get("race_date") == "2025-01-29"
-    assert result.get("data_kbn") == "1"
-    assert result.get("announcement_time") == "01291530"
+    assert result == IsPartialDict(
+        record_spec="O1",
+        race_id="202501290511",
+        race_date="2025-01-29",
+        data_kbn="1",
+        announcement_time="01291530",
+    )
     rows = result.get("rows") or []
     assert len(rows) >= 1
     win_row = next((r for r in rows if r.get("odds_type") == "win"), None)
@@ -938,8 +944,10 @@ def test_parse_o2_minimal() -> None:
     data = bytes(base)
     result = parse_o2(data)
     assert result is not None
-    assert result.get("record_spec") == "O2"
-    assert result.get("race_id") == "202501300605"
+    assert result == IsPartialDict(
+        record_spec="O2",
+        race_id="202501300605",
+    )
     rows = result.get("rows") or []
     assert len(rows) >= 1
     row = rows[0]
@@ -968,8 +976,10 @@ def test_parse_hr_minimal() -> None:
     data = bytes(base)
     result = parse_hr(data)
     assert result is not None
-    assert result.get("record_spec") == "HR"
-    assert result.get("race_id") == "202502010101"
+    assert result == IsPartialDict(
+        record_spec="HR",
+        race_id="202502010101",
+    )
     rows = result.get("rows") or []
     assert len(rows) >= 1
     row = rows[0]
@@ -998,8 +1008,10 @@ def test_parse_h1_minimal() -> None:
     data = bytes(base)
     result = parse_h1(data)
     assert result is not None
-    assert result.get("record_spec") == "H1"
-    assert result.get("race_id") == "202503010508"
+    assert result == IsPartialDict(
+        record_spec="H1",
+        race_id="202503010508",
+    )
     assert isinstance(result.get("totals"), dict)
     assert isinstance(result.get("refunds"), dict)
 
@@ -1020,8 +1032,10 @@ def test_parse_h6_minimal() -> None:
     data = bytes(base)
     result = parse_h6(data)
     assert result is not None
-    assert result.get("record_spec") == "H6"
-    assert result.get("race_id") == "202503010508"
+    assert result == IsPartialDict(
+        record_spec="H6",
+        race_id="202503010508",
+    )
     assert isinstance(result.get("totals"), dict)
     assert isinstance(result.get("refunds"), dict)
 
@@ -1216,13 +1230,13 @@ def test_parse_o3_minimal() -> None:
 
 def test_parse_o3_wrong_spec_returns_none() -> None:
     """parse_o3: record_spec が O3 でない場合は None."""
-    data = b"O1" + b"1" + b"20240101" + _pad(2700)
+    data = b"O1" + b"1" + b"20240101" + pad(2700)
     assert parse_o3(data) is None
 
 
 def test_parse_o3_too_short() -> None:
     """parse_o3: 長さ不足で None."""
-    data = b"O3" + b"1" + b"20240101" + _pad(100)
+    data = b"O3" + b"1" + b"20240101" + pad(100)
     assert parse_o3(data) is None
 
 
@@ -1253,13 +1267,13 @@ def test_parse_o4_minimal() -> None:
 
 def test_parse_o4_wrong_spec_returns_none() -> None:
     """parse_o4: record_spec が O4 でない場合は None."""
-    data = b"O1" + b"1" + b"20240101" + _pad(4100)
+    data = b"O1" + b"1" + b"20240101" + pad(4100)
     assert parse_o4(data) is None
 
 
 def test_parse_o4_too_short() -> None:
     """parse_o4: 長さ不足で None."""
-    data = b"O4" + b"1" + b"20240101" + _pad(100)
+    data = b"O4" + b"1" + b"20240101" + pad(100)
     assert parse_o4(data) is None
 
 
@@ -1290,13 +1304,13 @@ def test_parse_o5_minimal() -> None:
 
 def test_parse_o5_wrong_spec_returns_none() -> None:
     """parse_o5: record_spec が O5 でない場合は None."""
-    data = b"O1" + b"1" + b"20240101" + _pad(12400)
+    data = b"O1" + b"1" + b"20240101" + pad(12400)
     assert parse_o5(data) is None
 
 
 def test_parse_o5_too_short() -> None:
     """parse_o5: 長さ不足で None."""
-    data = b"O5" + b"1" + b"20240101" + _pad(100)
+    data = b"O5" + b"1" + b"20240101" + pad(100)
     assert parse_o5(data) is None
 
 
@@ -1327,13 +1341,13 @@ def test_parse_o6_minimal() -> None:
 
 def test_parse_o6_wrong_spec_returns_none() -> None:
     """parse_o6: record_spec が O6 でない場合は None."""
-    data = b"O1" + b"1" + b"20240101" + _pad(73600)
+    data = b"O1" + b"1" + b"20240101" + pad(73600)
     assert parse_o6(data) is None
 
 
 def test_parse_o6_too_short() -> None:
     """parse_o6: 長さ不足で None."""
-    data = b"O6" + b"1" + b"20240101" + _pad(100)
+    data = b"O6" + b"1" + b"20240101" + pad(100)
     assert parse_o6(data) is None
 
 
@@ -1363,24 +1377,24 @@ def test_parse_dm_minimal() -> None:
     data[42:46] = b"0050"  # DMGosaM
     result = parse_dm(bytes(data))
     assert result is not None
-    assert result.get("record_spec") == "DM"
-    assert result.get("race_id") == "202405010512"
+    assert result == IsPartialDict(
+        record_spec="DM",
+        race_id="202405010512",
+    )
     entries = result.get("entries") or []
     assert len(entries) >= 1
-    entry = entries[0]
-    assert entry["horse_number"] == 1
-    assert entry["dm_time"] == "12345"
+    assert entries[0] == IsPartialDict(horse_number=1, dm_time="12345")
 
 
 def test_parse_dm_wrong_spec_returns_none() -> None:
     """parse_dm: record_spec が DM でない場合は None."""
-    data = b"TM" + b"1" + b"20240101" + _pad(310)
+    data = b"TM" + b"1" + b"20240101" + pad(310)
     assert parse_dm(data) is None
 
 
 def test_parse_dm_too_short() -> None:
     """parse_dm: 長さ不足で None."""
-    data = b"DM" + b"1" + b"20240101" + _pad(50)
+    data = b"DM" + b"1" + b"20240101" + pad(50)
     assert parse_dm(data) is None
 
 
@@ -1433,24 +1447,24 @@ def test_parse_tm_minimal() -> None:
     data[33:37] = b"0850"  # TMScore
     result = parse_tm(bytes(data))
     assert result is not None
-    assert result.get("record_spec") == "TM"
-    assert result.get("race_id") == "202405010512"
+    assert result == IsPartialDict(
+        record_spec="TM",
+        race_id="202405010512",
+    )
     entries = result.get("entries") or []
     assert len(entries) >= 1
-    entry = entries[0]
-    assert entry["horse_number"] == 1
-    assert entry["tm_score"] == "0850"
+    assert entries[0] == IsPartialDict(horse_number=1, tm_score="0850")
 
 
 def test_parse_tm_wrong_spec_returns_none() -> None:
     """parse_tm: record_spec が TM でない場合は None."""
-    data = b"DM" + b"1" + b"20240101" + _pad(150)
+    data = b"DM" + b"1" + b"20240101" + pad(150)
     assert parse_tm(data) is None
 
 
 def test_parse_tm_too_short() -> None:
     """parse_tm: 長さ不足で None."""
-    data = b"TM" + b"1" + b"20240101" + _pad(50)
+    data = b"TM" + b"1" + b"20240101" + pad(50)
     assert parse_tm(data) is None
 
 
@@ -1624,7 +1638,7 @@ def test_common_extract_string_normal() -> None:
     """extract_string: 正常に Shift-JIS で抽出し、末尾の NULL/空白をトリムする."""
     from jvstable.parsers._common import extract_string
 
-    data = _sjis("2024    ").ljust(20) + _sjis("01")
+    data = sjis("2024    ").ljust(20) + sjis("01")
     assert extract_string(data, 0, 8) == "2024"
     assert extract_string(data, 20, 2) == "01"
 

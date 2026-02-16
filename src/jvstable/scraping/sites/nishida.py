@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 from bs4 import BeautifulSoup, Tag
 
-from ..browser import BrowserManager
+from ..browser import BrowserManager, goto_with_retry
 
 if TYPE_CHECKING:
     from playwright.async_api import Page
@@ -122,7 +122,8 @@ class NishidaScraper:
             race_id,
             nishida_race_id,
         )
-        response = await self._page.goto(
+        response = await goto_with_retry(
+            self._page,
             url,
             wait_until="domcontentloaded",
             referer=self._internal_referrer,

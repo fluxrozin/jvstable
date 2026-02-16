@@ -1,8 +1,9 @@
 """派生カラム更新（derived_columns）のテスト."""
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
+from pytest_mock import MockerFixture
 
 from jvstable.orchestration.derived_columns import (
     update_all_derived_columns,
@@ -95,24 +96,22 @@ class TestUpdatePostSpeedFigure:
 class TestUpdateAllDerivedColumns:
     """update_all_derived_columns のテスト."""
 
-    def test_calls_all_update_functions(self) -> None:
+    def test_calls_all_update_functions(self, mocker: MockerFixture) -> None:
         """全ての更新関数を呼び出す."""
-        with (
-            patch(
-                "jvstable.orchestration.derived_columns.update_interval_days"
-            ) as mock_interval,
-            patch(
-                "jvstable.orchestration.derived_columns.update_post_pace_position_4c_ratio"
-            ) as mock_4c,
-            patch(
-                "jvstable.orchestration.derived_columns.update_post_speed_figure"
-            ) as mock_speed,
-        ):
-            mock_interval.return_value = 10
-            mock_4c.return_value = 20
-            mock_speed.return_value = 30
-            engine = MagicMock()
-            result = update_all_derived_columns(engine, force=True)
+        mock_interval = mocker.patch(
+            "jvstable.orchestration.derived_columns.update_interval_days"
+        )
+        mock_4c = mocker.patch(
+            "jvstable.orchestration.derived_columns.update_post_pace_position_4c_ratio"
+        )
+        mock_speed = mocker.patch(
+            "jvstable.orchestration.derived_columns.update_post_speed_figure"
+        )
+        mock_interval.return_value = 10
+        mock_4c.return_value = 20
+        mock_speed.return_value = 30
+        engine = MagicMock()
+        result = update_all_derived_columns(engine, force=True)
 
         mock_interval.assert_called_once_with(engine, force=True)
         mock_4c.assert_called_once_with(engine, force=True)
@@ -127,49 +126,49 @@ class TestUpdateAllDerivedColumns:
 class TestUpdateDerivedColumn:
     """update_derived_column のテスト."""
 
-    def test_target_all(self) -> None:
+    def test_target_all(self, mocker: MockerFixture) -> None:
         """target='all' で全カラムを更新."""
-        with patch(
+        mock_all = mocker.patch(
             "jvstable.orchestration.derived_columns.update_all_derived_columns"
-        ) as mock_all:
-            mock_all.return_value = {"a": 1, "b": 2, "c": 3}
-            engine = MagicMock()
-            result = update_derived_column(engine, "all", force=False)
+        )
+        mock_all.return_value = {"a": 1, "b": 2, "c": 3}
+        engine = MagicMock()
+        result = update_derived_column(engine, "all", force=False)
         mock_all.assert_called_once_with(engine, force=False)
         assert result == {"a": 1, "b": 2, "c": 3}
 
-    def test_target_interval_days(self) -> None:
+    def test_target_interval_days(self, mocker: MockerFixture) -> None:
         """target='interval_days' で interval_days のみ更新."""
-        with patch(
+        mock_fn = mocker.patch(
             "jvstable.orchestration.derived_columns.update_interval_days"
-        ) as mock_fn:
-            mock_fn.return_value = 50
-            engine = MagicMock()
-            result = update_derived_column(engine, "interval_days", force=True)
+        )
+        mock_fn.return_value = 50
+        engine = MagicMock()
+        result = update_derived_column(engine, "interval_days", force=True)
         mock_fn.assert_called_once_with(engine, force=True)
         assert result == {"interval_days": 50}
 
-    def test_target_post_pace_position_4c_ratio(self) -> None:
+    def test_target_post_pace_position_4c_ratio(self, mocker: MockerFixture) -> None:
         """target='post_pace_position_4c_ratio' で該当カラムのみ更新."""
-        with patch(
+        mock_fn = mocker.patch(
             "jvstable.orchestration.derived_columns.update_post_pace_position_4c_ratio"
-        ) as mock_fn:
-            mock_fn.return_value = 60
-            engine = MagicMock()
-            result = update_derived_column(
-                engine, "post_pace_position_4c_ratio", force=False
-            )
+        )
+        mock_fn.return_value = 60
+        engine = MagicMock()
+        result = update_derived_column(
+            engine, "post_pace_position_4c_ratio", force=False
+        )
         mock_fn.assert_called_once_with(engine, force=False)
         assert result == {"post_pace_position_4c_ratio": 60}
 
-    def test_target_post_speed_figure(self) -> None:
+    def test_target_post_speed_figure(self, mocker: MockerFixture) -> None:
         """target='post_speed_figure' で該当カラムのみ更新."""
-        with patch(
+        mock_fn = mocker.patch(
             "jvstable.orchestration.derived_columns.update_post_speed_figure"
-        ) as mock_fn:
-            mock_fn.return_value = 70
-            engine = MagicMock()
-            result = update_derived_column(engine, "post_speed_figure", force=True)
+        )
+        mock_fn.return_value = 70
+        engine = MagicMock()
+        result = update_derived_column(engine, "post_speed_figure", force=True)
         mock_fn.assert_called_once_with(engine, force=True)
         assert result == {"post_speed_figure": 70}
 

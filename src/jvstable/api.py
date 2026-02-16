@@ -244,7 +244,9 @@ def get_available_dataspecs() -> dict[str, Any]:
 
 
 def main() -> None:
-    """開発サーバーを起動する."""
+    """リアルタイム API サーバーを起動する."""
+    import os
+
     import uvicorn
 
     logging.basicConfig(
@@ -252,12 +254,18 @@ def main() -> None:
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     )
 
+    port = int(os.getenv("API_PORT", "8032"))
+    log_level = os.getenv("API_LOG_LEVEL", "info").lower()
+    reload = os.getenv("API_RELOAD", "true").lower() == "true"
+
     uvicorn.run(
         "jvstable.api:app",
         host="127.0.0.1",
-        port=8032,
-        reload=True,
-        log_level="info",
+        port=port,
+        reload=reload,
+        log_level=log_level,
+        access_log=True,
+        timeout_keep_alive=30,
     )
 
 

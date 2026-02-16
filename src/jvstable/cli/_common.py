@@ -1,14 +1,15 @@
-"""CLI 共通設定・ヘルパー."""
+"""CLI 共通設定・ヘルパー.
+
+NOTE: .env の読み込みは ``jvstable._env`` に集約されている。
+CLI エントリポイント（``cli/__init__.py``）で先にインポートされるため、
+このモジュールの読み込み時点では環境変数が設定済みである。
+"""
 
 import logging
 import os
 from pathlib import Path
 
-from dotenv import load_dotenv
-
-# プロジェクトルートの.envファイルを読み込む
 PROJECT_ROOT = Path(__file__).parent.parent.parent.parent
-load_dotenv(dotenv_path=PROJECT_ROOT / ".env")
 
 # ログレベル: 環境変数でコンソール・ファイルそれぞれ制御
 # LOG_LEVEL: コンソール出力のレベル（既定: INFO）

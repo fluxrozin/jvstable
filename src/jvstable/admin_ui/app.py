@@ -70,16 +70,33 @@ if __name__ == "__main__":
     import uvicorn
 
     port = int(os.getenv("ADMIN_UI_PORT", "8080"))
-    # 開発時のみreloadを有効化（環境変数で制御）
+    log_level = os.getenv("ADMIN_UI_LOG_LEVEL", "info").lower()
+    # 開発時のみ reload を有効化（環境変数で制御）
     reload = os.getenv("ADMIN_UI_RELOAD", "false").lower() == "true"
+
     if reload:
-        # reloadを使う場合は文字列で渡す必要がある
+        # reload 使用時はアプリを文字列で渡す必要がある
         uvicorn.run(
             "jvstable.admin_ui.app:app",
             host="127.0.0.1",
             port=port,
             reload=True,
+            log_level=log_level,
+            access_log=True,
+            timeout_keep_alive=30,
+            timeout_graceful_shutdown=10,
         )
     else:
-        # 本番環境（サービス起動時）はreloadなし
-        uvicorn.run(app, host="127.0.0.1", port=port, reload=False)
+        # 本番環境（NSSM サービス起動時）は reload なし
+        uvicorn.run(
+            app,
+            host="127.0.0.1",
+            port=port,
+            reload=False,
+            log_level=log_level,
+            access_log=True,
+            # DB クエリが遅い場合でも接続を維持する（既定 5秒 → 30秒）
+            timeout_keep_alive=30,
+            # NSSM サービス停止時にリクエスト処理中の接続を待つ猶予（秒）
+            timeout_graceful_shutdown=10,
+        )

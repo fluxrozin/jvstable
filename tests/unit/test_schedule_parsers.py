@@ -5,7 +5,7 @@ from __future__ import annotations
 from jvstable.parsers.schedule import parse_ys
 
 
-def _sjis(s: str) -> bytes:
+def sjis(s: str) -> bytes:
     return s.encode("shift_jis")
 
 
@@ -57,7 +57,7 @@ def _set_jyusyo_info(
     if toku_num:
         base[offset : offset + 4] = toku_num.encode("ascii").ljust(4)
     if hondai:
-        hondai_bytes = _sjis(hondai)
+        hondai_bytes = sjis(hondai)
         base[offset + 4 : offset + 4 + len(hondai_bytes)] = hondai_bytes
     if nkai:
         base[offset + 102 : offset + 105] = nkai.encode("ascii").ljust(3)

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
+from dirty_equals import IsPartialDict
 from fastapi.testclient import TestClient
+from pytest_mock import MockerFixture
 
 from jvstable.api import app
 
@@ -30,27 +32,21 @@ def _reset_api() -> None:
 class TestHealthCheck:
     """GET /health のテスト."""
 
-    @patch("jvstable.api.get_api")
-    def test_health_ok(self, mock_get_api: MagicMock, client: TestClient) -> None:
+    def test_health_ok(self, client: TestClient, mocker: MockerFixture) -> None:
         """JV-Link が利用可能なとき status=ok."""
-        mock_get_api.return_value = MagicMock()
+        mocker.patch("jvstable.api.get_api", return_value=MagicMock())
         resp = client.get("/health")
         assert resp.status_code == 200
-        data = resp.json()
-        assert data["status"] == "ok"
-        assert data["jvlink_available"] is True
+        assert resp.json() == IsPartialDict(status="ok", jvlink_available=True)
 
-    @patch("jvstable.api.get_api")
-    def test_health_degraded(self, mock_get_api: MagicMock, client: TestClient) -> None:
+    def test_health_degraded(self, client: TestClient, mocker: MockerFixture) -> None:
         """JV-Link が利用不可のとき status=degraded."""
         from fastapi import HTTPException
 
-        mock_get_api.side_effect = HTTPException(status_code=503)
+        mocker.patch("jvstable.api.get_api", side_effect=HTTPException(status_code=503))
         resp = client.get("/health")
         assert resp.status_code == 200
-        data = resp.json()
-        assert data["status"] == "degraded"
-        assert data["jvlink_available"] is False
+        assert resp.json() == IsPartialDict(status="degraded", jvlink_available=False)
 
 
 # --- dataspecs ---
@@ -76,19 +72,16 @@ class TestGetAvailableDataspecs:
 class TestFetchRaceRealtime:
     """POST /realtime/race のテスト."""
 
-    @patch("jvstable.api.create_engine_from_env")
-    @patch("jvstable.api.get_api")
-    @patch("jvstable.api.fetch_realtime_data")
     def test_jvlink_format_race_id(
-        self,
-        mock_fetch: MagicMock,
-        mock_get_api: MagicMock,
-        mock_engine: MagicMock,
-        client: TestClient,
+        self, client: TestClient, mocker: MockerFixture
     ) -> None:
         """JVLink 形式のレースID で正常取得できる."""
-        mock_get_api.return_value = MagicMock()
-        mock_fetch.return_value = (0, ["record1", "record2"])
+        mocker.patch("jvstable.api.get_api", return_value=MagicMock())
+        mocker.patch(
+            "jvstable.api.fetch_realtime_data",
+            return_value=(0, ["record1", "record2"]),
+        )
+        mock_engine = mocker.patch("jvstable.api.create_engine_from_env")
         mock_conn = MagicMock()
         mock_engine.return_value.connect.return_value.__enter__ = MagicMock(
             return_value=mock_conn
@@ -96,36 +89,26 @@ class TestFetchRaceRealtime:
         mock_engine.return_value.connect.return_value.__exit__ = MagicMock(
             return_value=False
         )
-        with patch("jvstable.api.save_realtime_records", return_value={"RA": 1}):
-            resp = client.post(
-                "/realtime/race",
-                json={
-                    "race_id": "202401060112",  # YYYYMMDDJJRR JVLink形式
-                    "dataspecs": ["0B31"],  # 1 dataspec のみ指定
-                    "save_to_db": True,
-                },
-            )
+        mocker.patch("jvstable.api.save_realtime_records", return_value={"RA": 1})
+        resp = client.post(
+            "/realtime/race",
+            json={
+                "race_id": "202401060112",  # YYYYMMDDJJRR JVLink形式
+                "dataspecs": ["0B31"],  # 1 dataspec のみ指定
+                "save_to_db": True,
+            },
+        )
         assert resp.status_code == 200
-        data = resp.json()
-        assert data["success"] is True
-        assert data["records_count"] == 2
+        assert resp.json() == IsPartialDict(success=True, records_count=2)
 
-    @patch("jvstable.api.create_engine_from_env")
-    @patch("jvstable.api.get_api")
-    @patch("jvstable.api.netkeiba_to_jvlink_key")
-    @patch("jvstable.api.fetch_realtime_data")
     def test_netkeiba_format_race_id(
-        self,
-        mock_fetch: MagicMock,
-        mock_netkeiba: MagicMock,
-        mock_get_api: MagicMock,
-        mock_engine: MagicMock,
-        client: TestClient,
+        self, client: TestClient, mocker: MockerFixture
     ) -> None:
         """netkeiba 形式のレースID が変換されて取得される."""
-        mock_get_api.return_value = MagicMock()
-        mock_netkeiba.return_value = "202401060112"
-        mock_fetch.return_value = (0, ["record1"])
+        mocker.patch("jvstable.api.get_api", return_value=MagicMock())
+        mocker.patch("jvstable.api.netkeiba_to_jvlink_key", return_value="202401060112")
+        mocker.patch("jvstable.api.fetch_realtime_data", return_value=(0, ["record1"]))
+        mock_engine = mocker.patch("jvstable.api.create_engine_from_env")
         mock_conn = MagicMock()
         mock_engine.return_value.connect.return_value.__enter__ = MagicMock(
             return_value=mock_conn
@@ -133,31 +116,22 @@ class TestFetchRaceRealtime:
         mock_engine.return_value.connect.return_value.__exit__ = MagicMock(
             return_value=False
         )
-        with patch("jvstable.api.save_realtime_records", return_value={"SE": 1}):
-            resp = client.post(
-                "/realtime/race",
-                json={
-                    "race_id": "202413010112",  # netkeiba形式（5-8桁が無効な月日→変換パスへ）
-                    "save_to_db": True,
-                },
-            )
+        mocker.patch("jvstable.api.save_realtime_records", return_value={"SE": 1})
+        resp = client.post(
+            "/realtime/race",
+            json={
+                "race_id": "202413010112",  # netkeiba形式（5-8桁が無効な月日→変換パスへ）
+                "save_to_db": True,
+            },
+        )
         assert resp.status_code == 200
-        data = resp.json()
-        assert data["success"] is True
+        assert resp.json() == IsPartialDict(success=True)
 
-    @patch("jvstable.api.create_engine_from_env")
-    @patch("jvstable.api.get_api")
-    @patch("jvstable.api.netkeiba_to_jvlink_key")
-    def test_race_not_found(
-        self,
-        mock_netkeiba: MagicMock,
-        mock_get_api: MagicMock,
-        mock_engine: MagicMock,
-        client: TestClient,
-    ) -> None:
+    def test_race_not_found(self, client: TestClient, mocker: MockerFixture) -> None:
         """レースが見つからないとき success=False."""
-        mock_get_api.return_value = MagicMock()
-        mock_netkeiba.return_value = None
+        mocker.patch("jvstable.api.get_api", return_value=MagicMock())
+        mocker.patch("jvstable.api.netkeiba_to_jvlink_key", return_value=None)
+        mock_engine = mocker.patch("jvstable.api.create_engine_from_env")
         mock_conn = MagicMock()
         mock_engine.return_value.connect.return_value.__enter__ = MagicMock(
             return_value=mock_conn
@@ -171,22 +145,14 @@ class TestFetchRaceRealtime:
         )
         assert resp.status_code == 200
         data = resp.json()
-        assert data["success"] is False
+        assert data == IsPartialDict(success=False)
         assert "見つかりません" in data["error"]
 
-    @patch("jvstable.api.create_engine_from_env")
-    @patch("jvstable.api.get_api")
-    @patch("jvstable.api.fetch_realtime_data")
-    def test_no_save_to_db(
-        self,
-        mock_fetch: MagicMock,
-        mock_get_api: MagicMock,
-        mock_engine: MagicMock,
-        client: TestClient,
-    ) -> None:
+    def test_no_save_to_db(self, client: TestClient, mocker: MockerFixture) -> None:
         """save_to_db=False のとき DB 保存をスキップする."""
-        mock_get_api.return_value = MagicMock()
-        mock_fetch.return_value = (0, ["record1"])
+        mocker.patch("jvstable.api.get_api", return_value=MagicMock())
+        mocker.patch("jvstable.api.fetch_realtime_data", return_value=(0, ["record1"]))
+        mocker.patch("jvstable.api.create_engine_from_env")
         resp = client.post(
             "/realtime/race",
             json={
@@ -195,31 +161,21 @@ class TestFetchRaceRealtime:
             },
         )
         assert resp.status_code == 200
-        data = resp.json()
-        assert data["success"] is True
-        assert data["saved_counts"] is None
+        assert resp.json() == IsPartialDict(success=True, saved_counts=None)
 
-    @patch("jvstable.api.create_engine_from_env")
-    @patch("jvstable.api.get_api")
-    @patch("jvstable.api.fetch_realtime_data")
     def test_fetch_failure_warning(
-        self,
-        mock_fetch: MagicMock,
-        mock_get_api: MagicMock,
-        mock_engine: MagicMock,
-        client: TestClient,
+        self, client: TestClient, mocker: MockerFixture
     ) -> None:
         """dataspec 取得失敗時は warning ログを出す."""
-        mock_get_api.return_value = MagicMock()
-        mock_fetch.return_value = (-2, [])  # エラーコード
+        mocker.patch("jvstable.api.get_api", return_value=MagicMock())
+        mocker.patch("jvstable.api.fetch_realtime_data", return_value=(-2, []))
+        mocker.patch("jvstable.api.create_engine_from_env")
         resp = client.post(
             "/realtime/race",
             json={"race_id": "202401060112", "save_to_db": False},
         )
         assert resp.status_code == 200
-        data = resp.json()
-        assert data["success"] is True
-        assert data["records_count"] == 0
+        assert resp.json() == IsPartialDict(success=True, records_count=0)
 
 
 # --- 開催情報リアルタイムデータ ---
@@ -228,19 +184,11 @@ class TestFetchRaceRealtime:
 class TestFetchKaisaiRealtime:
     """POST /realtime/kaisai のテスト."""
 
-    @patch("jvstable.api.create_engine_from_env")
-    @patch("jvstable.api.get_api")
-    @patch("jvstable.api.fetch_realtime_data")
-    def test_normal(
-        self,
-        mock_fetch: MagicMock,
-        mock_get_api: MagicMock,
-        mock_engine: MagicMock,
-        client: TestClient,
-    ) -> None:
+    def test_normal(self, client: TestClient, mocker: MockerFixture) -> None:
         """正常ケース."""
-        mock_get_api.return_value = MagicMock()
-        mock_fetch.return_value = (0, ["record1"])
+        mocker.patch("jvstable.api.get_api", return_value=MagicMock())
+        mocker.patch("jvstable.api.fetch_realtime_data", return_value=(0, ["record1"]))
+        mock_engine = mocker.patch("jvstable.api.create_engine_from_env")
         mock_conn = MagicMock()
         mock_engine.return_value.connect.return_value.__enter__ = MagicMock(
             return_value=mock_conn
@@ -248,71 +196,50 @@ class TestFetchKaisaiRealtime:
         mock_engine.return_value.connect.return_value.__exit__ = MagicMock(
             return_value=False
         )
-        with patch("jvstable.api.save_realtime_records", return_value={"YS": 1}):
-            resp = client.post(
-                "/realtime/kaisai",
-                json={"target_date": "2024-01-06", "save_to_db": True},
-            )
+        mocker.patch("jvstable.api.save_realtime_records", return_value={"YS": 1})
+        resp = client.post(
+            "/realtime/kaisai",
+            json={"target_date": "2024-01-06", "save_to_db": True},
+        )
         assert resp.status_code == 200
-        data = resp.json()
-        assert data["success"] is True
-        assert data["records_count"] == 1
+        assert resp.json() == IsPartialDict(success=True, records_count=1)
 
-    @patch("jvstable.api.get_api")
     def test_invalid_date_format(
-        self, mock_get_api: MagicMock, client: TestClient
+        self, client: TestClient, mocker: MockerFixture
     ) -> None:
         """不正な日付形式で success=False."""
-        mock_get_api.return_value = MagicMock()
+        mocker.patch("jvstable.api.get_api", return_value=MagicMock())
         resp = client.post(
             "/realtime/kaisai",
             json={"target_date": "invalid", "save_to_db": False},
         )
         assert resp.status_code == 200
         data = resp.json()
-        assert data["success"] is False
+        assert data == IsPartialDict(success=False)
         assert "日付形式" in data["error"]
 
-    @patch("jvstable.api.create_engine_from_env")
-    @patch("jvstable.api.get_api")
-    @patch("jvstable.api.fetch_realtime_data")
-    def test_fetch_failure(
-        self,
-        mock_fetch: MagicMock,
-        mock_get_api: MagicMock,
-        mock_engine: MagicMock,
-        client: TestClient,
-    ) -> None:
+    def test_fetch_failure(self, client: TestClient, mocker: MockerFixture) -> None:
         """取得失敗時."""
-        mock_get_api.return_value = MagicMock()
-        mock_fetch.return_value = (-3, [])
+        mocker.patch("jvstable.api.get_api", return_value=MagicMock())
+        mocker.patch("jvstable.api.fetch_realtime_data", return_value=(-3, []))
+        mocker.patch("jvstable.api.create_engine_from_env")
         resp = client.post(
             "/realtime/kaisai",
             json={"target_date": "2024-01-06", "save_to_db": False},
         )
         assert resp.status_code == 200
         data = resp.json()
-        assert data["success"] is False
+        assert data == IsPartialDict(success=False)
         assert "取得失敗" in data["error"]
 
-    @patch("jvstable.api.create_engine_from_env")
-    @patch("jvstable.api.get_api")
-    @patch("jvstable.api.fetch_realtime_data")
-    def test_no_data(
-        self,
-        mock_fetch: MagicMock,
-        mock_get_api: MagicMock,
-        mock_engine: MagicMock,
-        client: TestClient,
-    ) -> None:
+    def test_no_data(self, client: TestClient, mocker: MockerFixture) -> None:
         """該当データなし（-1）は正常扱い."""
-        mock_get_api.return_value = MagicMock()
-        mock_fetch.return_value = (-1, [])
+        mocker.patch("jvstable.api.get_api", return_value=MagicMock())
+        mocker.patch("jvstable.api.fetch_realtime_data", return_value=(-1, []))
+        mocker.patch("jvstable.api.create_engine_from_env")
         resp = client.post(
             "/realtime/kaisai",
             json={"target_date": "2024-01-06", "save_to_db": False},
         )
         assert resp.status_code == 200
-        data = resp.json()
-        assert data["success"] is True
-        assert data["records_count"] == 0
+        assert resp.json() == IsPartialDict(success=True, records_count=0)

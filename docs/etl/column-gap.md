@@ -22,7 +22,7 @@
 |------|------|
 | ✅ | ローダーで投入している（パーサで取得し DB に書いている） |
 | ⚠️ 未投入 | スキーマに存在するがローダーで設定していない（常に NULL または DEFAULT のみ） |
-| 📐 派生 | データロード完了後に Python で一括計算して投入する派生カラム。`refresh-derived` CLI で実行 |
+| 📐 派生 | データロード完了後に Python で一括計算して投入する派生カラム。mining フェーズ完了後に自動実行される。`refresh-derived` CLI で個別実行も可能 |
 | 📐 GENERATED | スキーマで GENERATED ALWAYS AS により DB が計算。ETL は投入しないが値は入る |
 | 📐 プロシージャ | DB プロシージャで更新する（`refresh_training_record_race_ids()` 等） |
 | 🌐 スクレイピング | JV-Data にフィールドがなく、スクレイピングまたは外部データで補完する |

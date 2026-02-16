@@ -52,7 +52,7 @@ CLI は `uv run jvstable <command>` で実行する（`uv run python -m jvstable
 | `load-data` | JV-Link 経由で指定期間のデータ取得（Windows 専用）。`--phase` で段階指定（masters / races / stats / odds / mining / pedigree）、`--setup` で初回構築用、`--force` で完了済みフェーズを再実行 |
 | `realtime` | 開催当日の速報データ取得（Windows 専用）。`--once` でポーリングせず 1 回実行、`--race-id` で特定レースを指定 |
 | `scrape` | Web スクレイピング（Docker コンテナ内で実行推奨）。`--source` で対象指定（netkeiba / keibabook / nishida / all） |
-| `probe-odds` | JRA 中間オッズ発行間隔を観測（Windows 専用）。`--once` で 1 回実行、`--interval` でポーリング間隔指定 |
+
 
 ### メンテナンス
 

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
+from pytest_mock import MockerFixture
 
 from jvstable.exceptions import DatabaseConnectionError
 from jvstable.orchestration.buffers import MasterBuffer
@@ -20,9 +21,11 @@ class TestMasterBuffer:
         buf = MasterBuffer(engine)
         assert buf.total_count == 0
 
-    @patch("jvstable.orchestration.buffers.master.loaders_masters.upsert_horses_batch")
-    def test_add_um_triggers_flush(self, mock_upsert: MagicMock) -> None:
+    def test_add_um_triggers_flush(self, mocker: MockerFixture) -> None:
         """UM の閾値に達すると flush される."""
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.master.loaders_masters.upsert_horses_batch"
+        )
         engine = MagicMock()
         mock_conn = MagicMock()
         mock_trans = MagicMock()
@@ -35,9 +38,11 @@ class TestMasterBuffer:
         buf.add("UM", {"horse_cd": "456"})
         assert mock_upsert.call_count == 1
 
-    @patch("jvstable.orchestration.buffers.master.loaders_masters.upsert_jockeys_batch")
-    def test_add_ks_triggers_flush(self, mock_upsert: MagicMock) -> None:
+    def test_add_ks_triggers_flush(self, mocker: MockerFixture) -> None:
         """KS の閾値に達すると flush される."""
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.master.loaders_masters.upsert_jockeys_batch"
+        )
         engine = MagicMock()
         mock_conn = MagicMock()
         mock_trans = MagicMock()
@@ -61,11 +66,11 @@ class TestMasterBuffer:
 class TestMasterBufferExtended:
     """MasterBuffer の拡張テスト."""
 
-    @patch(
-        "jvstable.orchestration.buffers.master.loaders_masters.upsert_trainers_batch"
-    )
-    def test_add_ch_triggers_flush(self, mock_upsert: MagicMock) -> None:
+    def test_add_ch_triggers_flush(self, mocker: MockerFixture) -> None:
         """CH の閾値に達すると flush される."""
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.master.loaders_masters.upsert_trainers_batch"
+        )
         engine = MagicMock()
         mock_conn = MagicMock()
         mock_trans = MagicMock()
@@ -78,9 +83,11 @@ class TestMasterBufferExtended:
         buf.add("CH", {"trainer_cd": "456"})
         assert mock_upsert.call_count == 1
 
-    @patch("jvstable.orchestration.buffers.master.loaders_masters.upsert_owners_batch")
-    def test_add_bn_triggers_flush(self, mock_upsert: MagicMock) -> None:
+    def test_add_bn_triggers_flush(self, mocker: MockerFixture) -> None:
         """BN の閾値に達すると flush される."""
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.master.loaders_masters.upsert_owners_batch"
+        )
         engine = MagicMock()
         mock_conn = MagicMock()
         mock_trans = MagicMock()
@@ -93,11 +100,11 @@ class TestMasterBufferExtended:
         buf.add("BN", {"owner_cd": "456"})
         assert mock_upsert.call_count == 1
 
-    @patch(
-        "jvstable.orchestration.buffers.master.loaders_masters.upsert_breeders_batch"
-    )
-    def test_add_br_triggers_flush(self, mock_upsert: MagicMock) -> None:
+    def test_add_br_triggers_flush(self, mocker: MockerFixture) -> None:
         """BR の閾値に達すると flush される."""
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.master.loaders_masters.upsert_breeders_batch"
+        )
         engine = MagicMock()
         mock_conn = MagicMock()
         mock_trans = MagicMock()
@@ -110,11 +117,11 @@ class TestMasterBufferExtended:
         buf.add("BR", {"breeder_cd": "456"})
         assert mock_upsert.call_count == 1
 
-    @patch(
-        "jvstable.orchestration.buffers.master.loaders_courses.upsert_course_records_batch"
-    )
-    def test_add_rc_triggers_flush(self, mock_upsert: MagicMock) -> None:
+    def test_add_rc_triggers_flush(self, mocker: MockerFixture) -> None:
         """RC の閾値に達すると flush される."""
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.master.loaders_courses.upsert_course_records_batch"
+        )
         engine = MagicMock()
         mock_conn = MagicMock()
         mock_trans = MagicMock()
@@ -127,12 +134,14 @@ class TestMasterBufferExtended:
         buf.add("RC", {"record_id": "456"})
         assert mock_upsert.call_count == 1
 
-    @patch("jvstable.orchestration.buffers.master.loaders_masters.upsert_horses_batch")
-    @patch("jvstable.orchestration.buffers.master.loaders_masters.upsert_jockeys_batch")
-    def test_flush_all_flushes_all_specs(
-        self, mock_jockeys: MagicMock, mock_horses: MagicMock
-    ) -> None:
+    def test_flush_all_flushes_all_specs(self, mocker: MockerFixture) -> None:
         """flush_all が全レコード種別をフラッシュする."""
+        mock_horses = mocker.patch(
+            "jvstable.orchestration.buffers.master.loaders_masters.upsert_horses_batch"
+        )
+        mock_jockeys = mocker.patch(
+            "jvstable.orchestration.buffers.master.loaders_masters.upsert_jockeys_batch"
+        )
         engine = MagicMock()
         mock_conn = MagicMock()
         mock_trans = MagicMock()
@@ -168,9 +177,11 @@ class TestMasterBufferConnFailure:
         with pytest.raises(DatabaseConnectionError, match="再試行しない"):
             buf.add("UM", {"horse_cd": "2"})
 
-    @patch("jvstable.orchestration.buffers.master.log_etl_error")
-    def test_close_when_conn_failed(self, mock_log_etl: MagicMock) -> None:
+    def test_close_when_conn_failed(self, mocker: MockerFixture) -> None:
         """接続失敗済みで close するとクリーンアップする."""
+        mock_log_etl = mocker.patch(
+            "jvstable.orchestration.buffers.master.log_etl_error"
+        )
         engine = MagicMock()
         buf = MasterBuffer(engine)
         buf._conn_failed = True
@@ -189,20 +200,24 @@ class TestMasterBufferConnFailure:
             buf.close()
         mock_trans.rollback.assert_called_once()
 
-    @patch("jvstable.orchestration.buffers.master.loaders_masters.upsert_horses_batch")
-    def test_maybe_commit_at_threshold(self, mock_upsert: MagicMock) -> None:
+    def test_maybe_commit_at_threshold(self, mocker: MockerFixture) -> None:
         """コミット閾値に達するとコミットされる."""
+        mocker.patch(
+            "jvstable.orchestration.buffers.master.loaders_masters.upsert_horses_batch"
+        )
         engine, _, mock_trans = _make_working_engine()
         buf = MasterBuffer(engine, batch_upsert_size=2, batch_commit_size=2)
         buf.add("UM", {"horse_cd": "1"})
         buf.add("UM", {"horse_cd": "2"})
         assert mock_trans.commit.call_count == 1
 
-    @patch("jvstable.orchestration.buffers.master.loaders_masters.upsert_horses_batch")
-    def test_commit_with_none_trans(self, mock_upsert: MagicMock) -> None:
+    def test_commit_with_none_trans(self, mocker: MockerFixture) -> None:
         """_trans が None のとき _commit は何もしない."""
+        mocker.patch(
+            "jvstable.orchestration.buffers.master.loaders_masters.upsert_horses_batch"
+        )
         engine, _, _ = _make_working_engine()
         buf = MasterBuffer(engine, batch_upsert_size=10)
         buf._trans = None
         buf._conn = None
-        buf._commit()  # 例外が発生しないこと
+        buf._commit()

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from datetime import date
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
+from pytest_mock import MockerFixture
 
 from jvstable.orchestration.audit import (
     _check_duplicate_entries,
@@ -36,6 +37,7 @@ def _mock_engine() -> MagicMock:
 
 
 def _run_with_overrides(
+    mocker: MockerFixture,
     overrides: dict[str, list] | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
@@ -53,16 +55,14 @@ def _run_with_overrides(
         key = fn_name.replace("_check_", "")
         return overrides.get(key, [])
 
-    with (
-        patch(f"{_PATCH_BASE}._safe_run", side_effect=mock_safe_run),
-        patch(f"{_PATCH_BASE}.log_etl_error"),
-    ):
-        engine = _mock_engine()
-        # count_summary 用のモック
-        conn = engine.connect.return_value.__enter__.return_value
-        if start_date and end_date:
-            conn.execute.return_value.fetchall.return_value = []
-        return check_integrity(engine, start_date=start_date, end_date=end_date)
+    mocker.patch(f"{_PATCH_BASE}._safe_run", side_effect=mock_safe_run)
+    mocker.patch(f"{_PATCH_BASE}.log_etl_error")
+    engine = _mock_engine()
+    # count_summary 用のモック
+    conn = engine.connect.return_value.__enter__.return_value
+    if start_date and end_date:
+        conn.execute.return_value.fetchall.return_value = []
+    return check_integrity(engine, start_date=start_date, end_date=end_date)
 
 
 # ---------------------------------------------------------------------------
@@ -73,15 +73,15 @@ def _run_with_overrides(
 class TestCheckIntegrityBackwardCompat:
     """check_integrity の後方互換キー（race_date_mismatches, duplicate_entries）のテスト."""
 
-    def test_all_ok(self) -> None:
+    def test_all_ok(self, mocker: MockerFixture) -> None:
         """不整合がない場合 all_ok=True を返す."""
-        result = _run_with_overrides()
+        result = _run_with_overrides(mocker)
         assert result["all_ok"] is True
         assert result["race_date_mismatches"] == []
         assert result["duplicate_entries"] == []
         assert result["count_summary"] is None
 
-    def test_race_date_mismatch(self) -> None:
+    def test_race_date_mismatch(self, mocker: MockerFixture) -> None:
         """race_date 不一致があると all_ok=False になる."""
         mismatch = {
             "race_id": "R1",
@@ -89,12 +89,12 @@ class TestCheckIntegrityBackwardCompat:
             "races_date": "2022-01-02",
             "count": 1,
         }
-        result = _run_with_overrides({"race_date_mismatches": [mismatch]})
+        result = _run_with_overrides(mocker, {"race_date_mismatches": [mismatch]})
         assert result["all_ok"] is False
         assert len(result["race_date_mismatches"]) == 1
         assert result["race_date_mismatches"][0]["race_id"] == "R1"
 
-    def test_duplicate_entries(self) -> None:
+    def test_duplicate_entries(self, mocker: MockerFixture) -> None:
         """重複があると all_ok=False になる."""
         dup = {
             "race_id": "R2",
@@ -102,40 +102,40 @@ class TestCheckIntegrityBackwardCompat:
             "race_date": "2022-01-01",
             "count": 2,
         }
-        result = _run_with_overrides({"duplicate_entries": [dup]})
+        result = _run_with_overrides(mocker, {"duplicate_entries": [dup]})
         assert result["all_ok"] is False
         assert len(result["duplicate_entries"]) == 1
         assert result["duplicate_entries"][0]["horse_number"] == 3
 
-    def test_count_summary_with_dates(self) -> None:
+    def test_count_summary_with_dates(self, mocker: MockerFixture) -> None:
         """start_date / end_date 指定時に count_summary が返る."""
         result = _run_with_overrides(
-            start_date=date(2022, 1, 1), end_date=date(2022, 1, 31)
+            mocker, start_date=date(2022, 1, 1), end_date=date(2022, 1, 31)
         )
         assert result["all_ok"] is True
         assert result["count_summary"] is not None
 
-    def test_count_summary_none_without_dates(self) -> None:
+    def test_count_summary_none_without_dates(self, mocker: MockerFixture) -> None:
         """日付未指定時は count_summary=None."""
-        result = _run_with_overrides()
+        result = _run_with_overrides(mocker)
         assert result["count_summary"] is None
 
 
 class TestCheckIntegrityLevels:
     """エラー/警告レベルの区分テスト."""
 
-    def test_warnings_dont_affect_all_ok(self) -> None:
+    def test_warnings_dont_affect_all_ok(self, mocker: MockerFixture) -> None:
         """警告レベルの不整合は all_ok に影響しない."""
         warning_item = {
             "race_id": "R1",
             "race_date": "2022-01-01",
             "race_name": "テスト",
         }
-        result = _run_with_overrides({"races_without_entries": [warning_item]})
+        result = _run_with_overrides(mocker, {"races_without_entries": [warning_item]})
         assert result["all_ok"] is True
         assert result["has_warnings"] is True
 
-    def test_errors_affect_all_ok(self) -> None:
+    def test_errors_affect_all_ok(self, mocker: MockerFixture) -> None:
         """エラーレベルの不整合は all_ok=False にする."""
         error_item = {
             "race_id": "R1",
@@ -146,12 +146,14 @@ class TestCheckIntegrityLevels:
             "distance": False,
             "track_condition_cd": False,
         }
-        result = _run_with_overrides({"redundant_field_mismatches": [error_item]})
+        result = _run_with_overrides(
+            mocker, {"redundant_field_mismatches": [error_item]}
+        )
         assert result["all_ok"] is False
 
-    def test_checks_list_has_all_items(self) -> None:
+    def test_checks_list_has_all_items(self, mocker: MockerFixture) -> None:
         """checks リストに全チェック（9項目）が含まれる."""
-        result = _run_with_overrides()
+        result = _run_with_overrides(mocker)
         assert len(result["checks"]) == 9
         keys = {c["key"] for c in result["checks"]}
         assert "race_date_mismatches" in keys
@@ -341,7 +343,7 @@ class TestCheckOrphanedRecords:
 class TestErrorLogging:
     """error_logs への記録テスト."""
 
-    def test_logs_errors(self) -> None:
+    def test_logs_errors(self, mocker: MockerFixture) -> None:
         """エラーレベルの不整合が error_logs に記録される."""
         mismatch = {
             "race_id": "R1",
@@ -362,15 +364,15 @@ class TestErrorLogging:
                 "details": [mismatch],
             }
         ]
-        with patch(f"{_PATCH_BASE}.log_etl_error") as mock_log:
-            _log_integrity_errors(conn, checks)
+        mock_log = mocker.patch(f"{_PATCH_BASE}.log_etl_error")
+        _log_integrity_errors(conn, checks)
 
         mock_log.assert_called_once()
         kwargs = mock_log.call_args.kwargs
         assert kwargs["error_type"] == "RaceDateMismatch"
         assert kwargs["severity_level"] == "ERROR"
 
-    def test_logs_warnings(self) -> None:
+    def test_logs_warnings(self, mocker: MockerFixture) -> None:
         """警告レベルの不整合が WARNING で記録される."""
         from jvstable.orchestration.audit import _log_integrity_errors
 
@@ -384,14 +386,14 @@ class TestErrorLogging:
                 "details": [{"race_id": "R1"}],
             }
         ]
-        with patch(f"{_PATCH_BASE}.log_etl_error") as mock_log:
-            _log_integrity_errors(conn, checks)
+        mock_log = mocker.patch(f"{_PATCH_BASE}.log_etl_error")
+        _log_integrity_errors(conn, checks)
 
         kwargs = mock_log.call_args.kwargs
         assert kwargs["severity_level"] == "WARNING"
         assert kwargs["error_type"] == "RacesWithoutEntries"
 
-    def test_no_logs_when_ok(self) -> None:
+    def test_no_logs_when_ok(self, mocker: MockerFixture) -> None:
         """不整合なしの場合は error_logs に記録しない."""
         from jvstable.orchestration.audit import _log_integrity_errors
 
@@ -405,8 +407,8 @@ class TestErrorLogging:
                 "details": [],
             }
         ]
-        with patch(f"{_PATCH_BASE}.log_etl_error") as mock_log:
-            _log_integrity_errors(conn, checks)
+        mock_log = mocker.patch(f"{_PATCH_BASE}.log_etl_error")
+        _log_integrity_errors(conn, checks)
 
         mock_log.assert_not_called()
 

@@ -14,12 +14,7 @@ from sqlalchemy import text
 
 from jvstable.data_loader import DataLoader
 from jvstable.infra.database import init_database_schema
-from tests.helpers import make_mock_api
-
-from .test_data_loader_integration import (
-    _build_ra_fixture,
-    _build_se_fixture,
-)
+from tests.helpers import build_ra_fixture, build_se_fixture, make_mock_api
 
 
 def _normalize_result(result: dict | None) -> dict | None:
@@ -44,9 +39,9 @@ def test_load_race_data_output_snapshot(db_engine) -> None:
         )
         conn.commit()
 
-    ra = _build_ra_fixture()
-    se1 = _build_se_fixture(horse_number=1, horse_cd="1111111111")
-    se2 = _build_se_fixture(horse_number=2, horse_cd="2222222222")
+    ra = build_ra_fixture()
+    se1 = build_se_fixture(horse_number=1, horse_cd="1111111111")
+    se2 = build_se_fixture(horse_number=2, horse_cd="2222222222")
     mock_api = make_mock_api(ra, [se1, se2])
 
     loader = DataLoader(db_engine=db_engine, jra_api=mock_api)

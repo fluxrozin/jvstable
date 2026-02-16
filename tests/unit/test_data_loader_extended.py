@@ -6,7 +6,9 @@
 from __future__ import annotations
 
 from datetime import date
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
+
+from pytest_mock import MockerFixture
 
 import pytest
 
@@ -15,13 +17,11 @@ from jvstable.exceptions import DatabaseConnectionError
 
 
 @pytest.fixture(autouse=True)
-def _patch_progress():
+def _patch_progress(mocker: MockerFixture):
     """進捗関数をモックする."""
-    with (
-        patch("jvstable.data_loader.load_progress", return_value={}),
-        patch("jvstable.data_loader.save_progress_run"),
-    ):
-        yield
+    mocker.patch("jvstable.data_loader.load_progress", return_value={})
+    mocker.patch("jvstable.data_loader.save_progress_run")
+    yield
 
 
 @pytest.fixture
@@ -51,40 +51,34 @@ class TestDataLoaderInit:
         dl = DataLoader(db_engine=mock_engine, jra_api=mock_api)
         assert dl.engine is mock_engine
 
-    def test_init_creates_engine_if_none(self) -> None:
+    def test_init_creates_engine_if_none(self, mocker: MockerFixture) -> None:
         """engine が None のとき自動作成を試みる."""
-        with patch("jvstable.data_loader.create_engine_from_env") as mock_create:
-            mock_create.return_value = MagicMock()
-            DataLoader(db_engine=None, jra_api=MagicMock())
-            mock_create.assert_called_once()
+        mock_create = mocker.patch("jvstable.data_loader.create_engine_from_env")
+        mock_create.return_value = MagicMock()
+        DataLoader(db_engine=None, jra_api=MagicMock())
+        mock_create.assert_called_once()
 
 
 class TestDataLoaderLoadRaceData:
     """DataLoader.load_race_data のテスト."""
 
-    @patch("jvstable.data_loader.load_masters_phase")
-    def test_masters_phase(
-        self, mock_load_masters: MagicMock, mock_engine, mock_api
-    ) -> None:
+    def test_masters_phase(self, mock_engine, mock_api, mocker: MockerFixture) -> None:
         """phase=masters のとき load_masters_phase が呼ばれる."""
+        mock_load_masters = mocker.patch("jvstable.data_loader.load_masters_phase")
         mock_load_masters.return_value = {
             "event": "phase_metrics",
             "phase": "masters",
             "record_count_by_spec": {},
         }
         dl = DataLoader(db_engine=mock_engine, jra_api=mock_api)
-        with patch("jvstable.data_loader.get_etl_watermark", return_value=None):
-            result = dl.load_race_data(
-                date(2024, 1, 1), date(2024, 1, 31), phase="masters"
-            )
+        mocker.patch("jvstable.data_loader.get_etl_watermark", return_value=None)
+        result = dl.load_race_data(date(2024, 1, 1), date(2024, 1, 31), phase="masters")
         mock_load_masters.assert_called_once()
         assert result is not None
 
-    @patch("jvstable.data_loader.load_mining_phase")
-    def test_mining_phase(
-        self, mock_load_mining: MagicMock, mock_engine, mock_api
-    ) -> None:
+    def test_mining_phase(self, mock_engine, mock_api, mocker: MockerFixture) -> None:
         """phase=mining のとき load_mining_phase が呼ばれる."""
+        mock_load_mining = mocker.patch("jvstable.data_loader.load_mining_phase")
         mock_load_mining.return_value = {
             "event": "phase_metrics",
             "phase": "mining",
@@ -95,21 +89,19 @@ class TestDataLoaderLoadRaceData:
         mock_load_mining.assert_called_once()
         assert result is not None
 
-    @patch("jvstable.data_loader.load_pedigree_phase")
-    def test_pedigree_phase(
-        self, mock_load_pedigree: MagicMock, mock_engine, mock_api
-    ) -> None:
+    def test_pedigree_phase(self, mock_engine, mock_api, mocker: MockerFixture) -> None:
         """phase=pedigree のとき load_pedigree_phase が呼ばれる."""
+        mock_load_pedigree = mocker.patch("jvstable.data_loader.load_pedigree_phase")
         mock_load_pedigree.return_value = {
             "event": "phase_metrics",
             "phase": "pedigree",
             "record_count_by_spec": {},
         }
         dl = DataLoader(db_engine=mock_engine, jra_api=mock_api)
-        with patch("jvstable.data_loader.get_etl_watermark", return_value=None):
-            result = dl.load_race_data(
-                date(2024, 1, 1), date(2024, 1, 31), phase="pedigree"
-            )
+        mocker.patch("jvstable.data_loader.get_etl_watermark", return_value=None)
+        result = dl.load_race_data(
+            date(2024, 1, 1), date(2024, 1, 31), phase="pedigree"
+        )
         mock_load_pedigree.assert_called_once()
         assert result is not None
 

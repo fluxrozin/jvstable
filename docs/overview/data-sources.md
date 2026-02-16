@@ -76,7 +76,7 @@ uv run jvstable load-data --start-date 2025-01-01 --end-date 2025-12-31
 
 1. **masters** を最初に実行（騎手名・調教師名の冗長化に必要）
 2. **masters** → **pedigree** → **races** → **stats** → **odds** → **mining** の順（`--phase` 省略で一連実行される）
-3. mining フェーズ完了後、**apply-views** → **refresh-statistics** が自動実行される
+3. mining フェーズ完了後、**apply-views** → **refresh-statistics** → **refresh-derived** が自動実行される
 
 ---
 

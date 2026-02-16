@@ -5,7 +5,8 @@ StatsBuffer の初期化、バッファリング、flush、commit、close をテ
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
+from pytest_mock import MockerFixture
 
 import pytest
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -45,16 +46,20 @@ class TestStatsBufferInit:
 class TestStatsBufferAdd:
     """StatsBuffer.add() のテスト."""
 
-    @patch("jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch")
-    def test_add_below_threshold_no_flush(self, mock_upsert: MagicMock) -> None:
+    def test_add_below_threshold_no_flush(self, mocker: MockerFixture) -> None:
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch"
+        )
         engine = _make_engine()
         buf = StatsBuffer(engine, batch_upsert_size=10)
         buf.add({"horse_cd": "001"})
         # 閾値未満なので flush されない
         mock_upsert.assert_not_called()
 
-    @patch("jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch")
-    def test_add_triggers_flush_at_threshold(self, mock_upsert: MagicMock) -> None:
+    def test_add_triggers_flush_at_threshold(self, mocker: MockerFixture) -> None:
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch"
+        )
         engine = _make_engine()
         buf = StatsBuffer(engine, batch_upsert_size=3, batch_commit_size=1000)
         mock_upsert.return_value = (3, 0)
@@ -89,15 +94,19 @@ class TestStatsBufferEnsureConn:
 class TestStatsBufferFlush:
     """StatsBuffer._flush() のテスト."""
 
-    @patch("jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch")
-    def test_flush_empty_buffer_noop(self, mock_upsert: MagicMock) -> None:
+    def test_flush_empty_buffer_noop(self, mocker: MockerFixture) -> None:
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch"
+        )
         engine = _make_engine()
         buf = StatsBuffer(engine)
         buf._flush()
         mock_upsert.assert_not_called()
 
-    @patch("jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch")
-    def test_flush_with_data(self, mock_upsert: MagicMock) -> None:
+    def test_flush_with_data(self, mocker: MockerFixture) -> None:
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch"
+        )
         engine = _make_engine()
         buf = StatsBuffer(engine, batch_upsert_size=100)
         mock_upsert.return_value = (5, 1)
@@ -106,9 +115,11 @@ class TestStatsBufferFlush:
         assert buf.total_count == 5
         assert buf.total_fk_skipped == 1
 
-    @patch("jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch")
-    def test_flush_integrity_error_fallback(self, mock_upsert: MagicMock) -> None:
+    def test_flush_integrity_error_fallback(self, mocker: MockerFixture) -> None:
         """IntegrityError 時に 1 件ずつリトライするテスト."""
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch"
+        )
         engine = _make_engine()
         buf = StatsBuffer(engine, batch_upsert_size=100, batch_commit_size=10000)
 
@@ -130,11 +141,11 @@ class TestStatsBufferFlush:
         # 2 件が個別にリトライされて成功
         assert buf.total_count == 2
 
-    @patch("jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch")
-    def test_flush_integrity_error_individual_skip(
-        self, mock_upsert: MagicMock
-    ) -> None:
+    def test_flush_integrity_error_individual_skip(self, mocker: MockerFixture) -> None:
         """個別リトライでも IntegrityError になる場合のテスト."""
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch"
+        )
         engine = _make_engine()
         buf = StatsBuffer(engine, batch_upsert_size=100, batch_commit_size=10000)
 
@@ -148,8 +159,10 @@ class TestStatsBufferFlush:
 class TestStatsBufferCommit:
     """StatsBuffer._maybe_commit() / _commit() のテスト."""
 
-    @patch("jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch")
-    def test_commit_at_threshold(self, mock_upsert: MagicMock) -> None:
+    def test_commit_at_threshold(self, mocker: MockerFixture) -> None:
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch"
+        )
         engine = _make_engine()
         buf = StatsBuffer(engine, batch_upsert_size=2, batch_commit_size=4)
         mock_upsert.return_value = (2, 0)
@@ -174,8 +187,10 @@ class TestStatsBufferCommit:
 class TestStatsBufferClose:
     """StatsBuffer.close() のテスト."""
 
-    @patch("jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch")
-    def test_close_flushes_remaining(self, mock_upsert: MagicMock) -> None:
+    def test_close_flushes_remaining(self, mocker: MockerFixture) -> None:
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch"
+        )
         engine = _make_engine()
         buf = StatsBuffer(engine, batch_upsert_size=100)
         mock_upsert.return_value = (3, 0)
@@ -184,8 +199,10 @@ class TestStatsBufferClose:
         mock_upsert.assert_called_once()
         assert buf._conn is None
 
-    @patch("jvstable.orchestration.buffers.stats.log_etl_error")
-    def test_close_when_conn_failed(self, mock_log_error: MagicMock) -> None:
+    def test_close_when_conn_failed(self, mocker: MockerFixture) -> None:
+        mock_log_error = mocker.patch(
+            "jvstable.orchestration.buffers.stats.log_etl_error"
+        )
         engine = _make_engine()
         buf = StatsBuffer(engine)
         buf._conn_failed = True
@@ -194,8 +211,10 @@ class TestStatsBufferClose:
         mock_log_error.assert_called_once()
         assert buf._conn is None
 
-    @patch("jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch")
-    def test_close_rollback_on_commit_failure(self, mock_upsert: MagicMock) -> None:
+    def test_close_rollback_on_commit_failure(self, mocker: MockerFixture) -> None:
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch"
+        )
         engine = _make_engine()
         buf = StatsBuffer(engine, batch_upsert_size=100)
         mock_upsert.return_value = (0, 0)
@@ -210,8 +229,10 @@ class TestStatsBufferClose:
             buf.close()
         trans.rollback.assert_called()
 
-    @patch("jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch")
-    def test_close_with_fk_skipped_logs_warning(self, mock_upsert: MagicMock) -> None:
+    def test_close_with_fk_skipped_logs_warning(self, mocker: MockerFixture) -> None:
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.stats.upsert_race_entry_stats_batch"
+        )
         engine = _make_engine()
         buf = StatsBuffer(engine, batch_upsert_size=100)
         mock_upsert.return_value = (2, 3)

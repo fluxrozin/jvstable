@@ -55,7 +55,7 @@ JRA-VAN Data Lab. SDK（JV-Link）および補完的な外部ソースから競�
 
 ### 3.2 データ取得・保存（load-data）
 
-指定期間のレース・出走馬・マスタ・オッズ等を JV-Link から取得し、DB に保存する。全 6 フェーズ（masters → pedigree → races → stats → odds → mining）を一連実行するほか、フェーズ単体での実行も可能である。`--setup` で 1986 年以降の全履歴を一括取得できる。`--phase` 省略かつ `--setup` 指定時は races → stats → odds → mining の 4 フェーズのみ実行される（masters と pedigree は別コマンドで個別に実行する）。mining フェーズ完了後、**apply-views** → **refresh-statistics** が自動実行される。
+指定期間のレース・出走馬・マスタ・オッズ等を JV-Link から取得し、DB に保存する。全 6 フェーズ（masters → pedigree → races → stats → odds → mining）を一連実行するほか、フェーズ単体での実行も可能である。`--setup` で 1986 年以降の全履歴を一括取得できる。`--phase` 省略かつ `--setup` 指定時は races → stats → odds → mining の 4 フェーズのみ実行される（masters と pedigree は別コマンドで個別に実行する）。mining フェーズ完了後、**apply-views** → **refresh-statistics** → **refresh-derived** が自動実行される。
 
 ### 3.3 code_masters シード更新（seed-code-masters）
 

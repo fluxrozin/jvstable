@@ -6,9 +6,10 @@ import importlib.util
 import json
 from pathlib import Path
 from typing import TYPE_CHECKING
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from pytest_mock import MockerFixture
 
 # playwright が利用可能かチェック
 if importlib.util.find_spec("playwright") is None:
@@ -77,28 +78,32 @@ class TestBrowserConfig:
         assert config.device_scale_factor == 2.0
         assert config.session_name == "test-session"
 
-    def test_browser_config_from_env(self) -> None:
+    def test_browser_config_from_env(self, mocker: MockerFixture) -> None:
         """BrowserConfig.from_env が環境変数から設定を読み込む."""
-        with patch.dict(
-            "os.environ",
+        import os
+
+        mocker.patch.dict(
+            os.environ,
             {
                 "BROWSER_HEADLESS": "false",
                 "BROWSER_SLOW_MO": "200",
                 "BROWSER_STORAGE_STATE_DIR": "/tmp/test",
             },
-        ):
-            config = BrowserConfig.from_env()
-            assert config.headless is False
-            assert config.slow_mo == 200
-            assert config.storage_state_dir == "/tmp/test"
+        )
+        config = BrowserConfig.from_env()
+        assert config.headless is False
+        assert config.slow_mo == 200
+        assert config.storage_state_dir == "/tmp/test"
 
-    def test_browser_config_from_env_defaults(self) -> None:
+    def test_browser_config_from_env_defaults(self, mocker: MockerFixture) -> None:
         """BrowserConfig.from_env が環境変数がない場合のデフォルト値."""
-        with patch.dict("os.environ", {}, clear=True):
-            config = BrowserConfig.from_env()
-            assert config.headless is True
-            assert config.slow_mo == 0
-            assert config.storage_state_dir is None
+        import os
+
+        mocker.patch.dict(os.environ, {}, clear=True)
+        config = BrowserConfig.from_env()
+        assert config.headless is True
+        assert config.slow_mo == 0
+        assert config.storage_state_dir is None
 
 
 class TestBrowserManager:
@@ -113,13 +118,14 @@ class TestBrowserManager:
         assert manager._browser is None
         assert manager._context is None
 
-    def test_init_without_config(self) -> None:
+    def test_init_without_config(self, mocker: MockerFixture) -> None:
         """設定なしで初期化する（デフォルト設定を使用）."""
-        with patch("jvstable.scraping.browser.BrowserConfig.from_env") as mock_from_env:
-            mock_config = BrowserConfig()
-            mock_from_env.return_value = mock_config
-            manager = BrowserManager()
-            assert manager.config == mock_config
+        mock_config = BrowserConfig()
+        mocker.patch(
+            "jvstable.scraping.browser.BrowserConfig.from_env", return_value=mock_config
+        )
+        manager = BrowserManager()
+        assert manager.config == mock_config
 
     def test_storage_state_path_with_dir(self) -> None:
         """_storage_state_path がディレクトリが設定されている場合のパスを返す."""
@@ -232,7 +238,7 @@ class TestBrowserManager:
         await manager.save_storage_state()  # エラーが発生しないことを確認
 
     @pytest.mark.anyio
-    async def test_start_success(self) -> None:
+    async def test_start_success(self, mocker: MockerFixture) -> None:
         """start が成功する場合."""
         manager = BrowserManager()
         mock_playwright = AsyncMock()
@@ -242,20 +248,20 @@ class TestBrowserManager:
         mock_playwright_context = AsyncMock()
         mock_playwright_context.start = AsyncMock(return_value=mock_playwright)
 
-        with patch(
+        mocker.patch(
             "jvstable.scraping.browser.async_playwright",
             return_value=mock_playwright_context,
-        ):
-            mock_playwright.chromium.launch = AsyncMock(return_value=mock_browser)
-            mock_browser.new_context = AsyncMock(return_value=mock_context)
-            with patch.object(manager, "_load_storage_state", return_value=None):
-                await manager.start()
+        )
+        mock_playwright.chromium.launch = AsyncMock(return_value=mock_browser)
+        mock_browser.new_context = AsyncMock(return_value=mock_context)
+        mocker.patch.object(manager, "_load_storage_state", return_value=None)
+        await manager.start()
 
-                assert manager._playwright == mock_playwright
-                assert manager._browser == mock_browser
-                assert manager._context == mock_context
-                mock_playwright.chromium.launch.assert_called_once()
-                mock_browser.new_context.assert_called_once()
+        assert manager._playwright == mock_playwright
+        assert manager._browser == mock_browser
+        assert manager._context == mock_context
+        mock_playwright.chromium.launch.assert_called_once()
+        mock_browser.new_context.assert_called_once()
 
     @pytest.mark.anyio
     async def test_start_already_started(self) -> None:
@@ -270,7 +276,7 @@ class TestBrowserManager:
         assert manager._browser == mock_browser
 
     @pytest.mark.anyio
-    async def test_stop_success(self) -> None:
+    async def test_stop_success(self, mocker: MockerFixture) -> None:
         """stop が成功する場合."""
         manager = BrowserManager()
         mock_playwright = AsyncMock()
@@ -281,18 +287,18 @@ class TestBrowserManager:
         manager._browser = mock_browser
         manager._context = mock_context
 
-        with patch.object(manager, "save_storage_state", return_value=None):
-            await manager.stop()
+        mocker.patch.object(manager, "save_storage_state", return_value=None)
+        await manager.stop()
 
-            mock_context.close.assert_called_once()
-            mock_browser.close.assert_called_once()
-            mock_playwright.stop.assert_called_once()
-            assert manager._context is None
-            assert manager._browser is None
-            assert manager._playwright is None
+        mock_context.close.assert_called_once()
+        mock_browser.close.assert_called_once()
+        mock_playwright.stop.assert_called_once()
+        assert manager._context is None
+        assert manager._browser is None
+        assert manager._playwright is None
 
     @pytest.mark.anyio
-    async def test_new_page_success(self) -> None:
+    async def test_new_page_success(self, mocker: MockerFixture) -> None:
         """new_page が成功する場合."""
         manager = BrowserManager()
         mock_context = AsyncMock()
@@ -301,17 +307,18 @@ class TestBrowserManager:
 
         manager._context = mock_context
 
-        with patch("jvstable.scraping.browser.Stealth") as mock_stealth:
-            mock_stealth_instance = AsyncMock()
-            mock_stealth.return_value = mock_stealth_instance
-            result = await manager.new_page(stealth=True)
+        mock_stealth_instance = AsyncMock()
+        mocker.patch(
+            "jvstable.scraping.browser.Stealth", return_value=mock_stealth_instance
+        )
+        result = await manager.new_page(stealth=True)
 
-            assert result == mock_page
-            mock_context.new_page.assert_called_once()
-            mock_stealth_instance.apply_stealth_async.assert_called_once_with(mock_page)
+        assert result == mock_page
+        mock_context.new_page.assert_called_once()
+        mock_stealth_instance.apply_stealth_async.assert_called_once_with(mock_page)
 
     @pytest.mark.anyio
-    async def test_new_page_without_stealth(self) -> None:
+    async def test_new_page_without_stealth(self, mocker: MockerFixture) -> None:
         """new_page が stealth=False の場合 Stealth を適用しない."""
         manager = BrowserManager()
         mock_context = AsyncMock()
@@ -320,16 +327,18 @@ class TestBrowserManager:
 
         manager._context = mock_context
 
-        with patch("jvstable.scraping.browser.Stealth") as mock_stealth:
-            result = await manager.new_page(stealth=False)
+        mock_stealth_instance = AsyncMock()
+        mocker.patch(
+            "jvstable.scraping.browser.Stealth", return_value=mock_stealth_instance
+        )
+        result = await manager.new_page(stealth=False)
 
-            assert result == mock_page
-            mock_context.new_page.assert_called_once()
-            mock_stealth_instance = mock_stealth.return_value
-            mock_stealth_instance.apply_stealth_async.assert_not_called()
+        assert result == mock_page
+        mock_context.new_page.assert_called_once()
+        mock_stealth_instance.apply_stealth_async.assert_not_called()
 
     @pytest.mark.anyio
-    async def test_new_page_auto_start(self) -> None:
+    async def test_new_page_auto_start(self, mocker: MockerFixture) -> None:
         """new_page がコンテキストが存在しない場合自動的に start を呼ぶ."""
         manager = BrowserManager()
         mock_context = AsyncMock()
@@ -342,41 +351,41 @@ class TestBrowserManager:
         mock_stealth_instance = AsyncMock()
         mock_stealth_instance.apply_stealth_async = AsyncMock()
 
-        with patch.object(manager, "start", side_effect=mock_start) as mock_start_patch:
-            manager._context = None
-            with patch(
-                "jvstable.scraping.browser.Stealth", return_value=mock_stealth_instance
-            ):
-                await manager.new_page()
+        mock_start_patch = mocker.patch.object(manager, "start", side_effect=mock_start)
+        manager._context = None
+        mocker.patch(
+            "jvstable.scraping.browser.Stealth", return_value=mock_stealth_instance
+        )
+        await manager.new_page()
 
-                mock_start_patch.assert_called_once()
-                assert manager._context == mock_context
+        mock_start_patch.assert_called_once()
+        assert manager._context == mock_context
 
     @pytest.mark.anyio
-    async def test_page_context_manager(self) -> None:
+    async def test_page_context_manager(self, mocker: MockerFixture) -> None:
         """page コンテキストマネージャーが正しく動作する."""
         manager = BrowserManager()
         mock_page = AsyncMock()
 
-        with patch.object(manager, "new_page", return_value=mock_page) as mock_new_page:
-            async with manager.page() as page:
-                assert page == mock_page
-                mock_new_page.assert_called_once_with(stealth=True)
+        mock_new_page = mocker.patch.object(manager, "new_page", return_value=mock_page)
+        async with manager.page() as page:
+            assert page == mock_page
+            mock_new_page.assert_called_once_with(stealth=True)
 
-            mock_page.close.assert_called_once()
+        mock_page.close.assert_called_once()
 
     @pytest.mark.anyio
-    async def test_context_manager(self) -> None:
+    async def test_context_manager(self, mocker: MockerFixture) -> None:
         """コンテキストマネージャーとして使用する場合."""
         manager = BrowserManager()
 
-        with patch.object(manager, "start", return_value=None) as mock_start:
-            with patch.object(manager, "stop", return_value=None) as mock_stop:
-                async with manager:
-                    pass
+        mock_start = mocker.patch.object(manager, "start", return_value=None)
+        mock_stop = mocker.patch.object(manager, "stop", return_value=None)
+        async with manager:
+            pass
 
-                mock_start.assert_called_once()
-                mock_stop.assert_called_once()
+        mock_start.assert_called_once()
+        mock_stop.assert_called_once()
 
 
 class TestUtilityFunctions:

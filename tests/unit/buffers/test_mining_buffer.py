@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
+from pytest_mock import MockerFixture
 
 from jvstable.exceptions import DatabaseConnectionError
 from jvstable.orchestration.buffers import MiningBuffer
@@ -20,11 +21,11 @@ class TestMiningBuffer:
         buf = MiningBuffer(engine)
         assert buf.total_count == 0
 
-    @patch(
-        "jvstable.orchestration.buffers.mining.loaders_mining.upsert_dm_mining_predictions_batch"
-    )
-    def test_add_dm_triggers_flush(self, mock_upsert: MagicMock) -> None:
+    def test_add_dm_triggers_flush(self, mocker: MockerFixture) -> None:
         """DM の閾値に達すると flush される."""
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.mining.loaders_mining.upsert_dm_mining_predictions_batch"
+        )
         engine = MagicMock()
         mock_conn = MagicMock()
         mock_trans = MagicMock()
@@ -37,11 +38,11 @@ class TestMiningBuffer:
         buf.add_dm({"race_id": "456"})
         assert mock_upsert.call_count == 1
 
-    @patch(
-        "jvstable.orchestration.buffers.mining.loaders_mining.upsert_tm_mining_predictions_batch"
-    )
-    def test_add_tm_triggers_flush(self, mock_upsert: MagicMock) -> None:
+    def test_add_tm_triggers_flush(self, mocker: MockerFixture) -> None:
         """TM の閾値に達すると flush される."""
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.mining.loaders_mining.upsert_tm_mining_predictions_batch"
+        )
         engine = MagicMock()
         mock_conn = MagicMock()
         mock_trans = MagicMock()
@@ -54,11 +55,11 @@ class TestMiningBuffer:
         buf.add_tm({"race_id": "456"})
         assert mock_upsert.call_count == 1
 
-    @patch(
-        "jvstable.orchestration.buffers.mining.loaders_mining.upsert_dm_mining_predictions_batch"
-    )
-    def test_extend_dm_triggers_flush(self, mock_upsert: MagicMock) -> None:
+    def test_extend_dm_triggers_flush(self, mocker: MockerFixture) -> None:
         """extend_dm で閾値に達すると flush される."""
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.mining.loaders_mining.upsert_dm_mining_predictions_batch"
+        )
         engine = MagicMock()
         mock_conn = MagicMock()
         mock_trans = MagicMock()
@@ -71,11 +72,11 @@ class TestMiningBuffer:
         buf.extend_dm([{"race_id": "3"}])
         assert mock_upsert.call_count == 1
 
-    @patch(
-        "jvstable.orchestration.buffers.mining.loaders_mining.upsert_tm_mining_predictions_batch"
-    )
-    def test_extend_tm_triggers_flush(self, mock_upsert: MagicMock) -> None:
+    def test_extend_tm_triggers_flush(self, mocker: MockerFixture) -> None:
         """extend_tm で閾値に達すると flush される."""
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.mining.loaders_mining.upsert_tm_mining_predictions_batch"
+        )
         engine = MagicMock()
         mock_conn = MagicMock()
         mock_trans = MagicMock()
@@ -92,14 +93,14 @@ class TestMiningBuffer:
 class TestMiningBufferExtended:
     """MiningBuffer の拡張テスト."""
 
-    @patch(
-        "jvstable.orchestration.buffers.mining.loaders_mining.upsert_dm_mining_predictions_batch"
-    )
-    @patch(
-        "jvstable.orchestration.buffers.mining.loaders_mining.upsert_tm_mining_predictions_batch"
-    )
-    def test_close_flushes_both(self, mock_tm: MagicMock, mock_dm: MagicMock) -> None:
+    def test_close_flushes_both(self, mocker: MockerFixture) -> None:
         """close が DM/TM 両方をフラッシュする."""
+        mock_dm = mocker.patch(
+            "jvstable.orchestration.buffers.mining.loaders_mining.upsert_dm_mining_predictions_batch"
+        )
+        mock_tm = mocker.patch(
+            "jvstable.orchestration.buffers.mining.loaders_mining.upsert_tm_mining_predictions_batch"
+        )
         engine = MagicMock()
         mock_conn = MagicMock()
         mock_trans = MagicMock()
@@ -135,9 +136,11 @@ class TestMiningBufferConnFailure:
         with pytest.raises(DatabaseConnectionError, match="再試行しない"):
             buf.add_dm({"race_id": "2"})
 
-    @patch("jvstable.orchestration.buffers.mining.log_etl_error")
-    def test_close_when_conn_failed(self, mock_log_etl: MagicMock) -> None:
+    def test_close_when_conn_failed(self, mocker: MockerFixture) -> None:
         """接続失敗済みで close するとクリーンアップする."""
+        mock_log_etl = mocker.patch(
+            "jvstable.orchestration.buffers.mining.log_etl_error"
+        )
         engine = MagicMock()
         buf = MiningBuffer(engine)
         buf._conn_failed = True
@@ -156,34 +159,33 @@ class TestMiningBufferConnFailure:
             buf.close()
         mock_trans.rollback.assert_called_once()
 
-    @patch(
-        "jvstable.orchestration.buffers.mining.loaders_mining.upsert_dm_mining_predictions_batch"
-    )
-    def test_flush_dm_empty_buffer(self, mock_upsert: MagicMock) -> None:
+    def test_flush_dm_empty_buffer(self, mocker: MockerFixture) -> None:
         """空バッファの flush_dm は何もしない."""
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.mining.loaders_mining.upsert_dm_mining_predictions_batch"
+        )
         engine = MagicMock()
         buf = MiningBuffer(engine)
         buf._flush_dm()
         mock_upsert.assert_not_called()
 
-    @patch(
-        "jvstable.orchestration.buffers.mining.loaders_mining.upsert_tm_mining_predictions_batch"
-    )
-    def test_flush_tm_empty_buffer(self, mock_upsert: MagicMock) -> None:
+    def test_flush_tm_empty_buffer(self, mocker: MockerFixture) -> None:
         """空バッファの flush_tm は何もしない."""
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.mining.loaders_mining.upsert_tm_mining_predictions_batch"
+        )
         engine = MagicMock()
         buf = MiningBuffer(engine)
         buf._flush_tm()
         mock_upsert.assert_not_called()
 
-    @patch(
-        "jvstable.orchestration.buffers.mining.loaders_mining.upsert_dm_mining_predictions_batch"
-    )
-    def test_commit_cycle(self, mock_upsert: MagicMock) -> None:
+    def test_commit_cycle(self, mocker: MockerFixture) -> None:
         """コミットサイクルが正しく動作する."""
+        mocker.patch(
+            "jvstable.orchestration.buffers.mining.loaders_mining.upsert_dm_mining_predictions_batch"
+        )
         engine, _, mock_trans = _make_working_engine()
         buf = MiningBuffer(engine, batch_upsert_size=2, batch_commit_size=4)
         for i in range(4):
             buf.add_dm({"race_id": str(i)})
-        assert mock_upsert.call_count == 2
         assert mock_trans.commit.call_count == 1

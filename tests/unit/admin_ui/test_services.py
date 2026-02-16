@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
+
+from pytest_mock import MockerFixture
 
 # --- services/command_runner.py ---
 
@@ -12,155 +14,139 @@ from unittest.mock import MagicMock, patch
 class TestCommandRunnerExtended:
     """admin_ui.services.command_runner の拡張テスト."""
 
-    def test_run_load_data_success(self) -> None:
+    def test_run_load_data_success(self, mocker: MockerFixture) -> None:
         """load-data実行（成功）."""
         from jvstable.admin_ui.services import command_runner
 
-        with (
-            patch("subprocess.Popen") as mock_popen,
-            patch(
-                "jvstable.admin_ui.services.command_runner.is_command_running",
-                return_value=False,
-            ),
-        ):
-            mock_proc = MagicMock()
-            mock_proc.poll.return_value = None
-            mock_popen.return_value = mock_proc
+        mock_popen = mocker.patch("subprocess.Popen")
+        mocker.patch(
+            "jvstable.admin_ui.services.command_runner.is_command_running",
+            return_value=False,
+        )
+        mock_proc = MagicMock()
+        mock_proc.poll.return_value = None
+        mock_popen.return_value = mock_proc
 
-            result = command_runner.run_load_data(
-                "2024-01-01", "2024-01-02", "races", False
-            )
-            assert result.success is True
-            assert "load-data" in result.message
-            mock_popen.assert_called_once()
+        result = command_runner.run_load_data(
+            "2024-01-01", "2024-01-02", "races", False
+        )
+        assert result.success is True
+        assert "load-data" in result.message
+        mock_popen.assert_called_once()
 
-    def test_run_load_data_already_running(self) -> None:
+    def test_run_load_data_already_running(self, mocker: MockerFixture) -> None:
         """load-data実行（既に実行中）."""
         from jvstable.admin_ui.services import command_runner
 
-        with patch(
+        mocker.patch(
             "jvstable.admin_ui.services.command_runner.is_command_running",
             return_value=True,
-        ):
-            result = command_runner.run_load_data("2024-01-01", "2024-01-02")
-            assert result.success is False
-            assert "既に実行中" in result.message
+        )
+        result = command_runner.run_load_data("2024-01-01", "2024-01-02")
+        assert result.success is False
+        assert "既に実行中" in result.message
 
-    def test_run_load_data_with_setup(self) -> None:
+    def test_run_load_data_with_setup(self, mocker: MockerFixture) -> None:
         """load-data実行（--setupオプション）."""
         from jvstable.admin_ui.services import command_runner
 
-        with (
-            patch("subprocess.Popen") as mock_popen,
-            patch(
-                "jvstable.admin_ui.services.command_runner.is_command_running",
-                return_value=False,
-            ),
-        ):
-            mock_proc = MagicMock()
-            mock_proc.poll.return_value = None
-            mock_popen.return_value = mock_proc
+        mock_popen = mocker.patch("subprocess.Popen")
+        mocker.patch(
+            "jvstable.admin_ui.services.command_runner.is_command_running",
+            return_value=False,
+        )
+        mock_proc = MagicMock()
+        mock_proc.poll.return_value = None
+        mock_popen.return_value = mock_proc
 
-            result = command_runner.run_load_data(
-                "2024-01-01", "2024-01-02", None, True
-            )
-            assert result.success is True
-            # --setupオプションが含まれていることを確認
-            call_args = mock_popen.call_args[0][0]
-            assert "--setup" in call_args or any(
-                "setup" in str(arg) for arg in call_args
-            )
+        result = command_runner.run_load_data("2024-01-01", "2024-01-02", None, True)
+        assert result.success is True
+        # --setupオプションが含まれていることを確認
+        call_args = mock_popen.call_args[0][0]
+        assert "--setup" in call_args or any("setup" in str(arg) for arg in call_args)
 
-    def test_run_check_stubs_success(self) -> None:
+    def test_run_check_stubs_success(self, mocker: MockerFixture) -> None:
         """check-stubs実行（成功）."""
         from jvstable.admin_ui.services import command_runner
 
-        with (
-            patch("subprocess.Popen") as mock_popen,
-            patch(
-                "jvstable.admin_ui.services.command_runner.is_command_running",
-                return_value=False,
-            ),
-        ):
-            mock_proc = MagicMock()
-            mock_proc.poll.return_value = None
-            mock_popen.return_value = mock_proc
+        mock_popen = mocker.patch("subprocess.Popen")
+        mocker.patch(
+            "jvstable.admin_ui.services.command_runner.is_command_running",
+            return_value=False,
+        )
+        mock_proc = MagicMock()
+        mock_proc.poll.return_value = None
+        mock_popen.return_value = mock_proc
 
-            result = command_runner.run_check_stubs()
-            assert result.success is True
-            assert "check-stubs" in result.message
+        result = command_runner.run_check_stubs()
+        assert result.success is True
+        assert "check-stubs" in result.message
 
-    def test_run_check_stubs_already_running(self) -> None:
+    def test_run_check_stubs_already_running(self, mocker: MockerFixture) -> None:
         """check-stubs実行（既に実行中）."""
         from jvstable.admin_ui.services import command_runner
 
-        with patch(
+        mocker.patch(
             "jvstable.admin_ui.services.command_runner.is_command_running",
             return_value=True,
-        ):
-            result = command_runner.run_check_stubs()
-            assert result.success is False
+        )
+        result = command_runner.run_check_stubs()
+        assert result.success is False
 
-    def test_run_refresh_statistics_success(self) -> None:
+    def test_run_refresh_statistics_success(self, mocker: MockerFixture) -> None:
         """refresh-statistics実行（成功）."""
         from jvstable.admin_ui.services import command_runner
 
-        with (
-            patch("subprocess.Popen") as mock_popen,
-            patch(
-                "jvstable.admin_ui.services.command_runner.is_command_running",
-                return_value=False,
-            ),
-        ):
-            mock_proc = MagicMock()
-            mock_proc.poll.return_value = None
-            mock_popen.return_value = mock_proc
+        mock_popen = mocker.patch("subprocess.Popen")
+        mocker.patch(
+            "jvstable.admin_ui.services.command_runner.is_command_running",
+            return_value=False,
+        )
+        mock_proc = MagicMock()
+        mock_proc.poll.return_value = None
+        mock_popen.return_value = mock_proc
 
-            result = command_runner.run_refresh_statistics()
-            assert result.success is True
-            assert "refresh-statistics" in result.message
+        result = command_runner.run_refresh_statistics()
+        assert result.success is True
+        assert "refresh-statistics" in result.message
 
-    def test_run_refresh_derived_success(self) -> None:
+    def test_run_refresh_derived_success(self, mocker: MockerFixture) -> None:
         """refresh-derived実行（成功）."""
         from jvstable.admin_ui.services import command_runner
 
-        with (
-            patch("subprocess.Popen") as mock_popen,
-            patch(
-                "jvstable.admin_ui.services.command_runner.is_command_running",
-                return_value=False,
-            ),
-        ):
-            mock_proc = MagicMock()
-            mock_proc.poll.return_value = None
-            mock_popen.return_value = mock_proc
+        mock_popen = mocker.patch("subprocess.Popen")
+        mocker.patch(
+            "jvstable.admin_ui.services.command_runner.is_command_running",
+            return_value=False,
+        )
+        mock_proc = MagicMock()
+        mock_proc.poll.return_value = None
+        mock_popen.return_value = mock_proc
 
-            result = command_runner.run_refresh_derived("all", False)
-            assert result.success is True
-            assert "refresh-derived" in result.message
+        result = command_runner.run_refresh_derived("all", False)
+        assert result.success is True
+        assert "refresh-derived" in result.message
 
-    def test_run_refresh_derived_with_force(self) -> None:
+    def test_run_refresh_derived_with_force(self, mocker: MockerFixture) -> None:
         """refresh-derived実行（--forceオプション）."""
         from jvstable.admin_ui.services import command_runner
 
-        with (
-            patch("subprocess.Popen") as mock_popen,
-            patch(
-                "jvstable.admin_ui.services.command_runner.is_command_running",
-                return_value=False,
-            ),
-        ):
-            mock_proc = MagicMock()
-            mock_proc.poll.return_value = None
-            mock_popen.return_value = mock_proc
+        mock_popen = mocker.patch("subprocess.Popen")
+        mocker.patch(
+            "jvstable.admin_ui.services.command_runner.is_command_running",
+            return_value=False,
+        )
+        mock_proc = MagicMock()
+        mock_proc.poll.return_value = None
+        mock_popen.return_value = mock_proc
 
-            result = command_runner.run_refresh_derived("horses", True)
-            assert result.success is True
-            # --forceオプションが含まれていることを確認
-            call_args = mock_popen.call_args[0][0]
-            assert "--force" in call_args
+        result = command_runner.run_refresh_derived("horses", True)
+        assert result.success is True
+        # --forceオプションが含まれていることを確認
+        call_args = mock_popen.call_args[0][0]
+        assert "--force" in call_args
 
-    def test_get_running_commands_ui_only(self) -> None:
+    def test_get_running_commands_ui_only(self, mocker: MockerFixture) -> None:
         """実行中コマンド取得（UIプロセスのみ）."""
         from jvstable.admin_ui.services import command_runner
 
@@ -178,24 +164,24 @@ class TestCommandRunnerExtended:
             }
         }
 
-        with patch(
+        mocker.patch(
             "jvstable.admin_ui.services.command_runner._find_jvstable_processes",
             return_value=[],
-        ):
-            result = command_runner.get_running_commands(unique_only=True)
-            assert len(result) == 1
-            assert result["test-key"]["source"] == "ui"
+        )
+        result = command_runner.get_running_commands(unique_only=True)
+        assert len(result) == 1
+        assert result["test-key"]["source"] == "ui"
 
         # クリーンアップ
         command_runner._running_processes = {}
 
-    def test_get_running_commands_cli_only(self) -> None:
+    def test_get_running_commands_cli_only(self, mocker: MockerFixture) -> None:
         """実行中コマンド取得（CLIプロセスのみ）."""
         from jvstable.admin_ui.services import command_runner
 
         command_runner._running_processes = {}
 
-        with patch(
+        mocker.patch(
             "jvstable.admin_ui.services.command_runner._find_jvstable_processes",
             return_value=[
                 {
@@ -205,13 +191,15 @@ class TestCommandRunnerExtended:
                     "started_at": datetime.now(tz=timezone.utc).isoformat(),
                 }
             ],
-        ):
-            result = command_runner.get_running_commands(unique_only=True)
-            assert len(result) == 1
-            assert "cli_12345" in result
-            assert result["cli_12345"]["source"] == "cli"
+        )
+        result = command_runner.get_running_commands(unique_only=True)
+        assert len(result) == 1
+        assert "cli_12345" in result
+        assert result["cli_12345"]["source"] == "cli"
 
-    def test_get_running_commands_completed_process(self) -> None:
+    def test_get_running_commands_completed_process(
+        self, mocker: MockerFixture
+    ) -> None:
         """実行中コマンド取得（完了済みプロセス）."""
         from jvstable.admin_ui.services import command_runner
 
@@ -230,18 +218,18 @@ class TestCommandRunnerExtended:
             }
         }
 
-        with patch(
+        mocker.patch(
             "jvstable.admin_ui.services.command_runner._find_jvstable_processes",
             return_value=[],
-        ):
-            result = command_runner.get_running_commands(unique_only=True)
-            assert result["test-key"]["status"] == "completed"
-            assert result["test-key"]["return_code"] == 0
+        )
+        result = command_runner.get_running_commands(unique_only=True)
+        assert result["test-key"]["status"] == "completed"
+        assert result["test-key"]["return_code"] == 0
 
         # クリーンアップ
         command_runner._running_processes = {}
 
-    def test_find_jvstable_processes(self) -> None:
+    def test_find_jvstable_processes(self, mocker: MockerFixture) -> None:
         """jvstableプロセス検索."""
         from jvstable.admin_ui.services import command_runner
 
@@ -261,12 +249,12 @@ class TestCommandRunnerExtended:
             "name": "python.exe",
         }
 
-        with patch("psutil.process_iter", return_value=[mock_proc1, mock_proc2]):
-            result = command_runner._find_jvstable_processes(unique_only=True)
-            assert len(result) >= 1
-            assert any(p["type"] == "load-data" for p in result)
+        mocker.patch("psutil.process_iter", return_value=[mock_proc1, mock_proc2])
+        result = command_runner._find_jvstable_processes(unique_only=True)
+        assert len(result) >= 1
+        assert any(p["type"] == "load-data" for p in result)
 
-    def test_find_jvstable_processes_unique_only(self) -> None:
+    def test_find_jvstable_processes_unique_only(self, mocker: MockerFixture) -> None:
         """jvstableプロセス検索（unique_only=True）."""
         from jvstable.admin_ui.services import command_runner
 
@@ -286,13 +274,13 @@ class TestCommandRunnerExtended:
             "name": "python.exe",
         }
 
-        with patch("psutil.process_iter", return_value=[mock_proc1, mock_proc2]):
-            result = command_runner._find_jvstable_processes(unique_only=True)
-            # 同じタイプは1つだけ
-            load_data_count = sum(1 for p in result if p["type"] == "load-data")
-            assert load_data_count == 1
+        mocker.patch("psutil.process_iter", return_value=[mock_proc1, mock_proc2])
+        result = command_runner._find_jvstable_processes(unique_only=True)
+        # 同じタイプは1つだけ
+        load_data_count = sum(1 for p in result if p["type"] == "load-data")
+        assert load_data_count == 1
 
-    def test_find_jvstable_processes_all(self) -> None:
+    def test_find_jvstable_processes_all(self, mocker: MockerFixture) -> None:
         """jvstableプロセス検索（unique_only=False）."""
         from jvstable.admin_ui.services import command_runner
 
@@ -312,11 +300,11 @@ class TestCommandRunnerExtended:
             "name": "python.exe",
         }
 
-        with patch("psutil.process_iter", return_value=[mock_proc1, mock_proc2]):
-            result = command_runner._find_jvstable_processes(unique_only=False)
-            # すべて返される
-            load_data_count = sum(1 for p in result if p["type"] == "load-data")
-            assert load_data_count == 2
+        mocker.patch("psutil.process_iter", return_value=[mock_proc1, mock_proc2])
+        result = command_runner._find_jvstable_processes(unique_only=False)
+        # すべて返される
+        load_data_count = sum(1 for p in result if p["type"] == "load-data")
+        assert load_data_count == 2
 
 
 # --- services/db_stats.py ---
@@ -597,7 +585,9 @@ class TestDbStatsExtended:
         assert result["dead_tuple_ratio"] == 2.5
         assert result["avg_query_duration_sec"] == 0.123
 
-    def test_get_latest_run_with_data(self, tmp_path: Path) -> None:
+    def test_get_latest_run_with_data(
+        self, mocker: MockerFixture, tmp_path: Path
+    ) -> None:
         """最新のload-data実行情報を取得（データあり）."""
         from jvstable.admin_ui.services import db_stats
 
@@ -614,26 +604,24 @@ class TestDbStatsExtended:
             }
         }
 
-        with (
-            patch("jvstable.admin_ui.services.db_stats._PROJECT_ROOT", tmp_path),
-            patch(
-                "jvstable.admin_ui.services.db_stats.get_load_progress"
-            ) as mock_progress,
-        ):
-            mock_progress.return_value = progress_data
-            result = db_stats.get_latest_run()
-            assert result is not None
-            assert result["key"] == "run2"  # 最新のもの
+        mocker.patch("jvstable.admin_ui.services.db_stats._PROJECT_ROOT", tmp_path)
+        mock_progress = mocker.patch(
+            "jvstable.admin_ui.services.db_stats.get_load_progress"
+        )
+        mock_progress.return_value = progress_data
+        result = db_stats.get_latest_run()
+        assert result is not None
+        assert result["key"] == "run2"  # 最新のもの
 
-    def test_get_latest_run_no_data(self) -> None:
+    def test_get_latest_run_no_data(self, mocker: MockerFixture) -> None:
         """最新のload-data実行情報を取得（データなし）."""
         from jvstable.admin_ui.services import db_stats
 
-        with patch(
+        mocker.patch(
             "jvstable.admin_ui.services.db_stats.get_load_progress", return_value={}
-        ):
-            result = db_stats.get_latest_run()
-            assert result is None
+        )
+        result = db_stats.get_latest_run()
+        assert result is None
 
     def test_get_error_logs_with_filters(self) -> None:
         """error_logs取得（フィルタ付き）."""

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 from datetime import date
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
+
+from pytest_mock import MockerFixture
 
 from jvstable.cli.scrape import (
     _build_site_config,
@@ -26,57 +28,53 @@ from jvstable.scraping.sites.keibabook import DanwaEntry
 class TestBuildSiteConfig:
     """_build_site_config のテスト."""
 
-    def test_build_site_config_netkeiba(self) -> None:
+    def test_build_site_config_netkeiba(self, mocker: MockerFixture) -> None:
         """netkeibaの設定を構築できる."""
-        with (
-            patch("jvstable.scraping.browser.BrowserConfig") as mock_config_cls,
-            patch("jvstable.scraping.profiles.get_profile") as mock_get_profile,
-            patch("jvstable.scraping.profiles.apply_profile_to_config") as mock_apply,
-        ):
-            mock_config = MagicMock()
-            mock_config_cls.from_env.return_value = mock_config
-            mock_profile = MagicMock()
-            mock_profile.internal_referrer = "https://example.com"
-            mock_get_profile.return_value = mock_profile
+        mock_config_cls = mocker.patch("jvstable.scraping.browser.BrowserConfig")
+        mock_get_profile = mocker.patch("jvstable.scraping.profiles.get_profile")
+        mock_apply = mocker.patch("jvstable.scraping.profiles.apply_profile_to_config")
+        mock_config = MagicMock()
+        mock_config_cls.from_env.return_value = mock_config
+        mock_profile = MagicMock()
+        mock_profile.internal_referrer = "https://example.com"
+        mock_get_profile.return_value = mock_profile
 
-            config, referrer = _build_site_config(
-                "netkeiba", headless=True, session_dir=None
-            )
+        config, referrer = _build_site_config(
+            "netkeiba", headless=True, session_dir=None
+        )
 
-            assert config == mock_config
-            assert referrer == "https://example.com"
-            assert mock_config.headless is True
-            mock_get_profile.assert_called_once_with("netkeiba")
-            mock_apply.assert_called_once_with(mock_profile, mock_config)
+        assert config == mock_config
+        assert referrer == "https://example.com"
+        assert mock_config.headless is True
+        mock_get_profile.assert_called_once_with("netkeiba")
+        mock_apply.assert_called_once_with(mock_profile, mock_config)
 
-    def test_build_site_config_keibabook(self) -> None:
+    def test_build_site_config_keibabook(self, mocker: MockerFixture) -> None:
         """keibabookの設定を構築できる."""
-        with (
-            patch("jvstable.scraping.browser.BrowserConfig") as mock_config_cls,
-            patch("jvstable.scraping.profiles.get_profile") as mock_get_profile,
-            patch("jvstable.scraping.profiles.apply_profile_to_config"),
-        ):
-            mock_config = MagicMock()
-            mock_config_cls.from_env.return_value = mock_config
-            mock_profile = MagicMock()
-            mock_profile.internal_referrer = "https://keibabook.com"
-            mock_get_profile.return_value = mock_profile
+        mock_config_cls = mocker.patch("jvstable.scraping.browser.BrowserConfig")
+        mock_get_profile = mocker.patch("jvstable.scraping.profiles.get_profile")
+        mocker.patch("jvstable.scraping.profiles.apply_profile_to_config")
+        mock_config = MagicMock()
+        mock_config_cls.from_env.return_value = mock_config
+        mock_profile = MagicMock()
+        mock_profile.internal_referrer = "https://keibabook.com"
+        mock_get_profile.return_value = mock_profile
 
-            config, referrer = _build_site_config(
-                "keibabook", headless=False, session_dir="/tmp/session"
-            )
+        config, referrer = _build_site_config(
+            "keibabook", headless=False, session_dir="/tmp/session"
+        )
 
-            assert config == mock_config
-            assert referrer == "https://keibabook.com"
-            assert mock_config.headless is False
-            assert mock_config.storage_state_dir == "/tmp/session"
-            mock_get_profile.assert_called_once_with("keibabook")
+        assert config == mock_config
+        assert referrer == "https://keibabook.com"
+        assert mock_config.headless is False
+        assert mock_config.storage_state_dir == "/tmp/session"
+        mock_get_profile.assert_called_once_with("keibabook")
 
 
 class TestSaveRaceNamesToDb:
     """_save_race_names_to_db のテスト."""
 
-    def test_save_race_names_to_db_success(self) -> None:
+    def test_save_race_names_to_db_success(self, mocker: MockerFixture) -> None:
         """正常にレース名を保存できる."""
         entries = [
             MagicMock(netkeiba_race_id="202405010511", race_name="レース名1"),
@@ -96,17 +94,15 @@ class TestSaveRaceNamesToDb:
         result2.rowcount = 1
         conn.execute.side_effect = [result1, result2]
 
-        with (
-            patch(
-                "jvstable.infra.database.create_engine_from_env", return_value=engine
-            ),
-            patch("jvstable.cli.scrape.logger") as mock_logger,
-        ):
-            updated = _save_race_names_to_db(entries)
+        mocker.patch(
+            "jvstable.infra.database.create_engine_from_env", return_value=engine
+        )
+        mock_logger = mocker.patch("jvstable.cli.scrape.logger")
+        updated = _save_race_names_to_db(entries)
 
-            assert updated == 2
-            assert conn.execute.call_count == 2
-            mock_logger.info.assert_called_once()
+        assert updated == 2
+        assert conn.execute.call_count == 2
+        mock_logger.info.assert_called_once()
 
     def test_save_race_names_to_db_empty(self) -> None:
         """エントリが空の場合は0を返す."""
@@ -116,7 +112,7 @@ class TestSaveRaceNamesToDb:
 
         assert updated == 0
 
-    def test_save_race_names_to_db_uses_view(self) -> None:
+    def test_save_race_names_to_db_uses_view(self, mocker: MockerFixture) -> None:
         """v_race_external_ids ビューで netkeiba_race_id を変換して更新する."""
         entries = [
             MagicMock(netkeiba_race_id="202405010511", race_name="レース名1"),
@@ -133,19 +129,19 @@ class TestSaveRaceNamesToDb:
         result.rowcount = 1
         conn.execute.return_value = result
 
-        with patch(
+        mocker.patch(
             "jvstable.infra.database.create_engine_from_env", return_value=engine
-        ):
-            _save_race_names_to_db(entries)
+        )
+        _save_race_names_to_db(entries)
 
-            call_args = conn.execute.call_args
-            sql_text = str(call_args[0][0])
-            assert "v_race_external_ids" in sql_text
-            assert "netkeiba_race_id" in sql_text
-            # ビュー自体で CANCELLED はフィルタ済みのため、クエリに含まれない
-            assert "CANCELLED" not in sql_text
+        call_args = conn.execute.call_args
+        sql_text = str(call_args[0][0])
+        assert "v_race_external_ids" in sql_text
+        assert "netkeiba_race_id" in sql_text
+        # ビュー自体で CANCELLED はフィルタ済みのため、クエリに含まれない
+        assert "CANCELLED" not in sql_text
 
-    def test_save_race_names_to_db_partial_update(self) -> None:
+    def test_save_race_names_to_db_partial_update(self, mocker: MockerFixture) -> None:
         """一部のレースのみ更新される場合."""
         entries = [
             MagicMock(netkeiba_race_id="202405010511", race_name="レース名1"),
@@ -165,18 +161,18 @@ class TestSaveRaceNamesToDb:
         result2.rowcount = 0  # 2件目は更新されなかった
         conn.execute.side_effect = [result1, result2]
 
-        with patch(
+        mocker.patch(
             "jvstable.infra.database.create_engine_from_env", return_value=engine
-        ):
-            updated = _save_race_names_to_db(entries)
+        )
+        updated = _save_race_names_to_db(entries)
 
-            assert updated == 1
+        assert updated == 1
 
 
 class TestGetNetkeibaTargetDates:
     """_get_netkeiba_target_dates のテスト."""
 
-    def test_force_true_returns_all_dates(self) -> None:
+    def test_force_true_returns_all_dates(self, mocker: MockerFixture) -> None:
         """force=True の場合は IS NULL フィルタなしで降順に日付を返す."""
         engine = MagicMock()
         conn = MagicMock()
@@ -193,21 +189,19 @@ class TestGetNetkeibaTargetDates:
         result.fetchall.return_value = rows
         conn.execute.return_value = result
 
-        with (
-            patch(
-                "jvstable.infra.database.create_engine_from_env", return_value=engine
-            ),
-            patch("jvstable.cli.scrape.logger") as mock_logger,
-        ):
-            dates = _get_netkeiba_target_dates("2024-05-01", "2024-05-02", force=True)
+        mocker.patch(
+            "jvstable.infra.database.create_engine_from_env", return_value=engine
+        )
+        mock_logger = mocker.patch("jvstable.cli.scrape.logger")
+        dates = _get_netkeiba_target_dates("2024-05-01", "2024-05-02", force=True)
 
-            assert dates == [date(2024, 5, 2), date(2024, 5, 1)]
-            sql_text = str(conn.execute.call_args[0][0])
-            assert "DESC" in sql_text
-            assert "IS NULL" not in sql_text
-            mock_logger.info.assert_called_once()
+        assert dates == [date(2024, 5, 2), date(2024, 5, 1)]
+        sql_text = str(conn.execute.call_args[0][0])
+        assert "DESC" in sql_text
+        assert "IS NULL" not in sql_text
+        mock_logger.info.assert_called_once()
 
-    def test_force_false_filters_null(self) -> None:
+    def test_force_false_filters_null(self, mocker: MockerFixture) -> None:
         """force=False の場合は race_name_netkeiba IS NULL のみ返す."""
         engine = MagicMock()
         conn = MagicMock()
@@ -221,21 +215,19 @@ class TestGetNetkeibaTargetDates:
         result.fetchall.return_value = rows
         conn.execute.return_value = result
 
-        with (
-            patch(
-                "jvstable.infra.database.create_engine_from_env", return_value=engine
-            ),
-            patch("jvstable.cli.scrape.logger") as mock_logger,
-        ):
-            dates = _get_netkeiba_target_dates("2024-05-01", "2024-05-02", force=False)
+        mocker.patch(
+            "jvstable.infra.database.create_engine_from_env", return_value=engine
+        )
+        mock_logger = mocker.patch("jvstable.cli.scrape.logger")
+        dates = _get_netkeiba_target_dates("2024-05-01", "2024-05-02", force=False)
 
-            assert dates == [date(2024, 5, 1)]
-            sql_text = str(conn.execute.call_args[0][0])
-            assert "race_name_netkeiba IS NULL" in sql_text
-            assert "DESC" in sql_text
-            mock_logger.info.assert_called_once()
+        assert dates == [date(2024, 5, 1)]
+        sql_text = str(conn.execute.call_args[0][0])
+        assert "race_name_netkeiba IS NULL" in sql_text
+        assert "DESC" in sql_text
+        mock_logger.info.assert_called_once()
 
-    def test_empty_result(self) -> None:
+    def test_empty_result(self, mocker: MockerFixture) -> None:
         """データがない場合は空リストを返す."""
         engine = MagicMock()
         conn = MagicMock()
@@ -248,18 +240,18 @@ class TestGetNetkeibaTargetDates:
         result.fetchall.return_value = []
         conn.execute.return_value = result
 
-        with patch(
+        mocker.patch(
             "jvstable.infra.database.create_engine_from_env", return_value=engine
-        ):
-            dates = _get_netkeiba_target_dates("2024-05-01", "2024-05-02")
+        )
+        dates = _get_netkeiba_target_dates("2024-05-01", "2024-05-02")
 
-            assert dates == []
+        assert dates == []
 
 
 class TestSaveDanwaToDb:
     """_save_danwa_to_db のテスト."""
 
-    def test_save_danwa_to_db_success(self) -> None:
+    def test_save_danwa_to_db_success(self, mocker: MockerFixture) -> None:
         """正常に談話を保存できる."""
         entries = [
             DanwaEntry(
@@ -293,17 +285,15 @@ class TestSaveDanwaToDb:
         result2.rowcount = 1
         conn.execute.side_effect = [result1, result2]
 
-        with (
-            patch(
-                "jvstable.infra.database.create_engine_from_env", return_value=engine
-            ),
-            patch("jvstable.cli.scrape.logger") as mock_logger,
-        ):
-            upserted = _save_danwa_to_db(entries)
+        mocker.patch(
+            "jvstable.infra.database.create_engine_from_env", return_value=engine
+        )
+        mock_logger = mocker.patch("jvstable.cli.scrape.logger")
+        upserted = _save_danwa_to_db(entries)
 
-            assert upserted == 2
-            assert conn.execute.call_count == 2
-            mock_logger.info.assert_called_once()
+        assert upserted == 2
+        assert conn.execute.call_count == 2
+        mock_logger.info.assert_called_once()
 
     def test_save_danwa_to_db_empty(self) -> None:
         """エントリが空の場合は0を返す."""
@@ -313,7 +303,7 @@ class TestSaveDanwaToDb:
 
         assert upserted == 0
 
-    def test_save_danwa_to_db_upsert(self) -> None:
+    def test_save_danwa_to_db_upsert(self, mocker: MockerFixture) -> None:
         """UPSERTで既存レコードを更新できる."""
         entries = [
             DanwaEntry(
@@ -337,22 +327,22 @@ class TestSaveDanwaToDb:
         result.rowcount = 1
         conn.execute.return_value = result
 
-        with patch(
+        mocker.patch(
             "jvstable.infra.database.create_engine_from_env", return_value=engine
-        ):
-            upserted = _save_danwa_to_db(entries)
+        )
+        upserted = _save_danwa_to_db(entries)
 
-            assert upserted == 1
-            call_args = conn.execute.call_args
-            sql_text = str(call_args[0][0])
-            assert "ON CONFLICT" in sql_text
-            assert "stable_comment_date" in sql_text
+        assert upserted == 1
+        call_args = conn.execute.call_args
+        sql_text = str(call_args[0][0])
+        assert "ON CONFLICT" in sql_text
+        assert "stable_comment_date" in sql_text
 
 
 class TestGetKeibabookTargets:
     """_get_keibabook_targets のテスト."""
 
-    def test_force_true_returns_all(self) -> None:
+    def test_force_true_returns_all(self, mocker: MockerFixture) -> None:
         """force=True の場合は v_race_external_ids から全レースを返す."""
         engine = MagicMock()
         conn = MagicMock()
@@ -369,24 +359,22 @@ class TestGetKeibabookTargets:
         result.fetchall.return_value = rows
         conn.execute.return_value = result
 
-        with (
-            patch(
-                "jvstable.infra.database.create_engine_from_env", return_value=engine
-            ),
-            patch("jvstable.cli.scrape.logger") as mock_logger,
-        ):
-            targets = _get_keibabook_targets("2024-05-01", "2024-05-02", force=True)
+        mocker.patch(
+            "jvstable.infra.database.create_engine_from_env", return_value=engine
+        )
+        mock_logger = mocker.patch("jvstable.cli.scrape.logger")
+        targets = _get_keibabook_targets("2024-05-01", "2024-05-02", force=True)
 
-            assert targets == [
-                ("202405010511", "202401010111"),
-                ("202405010512", "202401010112"),
-            ]
-            sql_text = str(conn.execute.call_args[0][0])
-            assert "v_race_external_ids" in sql_text
-            assert "HAVING" not in sql_text
-            mock_logger.info.assert_called_once()
+        assert targets == [
+            ("202405010511", "202401010111"),
+            ("202405010512", "202401010112"),
+        ]
+        sql_text = str(conn.execute.call_args[0][0])
+        assert "v_race_external_ids" in sql_text
+        assert "HAVING" not in sql_text
+        mock_logger.info.assert_called_once()
 
-    def test_force_false_filters_incomplete(self) -> None:
+    def test_force_false_filters_incomplete(self, mocker: MockerFixture) -> None:
         """force=False の場合は談話が不完全なレースのみ返す（HAVING 句あり）."""
         engine = MagicMock()
         conn = MagicMock()
@@ -400,21 +388,19 @@ class TestGetKeibabookTargets:
         result.fetchall.return_value = rows
         conn.execute.return_value = result
 
-        with (
-            patch(
-                "jvstable.infra.database.create_engine_from_env", return_value=engine
-            ),
-            patch("jvstable.cli.scrape.logger") as mock_logger,
-        ):
-            targets = _get_keibabook_targets("2024-05-01", "2024-05-02", force=False)
+        mocker.patch(
+            "jvstable.infra.database.create_engine_from_env", return_value=engine
+        )
+        mock_logger = mocker.patch("jvstable.cli.scrape.logger")
+        targets = _get_keibabook_targets("2024-05-01", "2024-05-02", force=False)
 
-            assert targets == [("202405010511", "202401010111")]
-            sql_text = str(conn.execute.call_args[0][0])
-            assert "HAVING" in sql_text
-            assert "v_race_external_ids" in sql_text
-            mock_logger.info.assert_called_once()
+        assert targets == [("202405010511", "202401010111")]
+        sql_text = str(conn.execute.call_args[0][0])
+        assert "HAVING" in sql_text
+        assert "v_race_external_ids" in sql_text
+        mock_logger.info.assert_called_once()
 
-    def test_empty_result(self) -> None:
+    def test_empty_result(self, mocker: MockerFixture) -> None:
         """データがない場合は空リストを返す."""
         engine = MagicMock()
         conn = MagicMock()
@@ -427,12 +413,12 @@ class TestGetKeibabookTargets:
         result.fetchall.return_value = []
         conn.execute.return_value = result
 
-        with patch(
+        mocker.patch(
             "jvstable.infra.database.create_engine_from_env", return_value=engine
-        ):
-            targets = _get_keibabook_targets("2024-05-01", "2024-05-02")
+        )
+        targets = _get_keibabook_targets("2024-05-01", "2024-05-02")
 
-            assert targets == []
+        assert targets == []
 
 
 class TestCollectNetkeibaRaceNames:
@@ -519,7 +505,7 @@ class TestCollectKeibabookDanwa:
 class TestSaveTrainingToDb:
     """_save_training_to_db のテスト."""
 
-    def test_save_training_to_db_success(self) -> None:
+    def test_save_training_to_db_success(self, mocker: MockerFixture) -> None:
         """正常に調教データを保存できる."""
         entries = [
             MagicMock(
@@ -541,17 +527,17 @@ class TestSaveTrainingToDb:
         result.rowcount = 1
         conn.execute.return_value = result
 
-        with patch(
+        mocker.patch(
             "jvstable.infra.database.create_engine_from_env", return_value=engine
-        ):
-            upserted = _save_training_to_db(entries)
+        )
+        upserted = _save_training_to_db(entries)
 
-            assert upserted == 1
-            call_args = conn.execute.call_args
-            sql_text = str(call_args[0][0])
-            assert "training_brief" in sql_text
-            assert "training_analysis" in sql_text
-            assert "ON CONFLICT" in sql_text
+        assert upserted == 1
+        call_args = conn.execute.call_args
+        sql_text = str(call_args[0][0])
+        assert "training_brief" in sql_text
+        assert "training_analysis" in sql_text
+        assert "ON CONFLICT" in sql_text
 
     def test_save_training_to_db_empty(self) -> None:
         """エントリが空の場合は0を返す."""
@@ -561,7 +547,7 @@ class TestSaveTrainingToDb:
 class TestSaveSpeedFigureToDb:
     """_save_speed_figure_to_db のテスト."""
 
-    def test_save_speed_figure_to_db_success(self) -> None:
+    def test_save_speed_figure_to_db_success(self, mocker: MockerFixture) -> None:
         """正常にスピード指数を保存できる."""
         entries = [
             MagicMock(race_id="202405010511", horse_number=1, speed_figure=78.38),
@@ -578,15 +564,15 @@ class TestSaveSpeedFigureToDb:
         result.rowcount = 1
         conn.execute.return_value = result
 
-        with patch(
+        mocker.patch(
             "jvstable.infra.database.create_engine_from_env", return_value=engine
-        ):
-            updated = _save_speed_figure_to_db(entries)
+        )
+        updated = _save_speed_figure_to_db(entries)
 
-            assert updated == 1
-            call_args = conn.execute.call_args
-            sql_text = str(call_args[0][0])
-            assert "post_speed_figure_nishida" in sql_text
+        assert updated == 1
+        call_args = conn.execute.call_args
+        sql_text = str(call_args[0][0])
+        assert "post_speed_figure_nishida" in sql_text
 
     def test_save_speed_figure_to_db_empty(self) -> None:
         """エントリが空の場合は0を返す."""
@@ -596,7 +582,7 @@ class TestSaveSpeedFigureToDb:
 class TestGetNishidaTargets:
     """_get_nishida_targets のテスト."""
 
-    def test_force_true_returns_all(self) -> None:
+    def test_force_true_returns_all(self, mocker: MockerFixture) -> None:
         """force=True の場合は v_race_external_ids から全レースを返す."""
         engine = MagicMock()
         conn = MagicMock()
@@ -610,17 +596,17 @@ class TestGetNishidaTargets:
         result.fetchall.return_value = rows
         conn.execute.return_value = result
 
-        with patch(
+        mocker.patch(
             "jvstable.infra.database.create_engine_from_env", return_value=engine
-        ):
-            targets = _get_nishida_targets("2024-05-01", "2024-05-02", force=True)
+        )
+        targets = _get_nishida_targets("2024-05-01", "2024-05-02", force=True)
 
-            assert targets == [("202405010511", "2401010111")]
-            sql_text = str(conn.execute.call_args[0][0])
-            assert "v_race_external_ids" in sql_text
-            assert "IS NULL" not in sql_text
+        assert targets == [("202405010511", "2401010111")]
+        sql_text = str(conn.execute.call_args[0][0])
+        assert "v_race_external_ids" in sql_text
+        assert "IS NULL" not in sql_text
 
-    def test_force_false_filters_null(self) -> None:
+    def test_force_false_filters_null(self, mocker: MockerFixture) -> None:
         """force=False の場合は post_speed_figure_nishida IS NULL のみ返す."""
         engine = MagicMock()
         conn = MagicMock()
@@ -634,16 +620,16 @@ class TestGetNishidaTargets:
         result.fetchall.return_value = rows
         conn.execute.return_value = result
 
-        with patch(
+        mocker.patch(
             "jvstable.infra.database.create_engine_from_env", return_value=engine
-        ):
-            targets = _get_nishida_targets("2024-05-01", "2024-05-02", force=False)
+        )
+        targets = _get_nishida_targets("2024-05-01", "2024-05-02", force=False)
 
-            assert targets == [("202405010511", "2401010111")]
-            sql_text = str(conn.execute.call_args[0][0])
-            assert "post_speed_figure_nishida IS NULL" in sql_text
+        assert targets == [("202405010511", "2401010111")]
+        sql_text = str(conn.execute.call_args[0][0])
+        assert "post_speed_figure_nishida IS NULL" in sql_text
 
-    def test_empty_result(self) -> None:
+    def test_empty_result(self, mocker: MockerFixture) -> None:
         """データがない場合は空リストを返す."""
         engine = MagicMock()
         conn = MagicMock()
@@ -656,12 +642,12 @@ class TestGetNishidaTargets:
         result.fetchall.return_value = []
         conn.execute.return_value = result
 
-        with patch(
+        mocker.patch(
             "jvstable.infra.database.create_engine_from_env", return_value=engine
-        ):
-            targets = _get_nishida_targets("2024-05-01", "2024-05-02")
+        )
+        targets = _get_nishida_targets("2024-05-01", "2024-05-02")
 
-            assert targets == []
+        assert targets == []
 
 
 class TestCollectKeibabookTraining:

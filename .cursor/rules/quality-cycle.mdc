@@ -39,12 +39,12 @@ alwaysApply: true
 ### Lint（ruff check）
 
 - 全件: `uv run ruff check .`
-- 特定ファイル: `uv run ruff check src/context_jockey/collector.py`
+- 特定ファイル: `uv run ruff check src/jvstable/loaders/races/core.py`
 
 ### Format（ruff format）
 
 - 全件: `uv run ruff format .`
-- 特定ファイル: `uv run ruff format src/context_jockey/collector.py`
+- 特定ファイル: `uv run ruff format src/jvstable/loaders/races/core.py`
 
 ### Type check（ty）
 
@@ -55,13 +55,14 @@ alwaysApply: true
 - 原則: **`pytest` 直叩きではなく `uv run pytest`** で実行すること。
 - 全件: `uv run pytest`
 - 速く確認したい場合: `uv run pytest -q`
-- 特定ファイル: `uv run pytest tests/unit/test_collector.py`
+- 特定ファイル: `uv run pytest tests/unit/test_api.py`
 - 特定テスト: `uv run pytest -k restore_shutuba_url`
-- マーカー指定（例）: `uv run pytest -m unit` / `uv run pytest -m integration`
-- 並列実行（重いテスト時）: `uv run pytest -n auto`
+- マーカー指定（例）: `uv run pytest -m integration`
+- 並列実行: デフォルトで `-n auto` が有効（`pyproject.toml` の `addopts` で設定済み）
 - カバレッジ（変更の裏取り）:
-  `uv run pytest --cov=src/context_jockey --cov-report=term-missing`
-- 失敗時に詳細: `uv run pytest -vv --maxfail=1`
+  `uv run pytest -n 0 --cov --cov-report=term-missing`
+  ※ `-n 0` で並列を無効にすること（xdist + coverage は Dropbox 環境でファイルロック競合が発生するため）
+- 失敗時に詳細: `uv run pytest -vv --maxfail=1 --tb=long`
 - 監視実行（TDD）: `uv run ptw`
 
 ## 注意
@@ -70,6 +71,10 @@ alwaysApply: true
   ユニットテストの結果と分けて解釈すること。
 - `pytest` の既定オプションは `pyproject.toml` の `[tool.pytest.ini_options]`
   に定義されている。追加オプションは **必要時のみ**上乗せすること。
+- `timeout = 30`（pytest-timeout）が設定済みである。長時間テストには
+  `@pytest.mark.timeout(60)` 等で個別にオーバーライドすること。
+- `--strict-markers` が有効である。新しいマーカーを追加する場合は
+  `pyproject.toml` の `markers` に登録すること。
 
 ## テスト失敗・警告対応の方針（根本療法）
 

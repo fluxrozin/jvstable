@@ -7,9 +7,10 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
+from pytest_mock import MockerFixture
 
 from jvstable.infra.database import (
     _apply_pedigree_closure_procedure,
@@ -90,24 +91,24 @@ class TestFormatNotice:
 class TestSetTimezoneAsiaTokyo:
     """_set_timezone_asia_tokyo のテスト."""
 
-    def test_sets_timezone(self) -> None:
+    def test_sets_timezone(self, mocker: MockerFixture) -> None:
         """タイムゾーンが設定される."""
+        mocker.patch.dict("os.environ", {"JVSTABLE_TZ_JST": "1"}, clear=False)
         dbapi_conn = MagicMock()
         mock_cursor = MagicMock()
         dbapi_conn.cursor.return_value = mock_cursor
 
-        with patch.dict("os.environ", {"JVSTABLE_TZ_JST": "1"}, clear=False):
-            _set_timezone_asia_tokyo(dbapi_conn, None)
+        _set_timezone_asia_tokyo(dbapi_conn, None)
 
         mock_cursor.execute.assert_called_once_with("SET timezone = 'Asia/Tokyo'")
         mock_cursor.close.assert_called_once()
 
-    def test_skips_when_disabled(self) -> None:
+    def test_skips_when_disabled(self, mocker: MockerFixture) -> None:
         """JVSTABLE_TZ_JST=0 のときはスキップ."""
+        mocker.patch.dict("os.environ", {"JVSTABLE_TZ_JST": "0"}, clear=False)
         dbapi_conn = MagicMock()
 
-        with patch.dict("os.environ", {"JVSTABLE_TZ_JST": "0"}, clear=False):
-            _set_timezone_asia_tokyo(dbapi_conn, None)
+        _set_timezone_asia_tokyo(dbapi_conn, None)
 
         dbapi_conn.cursor.assert_not_called()
 
@@ -118,14 +119,12 @@ class TestSetTimezoneAsiaTokyo:
 class TestCreateEngineFromEnv:
     """create_engine_from_env のテスト."""
 
-    @patch("jvstable.infra.database.event")
-    @patch("jvstable.infra.database.create_engine")
-    def test_creates_engine_with_defaults(
-        self, mock_create: MagicMock, mock_event: MagicMock
-    ) -> None:
+    def test_creates_engine_with_defaults(self, mocker: MockerFixture) -> None:
         """デフォルト値でエンジンを作成."""
+        mocker.patch("jvstable.infra.database.event")
+        mock_create = mocker.patch("jvstable.infra.database.create_engine")
         mock_create.return_value = MagicMock()
-        with patch.dict(
+        mocker.patch.dict(
             "os.environ",
             {
                 "DB_HOST": "testhost",
@@ -135,20 +134,18 @@ class TestCreateEngineFromEnv:
                 "DB_PASSWORD": "testpass",
             },
             clear=False,
-        ):
-            create_engine_from_env()
+        )
+        create_engine_from_env()
         mock_create.assert_called_once()
         call_args = mock_create.call_args
         conn_str = call_args[0][0]
         assert "testhost:5433/testdb" in conn_str
         assert "testuser:testpass" in conn_str
 
-    @patch("jvstable.infra.database.event")
-    @patch("jvstable.infra.database.create_engine")
-    def test_creates_engine_with_custom_db(
-        self, mock_create: MagicMock, mock_event: MagicMock
-    ) -> None:
+    def test_creates_engine_with_custom_db(self, mocker: MockerFixture) -> None:
         """database 引数でDB名を上書き."""
+        mocker.patch("jvstable.infra.database.event")
+        mock_create = mocker.patch("jvstable.infra.database.create_engine")
         mock_create.return_value = MagicMock()
         create_engine_from_env(database="custom_db")
         call_args = mock_create.call_args
@@ -267,16 +264,16 @@ class TestGetDbConnectionString:
 class TestGetTestDatabaseName:
     """get_test_database_name のテスト."""
 
-    def test_default_db_name(self) -> None:
+    def test_default_db_name(self, mocker: MockerFixture) -> None:
         """DB_NAME がデフォルトのとき jvstable_db_test."""
-        with patch.dict("os.environ", {"DB_NAME": "jvstable_db"}, clear=False):
-            result = get_test_database_name()
+        mocker.patch.dict("os.environ", {"DB_NAME": "jvstable_db"}, clear=False)
+        result = get_test_database_name()
         assert result == "jvstable_db_test"
 
-    def test_custom_db_name_from_env(self) -> None:
+    def test_custom_db_name_from_env(self, mocker: MockerFixture) -> None:
         """DB_NAME が設定されているときはその値に _test が付く."""
-        with patch.dict("os.environ", {"DB_NAME": "my_app_db"}, clear=False):
-            result = get_test_database_name()
+        mocker.patch.dict("os.environ", {"DB_NAME": "my_app_db"}, clear=False)
+        result = get_test_database_name()
         assert result == "my_app_db_test"
 
 
@@ -286,15 +283,17 @@ class TestGetTestDatabaseName:
 class TestCreateEngineFromEnvForTest:
     """create_engine_from_env_for_test のテスト."""
 
-    @patch("jvstable.infra.database.create_engine_from_env")
     def test_calls_create_engine_from_env_with_test_db(
-        self, mock_create_engine: MagicMock
+        self, mocker: MockerFixture
     ) -> None:
         """create_engine_from_env をテスト用 DB 名で呼ぶ."""
+        mock_create_engine = mocker.patch(
+            "jvstable.infra.database.create_engine_from_env"
+        )
         mock_engine = MagicMock()
         mock_create_engine.return_value = mock_engine
-        with patch.dict("os.environ", {"DB_NAME": "prod_db"}, clear=False):
-            result = create_engine_from_env_for_test()
+        mocker.patch.dict("os.environ", {"DB_NAME": "prod_db"}, clear=False)
+        result = create_engine_from_env_for_test()
         mock_create_engine.assert_called_once_with(database="prod_db_test")
         assert result is mock_engine
 
@@ -354,7 +353,9 @@ class TestInitDatabaseSchema:
         with pytest.raises(FileNotFoundError, match="スキーマファイルが見つかりません"):
             init_database_schema(engine, schema_path="/nonexistent/init.sql")
 
-    def test_reset_data_true_drops_then_executes(self, tmp_path: Path) -> None:
+    def test_reset_data_true_drops_then_executes(
+        self, tmp_path: Path, mocker: MockerFixture
+    ) -> None:
         """reset_data=True のとき DROP 後にスキーマ SQL を実行する."""
         engine = MagicMock()
         conn = MagicMock()
@@ -366,13 +367,13 @@ class TestInitDatabaseSchema:
         (tmp_path / "init.sql").write_text(
             "CREATE TABLE t1 (id INT);", encoding="utf-8"
         )
-        with patch(
+        mock_drop = mocker.patch(
             "jvstable.infra.database._drop_public_schema_objects",
-        ) as mock_drop:
-            init_database_schema(
-                engine, schema_path=str(tmp_path / "init.sql"), reset_data=True
-            )
-            mock_drop.assert_called_once_with(conn)
+        )
+        init_database_schema(
+            engine, schema_path=str(tmp_path / "init.sql"), reset_data=True
+        )
+        mock_drop.assert_called_once_with(conn)
         calls = [str(c[0][0]) for c in conn.execute.call_args_list]
         assert any("CREATE TABLE t1" in c for c in calls)
 
@@ -568,27 +569,25 @@ class TestCleanupPartmanConfig:
 class TestDropPublicSchemaObjects:
     """_drop_public_schema_objects のテスト."""
 
-    def test_drops_mv_view_table_in_order(self) -> None:
+    def test_drops_mv_view_table_in_order(self, mocker: MockerFixture) -> None:
         """MV → VIEW → TABLE の順で DROP する."""
+        mocker.patch(
+            "jvstable.infra.database._get_public_materialized_views",
+            return_value=["mv_x"],
+        )
+        mocker.patch(
+            "jvstable.infra.database._get_public_views",
+            return_value=["v_y"],
+        )
+        mocker.patch(
+            "jvstable.infra.database._get_public_base_tables",
+            return_value=["t_z"],
+        )
+        mocker.patch(
+            "jvstable.infra.database._cleanup_partman_config",
+        )
         conn = MagicMock()
-        with (
-            patch(
-                "jvstable.infra.database._get_public_materialized_views",
-                return_value=["mv_x"],
-            ),
-            patch(
-                "jvstable.infra.database._get_public_views",
-                return_value=["v_y"],
-            ),
-            patch(
-                "jvstable.infra.database._get_public_base_tables",
-                return_value=["t_z"],
-            ),
-            patch(
-                "jvstable.infra.database._cleanup_partman_config",
-            ),
-        ):
-            _drop_public_schema_objects(conn)
+        _drop_public_schema_objects(conn)
         calls = [str(c[0][0]) for c in conn.execute.call_args_list]
         assert any("DROP MATERIALIZED VIEW" in c for c in calls)
         assert any("DROP VIEW" in c for c in calls)
@@ -664,23 +663,23 @@ class TestRefreshAllStatistics:
 class TestApplyPedigreeClosureProcedure:
     """_apply_pedigree_closure_procedure のテスト."""
 
-    def test_raises_when_procedure_not_in_init(self) -> None:
+    def test_raises_when_procedure_not_in_init(self, mocker: MockerFixture) -> None:
         """init.sql にプロシージャが無いとき ValueError."""
+        mocker.patch(
+            "jvstable.infra.database._DEFAULT_SCHEMA_PATH",
+            Path("/nonexistent/init.sql"),
+        )
+        mocker.patch.object(Path, "read_text", return_value="CREATE TABLE x ();")
         conn = MagicMock()
-        with (
-            patch(
-                "jvstable.infra.database._DEFAULT_SCHEMA_PATH",
-                Path("/nonexistent/init.sql"),
-            ),
-            patch.object(Path, "read_text", return_value="CREATE TABLE x ();"),
+        with pytest.raises(
+            ValueError,
+            match="refresh_pedigree_closure プロシージャが見つかりません",
         ):
-            with pytest.raises(
-                ValueError,
-                match="refresh_pedigree_closure プロシージャが見つかりません",
-            ):
-                _apply_pedigree_closure_procedure(conn)
+            _apply_pedigree_closure_procedure(conn)
 
-    def test_executes_procedure_sql_when_found(self, tmp_path: Path) -> None:
+    def test_executes_procedure_sql_when_found(
+        self, tmp_path: Path, mocker: MockerFixture
+    ) -> None:
         """プロシージャが見つかったときその SQL を実行する."""
         conn = MagicMock()
         fake_init = tmp_path / "init.sql"
@@ -691,8 +690,8 @@ class TestApplyPedigreeClosureProcedure:
             "$$;"
         )
         fake_init.write_text(content, encoding="utf-8")
-        with patch("jvstable.infra.database._DEFAULT_SCHEMA_PATH", fake_init):
-            _apply_pedigree_closure_procedure(conn)
+        mocker.patch("jvstable.infra.database._DEFAULT_SCHEMA_PATH", fake_init)
+        _apply_pedigree_closure_procedure(conn)
         conn.execute.assert_called_once()
         assert "refresh_pedigree_closure" in str(conn.execute.call_args[0][0])
 
@@ -700,23 +699,23 @@ class TestApplyPedigreeClosureProcedure:
 class TestApplyTrainingRecordRaceIdsProcedure:
     """_apply_training_record_race_ids_procedure のテスト."""
 
-    def test_raises_when_procedure_not_in_init(self) -> None:
+    def test_raises_when_procedure_not_in_init(self, mocker: MockerFixture) -> None:
         """init.sql にプロシージャが無いとき ValueError."""
+        mocker.patch(
+            "jvstable.infra.database._DEFAULT_SCHEMA_PATH",
+            Path("/nonexistent/init.sql"),
+        )
+        mocker.patch.object(Path, "read_text", return_value="CREATE TABLE x ();")
         conn = MagicMock()
-        with (
-            patch(
-                "jvstable.infra.database._DEFAULT_SCHEMA_PATH",
-                Path("/nonexistent/init.sql"),
-            ),
-            patch.object(Path, "read_text", return_value="CREATE TABLE x ();"),
+        with pytest.raises(
+            ValueError,
+            match="refresh_training_record_race_ids プロシージャが見つかりません",
         ):
-            with pytest.raises(
-                ValueError,
-                match="refresh_training_record_race_ids プロシージャが見つかりません",
-            ):
-                _apply_training_record_race_ids_procedure(conn)
+            _apply_training_record_race_ids_procedure(conn)
 
-    def test_executes_procedure_sql_when_found(self, tmp_path: Path) -> None:
+    def test_executes_procedure_sql_when_found(
+        self, tmp_path: Path, mocker: MockerFixture
+    ) -> None:
         """プロシージャが見つかったときその SQL を実行する."""
         conn = MagicMock()
         fake_init = tmp_path / "init.sql"
@@ -727,8 +726,8 @@ class TestApplyTrainingRecordRaceIdsProcedure:
             "$$;"
         )
         fake_init.write_text(content, encoding="utf-8")
-        with patch("jvstable.infra.database._DEFAULT_SCHEMA_PATH", fake_init):
-            _apply_training_record_race_ids_procedure(conn)
+        mocker.patch("jvstable.infra.database._DEFAULT_SCHEMA_PATH", fake_init)
+        _apply_training_record_race_ids_procedure(conn)
         conn.execute.assert_called_once()
         assert "refresh_training_record_race_ids" in str(conn.execute.call_args[0][0])
 
@@ -739,7 +738,7 @@ class TestApplyTrainingRecordRaceIdsProcedure:
 class TestRefreshPedigreeClosureExceptionInThread:
     """refresh_pedigree_closure でスレッド内で例外が発生した場合のテスト."""
 
-    def test_re_raises_exception_from_thread(self) -> None:
+    def test_re_raises_exception_from_thread(self, mocker: MockerFixture) -> None:
         """スレッド内の例外はメインで再送出される."""
         engine = MagicMock()
         conn = MagicMock()
@@ -749,6 +748,6 @@ class TestRefreshPedigreeClosureExceptionInThread:
         engine.begin.return_value = cm
         conn.execute.side_effect = RuntimeError("DB error")
 
-        with patch("jvstable.infra.database._apply_pedigree_closure_procedure"):
-            with pytest.raises(RuntimeError, match="DB error"):
-                refresh_pedigree_closure(engine, generations=4)
+        mocker.patch("jvstable.infra.database._apply_pedigree_closure_procedure")
+        with pytest.raises(RuntimeError, match="DB error"):
+            refresh_pedigree_closure(engine, generations=4)

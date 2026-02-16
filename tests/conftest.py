@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import jvstable._env  # noqa: F401  # テストプロセスでも .env を読み込む
+
 import functools
 import importlib
 import logging

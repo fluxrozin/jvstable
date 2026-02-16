@@ -5,7 +5,8 @@ should_skip_raw(), should_skip_parsed(), route_record() のテストを行う。
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
+from pytest_mock import MockerFixture
 
 from jvstable.orchestration.record_router import (
     route_record,
@@ -120,84 +121,84 @@ class TestRouteRecord:
         ctx.phase = phase
         return ctx
 
-    @patch(f"{_HANDLERS}.handle_breeding_record")
-    def test_pedigree_hn_dispatches(self, mock_handler: MagicMock) -> None:
+    def test_pedigree_hn_dispatches(self, mocker: MockerFixture) -> None:
+        mock_handler = mocker.patch(f"{_HANDLERS}.handle_breeding_record")
         ctx = self._make_ctx("pedigree")
         route_record(ctx, "HN", {"data": 1})
         mock_handler.assert_called_once_with(ctx, "HN", {"data": 1})
 
-    @patch(f"{_HANDLERS}.handle_breeding_record")
-    def test_pedigree_non_hn_skips(self, mock_handler: MagicMock) -> None:
+    def test_pedigree_non_hn_skips(self, mocker: MockerFixture) -> None:
+        mock_handler = mocker.patch(f"{_HANDLERS}.handle_breeding_record")
         ctx = self._make_ctx("pedigree")
         route_record(ctx, "UM", {"data": 1})
         mock_handler.assert_not_called()
 
-    @patch(f"{_HANDLERS}.handle_stats_record")
-    def test_stats_ck_dispatches(self, mock_handler: MagicMock) -> None:
+    def test_stats_ck_dispatches(self, mocker: MockerFixture) -> None:
+        mock_handler = mocker.patch(f"{_HANDLERS}.handle_stats_record")
         ctx = self._make_ctx("stats")
         route_record(ctx, "CK", {"data": 1})
         mock_handler.assert_called_once_with(ctx, "CK", {"data": 1})
 
-    @patch(f"{_HANDLERS}.handle_stats_record")
-    def test_stats_non_ck_skips(self, mock_handler: MagicMock) -> None:
+    def test_stats_non_ck_skips(self, mocker: MockerFixture) -> None:
+        mock_handler = mocker.patch(f"{_HANDLERS}.handle_stats_record")
         ctx = self._make_ctx("stats")
         route_record(ctx, "RA", {"data": 1})
         mock_handler.assert_not_called()
 
-    @patch(f"{_HANDLERS}.handle_master_record")
-    def test_master_specs_dispatched(self, mock_handler: MagicMock) -> None:
+    def test_master_specs_dispatched(self, mocker: MockerFixture) -> None:
+        mock_handler = mocker.patch(f"{_HANDLERS}.handle_master_record")
         ctx = self._make_ctx("races")
         for spec in ("BR", "BN", "KS", "CH", "UM", "RC"):
             route_record(ctx, spec, {"data": 1})
         assert mock_handler.call_count == 6
 
-    @patch(f"{_HANDLERS}.handle_courses_record")
-    def test_cs_dispatched(self, mock_handler: MagicMock) -> None:
+    def test_cs_dispatched(self, mocker: MockerFixture) -> None:
+        mock_handler = mocker.patch(f"{_HANDLERS}.handle_courses_record")
         ctx = self._make_ctx("races")
         route_record(ctx, "CS", {"data": 1})
         mock_handler.assert_called_once()
 
-    @patch(f"{_HANDLERS}.handle_training_record")
-    def test_hc_wc_dispatched(self, mock_handler: MagicMock) -> None:
+    def test_hc_wc_dispatched(self, mocker: MockerFixture) -> None:
+        mock_handler = mocker.patch(f"{_HANDLERS}.handle_training_record")
         ctx = self._make_ctx("races")
         route_record(ctx, "HC", {"data": 1})
         route_record(ctx, "WC", {"data": 1})
         assert mock_handler.call_count == 2
 
-    @patch(f"{_HANDLERS}.handle_mining_record")
-    def test_dm_tm_dispatched(self, mock_handler: MagicMock) -> None:
+    def test_dm_tm_dispatched(self, mocker: MockerFixture) -> None:
+        mock_handler = mocker.patch(f"{_HANDLERS}.handle_mining_record")
         ctx = self._make_ctx("races")
         route_record(ctx, "DM", {"data": 1})
         route_record(ctx, "TM", {"data": 1})
         assert mock_handler.call_count == 2
 
-    @patch(f"{_HANDLERS}.handle_odds_record")
-    def test_odds_specs_dispatched(self, mock_handler: MagicMock) -> None:
+    def test_odds_specs_dispatched(self, mocker: MockerFixture) -> None:
+        mock_handler = mocker.patch(f"{_HANDLERS}.handle_odds_record")
         ctx = self._make_ctx("races")
         for spec in ("O1", "O2", "O3", "O4", "HR", "H1", "H6"):
             route_record(ctx, spec, {"data": 1})
         assert mock_handler.call_count == 7
 
-    @patch(f"{_HANDLERS}.handle_race_record")
-    def test_ra_se_dispatched_with_raw_data(self, mock_handler: MagicMock) -> None:
+    def test_ra_se_dispatched_with_raw_data(self, mocker: MockerFixture) -> None:
+        mock_handler = mocker.patch(f"{_HANDLERS}.handle_race_record")
         ctx = self._make_ctx("races")
         route_record(ctx, "RA", {"data": 1}, raw_data=b"raw")
         mock_handler.assert_called_once_with(ctx, "RA", {"data": 1}, b"raw")
 
-    @patch(f"{_HANDLERS}.handle_race_record")
-    def test_ra_no_raw_data_uses_empty_bytes(self, mock_handler: MagicMock) -> None:
+    def test_ra_no_raw_data_uses_empty_bytes(self, mocker: MockerFixture) -> None:
+        mock_handler = mocker.patch(f"{_HANDLERS}.handle_race_record")
         ctx = self._make_ctx("races")
         route_record(ctx, "SE", {"data": 1})
         mock_handler.assert_called_once_with(ctx, "SE", {"data": 1}, b"")
 
-    @patch(f"{_HANDLERS}.handle_jg_record")
-    def test_jg_dispatched(self, mock_handler: MagicMock) -> None:
+    def test_jg_dispatched(self, mocker: MockerFixture) -> None:
+        mock_handler = mocker.patch(f"{_HANDLERS}.handle_jg_record")
         ctx = self._make_ctx("races")
         route_record(ctx, "JG", {"data": 1})
         mock_handler.assert_called_once()
 
-    @patch(f"{_HANDLERS}.handle_schedule_record")
-    def test_ys_dispatched(self, mock_handler: MagicMock) -> None:
+    def test_ys_dispatched(self, mocker: MockerFixture) -> None:
+        mock_handler = mocker.patch(f"{_HANDLERS}.handle_schedule_record")
         ctx = self._make_ctx("races")
         route_record(ctx, "YS", {"data": 1})
         mock_handler.assert_called_once()

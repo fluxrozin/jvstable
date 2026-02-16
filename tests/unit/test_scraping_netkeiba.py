@@ -9,6 +9,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from pytest_mock import MockerFixture
 
 from jvstable.scraping.sites.netkeiba import (
     NETKEIBA_BASE_URL,
@@ -279,16 +280,14 @@ class TestNetkeibaScraperAsync:
         # ログインしていないので logout は True
 
     @pytest.mark.anyio
-    async def test_wait_rate_limit_positive(self) -> None:
+    async def test_wait_rate_limit_positive(self, mocker: MockerFixture) -> None:
         """rate_limit_sec > 0 の場合に asyncio.sleep が呼ばれる."""
-        from unittest.mock import patch
-
         browser = MagicMock()
         scraper = NetkeibaScraper(browser, rate_limit_sec=0.01)
-        with patch(
+        mocker.patch(
             "jvstable.scraping.sites.netkeiba.asyncio.sleep", new_callable=AsyncMock
-        ):
-            await scraper._wait_rate_limit()
+        )
+        await scraper._wait_rate_limit()
 
     @pytest.mark.anyio
     async def test_check_session_valid_success(self) -> None:

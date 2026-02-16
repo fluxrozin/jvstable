@@ -541,10 +541,10 @@ def _update_body_weight(conn: Connection, rows: list[dict[str, Any]]) -> None:
                 weight_diff = v.weight_diff
             FROM (
                 SELECT
-                    unnest(:race_ids) AS race_id,
-                    unnest(:horse_numbers) AS horse_number,
-                    unnest(:body_weights) AS body_weight,
-                    unnest(:weight_diffs) AS weight_diff
+                    unnest(CAST(:race_ids AS varchar[])) AS race_id,
+                    unnest(CAST(:horse_numbers AS integer[])) AS horse_number,
+                    unnest(CAST(:body_weights AS integer[])) AS body_weight,
+                    unnest(CAST(:weight_diffs AS integer[])) AS weight_diff
             ) v
             WHERE re.race_id = v.race_id AND re.horse_number = v.horse_number
         """),

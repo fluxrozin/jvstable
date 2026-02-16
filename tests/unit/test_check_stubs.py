@@ -6,7 +6,8 @@ run_check_stubs と format_check_stubs_output をテストする。
 from __future__ import annotations
 
 from datetime import date, timedelta
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
+from pytest_mock import MockerFixture
 
 import pytest
 
@@ -53,7 +54,9 @@ class TestRunCheckStubs:
         # 5つのテーブルに対してクエリが実行される
         assert mock_conn.execute.call_count == 5
 
-    def test_stubs_found(self, check_stubs_mod, mock_engine) -> None:
+    def test_stubs_found(
+        self, check_stubs_mod, mock_engine, mocker: MockerFixture
+    ) -> None:
         """ゴーストレコードが見つかった場合."""
         engine, mock_conn = mock_engine
         # horses テーブルに1件、jockeys テーブルに2件のゴーストレコード
@@ -65,8 +68,8 @@ class TestRunCheckStubs:
             [],  # breeders
         ]
 
-        with patch.object(check_stubs_mod, "log_etl_error") as mock_log_error:
-            result = check_stubs_mod.run_check_stubs(engine)
+        mock_log_error = mocker.patch.object(check_stubs_mod, "log_etl_error")
+        result = check_stubs_mod.run_check_stubs(engine)
 
         assert len(result["horses"]) == 1
         assert result["horses"][0]["horse_cd"] == "H001"
@@ -75,7 +78,9 @@ class TestRunCheckStubs:
         # ゴーストレコードが見つかったテーブルに対してエラーログが記録される
         assert mock_log_error.call_count == 2
 
-    def test_all_tables_have_stubs(self, check_stubs_mod, mock_engine) -> None:
+    def test_all_tables_have_stubs(
+        self, check_stubs_mod, mock_engine, mocker: MockerFixture
+    ) -> None:
         """すべてのテーブルにゴーストレコードがある場合."""
         engine, mock_conn = mock_engine
         # すべてのテーブルに1件ずつゴーストレコード
@@ -83,8 +88,8 @@ class TestRunCheckStubs:
             ("CODE001", date(2025, 1, 1))
         ]
 
-        with patch.object(check_stubs_mod, "log_etl_error") as mock_log_error:
-            result = check_stubs_mod.run_check_stubs(engine)
+        mock_log_error = mocker.patch.object(check_stubs_mod, "log_etl_error")
+        result = check_stubs_mod.run_check_stubs(engine)
 
         # すべてのテーブルにレコードがある
         for table_name in ["horses", "jockeys", "trainers", "owners", "breeders"]:
@@ -111,7 +116,9 @@ class TestRunCheckStubs:
             elif "threshold" in kwargs:
                 assert kwargs["threshold"] == threshold.isoformat()
 
-    def test_error_logging(self, check_stubs_mod, mock_engine) -> None:
+    def test_error_logging(
+        self, check_stubs_mod, mock_engine, mocker: MockerFixture
+    ) -> None:
         """エラーログが正しく記録される."""
         engine, mock_conn = mock_engine
         mock_conn.execute.return_value.fetchall.side_effect = [
@@ -122,8 +129,8 @@ class TestRunCheckStubs:
             [],  # breeders
         ]
 
-        with patch.object(check_stubs_mod, "log_etl_error") as mock_log_error:
-            check_stubs_mod.run_check_stubs(engine)
+        mock_log_error = mocker.patch.object(check_stubs_mod, "log_etl_error")
+        check_stubs_mod.run_check_stubs(engine)
 
         # horses テーブルに対してエラーログが記録される
         mock_log_error.assert_called_once()

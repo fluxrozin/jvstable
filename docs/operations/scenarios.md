@@ -12,9 +12,8 @@ JVStable の代表的な運用シナリオと実行手順を説明する。
 
 1. **マスタを最初に実行**（騎手名・調教師名の冗長化に必要）
 2. **繁殖馬マスタを取得**（血統データの完全性に必要）
-3. **レース → 出走別着度数 → オッズ → マイニング** の順（`--setup` 時の一連実行）
+3. **レース → 出走別着度数 → オッズ → マイニング** の順（`--setup` 時の一連実行。mining 完了後に apply-views → refresh-statistics → refresh-derived が自動実行される）
 4. **インデックスを作成**（データ投入後に実行すると高速）
-5. **派生カラムを更新**（`interval_days`, `post_speed_figure` 等）
 
 ### 1.2 実行コマンド
 
@@ -26,14 +25,11 @@ uv run jvstable load-data --start-date 1986-01-01 --end-date 1986-01-01 --phase 
 uv run jvstable load-data --start-date 1986-01-01 --end-date 2099-12-31 --phase pedigree --setup
 
 # 3. レース・出走別着度数・オッズ・マイニングを一連で取得
-#    mining フェーズ完了後、apply-views → refresh-statistics が自動実行される
+#    mining フェーズ完了後、apply-views → refresh-statistics → refresh-derived が自動実行される
 uv run jvstable load-data --start-date 1986-01-01 --end-date 2025-12-31 --setup
 
 # 4. インデックスを作成（データ投入後に実行すると高速）
 uv run jvstable apply-indexes
-
-# 5. 派生カラムを更新（interval_days, post_speed_figure 等）
-uv run jvstable refresh-derived
 ```
 
 ### 1.3 注意事項
@@ -41,8 +37,7 @@ uv run jvstable refresh-derived
 - **10 年を超える期間は分割実行を推奨**（例: 10 年ずつ）
 - `--setup` で option=4（セットアップ）を使用し、保持期間制限を避ける
 - マスタ・繁殖馬マスタは 1 回実行すればよい
-- **apply-views と refresh-statistics は mining フェーズ完了時に自動実行される**ため、手動実行は不要である
-- **refresh-derived は自動実行されない**ため、初回構築後に手動で実行する
+- **apply-views、refresh-statistics、refresh-derived は mining フェーズ完了時に自動実行される**ため、手動実行は不要である
 - 完了済みフェーズはスキップされる（`--force` で再実行可）
 
 ### 1.4 所要時間の目安
@@ -79,7 +74,7 @@ uv run jvstable refresh-pedigree 5
 - **`--setup` なし**（日次更新）: masters → pedigree → races → stats → odds → mining
 - **`--setup` あり**（初回構築）: races → stats → odds → mining
 
-mining フェーズ完了後、**apply-views** → **refresh-statistics** が自動実行される。
+mining フェーズ完了後、**apply-views** → **refresh-statistics** → **refresh-derived** が自動実行される。
 
 ```powershell
 # 日付省略で前後3日分を取得（スケジューラ運用向き）

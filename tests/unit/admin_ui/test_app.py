@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+from pytest_mock import MockerFixture
+
 import pytest
 
 
@@ -45,7 +47,7 @@ class TestApp:
 class TestWindowsExceptionHandler:
     """Windows例外ハンドラのテスト."""
 
-    def test_suppresses_winerror_10013(self) -> None:
+    def test_suppresses_winerror_10013(self, mocker: MockerFixture) -> None:
         """WinError 10013 を抑制する."""
         import asyncio
 
@@ -56,15 +58,13 @@ class TestWindowsExceptionHandler:
         exc.winerror = 10013
         context = {"exception": exc}
 
-        from unittest.mock import patch
-
-        with patch.object(loop, "default_exception_handler") as mock_handler:
-            _windows_exception_handler(loop, context)
-            mock_handler.assert_not_called()
+        mock_handler = mocker.patch.object(loop, "default_exception_handler")
+        _windows_exception_handler(loop, context)
+        mock_handler.assert_not_called()
 
         loop.close()
 
-    def test_suppresses_winerror_10022(self) -> None:
+    def test_suppresses_winerror_10022(self, mocker: MockerFixture) -> None:
         """WinError 10022 を抑制する."""
         import asyncio
 
@@ -75,15 +75,13 @@ class TestWindowsExceptionHandler:
         exc.winerror = 10022
         context = {"exception": exc}
 
-        from unittest.mock import patch
-
-        with patch.object(loop, "default_exception_handler") as mock_handler:
-            _windows_exception_handler(loop, context)
-            mock_handler.assert_not_called()
+        mock_handler = mocker.patch.object(loop, "default_exception_handler")
+        _windows_exception_handler(loop, context)
+        mock_handler.assert_not_called()
 
         loop.close()
 
-    def test_passes_other_exceptions(self) -> None:
+    def test_passes_other_exceptions(self, mocker: MockerFixture) -> None:
         """その他のエラーは default_exception_handler に渡す."""
         import asyncio
 
@@ -92,11 +90,9 @@ class TestWindowsExceptionHandler:
         loop = asyncio.new_event_loop()
         context = {"exception": ValueError("test")}
 
-        from unittest.mock import patch
-
-        with patch.object(loop, "default_exception_handler") as mock_handler:
-            _windows_exception_handler(loop, context)
-            mock_handler.assert_called_once_with(context)
+        mock_handler = mocker.patch.object(loop, "default_exception_handler")
+        _windows_exception_handler(loop, context)
+        mock_handler.assert_called_once_with(context)
 
         loop.close()
 
@@ -114,12 +110,10 @@ class TestDefaultPort:
         assert port == 8080 or "ADMIN_UI_PORT" in os.environ
 
     @pytest.mark.parametrize("port_env", ["8090", "9000", "3000"])
-    def test_custom_port(self, port_env: str) -> None:
+    def test_custom_port(self, mocker: MockerFixture, port_env: str) -> None:
         """環境変数でポートを変更できる."""
-        from unittest.mock import patch
+        mocker.patch.dict("os.environ", {"ADMIN_UI_PORT": port_env})
+        import os
 
-        with patch.dict("os.environ", {"ADMIN_UI_PORT": port_env}):
-            import os
-
-            port = int(os.getenv("ADMIN_UI_PORT", "8080"))
-            assert port == int(port_env)
+        port = int(os.getenv("ADMIN_UI_PORT", "8080"))
+        assert port == int(port_env)

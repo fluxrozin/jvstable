@@ -3,18 +3,11 @@
 接続は .env の DB_* を使用する。プロジェクトルートで `alembic upgrade head` 等を実行すること。
 """
 
-from pathlib import Path
+import jvstable._env  # noqa: F401  # isort: skip  # .env を先に読み込む
 
 from alembic import context
 
-# プロジェクトルートで .env を読み込む（database モジュールが読む前に env を設定）
-_project_root = Path(__file__).resolve().parent.parent
-
-from dotenv import load_dotenv  # noqa: E402
-
-load_dotenv(dotenv_path=_project_root / ".env")
-
-from jvstable.infra.database import create_engine_from_env  # noqa: E402
+from jvstable.infra.database import create_engine_from_env
 
 config = context.config
 

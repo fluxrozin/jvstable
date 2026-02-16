@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
+from pytest_mock import MockerFixture
 
 from jvstable.exceptions import DatabaseConnectionError
 from jvstable.orchestration.buffers import OddsBuffer
@@ -21,11 +22,14 @@ class TestOddsBuffer:
         buf = OddsBuffer(engine, race_exists_fn)
         assert buf.odds_count == 0
         assert buf.timeseries_count == 0
+
         assert buf.payout_count == 0
 
-    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch")
-    def test_add_odds_triggers_flush(self, mock_upsert: MagicMock) -> None:
+    def test_add_odds_triggers_flush(self, mocker: MockerFixture) -> None:
         """オッズの閾値に達すると flush される."""
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch"
+        )
         engine = MagicMock()
         mock_conn = MagicMock()
         mock_trans = MagicMock()
@@ -39,11 +43,11 @@ class TestOddsBuffer:
         buf.add_odds({"odds_type": "place"})
         assert mock_upsert.call_count == 1
 
-    @patch(
-        "jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_win_history_batch"
-    )
-    def test_add_timeseries_triggers_flush(self, mock_upsert: MagicMock) -> None:
+    def test_add_timeseries_triggers_flush(self, mocker: MockerFixture) -> None:
         """時系列の閾値に達すると flush される."""
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_win_history_batch"
+        )
         engine = MagicMock()
         mock_conn = MagicMock()
         mock_trans = MagicMock()
@@ -57,9 +61,11 @@ class TestOddsBuffer:
         buf.add_timeseries({"race_id": "456"})
         assert mock_upsert.call_count == 1
 
-    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_payout_batch")
-    def test_add_payout_triggers_flush(self, mock_upsert: MagicMock) -> None:
+    def test_add_payout_triggers_flush(self, mocker: MockerFixture) -> None:
         """払戻の閾値に達すると flush される."""
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.odds.loaders_odds.upsert_payout_batch"
+        )
         engine = MagicMock()
         mock_conn = MagicMock()
         mock_trans = MagicMock()
@@ -73,18 +79,17 @@ class TestOddsBuffer:
         buf.add_payout({"payout_type": "place"})
         assert mock_upsert.call_count == 1
 
-    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch")
-    @patch(
-        "jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_win_history_batch"
-    )
-    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_payout_batch")
-    def test_flush_all_flushes_all_buffers(
-        self,
-        mock_payout: MagicMock,
-        mock_timeseries: MagicMock,
-        mock_odds: MagicMock,
-    ) -> None:
+    def test_flush_all_flushes_all_buffers(self, mocker: MockerFixture) -> None:
         """flush_all が全バッファをフラッシュする."""
+        mock_odds = mocker.patch(
+            "jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch"
+        )
+        mock_timeseries = mocker.patch(
+            "jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_win_history_batch"
+        )
+        mock_payout = mocker.patch(
+            "jvstable.orchestration.buffers.odds.loaders_odds.upsert_payout_batch"
+        )
         engine = MagicMock()
         mock_conn = MagicMock()
         mock_trans = MagicMock()
@@ -103,9 +108,11 @@ class TestOddsBuffer:
         assert mock_timeseries.call_count == 1
         assert mock_payout.call_count == 1
 
-    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch")
-    def test_close_commits_and_closes_connections(self, mock_upsert: MagicMock) -> None:
+    def test_close_commits_and_closes_connections(self, mocker: MockerFixture) -> None:
         """close が残りバッファをフラッシュし、接続をクローズする."""
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch"
+        )
         engine = MagicMock()
         mock_conn = MagicMock()
         mock_trans = MagicMock()
@@ -121,9 +128,11 @@ class TestOddsBuffer:
         mock_trans.commit.assert_called()
         mock_conn.close.assert_called()
 
-    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch")
-    def test_close_reraises_on_commit_failure(self, mock_upsert: MagicMock) -> None:
+    def test_close_reraises_on_commit_failure(self, mocker: MockerFixture) -> None:
         """close: 接続の commit が失敗したとき例外を再送出する."""
+        mocker.patch(
+            "jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch"
+        )
         engine = MagicMock()
         mock_conn = MagicMock()
         mock_trans = MagicMock()
@@ -137,11 +146,13 @@ class TestOddsBuffer:
         with pytest.raises(RuntimeError, match="commit failed"):
             buf.close()
 
-    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch")
     def test_close_reraises_on_connection_close_failure(
-        self, mock_upsert: MagicMock
+        self, mocker: MockerFixture
     ) -> None:
         """close: 接続の close が失敗したとき例外を再送出する."""
+        mocker.patch(
+            "jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch"
+        )
         engine = MagicMock()
         mock_conn = MagicMock()
         mock_trans = MagicMock()
@@ -155,9 +166,11 @@ class TestOddsBuffer:
         with pytest.raises(RuntimeError, match="connection close failed"):
             buf.close()
 
-    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch")
-    def test_commit_cycle_after_n_batches(self, mock_upsert: MagicMock) -> None:
+    def test_commit_cycle_after_n_batches(self, mocker: MockerFixture) -> None:
         """N バッチごとにコミットされる."""
+        mocker.patch(
+            "jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch"
+        )
         engine = MagicMock()
         mock_conn = MagicMock()
         mock_trans = MagicMock()
@@ -165,24 +178,23 @@ class TestOddsBuffer:
         engine.connect.return_value = mock_conn
         race_exists_fn = MagicMock(return_value=True)
 
-        # batch_size=2, commit_every_batches=2 で設定
         buf = OddsBuffer(engine, race_exists_fn, batch_size=2, commit_every_batches=2)
 
-        # 1回目のバッチ
         buf.add_odds({"odds_type": "1"})
         buf.add_odds({"odds_type": "2"})
         assert mock_trans.commit.call_count == 0
 
-        # 2回目のバッチでコミット
         buf.add_odds({"odds_type": "3"})
         buf.add_odds({"odds_type": "4"})
         assert mock_trans.commit.call_count == 1
 
-    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch")
     def test_parallel_flush_single_worker_below_threshold(
-        self, mock_upsert: MagicMock
+        self, mocker: MockerFixture
     ) -> None:
         """閾値未満では単一ワーカーで処理される."""
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch"
+        )
         engine = MagicMock()
         mock_conn = MagicMock()
         mock_trans = MagicMock()
@@ -190,12 +202,10 @@ class TestOddsBuffer:
         engine.connect.return_value = mock_conn
         race_exists_fn = MagicMock(return_value=True)
 
-        # parallel_threshold=100 で batch_size=2
         buf = OddsBuffer(engine, race_exists_fn, batch_size=2, parallel_threshold=100)
         buf.add_odds({"odds_type": "1"})
         buf.add_odds({"odds_type": "2"})
 
-        # 単一ワーカーなので1回だけ呼ばれる
         assert mock_upsert.call_count == 1
 
 
@@ -222,9 +232,9 @@ class TestOddsBufferConnFailure:
             buf._get_conn(0)
         engine.connect.assert_not_called()
 
-    @patch("jvstable.orchestration.buffers.odds.log_etl_error")
-    def test_close_when_conn_failed(self, mock_log_etl: MagicMock) -> None:
+    def test_close_when_conn_failed(self, mocker: MockerFixture) -> None:
         """接続失敗済みで close するとクリーンアップする."""
+        mock_log_etl = mocker.patch("jvstable.orchestration.buffers.odds.log_etl_error")
         engine = MagicMock()
         race_exists_fn = MagicMock()
         buf = OddsBuffer(engine, race_exists_fn)
@@ -237,11 +247,13 @@ class TestOddsBufferConnFailure:
         mock_conn.close.assert_called_once()
         assert buf._connections == []
 
-    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch")
     def test_close_flush_all_failure_triggers_rollback(
-        self, mock_upsert: MagicMock
+        self, mocker: MockerFixture
     ) -> None:
         """close 中の flush_all 失敗でロールバックが実行される."""
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch"
+        )
         engine, mock_conn, mock_trans = _make_working_engine()
         race_exists_fn = MagicMock(return_value=True)
         buf = OddsBuffer(engine, race_exists_fn, batch_size=10)
@@ -257,7 +269,7 @@ class TestOddsBufferConnFailure:
         race_exists_fn = MagicMock()
         buf = OddsBuffer(engine, race_exists_fn)
         buf._connections = []
-        buf._after_batch()  # 例外が発生しないこと
+        buf._after_batch()
 
     def test_rollback_and_rebegin_marks_conn_failed(self) -> None:
         """_rollback_and_rebegin でロールバック後の再開が失敗すると conn_failed になる."""
@@ -292,24 +304,26 @@ class TestOddsBufferConnFailure:
         engine = MagicMock()
         race_exists_fn = MagicMock()
         buf = OddsBuffer(engine, race_exists_fn)
-        buf.update_ticket_pools("R1", {}, {})  # 例外が発生しないこと
+        buf.update_ticket_pools("R1", {}, {})
 
-    @patch("jvstable.orchestration.buffers.odds.loaders_odds.update_race_ticket_pools")
-    def test_update_ticket_pools_exception_logged(self, mock_update: MagicMock) -> None:
+    def test_update_ticket_pools_exception_logged(self, mocker: MockerFixture) -> None:
         """update_ticket_pools で例外が発生するとログ出力される."""
+        mock_update = mocker.patch(
+            "jvstable.orchestration.buffers.odds.loaders_odds.update_race_ticket_pools"
+        )
         engine, _, _ = _make_working_engine()
         race_exists_fn = MagicMock()
         buf = OddsBuffer(engine, race_exists_fn)
         mock_update.side_effect = RuntimeError("update failed")
-        # DatabaseConnectionError 以外なら例外はログに記録されて握りつぶされる
         buf.update_ticket_pools("R1", {"win": 100}, {})
 
-    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch")
-    def test_flush_parallel_with_multiple_workers(self, mock_upsert: MagicMock) -> None:
+    def test_flush_parallel_with_multiple_workers(self, mocker: MockerFixture) -> None:
         """並列フラッシュが複数ワーカーで動作する."""
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch"
+        )
         engine, _, _ = _make_working_engine()
         race_exists_fn = MagicMock()
-        # parallel_threshold=2 で4行追加すると2ワーカーに分割
         buf = OddsBuffer(
             engine,
             race_exists_fn,
@@ -319,14 +333,15 @@ class TestOddsBufferConnFailure:
         )
         for i in range(4):
             buf.add_odds({"odds_type": str(i)})
-        # 並列実行されるため call_count >= 2
         assert mock_upsert.call_count >= 2
 
-    @patch("jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch")
     def test_flush_parallel_exception_triggers_rollback(
-        self, mock_upsert: MagicMock
+        self, mocker: MockerFixture
     ) -> None:
         """並列フラッシュ中の例外でロールバックが実行される."""
+        mock_upsert = mocker.patch(
+            "jvstable.orchestration.buffers.odds.loaders_odds.upsert_odds_batch"
+        )
         engine, _, _ = _make_working_engine()
         race_exists_fn = MagicMock()
         buf = OddsBuffer(engine, race_exists_fn, batch_size=2)

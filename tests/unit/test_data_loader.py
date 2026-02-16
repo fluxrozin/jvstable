@@ -6,7 +6,9 @@ import json
 import threading
 from datetime import date
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
+
+from pytest_mock import MockerFixture
 
 from jvstable.data_loader import DataLoader
 from jvstable.orchestration.metrics import format_elapsed as _format_elapsed
@@ -141,54 +143,56 @@ def test_get_progress_key() -> None:
     assert key_setup != key_normal
 
 
-def test_load_progress_missing_file(tmp_path: Path) -> None:
+def test_load_progress_missing_file(tmp_path: Path, mocker: MockerFixture) -> None:
     """_load_progress: ファイルが無いときは空辞書を返す."""
-    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
-        assert _load_progress() == {}
+    mocker.patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path)
+    assert _load_progress() == {}
 
 
-def test_save_and_load_progress(tmp_path: Path) -> None:
+def test_save_and_load_progress(tmp_path: Path, mocker: MockerFixture) -> None:
     """_save_progress_run で保存した内容を _load_progress で読み込める."""
-    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
-        key = "races_setup_2022-01-01_2023-01-01"
-        run_info = {
-            "start_date": "2022-01-01",
-            "end_date": "2023-01-01",
-            "last_file_index": 50,
-            "updated_at": "2026-02-01T00:00:00",
-        }
-        _save_progress_run(key, run_info)
-        runs = _load_progress()
-        assert key in runs
-        assert runs[key]["last_file_index"] == 50
+    mocker.patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path)
+    key = "races_setup_2022-01-01_2023-01-01"
+    run_info = {
+        "start_date": "2022-01-01",
+        "end_date": "2023-01-01",
+        "last_file_index": 50,
+        "updated_at": "2026-02-01T00:00:00",
+    }
+    _save_progress_run(key, run_info)
+    runs = _load_progress()
+    assert key in runs
+    assert runs[key]["last_file_index"] == 50
 
 
-def test_clear_progress_run(tmp_path: Path) -> None:
+def test_clear_progress_run(tmp_path: Path, mocker: MockerFixture) -> None:
     """_clear_progress_run: 指定キーの進捗が削除される."""
-    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
-        key = "races_setup_2022-01-01_2023-01-01"
-        progress_file = tmp_path / "load_progress.json"
-        progress_file.write_text(
-            json.dumps({"runs": {key: {"last_file_index": 50}}}, ensure_ascii=False),
-            encoding="utf-8",
-        )
-        _clear_progress_run(key)
-        runs = _load_progress()
-        assert key not in runs
+    mocker.patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path)
+    key = "races_setup_2022-01-01_2023-01-01"
+    progress_file = tmp_path / "load_progress.json"
+    progress_file.write_text(
+        json.dumps({"runs": {key: {"last_file_index": 50}}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    _clear_progress_run(key)
+    runs = _load_progress()
+    assert key not in runs
 
 
-def test_load_progress_invalid_json(tmp_path: Path) -> None:
+def test_load_progress_invalid_json(tmp_path: Path, mocker: MockerFixture) -> None:
     """_load_progress: JSON が不正なときは空辞書を返す."""
-    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
-        progress_file = tmp_path / "load_progress.json"
-        progress_file.write_text("not json", encoding="utf-8")
-        assert _load_progress() == {}
+    mocker.patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path)
+    progress_file = tmp_path / "load_progress.json"
+    progress_file.write_text("not json", encoding="utf-8")
+    assert _load_progress() == {}
 
 
-def test_clear_progress_run_file_not_exists(tmp_path: Path) -> None:
+def test_clear_progress_run_file_not_exists(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
     """_clear_progress_run: ファイルが無いときは何もしない."""
-    with patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path):
-        _clear_progress_run("nonexistent_key")
+    mocker.patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path)
+    _clear_progress_run("nonexistent_key")
     assert not (tmp_path / "load_progress.json").exists()
 
 
@@ -262,20 +266,22 @@ def test_data_loader_check_db_connection_failure() -> None:
         loader.check_db_connection()
 
 
-def test_data_loader_compute_fromtime_watermark_none() -> None:
+def test_data_loader_compute_fromtime_watermark_none(mocker: MockerFixture) -> None:
     """_compute_fromtime_watermark: watermark が None → 空文字."""
     engine = MagicMock()
     conn = MagicMock()
     engine.connect.return_value.__enter__ = MagicMock(return_value=conn)
     engine.connect.return_value.__exit__ = MagicMock(return_value=False)
 
-    with patch("jvstable.data_loader.get_etl_watermark", return_value=None):
-        loader = DataLoader(db_engine=engine)
-        result = loader._compute_fromtime_watermark("masters")
-        assert result == ""
+    mocker.patch("jvstable.data_loader.get_etl_watermark", return_value=None)
+    loader = DataLoader(db_engine=engine)
+    result = loader._compute_fromtime_watermark("masters")
+    assert result == ""
 
 
-def test_data_loader_compute_fromtime_watermark_with_value() -> None:
+def test_data_loader_compute_fromtime_watermark_with_value(
+    mocker: MockerFixture,
+) -> None:
     """_compute_fromtime_watermark: watermark あり → JST 形式の日時文字列."""
     from datetime import datetime, timezone
 
@@ -286,62 +292,62 @@ def test_data_loader_compute_fromtime_watermark_with_value() -> None:
 
     # UTC 2025-06-15 00:00:00 → JST 2025-06-15 09:00:00
     wm = datetime(2025, 6, 15, 0, 0, 0, tzinfo=timezone.utc)
-    with patch("jvstable.data_loader.get_etl_watermark", return_value=wm):
-        loader = DataLoader(db_engine=engine)
-        result = loader._compute_fromtime_watermark("masters")
-        assert result == "20250615090000"
+    mocker.patch("jvstable.data_loader.get_etl_watermark", return_value=wm)
+    loader = DataLoader(db_engine=engine)
+    result = loader._compute_fromtime_watermark("masters")
+    assert result == "20250615090000"
 
 
-def test_data_loader_compute_fromtime_pedigree() -> None:
+def test_data_loader_compute_fromtime_pedigree(mocker: MockerFixture) -> None:
     """_compute_fromtime_pedigree: pedigree フェーズ用."""
     engine = MagicMock()
     conn = MagicMock()
     engine.connect.return_value.__enter__ = MagicMock(return_value=conn)
     engine.connect.return_value.__exit__ = MagicMock(return_value=False)
 
-    with patch("jvstable.data_loader.get_etl_watermark", return_value=None):
-        loader = DataLoader(db_engine=engine)
-        result = loader._compute_fromtime_pedigree()
-        assert result == ""
+    mocker.patch("jvstable.data_loader.get_etl_watermark", return_value=None)
+    loader = DataLoader(db_engine=engine)
+    result = loader._compute_fromtime_pedigree()
+    assert result == ""
 
 
-def test_data_loader_prepare_load_config() -> None:
+def test_data_loader_prepare_load_config(mocker: MockerFixture) -> None:
     """_prepare_load_config: LoadConfig を生成."""
     engine = MagicMock()
     conn = MagicMock()
     engine.connect.return_value.__enter__ = MagicMock(return_value=conn)
     engine.connect.return_value.__exit__ = MagicMock(return_value=False)
 
-    with patch("jvstable.data_loader.get_etl_watermark", return_value=None):
-        loader = DataLoader(db_engine=engine)
-        config = loader._prepare_load_config(
-            start_date=date(2025, 6, 1),
-            end_date=date(2025, 6, 30),
-            phase="races",
-            courses=None,
-            use_setup_for_race=False,
-        )
-        assert config.phase == "races"
-        assert config.option == 1
-        assert config.start_date == date(2025, 6, 1)
-        assert config.end_date == date(2025, 6, 30)
+    mocker.patch("jvstable.data_loader.get_etl_watermark", return_value=None)
+    loader = DataLoader(db_engine=engine)
+    config = loader._prepare_load_config(
+        start_date=date(2025, 6, 1),
+        end_date=date(2025, 6, 30),
+        phase="races",
+        courses=None,
+        use_setup_for_race=False,
+    )
+    assert config.phase == "races"
+    assert config.option == 1
+    assert config.start_date == date(2025, 6, 1)
+    assert config.end_date == date(2025, 6, 30)
 
 
-def test_data_loader_prepare_load_config_setup() -> None:
+def test_data_loader_prepare_load_config_setup(mocker: MockerFixture) -> None:
     """_prepare_load_config: setup=True → option=4."""
     engine = MagicMock()
     conn = MagicMock()
     engine.connect.return_value.__enter__ = MagicMock(return_value=conn)
     engine.connect.return_value.__exit__ = MagicMock(return_value=False)
 
-    with patch("jvstable.data_loader.get_etl_watermark", return_value=None):
-        loader = DataLoader(db_engine=engine)
-        config = loader._prepare_load_config(
-            start_date=date(2025, 1, 1),
-            end_date=date(2025, 12, 31),
-            phase="races",
-            courses=["06"],
-            use_setup_for_race=True,
-        )
-        assert config.option == 4
-        assert config.courses == ["06"]
+    mocker.patch("jvstable.data_loader.get_etl_watermark", return_value=None)
+    loader = DataLoader(db_engine=engine)
+    config = loader._prepare_load_config(
+        start_date=date(2025, 1, 1),
+        end_date=date(2025, 12, 31),
+        phase="races",
+        courses=["06"],
+        use_setup_for_race=True,
+    )
+    assert config.option == 4
+    assert config.courses == ["06"]

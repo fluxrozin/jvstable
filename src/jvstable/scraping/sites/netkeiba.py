@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from ..browser import BrowserManager, wait_and_click, wait_and_fill
+from ..browser import BrowserManager, goto_with_retry, wait_and_click, wait_and_fill
 
 if TYPE_CHECKING:
     from datetime import date
@@ -342,7 +342,9 @@ class NetkeibaScraper:
         if self._page is None:
             self._page = await self.browser.new_page(stealth=True)
 
-        await self._page.goto(url, wait_until="load", referer=self._internal_referrer)
+        await goto_with_retry(
+            self._page, url, wait_until="load", referer=self._internal_referrer
+        )
         await self._wait_rate_limit()
 
     async def get_page_content(self) -> str:
@@ -404,8 +406,8 @@ class NetkeibaScraper:
             self._page = await self.browser.new_page(stealth=True)
 
         logger.info("レース一覧を取得: %s", url)
-        response = await self._page.goto(
-            url, wait_until="load", referer=self._internal_referrer
+        response = await goto_with_retry(
+            self._page, url, wait_until="load", referer=self._internal_referrer
         )
         await self._wait_rate_limit()
 

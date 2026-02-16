@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 from bs4 import BeautifulSoup
 
-from ..browser import BrowserManager, wait_and_click, wait_and_fill
+from ..browser import BrowserManager, goto_with_retry, wait_and_click, wait_and_fill
 
 if TYPE_CHECKING:
     from bs4 import Tag
@@ -699,7 +699,9 @@ class KeibabookScraper:
         if self._page is None:
             self._page = await self.browser.new_page(stealth=True)
 
-        await self._page.goto(url, wait_until="load", referer=self._internal_referrer)
+        await goto_with_retry(
+            self._page, url, wait_until="load", referer=self._internal_referrer
+        )
         await self._wait_rate_limit()
 
     async def get_page_content(self) -> str:
@@ -741,10 +743,8 @@ class KeibabookScraper:
             self._page = await self.browser.new_page(stealth=True)
 
         logger.info("厩舎の話を取得: %s (race_id=%s → kb=%s)", url, race_id, kb_race_id)
-        response = await self._page.goto(
-            url,
-            wait_until="load",
-            referer=self._internal_referrer,
+        response = await goto_with_retry(
+            self._page, url, wait_until="load", referer=self._internal_referrer
         )
         await self._wait_rate_limit()
 
@@ -802,10 +802,8 @@ class KeibabookScraper:
             race_id,
             keibabook_race_id,
         )
-        response = await self._page.goto(
-            url,
-            wait_until="load",
-            referer=self._internal_referrer,
+        response = await goto_with_retry(
+            self._page, url, wait_until="load", referer=self._internal_referrer
         )
         await self._wait_rate_limit()
 

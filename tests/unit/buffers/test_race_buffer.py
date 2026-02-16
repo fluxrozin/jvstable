@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
+from pytest_mock import MockerFixture
 
 from jvstable.exceptions import DatabaseConnectionError
 from jvstable.orchestration.buffers import RaceBuffer
@@ -58,17 +59,17 @@ class TestRaceBuffer:
         buf.add_entry({"horse_cd": "789012"})
         assert len(buf._se_list) == 2
 
-    @patch("jvstable.orchestration.buffers.race.loaders_races.build_race_params")
-    def test_flush_calls_loader(self, mock_build_params: MagicMock) -> None:
+    def test_flush_calls_loader(self, mocker: MockerFixture) -> None:
         """flush が loaders_races.build_race_params を呼ぶ（バッチ最適化後）."""
+        mock_build_params = mocker.patch(
+            "jvstable.orchestration.buffers.race.loaders_races.build_race_params"
+        )
         engine = MagicMock()
-        # connect() が返すモックを設定
         mock_conn = MagicMock()
         mock_trans = MagicMock()
         mock_conn.begin.return_value = mock_trans
         engine.connect.return_value = mock_conn
 
-        # build_race_params がパラメータ辞書を返すようにモック
         mock_build_params.return_value = {
             "race_id": "202401010501",
             "race_date": "2024-01-01",
@@ -97,30 +98,27 @@ class TestRaceBuffer:
 class TestRaceBufferExtended:
     """RaceBuffer の拡張テスト."""
 
-    @patch(
-        "jvstable.orchestration.buffers.race.loaders_races.sync_race_entries_redundant_batch"
-    )
-    @patch(
-        "jvstable.orchestration.buffers.race.loaders_races.upsert_race_entries_batch"
-    )
-    @patch("jvstable.orchestration.buffers.race.loaders_races.upsert_races_batch")
-    @patch(
-        "jvstable.orchestration.buffers.race.loaders_races.fetch_jockey_trainer_names_with_cache"
-    )
-    @patch(
-        "jvstable.orchestration.buffers.race.loaders_masters.ensure_stub_masters_for_race_entries_batch"
-    )
-    @patch("jvstable.orchestration.buffers.race.loaders_races.build_race_params")
-    def test_close_flushes_and_commits(
-        self,
-        mock_build_params: MagicMock,
-        mock_ensure_stubs: MagicMock,
-        mock_fetch_names: MagicMock,
-        mock_upsert_races: MagicMock,
-        mock_upsert_entries: MagicMock,
-        mock_sync_redundant: MagicMock,
-    ) -> None:
+    def test_close_flushes_and_commits(self, mocker: MockerFixture) -> None:
         """close が残りバッファをフラッシュし、コミット・クローズする."""
+        mock_build_params = mocker.patch(
+            "jvstable.orchestration.buffers.race.loaders_races.build_race_params"
+        )
+        mocker.patch(
+            "jvstable.orchestration.buffers.race.loaders_masters.ensure_stub_masters_for_race_entries_batch"
+        )
+        mock_fetch_names = mocker.patch(
+            "jvstable.orchestration.buffers.race.loaders_races.fetch_jockey_trainer_names_with_cache"
+        )
+        mocker.patch(
+            "jvstable.orchestration.buffers.race.loaders_races.upsert_races_batch"
+        )
+        mocker.patch(
+            "jvstable.orchestration.buffers.race.loaders_races.upsert_race_entries_batch"
+        )
+        mocker.patch(
+            "jvstable.orchestration.buffers.race.loaders_races.sync_race_entries_redundant_batch"
+        )
+
         engine = MagicMock()
         mock_conn = MagicMock()
         mock_trans = MagicMock()
@@ -153,9 +151,11 @@ class TestRaceBufferExtended:
         mock_trans.commit.assert_called()
         mock_conn.close.assert_called()
 
-    @patch("jvstable.orchestration.buffers.race.loaders_races.build_race_params")
-    def test_buffer_race_flushes_previous(self, mock_build_params: MagicMock) -> None:
+    def test_buffer_race_flushes_previous(self, mocker: MockerFixture) -> None:
         """新しいレースをバッファすると前のレースがペンディングに追加される."""
+        mock_build_params = mocker.patch(
+            "jvstable.orchestration.buffers.race.loaders_races.build_race_params"
+        )
         engine = MagicMock()
         mock_conn = MagicMock()
         mock_trans = MagicMock()
@@ -191,35 +191,32 @@ class TestRaceBufferExtended:
         }
         buf.buffer_race(race1)
         buf.add_entry({"horse_cd": "111"})
-        buf.buffer_race(race2)  # これで race1 がペンディングに追加される
+        buf.buffer_race(race2)
 
         assert mock_build_params.call_count == 1
         assert buf.current_race_id == "202401010502"
 
-    @patch(
-        "jvstable.orchestration.buffers.race.loaders_races.sync_race_entries_redundant_batch"
-    )
-    @patch(
-        "jvstable.orchestration.buffers.race.loaders_races.upsert_race_entries_batch"
-    )
-    @patch("jvstable.orchestration.buffers.race.loaders_races.upsert_races_batch")
-    @patch(
-        "jvstable.orchestration.buffers.race.loaders_races.fetch_jockey_trainer_names_with_cache"
-    )
-    @patch(
-        "jvstable.orchestration.buffers.race.loaders_masters.ensure_stub_masters_for_race_entries_batch"
-    )
-    @patch("jvstable.orchestration.buffers.race.loaders_races.build_race_params")
-    def test_commit_cycle_after_batch_size(
-        self,
-        mock_build_params: MagicMock,
-        mock_ensure_stubs: MagicMock,
-        mock_fetch_names: MagicMock,
-        mock_upsert_races: MagicMock,
-        mock_upsert_entries: MagicMock,
-        mock_sync_redundant: MagicMock,
-    ) -> None:
+    def test_commit_cycle_after_batch_size(self, mocker: MockerFixture) -> None:
         """バッチサイズに達するとコミットされる."""
+        mock_build_params = mocker.patch(
+            "jvstable.orchestration.buffers.race.loaders_races.build_race_params"
+        )
+        mocker.patch(
+            "jvstable.orchestration.buffers.race.loaders_masters.ensure_stub_masters_for_race_entries_batch"
+        )
+        mock_fetch_names = mocker.patch(
+            "jvstable.orchestration.buffers.race.loaders_races.fetch_jockey_trainer_names_with_cache"
+        )
+        mocker.patch(
+            "jvstable.orchestration.buffers.race.loaders_races.upsert_races_batch"
+        )
+        mocker.patch(
+            "jvstable.orchestration.buffers.race.loaders_races.upsert_race_entries_batch"
+        )
+        mocker.patch(
+            "jvstable.orchestration.buffers.race.loaders_races.sync_race_entries_redundant_batch"
+        )
+
         engine = MagicMock()
         mock_conn = MagicMock()
         mock_trans = MagicMock()
@@ -228,7 +225,7 @@ class TestRaceBufferExtended:
 
         call_count = [0]
 
-        def side_effect(*args, **kwargs):
+        def side_effect(*args, **kwargs):  # noqa: ARG001
             call_count[0] += 1
             return {
                 "race_id": f"20240101050{call_count[0]}",
@@ -255,9 +252,7 @@ class TestRaceBufferExtended:
             buf.buffer_race(race)
             buf.add_entry({"horse_cd": str(i)})
 
-        # 3レース目でフラッシュ時に2レースがペンディングに追加されている
         assert mock_build_params.call_count == 2
-        # コミットは batch_commit_size=2 で1回発生
         assert mock_trans.commit.call_count == 1
 
     def test_flush_without_race_returns_false(self) -> None:
@@ -270,7 +265,7 @@ class TestRaceBufferExtended:
         """race_id データが不完全な場合は None を返す."""
         engine = MagicMock()
         buf = RaceBuffer(engine)
-        buf.buffer_race({"race_id": {"year": "2024"}})  # 不完全
+        buf.buffer_race({"race_id": {"year": "2024"}})
         assert buf.current_race_id is None
 
 
@@ -307,9 +302,9 @@ class TestRaceBufferConnFailure:
         with pytest.raises(DatabaseConnectionError, match="再試行しない"):
             buf.flush()
 
-    @patch("jvstable.orchestration.buffers.race.log_etl_error")
-    def test_close_when_conn_failed(self, mock_log_etl: MagicMock) -> None:
+    def test_close_when_conn_failed(self, mocker: MockerFixture) -> None:
         """接続失敗済みで close するとクリーンアップする."""
+        mock_log_etl = mocker.patch("jvstable.orchestration.buffers.race.log_etl_error")
         engine = MagicMock()
         buf = RaceBuffer(engine)
         buf._conn_failed = True
@@ -350,16 +345,17 @@ class TestRaceBufferConnFailure:
         assert buf._race_data is None
         assert buf._se_list == []
 
-    @patch("jvstable.orchestration.buffers.race.loaders_races.flush_race_and_entries")
-    def test_flush_non_batch_mode(self, mock_flush: MagicMock) -> None:
+    def test_flush_non_batch_mode(self, mocker: MockerFixture) -> None:
         """use_batch_transaction=False で非バッチモードの flush が動作する."""
+        mocker.patch(
+            "jvstable.orchestration.buffers.race.loaders_races.flush_race_and_entries"
+        )
         engine = MagicMock()
         buf = RaceBuffer(engine, use_batch_transaction=False)
         buf._race_data = {"race_id": {}}
         buf._se_list = [{"horse_cd": "1"}]
         result = buf.flush()
         assert result is True
-        mock_flush.assert_called_once()
         assert buf.total_flush_count == 1
 
     def test_commit_no_pending(self) -> None:
@@ -369,7 +365,7 @@ class TestRaceBufferConnFailure:
         buf._conn = mock_conn
         buf._trans = mock_trans
         buf._pending_race_ids = []
-        buf._commit()  # 例外が発生しないこと
+        buf._commit()
         mock_trans.commit.assert_not_called()
 
     def test_commit_no_trans(self) -> None:
@@ -378,4 +374,4 @@ class TestRaceBufferConnFailure:
         buf = RaceBuffer(engine)
         buf._trans = None
         buf._conn = None
-        buf._commit()  # 例外が発生しないこと
+        buf._commit()

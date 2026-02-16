@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
+from pytest_mock import MockerFixture
 
 from jvstable.infra.error_logging import log_etl_error, log_etl_error_batch
 
@@ -47,45 +48,45 @@ def test_log_etl_error_with_all_params() -> None:
     assert params["stack_trace"] == "traceback..."
 
 
-def test_log_etl_error_conn_none_falls_back_to_logger() -> None:
+def test_log_etl_error_conn_none_falls_back_to_logger(mocker: MockerFixture) -> None:
     """conn が None のとき logger.warning にフォールバックする."""
-    with patch("jvstable.infra.error_logging.logger") as mock_logger:
-        log_etl_error(
-            None,
-            process_name="test",
-            error_type="TestError",
-            error_message="フォールバック",
-        )
+    mock_logger = mocker.patch("jvstable.infra.error_logging.logger")
+    log_etl_error(
+        None,
+        process_name="test",
+        error_type="TestError",
+        error_message="フォールバック",
+    )
     mock_logger.warning.assert_called_once()
     msg = mock_logger.warning.call_args[0][0]
     assert "TestError" in msg
     assert "フォールバック" in msg
 
 
-def test_log_etl_error_conn_none_error_level() -> None:
+def test_log_etl_error_conn_none_error_level(mocker: MockerFixture) -> None:
     """severity_level=ERROR のとき logger.error にフォールバックする."""
-    with patch("jvstable.infra.error_logging.logger") as mock_logger:
-        log_etl_error(
-            None,
-            process_name="test",
-            error_type="TestError",
-            error_message="重大エラー",
-            severity_level="ERROR",
-        )
+    mock_logger = mocker.patch("jvstable.infra.error_logging.logger")
+    log_etl_error(
+        None,
+        process_name="test",
+        error_type="TestError",
+        error_message="重大エラー",
+        severity_level="ERROR",
+    )
     mock_logger.error.assert_called_once()
 
 
-def test_log_etl_error_db_failure_falls_back_to_logger() -> None:
+def test_log_etl_error_db_failure_falls_back_to_logger(mocker: MockerFixture) -> None:
     """DB INSERT が例外を投げても logger にフォールバックし、例外を伝播しない."""
     conn = MagicMock()
     conn.execute.side_effect = Exception("DB error")
-    with patch("jvstable.infra.error_logging.logger") as mock_logger:
-        log_etl_error(
-            conn,
-            process_name="test",
-            error_type="TestError",
-            error_message="DB失敗時",
-        )
+    mock_logger = mocker.patch("jvstable.infra.error_logging.logger")
+    log_etl_error(
+        conn,
+        process_name="test",
+        error_type="TestError",
+        error_message="DB失敗時",
+    )
     # logger.warning（フォールバック）が呼ばれる
     mock_logger.warning.assert_called()
 
@@ -126,46 +127,46 @@ def test_log_etl_error_batch_empty_record_ids() -> None:
 # --- 各 error_type の統合的な検証 ---
 
 
-def test_normalize_grade_cd_logs_unknown_code() -> None:
+def test_normalize_grade_cd_logs_unknown_code(mocker: MockerFixture) -> None:
     """未知の grade_cd で UnknownCode がログされる."""
-    with patch("jvstable.loaders._common.log_etl_error") as mock_log:
-        from jvstable.loaders._common import normalize_grade_cd
+    mock_log = mocker.patch("jvstable.loaders._common.log_etl_error")
+    from jvstable.loaders._common import normalize_grade_cd
 
-        result = normalize_grade_cd("Z")
+    result = normalize_grade_cd("Z")
     assert result is None
     mock_log.assert_called_once()
     kwargs = mock_log.call_args
     assert kwargs[1]["error_type"] == "UnknownCode"
 
 
-def test_normalize_grade_cd_no_log_for_valid() -> None:
+def test_normalize_grade_cd_no_log_for_valid(mocker: MockerFixture) -> None:
     """有効な grade_cd ではログされない."""
-    with patch("jvstable.loaders._common.log_etl_error") as mock_log:
-        from jvstable.loaders._common import normalize_grade_cd
+    mock_log = mocker.patch("jvstable.loaders._common.log_etl_error")
+    from jvstable.loaders._common import normalize_grade_cd
 
-        result = normalize_grade_cd("A")
+    result = normalize_grade_cd("A")
     assert result == "A"
     mock_log.assert_not_called()
 
 
-def test_normalize_grade_cd_no_log_for_none() -> None:
+def test_normalize_grade_cd_no_log_for_none(mocker: MockerFixture) -> None:
     """None ではログされない."""
-    with patch("jvstable.loaders._common.log_etl_error") as mock_log:
-        from jvstable.loaders._common import normalize_grade_cd
+    mock_log = mocker.patch("jvstable.loaders._common.log_etl_error")
+    from jvstable.loaders._common import normalize_grade_cd
 
-        result = normalize_grade_cd(None)
+    result = normalize_grade_cd(None)
     assert result is None
     mock_log.assert_not_called()
 
 
-def test_build_race_context_logs_validation_failure() -> None:
+def test_build_race_context_logs_validation_failure(mocker: MockerFixture) -> None:
     """race_id 必須要素が欠けているとき ValidationFailure がログされる."""
-    with patch("jvstable.loaders.races.core.log_etl_error") as mock_log:
-        from jvstable.loaders.races.core import build_race_context
+    mock_log = mocker.patch("jvstable.loaders.races.core.log_etl_error")
+    from jvstable.loaders.races.core import build_race_context
 
-        result = build_race_context(
-            {"race_id": {"year": "", "month_day": "0101"}, "race_info": {}}
-        )
+    result = build_race_context(
+        {"race_id": {"year": "", "month_day": "0101"}, "race_info": {}}
+    )
     assert result is None
     mock_log.assert_called()
     kwargs = mock_log.call_args

@@ -7,19 +7,30 @@ Playwright-Stealthを使用してブラウザを管理する。
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, AsyncGenerator
+from typing import TYPE_CHECKING, AsyncGenerator, Literal
 
-from playwright.async_api import Browser, BrowserContext, Page, async_playwright
+from playwright.async_api import (
+    Browser,
+    BrowserContext,
+    Page,
+    Response,
+    async_playwright,
+)
+from playwright._impl._errors import TimeoutError as PlaywrightTimeoutError
 from playwright_stealth import Stealth
 
 if TYPE_CHECKING:
     pass
+
+# page.goto の wait_until パラメータ型
+WaitUntilState = Literal["commit", "domcontentloaded", "load", "networkidle"]
 
 logger = logging.getLogger(__name__)
 
@@ -277,3 +288,93 @@ async def wait_and_fill(
     """
     await page.wait_for_selector(selector, timeout=timeout)
     await page.fill(selector, value)
+
+
+# デフォルトのリトライ待機秒数（指数バックオフ: 5s, 10s, 20s）
+_DEFAULT_RETRY_DELAYS: tuple[float, ...] = (5.0, 10.0, 20.0)
+
+
+async def goto_with_retry(
+    page: Page,
+    url: str,
+    *,
+    wait_until: WaitUntilState = "load",
+    timeout: int = 30000,
+    referer: str | None = None,
+    delays: tuple[float, ...] = _DEFAULT_RETRY_DELAYS,
+) -> Response | None:
+    """リトライ付きページ遷移.
+
+    ``page.goto()`` を実行し、タイムアウトやネットワークエラー時に
+    指数バックオフでリトライする。最大 ``len(delays) + 1`` 回試行する。
+
+    Args:
+        page: Playwright の Page オブジェクト
+        url: 遷移先 URL
+        wait_until: ページ読み込みの待機条件（``"load"``, ``"domcontentloaded"`` 等）
+        timeout: 1 回あたりのタイムアウト（ミリ秒）
+        referer: Referer ヘッダー
+        delays: 各試行失敗後の待機秒数（デフォルト: 5s, 10s, 20s）
+
+    Returns:
+        ``page.goto()`` の Response オブジェクト（またはNone）
+
+    Raises:
+        PlaywrightTimeoutError: 全試行がタイムアウトした場合
+        Exception: リトライ対象外の例外が発生した場合
+    """
+    max_attempts = len(delays) + 1
+    last_error: Exception | None = None
+
+    for attempt in range(max_attempts):
+        try:
+            return await page.goto(
+                url,
+                wait_until=wait_until,
+                timeout=timeout,
+                referer=referer,
+            )
+        except PlaywrightTimeoutError as e:
+            last_error = e
+            if attempt < len(delays):
+                wait = delays[attempt]
+                logger.warning(
+                    "ページ遷移タイムアウト（リトライ %d/%d、%.0f 秒後に再試行）: url=%s",
+                    attempt + 1,
+                    max_attempts,
+                    wait,
+                    url,
+                )
+                await asyncio.sleep(wait)
+            else:
+                logger.error(
+                    "ページ遷移タイムアウト（リトライ上限 %d 回に到達）: url=%s",
+                    max_attempts,
+                    url,
+                )
+        except Exception as e:
+            # ネットワークエラー（ERR_CONNECTION_RESET 等）もリトライ対象とする
+            error_msg = str(e)
+            is_network_error = any(
+                keyword in error_msg
+                for keyword in ("ERR_", "net::", "ECONNRESET", "ECONNREFUSED")
+            )
+            if is_network_error and attempt < len(delays):
+                last_error = e
+                wait = delays[attempt]
+                logger.warning(
+                    "ページ遷移ネットワークエラー（リトライ %d/%d、%.0f 秒後に再試行）: "
+                    "url=%s, error=%s",
+                    attempt + 1,
+                    max_attempts,
+                    wait,
+                    url,
+                    error_msg,
+                )
+                await asyncio.sleep(wait)
+            else:
+                raise
+
+    # 全リトライ失敗 → 最後のエラーを再送出
+    assert last_error is not None  # noqa: S101
+    raise last_error

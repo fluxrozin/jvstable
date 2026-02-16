@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import patch
+from pytest_mock import MockerFixture
 
 import pytest
 
@@ -23,7 +23,7 @@ def test_with_retry_succeeds_first_time() -> None:
     assert call_count == 1
 
 
-def test_with_retry_succeeds_after_failures() -> None:
+def test_with_retry_succeeds_after_failures(mocker: MockerFixture) -> None:
     """with_retry: 一時失敗後に成功すれば最大3回まで再試行する."""
     call_count = 0
 
@@ -34,26 +34,26 @@ def test_with_retry_succeeds_after_failures() -> None:
             return (1, "err")
         return (0, "ok")
 
-    with patch("jvstable.core.retry.time.sleep"):
-        result = with_retry(fn, should_retry=lambda r: r[0] != 0, delays=(0.01, 0.02))
+    mocker.patch("jvstable.core.retry.time.sleep")
+    result = with_retry(fn, should_retry=lambda r: r[0] != 0, delays=(0.01, 0.02))
     assert result == (0, "ok")
     assert call_count == 3
 
 
-def test_with_retry_raises_after_exhausted() -> None:
+def test_with_retry_raises_after_exhausted(mocker: MockerFixture) -> None:
     """with_retry: 全試行で should_retry が True のままなら RuntimeError."""
 
     def fn() -> tuple[int, str]:
         return (1, "err")
 
-    with patch("jvstable.core.retry.time.sleep"):
-        with pytest.raises(RuntimeError, match="リトライ上限"):
-            with_retry(fn, should_retry=lambda r: r[0] != 0, delays=(0.01, 0.02))
+    mocker.patch("jvstable.core.retry.time.sleep")
+    with pytest.raises(RuntimeError, match="リトライ上限"):
+        with_retry(fn, should_retry=lambda r: r[0] != 0, delays=(0.01, 0.02))
     # 3回実行（2回の待機後も失敗）
     # 実際の呼び出し回数は with_retry 内で 3 回（len(delays)+1）
 
 
-def test_with_retry_waits_before_retry() -> None:
+def test_with_retry_waits_before_retry(mocker: MockerFixture) -> None:
     """with_retry: 失敗時に delays の秒数だけ sleep する."""
     call_count = 0
 
@@ -64,25 +64,27 @@ def test_with_retry_waits_before_retry() -> None:
             return (1, "err")
         return (0, "ok")
 
-    with patch("jvstable.core.retry.time.sleep") as mock_sleep:
-        result = with_retry(fn, should_retry=lambda r: r[0] != 0, delays=(1.0, 2.0))
+    mock_sleep = mocker.patch("jvstable.core.retry.time.sleep")
+    result = with_retry(fn, should_retry=lambda r: r[0] != 0, delays=(1.0, 2.0))
     assert result == (0, "ok")
     mock_sleep.assert_called_once_with(1.0)
 
 
-def test_with_retry_default_delays() -> None:
+def test_with_retry_default_delays(mocker: MockerFixture) -> None:
     """with_retry: delays 未指定時は (1.0, 2.0, 4.0) で 4 回まで試行する."""
 
     def fn() -> tuple[int, str]:
         return (1, "err")
 
-    with patch("jvstable.core.retry.time.sleep"):
-        with pytest.raises(RuntimeError, match="リトライ上限"):
-            with_retry(fn, should_retry=lambda r: r[0] != 0)
+    mocker.patch("jvstable.core.retry.time.sleep")
+    with pytest.raises(RuntimeError, match="リトライ上限"):
+        with_retry(fn, should_retry=lambda r: r[0] != 0)
     # デフォルト delays は (1.0, 2.0, 4.0) → 最大 4 回試行
 
 
-def test_with_retry_attempt_count_equals_len_delays_plus_one() -> None:
+def test_with_retry_attempt_count_equals_len_delays_plus_one(
+    mocker: MockerFixture,
+) -> None:
     """with_retry: 試行回数は len(delays) + 1 である."""
     call_count = 0
 
@@ -91,7 +93,7 @@ def test_with_retry_attempt_count_equals_len_delays_plus_one() -> None:
         call_count += 1
         return (1, "err")
 
-    with patch("jvstable.core.retry.time.sleep"):
-        with pytest.raises(RuntimeError):
-            with_retry(fn, should_retry=lambda r: r[0] != 0, delays=(0.01, 0.02))
+    mocker.patch("jvstable.core.retry.time.sleep")
+    with pytest.raises(RuntimeError):
+        with_retry(fn, should_retry=lambda r: r[0] != 0, delays=(0.01, 0.02))
     assert call_count == 3  # len((0.01, 0.02)) + 1

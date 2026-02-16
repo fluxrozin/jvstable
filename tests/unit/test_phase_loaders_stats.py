@@ -6,7 +6,9 @@ _dump_stats_stream() および load_stats_phase() のテストを行う。
 from __future__ import annotations
 
 from datetime import date
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
+
+from pytest_mock import MockerFixture
 
 from jvstable.orchestration.phase_loaders._config import LoadConfig
 from jvstable.orchestration.phase_loaders.stats import (
@@ -52,15 +54,19 @@ def _make_config(
 class TestDumpStatsStream:
     """_dump_stats_stream() のテスト."""
 
-    @patch("jvstable.orchestration.phase_loaders.stats.load_progress")
-    @patch("jvstable.orchestration.phase_loaders.stats.is_dump_complete")
-    @patch("jvstable.orchestration.phase_loaders.stats.result_from_dump_file")
     def test_reuses_existing_complete_dump(
         self,
-        mock_result: MagicMock,
-        mock_complete: MagicMock,
-        mock_progress: MagicMock,
+        mocker: MockerFixture,
     ) -> None:
+        mock_progress = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.load_progress"
+        )
+        mock_complete = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.is_dump_complete"
+        )
+        mock_result = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.result_from_dump_file"
+        )
         mock_progress.return_value = {"test_key": {"dump_file": "/path/to/dump.jsonl"}}
         mock_complete.return_value = True
         mock_result.return_value = MagicMock(return_code=0, read_count=100)
@@ -78,17 +84,22 @@ class TestDumpStatsStream:
         assert result is not None
         assert result.read_count == 100
 
-    @patch("jvstable.orchestration.phase_loaders.stats.cleanup_dump")
-    @patch("jvstable.orchestration.phase_loaders.stats.load_progress")
-    @patch("jvstable.orchestration.phase_loaders.stats.is_dump_complete")
-    @patch("jvstable.orchestration.phase_loaders.stats.result_from_dump_file")
     def test_existing_dump_no_data(
         self,
-        mock_result: MagicMock,
-        mock_complete: MagicMock,
-        mock_progress: MagicMock,
-        mock_cleanup: MagicMock,
+        mocker: MockerFixture,
     ) -> None:
+        mock_cleanup = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.cleanup_dump"
+        )
+        mock_progress = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.load_progress"
+        )
+        mock_complete = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.is_dump_complete"
+        )
+        mock_result = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.result_from_dump_file"
+        )
         mock_progress.return_value = {"test_key": {"dump_file": "/path/to/dump.jsonl"}}
         mock_complete.return_value = True
         mock_result.return_value = MagicMock(return_code=0, read_count=0)
@@ -106,15 +117,19 @@ class TestDumpStatsStream:
         assert result is None
         mock_cleanup.assert_called_once()
 
-    @patch("jvstable.orchestration.phase_loaders.stats.save_progress_run")
-    @patch("jvstable.orchestration.phase_loaders.stats.make_dump_path")
-    @patch("jvstable.orchestration.phase_loaders.stats.load_progress")
     def test_new_dump_success(
         self,
-        mock_progress: MagicMock,
-        mock_dump_path: MagicMock,
-        mock_save: MagicMock,
+        mocker: MockerFixture,
     ) -> None:
+        mock_progress = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.load_progress"
+        )
+        mock_dump_path = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.make_dump_path"
+        )
+        mock_save = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.save_progress_run"
+        )
         mock_progress.return_value = {}
         mock_dump_path.return_value = "/tmp/dump.jsonl"
         config = _make_config()
@@ -135,15 +150,17 @@ class TestDumpStatsStream:
         assert result.read_count == 50
         mock_save.assert_called_once()
 
-    @patch("jvstable.orchestration.phase_loaders.stats.cleanup_dump")
-    @patch("jvstable.orchestration.phase_loaders.stats.make_dump_path")
-    @patch("jvstable.orchestration.phase_loaders.stats.load_progress")
     def test_new_dump_no_data(
         self,
-        mock_progress: MagicMock,
-        mock_dump_path: MagicMock,
-        mock_cleanup: MagicMock,
+        mocker: MockerFixture,
     ) -> None:
+        mocker.patch("jvstable.orchestration.phase_loaders.stats.cleanup_dump")
+        mock_dump_path = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.make_dump_path"
+        )
+        mock_progress = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.load_progress"
+        )
         mock_progress.return_value = {}
         mock_dump_path.return_value = "/tmp/dump.jsonl"
         config = _make_config()
@@ -160,15 +177,19 @@ class TestDumpStatsStream:
         )
         assert result is None
 
-    @patch("jvstable.orchestration.phase_loaders.stats.cleanup_dump")
-    @patch("jvstable.orchestration.phase_loaders.stats.make_dump_path")
-    @patch("jvstable.orchestration.phase_loaders.stats.load_progress")
     def test_dump_error_returns_none(
         self,
-        mock_progress: MagicMock,
-        mock_dump_path: MagicMock,
-        mock_cleanup: MagicMock,
+        mocker: MockerFixture,
     ) -> None:
+        mock_cleanup = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.cleanup_dump"
+        )
+        mock_dump_path = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.make_dump_path"
+        )
+        mock_progress = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.load_progress"
+        )
         mock_progress.return_value = {}
         mock_dump_path.return_value = "/tmp/dump.jsonl"
         config = _make_config()
@@ -186,15 +207,19 @@ class TestDumpStatsStream:
         assert result is None
         mock_cleanup.assert_called()
 
-    @patch("jvstable.orchestration.phase_loaders.stats.cleanup_dump")
-    @patch("jvstable.orchestration.phase_loaders.stats.load_progress")
-    @patch("jvstable.orchestration.phase_loaders.stats.is_dump_complete")
     def test_incomplete_existing_dump_deleted(
         self,
-        mock_complete: MagicMock,
-        mock_progress: MagicMock,
-        mock_cleanup: MagicMock,
+        mocker: MockerFixture,
     ) -> None:
+        mock_cleanup = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.cleanup_dump"
+        )
+        mock_progress = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.load_progress"
+        )
+        mock_complete = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.is_dump_complete"
+        )
         mock_progress.return_value = {
             "test_key": {"dump_file": "/path/to/incomplete.jsonl"}
         }
@@ -224,17 +249,20 @@ class TestDumpStatsStream:
 class TestLoadStatsPhase:
     """load_stats_phase() のテスト."""
 
-    @patch("jvstable.orchestration.phase_loaders.stats.set_etl_watermark")
-    @patch("jvstable.orchestration.phase_loaders.stats.emit_phase_metrics")
-    @patch("jvstable.orchestration.phase_loaders.stats._dump_stats_stream")
-    @patch("jvstable.orchestration.phase_loaders.stats.cleanup_dump")
     def test_no_data_both_streams(
         self,
-        mock_cleanup: MagicMock,
-        mock_dump: MagicMock,
-        mock_metrics: MagicMock,
-        mock_watermark: MagicMock,
+        mocker: MockerFixture,
     ) -> None:
+        mock_watermark = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.set_etl_watermark"
+        )
+        mock_metrics = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.emit_phase_metrics"
+        )
+        mock_dump = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats._dump_stats_stream"
+        )
+        mocker.patch("jvstable.orchestration.phase_loaders.stats.cleanup_dump")
         mock_dump.return_value = None
         mock_metrics.return_value = {"phase": "stats"}
         config = _make_config()
@@ -244,19 +272,21 @@ class TestLoadStatsPhase:
         assert mock_dump.call_count == 2  # SNAP + SNPN
         mock_watermark.assert_called_once()
 
-    @patch("jvstable.orchestration.phase_loaders.stats.set_etl_watermark")
-    @patch("jvstable.orchestration.phase_loaders.stats.emit_phase_metrics")
-    @patch("jvstable.orchestration.phase_loaders.stats._dump_stats_stream")
-    @patch("jvstable.orchestration.phase_loaders.stats.cleanup_dump")
-    @patch("jvstable.orchestration.phase_loaders.stats.load_progress")
     def test_with_snap_data(
         self,
-        mock_progress: MagicMock,
-        mock_cleanup: MagicMock,
-        mock_dump: MagicMock,
-        mock_metrics: MagicMock,
-        mock_watermark: MagicMock,
+        mocker: MockerFixture,
     ) -> None:
+        mocker.patch("jvstable.orchestration.phase_loaders.stats.set_etl_watermark")
+        mock_metrics = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.emit_phase_metrics"
+        )
+        mock_dump = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats._dump_stats_stream"
+        )
+        mocker.patch("jvstable.orchestration.phase_loaders.stats.cleanup_dump")
+        mock_progress = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.load_progress"
+        )
         # SNAP が成功、SNPN は None
         snap_result = MagicMock(output_path="/tmp/snap.jsonl", read_count=100)
         mock_dump.side_effect = [snap_result, None]
@@ -270,17 +300,18 @@ class TestLoadStatsPhase:
         assert result == {"phase": "stats"}
         read_save.assert_called_once()
 
-    @patch("jvstable.orchestration.phase_loaders.stats.set_etl_watermark")
-    @patch("jvstable.orchestration.phase_loaders.stats.emit_phase_metrics")
-    @patch("jvstable.orchestration.phase_loaders.stats._dump_stats_stream")
-    @patch("jvstable.orchestration.phase_loaders.stats.cleanup_dump")
     def test_setup_mode_uses_option_4(
         self,
-        mock_cleanup: MagicMock,
-        mock_dump: MagicMock,
-        mock_metrics: MagicMock,
-        mock_watermark: MagicMock,
+        mocker: MockerFixture,
     ) -> None:
+        mocker.patch("jvstable.orchestration.phase_loaders.stats.set_etl_watermark")
+        mock_metrics = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.emit_phase_metrics"
+        )
+        mock_dump = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats._dump_stats_stream"
+        )
+        mocker.patch("jvstable.orchestration.phase_loaders.stats.cleanup_dump")
         mock_dump.return_value = None
         mock_metrics.return_value = {"phase": "stats"}
         config = _make_config(use_setup=True)
@@ -290,17 +321,18 @@ class TestLoadStatsPhase:
         for call_args in mock_dump.call_args_list:
             assert call_args.kwargs.get("option") == 4 or call_args[0][5] == 4
 
-    @patch("jvstable.orchestration.phase_loaders.stats.set_etl_watermark")
-    @patch("jvstable.orchestration.phase_loaders.stats.emit_phase_metrics")
-    @patch("jvstable.orchestration.phase_loaders.stats._dump_stats_stream")
-    @patch("jvstable.orchestration.phase_loaders.stats.cleanup_dump")
     def test_fromtime_stats_override(
         self,
-        mock_cleanup: MagicMock,
-        mock_dump: MagicMock,
-        mock_metrics: MagicMock,
-        mock_watermark: MagicMock,
+        mocker: MockerFixture,
     ) -> None:
+        mocker.patch("jvstable.orchestration.phase_loaders.stats.set_etl_watermark")
+        mock_metrics = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.emit_phase_metrics"
+        )
+        mock_dump = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats._dump_stats_stream"
+        )
+        mocker.patch("jvstable.orchestration.phase_loaders.stats.cleanup_dump")
         mock_dump.return_value = None
         mock_metrics.return_value = {"phase": "stats"}
         config = _make_config(fromtime_stats="20230101000000")
@@ -310,17 +342,18 @@ class TestLoadStatsPhase:
         first_call = mock_dump.call_args_list[0]
         assert first_call[0][2] == "20230101000000"
 
-    @patch("jvstable.orchestration.phase_loaders.stats.set_etl_watermark")
-    @patch("jvstable.orchestration.phase_loaders.stats.emit_phase_metrics")
-    @patch("jvstable.orchestration.phase_loaders.stats._dump_stats_stream")
-    @patch("jvstable.orchestration.phase_loaders.stats.cleanup_dump")
     def test_start_date_before_2004_uses_2004(
         self,
-        mock_cleanup: MagicMock,
-        mock_dump: MagicMock,
-        mock_metrics: MagicMock,
-        mock_watermark: MagicMock,
+        mocker: MockerFixture,
     ) -> None:
+        mocker.patch("jvstable.orchestration.phase_loaders.stats.set_etl_watermark")
+        mock_metrics = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.emit_phase_metrics"
+        )
+        mock_dump = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats._dump_stats_stream"
+        )
+        mocker.patch("jvstable.orchestration.phase_loaders.stats.cleanup_dump")
         mock_dump.return_value = None
         mock_metrics.return_value = {"phase": "stats"}
         config = _make_config(start_date=date(1990, 1, 1))
@@ -331,19 +364,21 @@ class TestLoadStatsPhase:
         fromtime = first_call[0][2]
         assert fromtime.startswith("2003")
 
-    @patch("jvstable.orchestration.phase_loaders.stats.set_etl_watermark")
-    @patch("jvstable.orchestration.phase_loaders.stats.emit_phase_metrics")
-    @patch("jvstable.orchestration.phase_loaders.stats._dump_stats_stream")
-    @patch("jvstable.orchestration.phase_loaders.stats.cleanup_dump")
-    @patch("jvstable.orchestration.phase_loaders.stats.load_progress")
     def test_with_snpn_data(
         self,
-        mock_progress: MagicMock,
-        mock_cleanup: MagicMock,
-        mock_dump: MagicMock,
-        mock_metrics: MagicMock,
-        mock_watermark: MagicMock,
+        mocker: MockerFixture,
     ) -> None:
+        mocker.patch("jvstable.orchestration.phase_loaders.stats.set_etl_watermark")
+        mock_metrics = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.emit_phase_metrics"
+        )
+        mock_dump = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats._dump_stats_stream"
+        )
+        mocker.patch("jvstable.orchestration.phase_loaders.stats.cleanup_dump")
+        mock_progress = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.load_progress"
+        )
         """SNPN ストリームにデータがあるケース."""
         snpn_result = MagicMock(output_path="/tmp/snpn.jsonl", read_count=50)
         mock_dump.side_effect = [None, snpn_result]
@@ -357,19 +392,21 @@ class TestLoadStatsPhase:
         assert result == {"phase": "stats"}
         read_save.assert_called_once()
 
-    @patch("jvstable.orchestration.phase_loaders.stats.set_etl_watermark")
-    @patch("jvstable.orchestration.phase_loaders.stats.emit_phase_metrics")
-    @patch("jvstable.orchestration.phase_loaders.stats._dump_stats_stream")
-    @patch("jvstable.orchestration.phase_loaders.stats.cleanup_dump")
-    @patch("jvstable.orchestration.phase_loaders.stats.load_progress")
     def test_with_both_streams_and_resume(
         self,
-        mock_progress: MagicMock,
-        mock_cleanup: MagicMock,
-        mock_dump: MagicMock,
-        mock_metrics: MagicMock,
-        mock_watermark: MagicMock,
+        mocker: MockerFixture,
     ) -> None:
+        mocker.patch("jvstable.orchestration.phase_loaders.stats.set_etl_watermark")
+        mock_metrics = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.emit_phase_metrics"
+        )
+        mock_dump = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats._dump_stats_stream"
+        )
+        mocker.patch("jvstable.orchestration.phase_loaders.stats.cleanup_dump")
+        mock_progress = mocker.patch(
+            "jvstable.orchestration.phase_loaders.stats.load_progress"
+        )
         """SNAP + SNPN の両方にデータがあり、レジュームがあるケース."""
         snap_result = MagicMock(output_path="/tmp/snap.jsonl", read_count=100)
         snpn_result = MagicMock(output_path="/tmp/snpn.jsonl", read_count=50)
