@@ -122,14 +122,7 @@ class ScrapeCheckpoint:
         """JSONL から談話エントリーを復元する."""
         from jvstable.scraping.sites.keibabook import DanwaEntry
 
-        entries: list[DanwaEntry] = []
-        for d in self._read_lines(_DANWA_FILE):
-            # stable_comment_date は ISO 文字列 → date に変換
-            raw_date = d.get("stable_comment_date")
-            if isinstance(raw_date, str):
-                d["stable_comment_date"] = date.fromisoformat(raw_date)
-            entries.append(DanwaEntry(**d))
-        return entries
+        return [DanwaEntry(**d) for d in self._read_lines(_DANWA_FILE)]
 
     def load_training(self) -> list[TrainingEntry]:
         """JSONL から調教エントリーを復元する."""

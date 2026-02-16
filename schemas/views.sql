@@ -852,11 +852,16 @@ SELECT
     bms.show_rate     AS bms_show_rate,
     bms.avg_position  AS bms_avg_position,
 
-    -- ===== テキスト特徴量 =====
-    ex.discourse_evaluation,
-    ex.stable_comment,
-    ex.training_brief,
-    ex.training_analysis,
+    -- ===== テキスト特徴量（競馬ブック）=====
+    ex.kb_discourse_evaluation,
+    ex.kb_stable_comment,
+    ex.kb_training_brief,
+    ex.kb_training_analysis,
+    -- ===== テキスト特徴量（netkeiba）=====
+    ex.nk_stable_comment,
+    ex.nk_stable_evaluation,
+    ex.nk_training_brief,
+    ex.nk_training_evaluation,
 
     -- ===== レースペース（mv_ml_features 由来、層 2 で Labels として使用）=====
     ml.post_first_3f_time  AS race_first_3f_time,

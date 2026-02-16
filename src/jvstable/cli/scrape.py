@@ -23,7 +23,12 @@ if TYPE_CHECKING:
         KeibabookScraper,
         TrainingEntry,
     )
-    from jvstable.scraping.sites.netkeiba import NetkeibaScraper, RaceNameEntry
+    from jvstable.scraping.sites.netkeiba import (
+        NetkeibaScraper,
+        NkCommentEntry,
+        NkTrainingEntry,
+        RaceNameEntry,
+    )
     from jvstable.scraping.sites.nishida import NishidaScraper, SpeedFigureEntry
 
 logger = logging.getLogger(__name__)
@@ -183,28 +188,24 @@ def _save_danwa_to_db(entries: list[DanwaEntry]) -> int:
                 text(
                     "INSERT INTO race_entries_extra "
                     "  (race_id, horse_number, race_date,"
-                    "   discourse_evaluation,"
-                    "   stable_comment_source, stable_comment,"
-                    "   stable_comment_date) "
+                    "   kb_discourse_evaluation,"
+                    "   kb_stable_comment_source, kb_stable_comment) "
                     "VALUES "
                     "  (:race_id, :horse_number,"
                     "   (SELECT race_date FROM races WHERE race_id = :race_id),"
-                    "   :discourse_evaluation,"
-                    "   :stable_comment_source, :stable_comment,"
-                    "   :stable_comment_date) "
+                    "   :kb_discourse_evaluation,"
+                    "   :kb_stable_comment_source, :kb_stable_comment) "
                     "ON CONFLICT (race_id, horse_number, race_date) DO UPDATE SET "
-                    "  discourse_evaluation = EXCLUDED.discourse_evaluation,"
-                    "  stable_comment_source = EXCLUDED.stable_comment_source,"
-                    "  stable_comment = EXCLUDED.stable_comment,"
-                    "  stable_comment_date = EXCLUDED.stable_comment_date"
+                    "  kb_discourse_evaluation = EXCLUDED.kb_discourse_evaluation,"
+                    "  kb_stable_comment_source = EXCLUDED.kb_stable_comment_source,"
+                    "  kb_stable_comment = EXCLUDED.kb_stable_comment"
                 ),
                 {
                     "race_id": entry.race_id,
                     "horse_number": entry.horse_number,
-                    "discourse_evaluation": entry.discourse_evaluation,
-                    "stable_comment_source": entry.stable_comment_source,
-                    "stable_comment": entry.stable_comment,
-                    "stable_comment_date": entry.stable_comment_date,
+                    "kb_discourse_evaluation": entry.kb_discourse_evaluation,
+                    "kb_stable_comment_source": entry.kb_stable_comment_source,
+                    "kb_stable_comment": entry.kb_stable_comment,
                 },
             )
             upserted += result.rowcount
@@ -217,7 +218,7 @@ def _save_training_to_db(entries: list[TrainingEntry]) -> int:
     """スクレイピングした調教データを race_entries_extra テーブルに保存する.
 
     UPSERT で (race_id, horse_number, race_date) の一意制約に基づき挿入または更新する。
-    既に談話データがある場合は training_brief / training_analysis のみ更新する。
+    既に談話データがある場合は kb_training_brief / kb_training_analysis のみ更新する。
 
     Args:
         entries: 調教エントリーのリスト
@@ -241,25 +242,125 @@ def _save_training_to_db(entries: list[TrainingEntry]) -> int:
                 text(
                     "INSERT INTO race_entries_extra "
                     "  (race_id, horse_number, race_date,"
-                    "   training_brief, training_analysis) "
+                    "   kb_training_brief, kb_training_analysis) "
                     "VALUES "
                     "  (:race_id, :horse_number,"
                     "   (SELECT race_date FROM races WHERE race_id = :race_id),"
-                    "   :training_brief, :training_analysis) "
+                    "   :kb_training_brief, :kb_training_analysis) "
                     "ON CONFLICT (race_id, horse_number, race_date) DO UPDATE SET "
-                    "  training_brief = EXCLUDED.training_brief,"
-                    "  training_analysis = EXCLUDED.training_analysis"
+                    "  kb_training_brief = EXCLUDED.kb_training_brief,"
+                    "  kb_training_analysis = EXCLUDED.kb_training_analysis"
                 ),
                 {
                     "race_id": entry.race_id,
                     "horse_number": entry.horse_number,
-                    "training_brief": entry.training_brief,
-                    "training_analysis": entry.training_analysis,
+                    "kb_training_brief": entry.kb_training_brief,
+                    "kb_training_analysis": entry.kb_training_analysis,
                 },
             )
             upserted += result.rowcount
 
     logger.info("調教データを %d / %d 件更新", upserted, len(entries))
+    return upserted
+
+
+def _save_nk_comments_to_db(entries: list[NkCommentEntry]) -> int:
+    """netkeiba 厩舎コメントを race_entries_extra テーブルに保存する.
+
+    UPSERT で (race_id, horse_number, race_date) の一意制約に基づき挿入または更新する。
+    既に競馬ブックデータがある場合は nk_stable_comment / nk_stable_evaluation のみ更新する。
+
+    Args:
+        entries: NkCommentEntry のリスト
+
+    Returns:
+        挿入・更新した行数
+    """
+    if not entries:
+        return 0
+
+    from sqlalchemy import text
+
+    from jvstable.infra.database import create_engine_from_env
+
+    engine = create_engine_from_env()
+    upserted = 0
+
+    with engine.begin() as conn:
+        for entry in entries:
+            result = conn.execute(
+                text(
+                    "INSERT INTO race_entries_extra "
+                    "  (race_id, horse_number, race_date,"
+                    "   nk_stable_comment, nk_stable_evaluation) "
+                    "VALUES "
+                    "  (:race_id, :horse_number,"
+                    "   (SELECT race_date FROM races WHERE race_id = :race_id),"
+                    "   :nk_stable_comment, :nk_stable_evaluation) "
+                    "ON CONFLICT (race_id, horse_number, race_date) DO UPDATE SET "
+                    "  nk_stable_comment = EXCLUDED.nk_stable_comment,"
+                    "  nk_stable_evaluation = EXCLUDED.nk_stable_evaluation"
+                ),
+                {
+                    "race_id": entry.race_id,
+                    "horse_number": entry.horse_number,
+                    "nk_stable_comment": entry.nk_stable_comment,
+                    "nk_stable_evaluation": entry.nk_stable_evaluation,
+                },
+            )
+            upserted += result.rowcount
+
+    logger.info("netkeiba コメントを %d / %d 件更新", upserted, len(entries))
+    return upserted
+
+
+def _save_nk_training_to_db(entries: list[NkTrainingEntry]) -> int:
+    """netkeiba 調教評価を race_entries_extra テーブルに保存する.
+
+    UPSERT で (race_id, horse_number, race_date) の一意制約に基づき挿入または更新する。
+    既にデータがある場合は nk_training_brief / nk_training_evaluation のみ更新する。
+
+    Args:
+        entries: NkTrainingEntry のリスト
+
+    Returns:
+        挿入・更新した行数
+    """
+    if not entries:
+        return 0
+
+    from sqlalchemy import text
+
+    from jvstable.infra.database import create_engine_from_env
+
+    engine = create_engine_from_env()
+    upserted = 0
+
+    with engine.begin() as conn:
+        for entry in entries:
+            result = conn.execute(
+                text(
+                    "INSERT INTO race_entries_extra "
+                    "  (race_id, horse_number, race_date,"
+                    "   nk_training_brief, nk_training_evaluation) "
+                    "VALUES "
+                    "  (:race_id, :horse_number,"
+                    "   (SELECT race_date FROM races WHERE race_id = :race_id),"
+                    "   :nk_training_brief, :nk_training_evaluation) "
+                    "ON CONFLICT (race_id, horse_number, race_date) DO UPDATE SET "
+                    "  nk_training_brief = EXCLUDED.nk_training_brief,"
+                    "  nk_training_evaluation = EXCLUDED.nk_training_evaluation"
+                ),
+                {
+                    "race_id": entry.race_id,
+                    "horse_number": entry.horse_number,
+                    "nk_training_brief": entry.nk_training_brief,
+                    "nk_training_evaluation": entry.nk_training_evaluation,
+                },
+            )
+            upserted += result.rowcount
+
+    logger.info("netkeiba 調教評価を %d / %d 件更新", upserted, len(entries))
     return upserted
 
 

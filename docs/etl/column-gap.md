@@ -363,7 +363,7 @@
 
 ### 9. スクレイピング投入テーブル
 
-- **race_entries_extra**: スクレイピング（`scrape --source keibabook`）で投入。stable_comment / discourse_evaluation 等は実装済み
+- **race_entries_extra**: スクレイピング（`scrape --source keibabook`）で投入。kb_stable_comment / kb_discourse_evaluation 等は実装済み
 
 ---
 

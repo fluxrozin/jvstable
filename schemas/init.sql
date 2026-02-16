@@ -661,12 +661,17 @@ CREATE TABLE IF NOT EXISTS race_entries_extra (
     race_id VARCHAR(12) NOT NULL,
     horse_number INTEGER NOT NULL,
     race_date DATE NOT NULL,                 -- パーティションキー（races.race_date から冗長化。race_entries と同一）
-    stable_comment TEXT,
-    stable_comment_source VARCHAR(20),
-    stable_comment_date DATE,
-    discourse_evaluation VARCHAR(20),
-    training_brief TEXT,
-    training_analysis TEXT,
+    -- 競馬ブック スクレイピング情報
+    kb_stable_comment TEXT,
+    kb_stable_comment_source VARCHAR(20),
+    kb_discourse_evaluation VARCHAR(20),
+    kb_training_brief TEXT,
+    kb_training_analysis TEXT,
+    -- netkeiba スクレイピング情報
+    nk_stable_comment TEXT,
+    nk_stable_evaluation VARCHAR(20),
+    nk_training_brief TEXT,
+    nk_training_evaluation VARCHAR(20),
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id, race_date),
@@ -1172,7 +1177,57 @@ CREATE TABLE IF NOT EXISTS etl_watermarks (
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- 4.12 training_records.race_id 推定更新（調教日以降のその馬の最初の出走を対応付け）
+-- 4.13 race_comments_features（コメント構造化特徴量）
+-- race_entries_extra のテキストカラムを LLM で分析し、構造化特徴量を JSONB に格納する。
+-- 予測モデル（LightGBM 等）への入力用。
+CREATE TABLE IF NOT EXISTS race_comments_features (
+    id SERIAL,
+    race_id VARCHAR(12) NOT NULL,
+    horse_number INTEGER NOT NULL,
+    race_date DATE NOT NULL,
+    target_column VARCHAR(50) NOT NULL,
+    llm_model VARCHAR(50) NOT NULL,
+    prompt_version VARCHAR(20) NOT NULL DEFAULT 'v1.0',
+    analysis_result JSONB NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id, race_date),
+    CONSTRAINT uk_race_comments_features UNIQUE (
+        race_id, horse_number, target_column, llm_model, prompt_version, race_date
+    ),
+    CONSTRAINT fk_race_comments_features_race_id FOREIGN KEY (race_id) REFERENCES races(race_id)
+) PARTITION BY RANGE (race_date);
+-- パーティション（pg_partman による自動管理）
+SELECT partman.create_parent(
+    p_parent_table => 'public.race_comments_features',
+    p_control => 'race_date',
+    p_interval => '1 year',
+    p_premake => 2,
+    p_start_partition => '1986-01-01',
+    p_default_table => true,
+    p_jobmon => false
+);
+
+-- 4.14 race_comments_embeddings（コメントベクトル埋め込み）
+-- race_entries_extra のテキストカラムをベクトル化し pgvector で格納する。
+-- RAG・類似コメント検索用。パーティションなし（HNSW インデックス効率優先）。
+CREATE TABLE IF NOT EXISTS race_comments_embeddings (
+    id BIGSERIAL PRIMARY KEY,
+    race_id VARCHAR(12) NOT NULL,
+    horse_number INTEGER NOT NULL,
+    race_date DATE NOT NULL,
+    target_column VARCHAR(50) NOT NULL,
+    embedding_model VARCHAR(50) NOT NULL,
+    vector_data vector(384),
+    source_text TEXT,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uk_race_comments_embeddings UNIQUE (
+        race_id, horse_number, target_column, embedding_model
+    ),
+    CONSTRAINT fk_race_comments_embeddings_race_id FOREIGN KEY (race_id) REFERENCES races(race_id)
+);
+
+-- 4.15 training_records.race_id 推定更新（調教日以降のその馬の最初の出走を対応付け）
 -- バッチ処理 + DISTINCT ON で大量データでも高速・低負荷に更新
 -- training_date をサブクエリから返し、UPDATE の WHERE 条件に含めることで
 -- パーティションプルーニングを有効にしている。
@@ -1394,7 +1449,7 @@ BEGIN
         'odds', 'odds_win_history', 'payouts', 'training_records',
         'code_masters', 'breeding_horses', 'race_entries_extra',
         'dm_mining_predictions', 'tm_mining_predictions', 'race_entry_stats',
-        'etl_watermarks'
+        'etl_watermarks', 'race_comments_features'
     ]
     LOOP
         EXECUTE format(

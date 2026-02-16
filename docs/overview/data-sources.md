@@ -148,10 +148,16 @@ JV-Dataの30以上の構造体を、テーブル統合・分離の判断を経�
 
 ### 5.3 race_entries_extraテーブルに分離
 
-| データ | 用途 | 統合フィールド | 情報区分 |
-|--------|------|---------------|---------|
-| **厩舎コメント** | 厩舎コメント | `stable_comment`, `stable_comment_source`, `stable_comment_date` | 事前情報 |
-| **談話評価** | 関係者談話に基づく評価 | `discourse_evaluation` | 事前情報 |
+| データ | 用途 | 統合フィールド | 出典 | 情報区分 |
+|--------|------|---------------|------|---------|
+| **厩舎コメント** | 厩舎コメント | `kb_stable_comment`, `kb_stable_comment_source` | 競馬ブック | 事前情報 |
+| **談話評価** | 関係者談話に基づく評価 | `kb_discourse_evaluation` | 競馬ブック | 事前情報 |
+| **調教短評** | 調教内容の短い評価 | `kb_training_brief` | 競馬ブック | 事前情報 |
+| **調教解説** | 調教内容の詳細な解説 | `kb_training_analysis` | 競馬ブック | 事前情報 |
+| **厩舎コメント（netkeiba）** | 厩舎コメント | `nk_stable_comment` | netkeiba | 事前情報 |
+| **厩舎評価（netkeiba）** | 厩舎の評価 | `nk_stable_evaluation` | netkeiba | 事前情報 |
+| **調教短評（netkeiba）** | 調教内容の短い評価 | `nk_training_brief` | netkeiba | 事前情報 |
+| **調教評価（netkeiba）** | 調教の評価 | `nk_training_evaluation` | netkeiba | 事前情報 |
 
 **分離理由**: 長文テキストである厩舎コメントや使用頻度が低い談話評価はサイズが大きく使用頻度が低いため、`race_entries`のテーブルスキャン効率を維持するために分離する。
 
@@ -212,7 +218,7 @@ JV-Data に存在しない項目を補完するためのスクレイピング機
 | ソース | 取得内容 | 保存先 | 状態 |
 |--------|---------|--------|------|
 | netkeiba | レース名 | `races.race_name_netkeiba` | 実装済み |
-| 競馬ブック | 厩舎の話（談話） | `race_entries_extra`（`discourse_evaluation`, `stable_comment`） | 実装済み |
+| 競馬ブック | 厩舎の話（談話） | `race_entries_extra`（`kb_discourse_evaluation`, `kb_stable_comment`） | 実装済み |
 | 西田式スピード指数 | スピード指数 | `race_entries.post_speed_figure_nishida` | 実装済み |
 
 ### 6.1 設計原則

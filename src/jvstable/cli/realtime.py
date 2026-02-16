@@ -1017,6 +1017,21 @@ def _compute_odds_features(
     if pop_t1 is not None and pop_t6 is not None:
         features["popularity_shift"] = pop_t6 - pop_t1
 
+    # -- snapshots: T1-T6 の単勝オッズ値 --
+    snapshots: dict[str, float] = {}
+    for label, val in [
+        ("t1", t1),
+        ("t2", t2),
+        ("t3", t3),
+        ("t4", t4),
+        ("t5", t5),
+        ("t6", t6),
+    ]:
+        if val is not None:
+            snapshots[label] = val
+    if snapshots:
+        features["snapshots"] = snapshots
+
     return features
 
 

@@ -25,6 +25,8 @@ JVStable の全 CLI コマンドとオプションを説明する。正本は `s
 | 13 | [link-postponed](#13-link-postponed) | 順延レースのリンク設定 | — |
 | 14 | [realtime](#14-realtime) | リアルタイム速報データ取得 | Windows |
 | 15 | [scrape](#15-scrape) | Web スクレイピング | — |
+| 16 | [analyze-comments](#16-analyze-comments) | コメント構造化（LLM） | — |
+| 17 | [embed-comments](#17-embed-comments) | コメントベクトル化 | — |
 
 **Windows 制限**: JV-Link COM が Windows 専用のため、C# ブリッジ経由でデータを取得するコマンドは Windows 環境でのみ使用可能である。
 
@@ -486,6 +488,110 @@ uv run jvstable scrape --start-date 2020-01-01 --end-date 2024-12-31
 
 ---
 
+## 16. analyze-comments
+
+`race_entries_extra` のコメントテキストを LLM（Gemini API）で構造化し、`race_comments_features` に格納する。
+
+```powershell
+uv run jvstable analyze-comments [オプション]
+```
+
+| オプション | 説明 |
+|-----------|------|
+| `--race-id ID` | 特定レースのみ処理（YYYYMMDDJJRR 形式） |
+| `--target-column COL` | 特定カラムのみ処理（`kb_stable_comment` / `nk_stable_comment` / `kb_training_analysis`）。省略時は全カラム |
+| `--from YYYY-MM-DD` | バックフィル開始日。指定時は該当日以降の未処理分を対象とする |
+| `--prompt-version VER` | プロンプトバージョン（省略時はデフォルト） |
+| `--dry-run` | API を呼ばずにプロンプトを確認する |
+| `--log-file PATH` | ログ出力先ファイル（既定: `logs/analyze-comments.log`） |
+
+### 処理単位
+
+1 レース × 1 カラム = 1 API コール。同一レースの全馬を並べてスコアリングすることで、レース内の相対的なバランスを取る。
+
+### 実行例
+
+```powershell
+# 未処理分を一括構造化
+uv run jvstable analyze-comments
+
+# 特定レースのみ
+uv run jvstable analyze-comments --race-id 202602151012
+
+# 特定カラムのみ
+uv run jvstable analyze-comments --target-column kb_stable_comment
+
+# バックフィル（10年分一括）
+uv run jvstable analyze-comments --from 2016-01-01
+
+# ドライラン（API を呼ばずにプロンプトを確認）
+uv run jvstable analyze-comments --dry-run
+```
+
+### Docker 実行（ml-pipeline コンテナ）
+
+```bash
+docker compose run --rm ml-pipeline analyze-comments
+docker compose run --rm ml-pipeline analyze-comments --from 2016-01-01
+```
+
+### 前提条件
+
+- `.env` に `GEMINI_API_KEY` を設定する
+- `ml` 依存グループのインストール: `uv sync --group ml`
+
+詳細な設計は [../development/comment-analysis.md](../development/comment-analysis.md) を参照する。
+
+---
+
+## 17. embed-comments
+
+`race_entries_extra` のコメントテキストを Embedding モデル（Ruri v3-70m）でベクトル化し、`race_comments_embeddings` に格納する。
+
+```powershell
+uv run jvstable embed-comments [オプション]
+```
+
+| オプション | 説明 |
+|-----------|------|
+| `--race-id ID` | 特定レースのみ処理（YYYYMMDDJJRR 形式） |
+| `--target-column COL` | 特定カラムのみ処理（`kb_stable_comment` / `nk_stable_comment` / `kb_training_analysis` / `kb_training_brief` / `nk_training_brief`）。省略時は全 5 カラム |
+| `--from YYYY-MM-DD` | バックフィル開始日。指定時は該当日以降の未処理分を対象とする |
+| `--log-file PATH` | ログ出力先ファイル（既定: `logs/embed-comments.log`） |
+
+### 処理方式
+
+Ruri v3-70m（384 次元）を NAS 上でローカル CPU 推論する。API コスト不要。1 レース分をバッチでエンコードする。
+
+### 実行例
+
+```powershell
+# 未処理分を一括ベクトル化
+uv run jvstable embed-comments
+
+# バックフィル（10年分、約 7 時間）
+uv run jvstable embed-comments --from 2016-01-01
+
+# 特定カラムのみ
+uv run jvstable embed-comments --target-column kb_stable_comment
+```
+
+### Docker 実行（ml-pipeline コンテナ）
+
+```bash
+docker compose run --rm ml-pipeline embed-comments
+docker compose run --rm ml-pipeline embed-comments --from 2016-01-01
+```
+
+### 前提条件
+
+- `ml` 依存グループのインストール: `uv sync --group ml`
+- 初回実行時にモデルが Hugging Face Hub から自動ダウンロードされる
+
+詳細な設計は [../development/comment-analysis.md](../development/comment-analysis.md) を参照する。
+
+---
+
 ## 関連ドキュメント
 
 - 初回セットアップ: [setup.md](setup.md)
@@ -493,3 +599,4 @@ uv run jvstable scrape --start-date 2020-01-01 --end-date 2024-12-31
 - 自動化: [automation.md](automation.md)
 - リアルタイムコマンド設計: [realtime.md](realtime.md)
 - データ品質チェック: [data-quality.md](data-quality.md)
+- コメント構造化・ベクトル化: [../development/comment-analysis.md](../development/comment-analysis.md)

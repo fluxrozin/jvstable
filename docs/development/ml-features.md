@@ -189,9 +189,22 @@ JV-Data の着差コードを馬身単位に変換する。実装は `loaders/ra
 
 ---
 
-## 8. 関連ドキュメント
+## 8. コメント構造化特徴量
+
+厩舎コメント・調教解説テキストを LLM で構造化し、LightGBM 用の特徴量として活用するパイプラインが別途定義されている。
+
+- 対象: `kb_stable_comment`（11特徴量）、`nk_stable_comment`（11特徴量）、`kb_training_analysis`（9特徴量）
+- 派生: 主観と客観の乖離スコア等（1〜3特徴量）
+- 合計: **34〜39 特徴量**がテキストから得られる
+
+詳細（プロンプト設計・バッチ処理・コスト見積もり・ベクトル化含む）は [comment-analysis.md](comment-analysis.md) を参照すること。
+
+---
+
+## 9. 関連ドキュメント
 
 - DB ビュー・MV 定義: [../database/views.md](../database/views.md)
 - グラフ構造 VIEW: [../database/views-graph.md](../database/views-graph.md)
+- コメント構造化・ベクトル化: [comment-analysis.md](comment-analysis.md)
 - スクレイピング: [../scraping/README.md](../scraping/README.md)
 - CLI コマンド: [../operations/commands.md](../operations/commands.md)

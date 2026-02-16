@@ -90,6 +90,7 @@ class TestComputeOddsFeatures:
         series = self._make_series(start, [-300, -60, -30], [10.0, 9.0, 8.0])
         features = _compute_odds_features(series, start)
         assert features["data_points"] == 3
+        assert "snapshots" in features
 
     def test_single_point_returns_data_points_only(self) -> None:
         """データ点が1つの場合は data_points のみ返す."""
@@ -98,6 +99,7 @@ class TestComputeOddsFeatures:
         features = _compute_odds_features(series, start)
         assert features["data_points"] == 1
         assert "change_rate_60_30" not in features
+        assert "snapshots" not in features
 
     def test_change_rate_60_30_drop(self) -> None:
         """change_rate_60_30: T5→T6 で急落を検出する."""
@@ -304,3 +306,34 @@ class TestComputeOddsFeatures:
         assert "change_rate_60_30" in features
         assert "overall_trend" in features
         assert "acceleration" in features
+
+    def test_snapshots_all_six_points(self) -> None:
+        """snapshots: 6点すべて揃う場合に t1〜t6 のオッズ値が格納される."""
+        start = datetime(2024, 5, 1, 15, 40)
+        series = self._make_series(
+            start,
+            [-300, -240, -120, -90, -60, -30],
+            [12.5, 10.8, 7.3, 5.9, 4.2, 2.0],
+        )
+        features = _compute_odds_features(series, start)
+        assert "snapshots" in features
+        snaps = features["snapshots"]
+        assert snaps["t1"] == 12.5
+        assert snaps["t2"] == 10.8
+        assert snaps["t3"] == 7.3
+        assert snaps["t4"] == 5.9
+        assert snaps["t5"] == 4.2
+        assert snaps["t6"] == 2.0
+
+    def test_snapshots_sparse_data(self) -> None:
+        """snapshots: 2点のみの場合でも利用可能な時点のオッズ値が格納される."""
+        start = datetime(2024, 5, 1, 15, 40)
+        series = self._make_series(start, [-60, -30], [10.0, 8.0])
+        features = _compute_odds_features(series, start)
+        assert "snapshots" in features
+        snaps = features["snapshots"]
+        # 2点のみでも T1〜T6 は最近傍選択で埋まるため、値が存在する
+        assert "t5" in snaps
+        assert "t6" in snaps
+        assert snaps["t5"] == 10.0
+        assert snaps["t6"] == 8.0

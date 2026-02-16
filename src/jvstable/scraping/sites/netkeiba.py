@@ -31,9 +31,22 @@ NETKEIBA_MYPAGE_URL = "https://regist.netkeiba.com/?rf=navi"
 NETKEIBA_RACE_LIST_URL = (
     "https://race.netkeiba.com/top/race_list.html?kaisai_date={date}"
 )
+NETKEIBA_COMMENT_URL = "https://race.netkeiba.com/race/comment.html?race_id={race_id}"
+NETKEIBA_OIKIRI_URL = (
+    "https://race.netkeiba.com/race/oikiri.html?race_id={race_id}&type=3"
+)
 
 # race_id 抽出用正規表現（href から race_id=XXXXXXXXXXXX を取得）
 _RE_RACE_ID = re.compile(r"race_id=(\d{12})")
+
+# 厩舎コメント評価アイコンの CSS クラス → 記号マッピング
+_ICON_MARK_MAP: dict[str, str] = {
+    "Icon_Mark_01": "◎",
+    "Icon_Mark_02": "○",
+    "Icon_Mark_03": "△",
+}
+# Icon_Mark クラス抽出用正規表現
+_RE_ICON_MARK = re.compile(r"Icon_Mark_\d+")
 
 
 @dataclass
@@ -79,6 +92,46 @@ class RaceNameEntry:
 
     netkeiba_race_id: str
     race_name: str
+
+
+@dataclass
+class NkCommentEntry:
+    """netkeiba 厩舎コメントエントリー.
+
+    1 頭分の厩舎コメントと評価。race_entries_extra テーブルの
+    ``nk_stable_comment`` / ``nk_stable_evaluation`` に保存する。
+
+    ``nk_stable_comment`` は記者の質問（dt）と回答（dd）を連結した文字列で、
+    回答部分の先頭に ``A　`` を付与する。
+
+    ``nk_stable_evaluation`` は ◎ / ○ / △ のいずれか。
+    """
+
+    race_id: str
+    horse_number: int
+    nk_stable_comment: str | None
+    nk_stable_evaluation: str | None
+
+
+@dataclass
+class NkTrainingEntry:
+    """netkeiba 調教評価エントリー.
+
+    1 頭分の調教短評と評価。race_entries_extra テーブルの
+    ``nk_training_brief`` / ``nk_training_evaluation`` に保存する。
+
+    ``nk_training_brief`` は追い切り短評（例: "キビキビ", "迫力十分"）。
+    ``nk_training_evaluation`` は A〜D のランク評価。
+    """
+
+    race_id: str
+    horse_number: int
+    nk_training_brief: str | None
+    nk_training_evaluation: str | None
+
+
+# Rank_ クラス名から評価テキストを抽出する正規表現
+_RE_RANK_CLASS = re.compile(r"^Rank_")
 
 
 class NetkeibaScraper:
@@ -466,5 +519,302 @@ class NetkeibaScraper:
             logger.warning("レース名が 0 件: date=%s, url=%s", date_str, url)
         else:
             logger.info("レース名を %d 件取得: date=%s", len(entries), date_str)
+
+        return entries
+
+    # -----------------------------------------------------------------
+    # 厩舎コメントスクレイピング
+    # -----------------------------------------------------------------
+
+    async def scrape_comments(
+        self,
+        race_id: str,
+        netkeiba_race_id: str,
+    ) -> list[NkCommentEntry]:
+        """厩舎コメントページから各馬のコメントと評価を取得する.
+
+        ``comment.html?race_id={netkeiba_race_id}`` にアクセスし、
+        ``#All_Comment_Table`` をパースする。プレミアム会員ログインが必要。
+
+        Args:
+            race_id: JV-Link 形式の race_id（DB 保存キー）
+            netkeiba_race_id: netkeiba 形式の race_id（URL パラメータ）
+
+        Returns:
+            NkCommentEntry のリスト
+        """
+        url = NETKEIBA_COMMENT_URL.format(race_id=netkeiba_race_id)
+
+        if self._page is None:
+            self._page = await self.browser.new_page(stealth=True)
+
+        logger.info("厩舎コメントを取得: race_id=%s, url=%s", race_id, url)
+        response = await goto_with_retry(
+            self._page, url, wait_until="load", referer=self._internal_referrer
+        )
+        await self._wait_rate_limit()
+
+        if response is not None and response.status >= 400:
+            logger.warning(
+                "厩舎コメントページが取得できない (HTTP %d): race_id=%s",
+                response.status,
+                race_id,
+            )
+            return []
+
+        # テーブルの表示を待機（最大 5 秒）
+        try:
+            await self._page.wait_for_selector("#All_Comment_Table", timeout=5000)
+        except Exception:
+            logger.warning(
+                "コメントテーブルの待機がタイムアウト: race_id=%s（未掲載の可能性）",
+                race_id,
+            )
+
+        html = await self._page.content()
+        return self._parse_comment_html(race_id, html)
+
+    @staticmethod
+    def _parse_comment_html(race_id: str, html: str) -> list[NkCommentEntry]:
+        """厩舎コメントページの HTML をパースして NkCommentEntry のリストを返す.
+
+        テーブル構造（``#All_Comment_Table``）:
+
+        - ヘッダ行（``<th>``）はスキップ
+        - データ行: ``<td class="Waku">`` が馬番
+        - ``<dl class="Comment_Cell">`` の ``<dt>`` が質問、``<dd>`` が回答
+        - ``<td class="Hyoka">`` 内の ``<span class="Icon_Mark_XX">`` が評価
+
+        コメント格納形式::
+
+            {dt テキスト}
+            A　{dd テキスト}
+
+        Args:
+            race_id: JV-Link 形式の race_id
+            html: ページ HTML
+
+        Returns:
+            NkCommentEntry のリスト
+        """
+        from bs4 import BeautifulSoup
+
+        soup = BeautifulSoup(html, "html.parser")
+        table = soup.find("table", id="All_Comment_Table")
+        if table is None:
+            logger.warning("コメントテーブルが見つからない: race_id=%s", race_id)
+            return []
+
+        entries: list[NkCommentEntry] = []
+
+        for tr in table.find_all("tr"):
+            # ヘッダ行はスキップ
+            if tr.find("th"):
+                continue
+
+            # 馬番を取得（class が正確に "Waku" の td）
+            waku_tds = tr.find_all("td", class_="Waku")
+            if not waku_tds:
+                continue
+            umaban_text = waku_tds[0].get_text(strip=True)
+            if not umaban_text.isdigit():
+                continue
+            horse_number = int(umaban_text)
+
+            # コメントを取得
+            comment: str | None = None
+            comment_cell = tr.find("dl", class_="Comment_Cell")
+            if comment_cell:
+                dt = comment_cell.find("dt")
+                dd = comment_cell.find("dd")
+                dt_text = dt.get_text(strip=True) if dt else ""
+                dd_text = dd.get_text(strip=True) if dd else ""
+                if dt_text or dd_text:
+                    comment = f"{dt_text}\nA　{dd_text}" if dd_text else dt_text
+
+            # 評価を取得
+            evaluation: str | None = None
+            hyoka_td = tr.find("td", class_="Hyoka")
+            if hyoka_td:
+                icon_span = hyoka_td.find("span", class_=_RE_ICON_MARK)
+                if icon_span:
+                    raw_classes = icon_span.get("class")
+                    classes = raw_classes if isinstance(raw_classes, list) else []
+                    for cls in classes:
+                        if cls in _ICON_MARK_MAP:
+                            evaluation = _ICON_MARK_MAP[cls]
+                            break
+                    else:
+                        # 未知の Icon_Mark クラス
+                        mark_classes = [
+                            c for c in classes if c.startswith("Icon_Mark_")
+                        ]
+                        if mark_classes:
+                            logger.warning(
+                                "未知の評価アイコン: race_id=%s, 馬番=%d, classes=%s",
+                                race_id,
+                                horse_number,
+                                mark_classes,
+                            )
+
+            entries.append(
+                NkCommentEntry(
+                    race_id=race_id,
+                    horse_number=horse_number,
+                    nk_stable_comment=comment,
+                    nk_stable_evaluation=evaluation,
+                )
+            )
+
+        if not entries:
+            logger.warning("厩舎コメントが 0 件: race_id=%s", race_id)
+        else:
+            comment_count = sum(1 for e in entries if e.nk_stable_comment)
+            eval_count = sum(1 for e in entries if e.nk_stable_evaluation)
+            logger.info(
+                "厩舎コメントを取得: race_id=%s (コメント=%d/%d件, 評価=%d/%d件)",
+                race_id,
+                comment_count,
+                len(entries),
+                eval_count,
+                len(entries),
+            )
+
+        return entries
+
+    async def scrape_training(
+        self,
+        race_id: str,
+        netkeiba_race_id: str,
+    ) -> list[NkTrainingEntry]:
+        """調教評価ページをスクレイピングして NkTrainingEntry のリストを返す.
+
+        ``oikiri.html?race_id={netkeiba_race_id}&type=3`` にアクセスし、
+        ``#All_Oikiri_Table`` をパースする。プレミアム会員ログインが必要。
+
+        Args:
+            race_id: JV-Link 形式の race_id（DB 保存キー）
+            netkeiba_race_id: netkeiba 形式の race_id（URL パラメータ）
+
+        Returns:
+            NkTrainingEntry のリスト。取得失敗時は空リスト。
+        """
+        url = NETKEIBA_OIKIRI_URL.format(race_id=netkeiba_race_id)
+
+        if self._page is None:
+            self._page = await self.browser.new_page(stealth=True)
+
+        logger.info("調教評価を取得: race_id=%s, url=%s", race_id, url)
+        response = await goto_with_retry(
+            self._page, url, wait_until="load", referer=self._internal_referrer
+        )
+        await self._wait_rate_limit()
+
+        if response is not None and response.status >= 400:
+            logger.warning(
+                "調教評価ページが取得できない (HTTP %d): race_id=%s",
+                response.status,
+                race_id,
+            )
+            return []
+
+        # テーブルの表示を待機（最大 5 秒）
+        try:
+            await self._page.wait_for_selector("#All_Oikiri_Table", timeout=5000)
+        except Exception:
+            logger.warning(
+                "調教評価テーブルの待機がタイムアウト: race_id=%s（未掲載の可能性）",
+                race_id,
+            )
+
+        html = await self._page.content()
+        return self._parse_oikiri_html(race_id, html)
+
+    @staticmethod
+    def _parse_oikiri_html(race_id: str, html: str) -> list[NkTrainingEntry]:
+        """調教評価ページの HTML をパースして NkTrainingEntry のリストを返す.
+
+        テーブル構造（``#All_Oikiri_Table``）:
+
+        - ヘッダ行（``<th>``）はスキップ
+        - データ行: ``<td class="Umaban">`` が馬番
+        - ``<td class="Training_Critic">`` が調教短評
+        - ``<td>`` の class が ``Rank_*`` 形式のものが調教評価
+
+        Args:
+            race_id: JV-Link 形式の race_id
+            html: ページ HTML
+
+        Returns:
+            NkTrainingEntry のリスト
+        """
+        from bs4 import BeautifulSoup
+
+        soup = BeautifulSoup(html, "html.parser")
+        table = soup.find("table", id="All_Oikiri_Table")
+        if table is None:
+            logger.warning("調教評価テーブルが見つからない: race_id=%s", race_id)
+            return []
+
+        entries: list[NkTrainingEntry] = []
+        for tr in table.find_all("tr"):
+            # ヘッダ行をスキップ
+            if tr.find("th"):
+                continue
+
+            # 馬番の取得
+            umaban_td = tr.find("td", class_="Umaban")
+            if umaban_td is None:
+                continue
+
+            umaban_text = umaban_td.get_text(strip=True)
+            if not umaban_text.isdigit():
+                continue
+            horse_number = int(umaban_text)
+
+            # 調教短評の取得
+            critic_td = tr.find("td", class_="Training_Critic")
+            training_brief: str | None = None
+            if critic_td is not None:
+                text = critic_td.get_text(strip=True)
+                if text:
+                    training_brief = text
+
+            # 調教評価の取得（Rank_* クラスを持つ td）
+            training_evaluation: str | None = None
+            for td in tr.find_all("td"):
+                raw_td_classes = td.get("class")
+                td_classes = raw_td_classes if isinstance(raw_td_classes, list) else []
+                for cls in td_classes:
+                    if _RE_RANK_CLASS.match(cls):
+                        rank_text = td.get_text(strip=True)
+                        if rank_text:
+                            training_evaluation = rank_text
+                        break
+                if training_evaluation is not None:
+                    break
+
+            entries.append(
+                NkTrainingEntry(
+                    race_id=race_id,
+                    horse_number=horse_number,
+                    nk_training_brief=training_brief,
+                    nk_training_evaluation=training_evaluation,
+                )
+            )
+
+        if not entries:
+            logger.warning("調教評価が 0 件: race_id=%s", race_id)
+        else:
+            brief_count = sum(1 for e in entries if e.nk_training_brief)
+            eval_count = sum(1 for e in entries if e.nk_training_evaluation)
+            logger.info(
+                "調教評価を取得: race_id=%s (短評=%d/%d件, 評価=%d/%d件)",
+                race_id,
+                brief_count,
+                len(entries),
+                eval_count,
+                len(entries),
+            )
 
         return entries

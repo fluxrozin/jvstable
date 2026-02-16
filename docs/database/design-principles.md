@@ -42,7 +42,7 @@
 | 最新マスタ正の方針               | 名称変更履歴を持たず、常に最新情報を正とする（YAGNI適用）                |
 | ゴーストレコードパターン         | データロード順序依存を解消しつつFK制約を維持する                         |
 | データ品質モニタリング           | 残留ゴースト検知など、システムの健全性を維持する                         |
-| パーティショニング               | 9テーブルを年単位でレンジパーティション（pg_partman + pg_cron 自動管理） |
+| パーティショニング               | 10テーブルを年単位でレンジパーティション（pg_partman + pg_cron 自動管理） |
 | 速報データ統合                   | 6種の速報（WH/WE/AV/JC/TC/CC）を既存テーブルに統合する                   |
 | グラフ分析対応                   | 血統・人脈・異質・競走関係のVIEWを提供する                               |
 | 機械学習対応                     | MV によるフラットビュー、時系列JSON、統計の事前計算を行う                |
@@ -208,6 +208,7 @@ JV-Dataの30以上の構造体を25テーブル + 11MV + 12VIEW に統合して�
 | `race_entry_stats`     | `race_date`        | DATE                     | 2004～現在年+2 + DEFAULT |
 | `race_events`          | `happened_at`      | TIMESTAMP WITH TIME ZONE | 1986～現在年+2 + DEFAULT |
 | `race_entry_snapshots` | `snapshot_time`    | TIMESTAMP WITH TIME ZONE | 1986～現在年+2 + DEFAULT |
+| `race_comments_features` | `race_date`      | DATE                     | 1986～現在年+2 + DEFAULT |
 
 ### パーティション管理方式
 
@@ -229,6 +230,7 @@ PostgreSQLの制約により、パーティションテーブルの主キーに�
 以下のテーブルはデータ量が比較的小さいか、パーティション化のメリットが薄いため、通常テーブルとする。
 
 - `races`（レース数は年間数千件程度）
+- `race_comments_embeddings`（HNSW ベクトルインデックスはパーティション分割と相性が悪いため、非パーティション）
 
 ---
 
@@ -274,6 +276,7 @@ JSONB型は柔軟性が高いが、数千万件規模のデータに対してJSO
 | `training_records`     | `lap_times`                                        | ラップタイム配列             |
 | `race_events`          | `payload`                                          | イベント詳細                 |
 | `race_entry_snapshots` | `payload`                                          | スナップショットデータ       |
+| `race_comments_features` | `analysis_result`                                | LLM構造化結果（target_column別スキーマ） |
 
 ---
 
@@ -396,19 +399,21 @@ GNN・Embedding 向けにリレーショナルデータからエッジリスト�
 
 → 参照: [tables-odds.md](tables-odds.md)
 
-### 補助テーブル（9テーブル）
+### 補助テーブル（11テーブル）
 
-| #   | テーブル                | 説明                                                       |
-| --- | ----------------------- | ---------------------------------------------------------- |
-| 1   | `race_entry_stats`      | 出走別着度数スナップショット、`race_date` でパーティション |
-| 2   | `training_records`      | 調教記録（坂路・ウッド）、`training_date` でパーティション |
-| 3   | `breeding_horses`       | 繁殖馬マスタ（血統閉包4・5代用）                           |
-| 4   | `pedigree_closure`      | 血統閉包テーブル（5代対応）                                |
-| 5   | `dm_mining_predictions` | タイム型データマイニング予想                               |
-| 6   | `tm_mining_predictions` | 対戦型データマイニング予想                                 |
-| 7   | `error_logs`            | エラーログ                                                 |
-| 8   | `audit_logs`            | データ監査ログ                                             |
-| 9   | `etl_watermarks`        | 増分取得用水準                                             |
+| #   | テーブル                     | 説明                                                       |
+| --- | ---------------------------- | ---------------------------------------------------------- |
+| 1   | `race_entry_stats`           | 出走別着度数スナップショット、`race_date` でパーティション |
+| 2   | `training_records`           | 調教記録（坂路・ウッド）、`training_date` でパーティション |
+| 3   | `breeding_horses`            | 繁殖馬マスタ（血統閉包4・5代用）                           |
+| 4   | `pedigree_closure`           | 血統閉包テーブル（5代対応）                                |
+| 5   | `dm_mining_predictions`      | タイム型データマイニング予想                               |
+| 6   | `tm_mining_predictions`      | 対戦型データマイニング予想                                 |
+| 7   | `error_logs`                 | エラーログ                                                 |
+| 8   | `audit_logs`                 | データ監査ログ                                             |
+| 9   | `etl_watermarks`             | 増分取得用水準                                             |
+| 10  | `race_comments_features`     | LLM 構造化特徴量、`race_date` でパーティション             |
+| 11  | `race_comments_embeddings`   | ベクトル埋め込み（pgvector）、パーティションなし           |
 
 → 参照: [tables-auxiliary.md](tables-auxiliary.md)
 

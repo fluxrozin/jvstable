@@ -3,8 +3,6 @@
 接続は .env の DB_* を使用する。プロジェクトルートで `alembic upgrade head` 等を実行すること。
 """
 
-import jvstable._env  # noqa: F401  # isort: skip  # .env を先に読み込む
-
 from alembic import context
 
 from jvstable.infra.database import create_engine_from_env

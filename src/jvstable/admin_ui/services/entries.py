@@ -214,7 +214,7 @@ def get_race_entries(race_id: str) -> list[dict[str, Any]]:
                         re.jockey_cd,
                         re.jockey_name,
                         re.impost_weight,
-                        rex.discourse_evaluation,
+                        rex.kb_discourse_evaluation,
                         re.body_weight,
                         re.weight_diff,
                         re.weight_diff_sign,

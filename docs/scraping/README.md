@@ -66,12 +66,20 @@ JV-Data と外部データで同一項目が存在する場合、**JV-Data を�
 
 | 項目 | 説明 | 保存先 |
 |------|------|--------|
-| stable_comment | 厩舎コメント | `race_entries_extra.stable_comment` |
-| stable_comment_source | コメント出典 | `race_entries_extra.stable_comment_source` |
-| stable_comment_date | コメント取得日 | `race_entries_extra.stable_comment_date` |
-| discourse_evaluation | 談話評価記号（◎○▲△× 等） | `race_entries_extra.discourse_evaluation` |
-| training_brief | 調教短評 | `race_entries_extra.training_brief` |
-| training_analysis | 調教解説 | `race_entries_extra.training_analysis` |
+| kb_stable_comment | 厩舎コメント | `race_entries_extra.kb_stable_comment` |
+| kb_stable_comment_source | コメント出典 | `race_entries_extra.kb_stable_comment_source` |
+| kb_discourse_evaluation | 談話評価記号（◎○▲△× 等） | `race_entries_extra.kb_discourse_evaluation` |
+| kb_training_brief | 調教短評 | `race_entries_extra.kb_training_brief` |
+| kb_training_analysis | 調教解説 | `race_entries_extra.kb_training_analysis` |
+
+#### netkeiba由来データ（race_entries_extra）
+
+| 項目 | 説明 | 保存先 |
+|------|------|--------|
+| nk_stable_comment | 厩舎コメント | `race_entries_extra.nk_stable_comment` |
+| nk_stable_evaluation | 厩舎評価 | `race_entries_extra.nk_stable_evaluation` |
+| nk_training_brief | 調教短評 | `race_entries_extra.nk_training_brief` |
+| nk_training_evaluation | 調教評価 | `race_entries_extra.nk_training_evaluation` |
 
 #### 競馬新聞&スピード指数由来データ
 
@@ -113,12 +121,15 @@ https://jiro8.sakura.ne.jp/index.php?code={nishida_race_id}
 | カラム | テーブル | 型 | NULL | 出典 |
 |--------|---------|-----|------|------|
 | race_name_netkeiba | races | VARCHAR(24) | 可 | netkeiba |
-| stable_comment | race_entries_extra | TEXT | 可 | 競馬ブック |
-| stable_comment_source | race_entries_extra | VARCHAR(20) | 可 | 競馬ブック |
-| stable_comment_date | race_entries_extra | DATE | 可 | 競馬ブック |
-| discourse_evaluation | race_entries_extra | VARCHAR(20) | 可 | 競馬ブック |
-| training_brief | race_entries_extra | TEXT | 可 | 競馬ブック |
-| training_analysis | race_entries_extra | TEXT | 可 | 競馬ブック |
+| kb_stable_comment | race_entries_extra | TEXT | 可 | 競馬ブック |
+| kb_stable_comment_source | race_entries_extra | VARCHAR(20) | 可 | 競馬ブック |
+| kb_discourse_evaluation | race_entries_extra | VARCHAR(20) | 可 | 競馬ブック |
+| kb_training_brief | race_entries_extra | TEXT | 可 | 競馬ブック |
+| kb_training_analysis | race_entries_extra | TEXT | 可 | 競馬ブック |
+| nk_stable_comment | race_entries_extra | TEXT | 可 | netkeiba |
+| nk_stable_evaluation | race_entries_extra | VARCHAR(20) | 可 | netkeiba |
+| nk_training_brief | race_entries_extra | TEXT | 可 | netkeiba |
+| nk_training_evaluation | race_entries_extra | VARCHAR(20) | 可 | netkeiba |
 | post_speed_figure_nishida | race_entries | DECIMAL(6,2) | 可 | 競馬新聞&スピード指数 |
 
 ---

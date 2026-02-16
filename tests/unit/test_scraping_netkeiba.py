@@ -13,12 +13,16 @@ from pytest_mock import MockerFixture
 
 from jvstable.scraping.sites.netkeiba import (
     NETKEIBA_BASE_URL,
+    NETKEIBA_COMMENT_URL,
     NETKEIBA_LOGIN_URL,
     NETKEIBA_MYPAGE_URL,
+    NETKEIBA_OIKIRI_URL,
     NETKEIBA_RACE_LIST_URL,
     LoginResult,
     NetkeibaCredentials,
     NetkeibaScraper,
+    NkCommentEntry,
+    NkTrainingEntry,
     RaceNameEntry,
     _RE_RACE_ID,
 )
@@ -549,3 +553,417 @@ class TestNetkeibaScraperAsync:
         scraper = NetkeibaScraper(browser, credentials=creds, rate_limit_sec=0)
         result = await scraper.__aenter__()
         assert result is scraper
+
+
+# ------------------------------------------------------------------
+# NkCommentEntry
+# ------------------------------------------------------------------
+
+
+class TestNkCommentEntry:
+    """NkCommentEntry のテスト."""
+
+    def test_fields(self) -> None:
+        entry = NkCommentEntry(
+            race_id="202602100511",
+            horse_number=1,
+            nk_stable_comment="Ｑ　見通しを〈安川〉\nA　好調です。〈萩原師〉",
+            nk_stable_evaluation="◎",
+        )
+        assert entry.race_id == "202602100511"
+        assert entry.horse_number == 1
+        assert entry.nk_stable_comment is not None
+        assert "A　好調です" in entry.nk_stable_comment
+        assert entry.nk_stable_evaluation == "◎"
+
+
+# ------------------------------------------------------------------
+# NETKEIBA_COMMENT_URL
+# ------------------------------------------------------------------
+
+
+class TestCommentURL:
+    """コメント URL テンプレートのテスト."""
+
+    def test_format(self) -> None:
+        url = NETKEIBA_COMMENT_URL.format(race_id="202605010511")
+        assert "comment.html" in url
+        assert "race_id=202605010511" in url
+
+
+# ------------------------------------------------------------------
+# NetkeibaScraper._parse_comment_html
+# ------------------------------------------------------------------
+
+
+class TestParseCommentHtml:
+    """_parse_comment_html のテスト."""
+
+    _VALID_HTML = """
+    <html><body>
+    <table id="All_Comment_Table" class="Stable_Comment">
+    <tbody>
+    <tr>
+      <th>枠</th><th>馬番</th><th>馬名</th><th>コメント</th><th>評価</th>
+    </tr>
+    <tr>
+      <td class="Waku1">1</td>
+      <td class="Waku">1</td>
+      <td class="Horse_Name"><a href="#">テスト馬A</a></td>
+      <td class="txt_l">
+        <dl class="Comment_Cell">
+          <dt>Ｑ　見通しを〈安川〉</dt>
+          <dd>距離はもう少しあってもいい。〈萩原師〉</dd>
+        </dl>
+      </td>
+      <td class="Hyoka">
+        <span class="Icon_RaceInfo Icon_Mark_01"></span>
+      </td>
+    </tr>
+    <tr>
+      <td class="Waku1">1</td>
+      <td class="Waku">2</td>
+      <td class="Horse_Name"><a href="#">テスト馬B</a></td>
+      <td class="txt_l">
+        <dl class="Comment_Cell">
+          <dt>Ｑ　前走は〈文元〉</dt>
+          <dd>いい勝ち方ができた。〈林師〉</dd>
+        </dl>
+      </td>
+      <td class="Hyoka">
+        <span class="Icon_RaceInfo Icon_Mark_02"></span>
+      </td>
+    </tr>
+    <tr>
+      <td class="Waku2">2</td>
+      <td class="Waku">3</td>
+      <td class="Horse_Name"><a href="#">テスト馬C</a></td>
+      <td class="txt_l">
+        <dl class="Comment_Cell">
+          <dt>Ｑ　期待の程を〈矢野〉</dt>
+          <dd>楽しみにしている。〈北村助手〉</dd>
+        </dl>
+      </td>
+      <td class="Hyoka">
+        <span class="Icon_RaceInfo Icon_Mark_03"></span>
+      </td>
+    </tr>
+    </tbody>
+    </table>
+    </body></html>
+    """
+
+    def test_parse_valid_html(self) -> None:
+        """正常な HTML から 3 頭分のエントリーを取得できる."""
+        entries = NetkeibaScraper._parse_comment_html("202602100511", self._VALID_HTML)
+
+        assert len(entries) == 3
+
+        # 馬番 1: ◎
+        assert entries[0].horse_number == 1
+        assert entries[0].nk_stable_comment is not None
+        assert "Ｑ　見通しを〈安川〉" in entries[0].nk_stable_comment
+        assert (
+            "A　距離はもう少しあってもいい。〈萩原師〉" in entries[0].nk_stable_comment
+        )
+        assert entries[0].nk_stable_evaluation == "◎"
+
+        # 馬番 2: ○
+        assert entries[1].horse_number == 2
+        assert entries[1].nk_stable_evaluation == "○"
+
+        # 馬番 3: △
+        assert entries[2].horse_number == 3
+        assert entries[2].nk_stable_evaluation == "△"
+
+    def test_comment_format(self) -> None:
+        """コメントが dt + 改行 + 'A　' + dd の形式で格納される."""
+        entries = NetkeibaScraper._parse_comment_html("R001", self._VALID_HTML)
+        comment = entries[0].nk_stable_comment
+        assert comment is not None
+        lines = comment.split("\n")
+        assert len(lines) == 2
+        assert lines[0] == "Ｑ　見通しを〈安川〉"
+        assert lines[1].startswith("A　")
+
+    def test_no_table(self) -> None:
+        """テーブルが見つからない場合は空リストを返す."""
+        html = "<html><body><p>データなし</p></body></html>"
+        entries = NetkeibaScraper._parse_comment_html("R001", html)
+        assert entries == []
+
+    def test_header_only(self) -> None:
+        """ヘッダ行のみでデータ行がない場合."""
+        html = """
+        <table id="All_Comment_Table">
+        <tr><th>枠</th><th>馬番</th><th>馬名</th></tr>
+        </table>
+        """
+        entries = NetkeibaScraper._parse_comment_html("R001", html)
+        assert entries == []
+
+    def test_no_evaluation(self) -> None:
+        """評価アイコンがない場合は nk_stable_evaluation が None."""
+        html = """
+        <table id="All_Comment_Table">
+        <tr>
+          <td class="Waku1">1</td>
+          <td class="Waku">5</td>
+          <td class="Horse_Name">テスト</td>
+          <td class="txt_l">
+            <dl class="Comment_Cell">
+              <dt>Ｑ　質問</dt><dd>回答</dd>
+            </dl>
+          </td>
+          <td class="Hyoka"></td>
+        </tr>
+        </table>
+        """
+        entries = NetkeibaScraper._parse_comment_html("R001", html)
+        assert len(entries) == 1
+        assert entries[0].horse_number == 5
+        assert entries[0].nk_stable_evaluation is None
+        assert entries[0].nk_stable_comment is not None
+
+    def test_unknown_icon_mark(self) -> None:
+        """未知の Icon_Mark クラスの場合は evaluation が None."""
+        html = """
+        <table id="All_Comment_Table">
+        <tr>
+          <td class="Waku1">1</td>
+          <td class="Waku">1</td>
+          <td class="Horse_Name">テスト</td>
+          <td class="txt_l">
+            <dl class="Comment_Cell"><dt>Q</dt><dd>A</dd></dl>
+          </td>
+          <td class="Hyoka">
+            <span class="Icon_RaceInfo Icon_Mark_99"></span>
+          </td>
+        </tr>
+        </table>
+        """
+        entries = NetkeibaScraper._parse_comment_html("R001", html)
+        assert len(entries) == 1
+        assert entries[0].nk_stable_evaluation is None
+
+
+# ------------------------------------------------------------------
+# NkTrainingEntry
+# ------------------------------------------------------------------
+
+
+class TestNkTrainingEntry:
+    """NkTrainingEntry のテスト."""
+
+    def test_fields(self) -> None:
+        entry = NkTrainingEntry(
+            race_id="202608020211",
+            horse_number=1,
+            nk_training_brief="キビキビ",
+            nk_training_evaluation="B",
+        )
+        assert entry.race_id == "202608020211"
+        assert entry.horse_number == 1
+        assert entry.nk_training_brief == "キビキビ"
+        assert entry.nk_training_evaluation == "B"
+
+    def test_none_fields(self) -> None:
+        entry = NkTrainingEntry(
+            race_id="202608020211",
+            horse_number=2,
+            nk_training_brief=None,
+            nk_training_evaluation=None,
+        )
+        assert entry.nk_training_brief is None
+        assert entry.nk_training_evaluation is None
+
+
+# ------------------------------------------------------------------
+# NETKEIBA_OIKIRI_URL
+# ------------------------------------------------------------------
+
+
+class TestOikiriURL:
+    """調教評価 URL テンプレートのテスト."""
+
+    def test_format(self) -> None:
+        url = NETKEIBA_OIKIRI_URL.format(race_id="202608020211")
+        assert "oikiri.html" in url
+        assert "race_id=202608020211" in url
+        assert "type=3" in url
+
+
+# ------------------------------------------------------------------
+# NetkeibaScraper._parse_oikiri_html
+# ------------------------------------------------------------------
+
+
+class TestParseOikiriHtml:
+    """_parse_oikiri_html のテスト."""
+
+    _VALID_HTML = """
+    <html><body>
+    <table class="race_table_01 OikiriTable" id="All_Oikiri_Table">
+    <tbody>
+    <tr align="center">
+      <th width="20">枠</th>
+      <th width="20">馬<br>番</th>
+      <th width="180">馬名</th>
+      <th colspan="2">評価</th>
+      <th>映像</th>
+    </tr>
+    <tr class="OikiriDataHead1 HorseList">
+      <td rowspan="1" class="Waku1"><span>1</span></td>
+      <td rowspan="1" class="Umaban">1</td>
+      <td rowspan="1" class="Horse_Info fc">
+        <div class="Horse_Name"><a href="#">アブキールベイ</a></div>
+      </td>
+      <td class="Training_Critic">キビキビ</td>
+      <td width="25" class="Rank_キビキビ">B</td>
+      <td></td>
+    </tr>
+    <tr class="OikiriDataHead2 HorseList">
+      <td rowspan="1" class="Waku1"><span>1</span></td>
+      <td rowspan="1" class="Umaban">2</td>
+      <td rowspan="1" class="Horse_Info fc">
+        <div class="Horse_Name"><a href="#">ダノンマッキンリー</a></div>
+      </td>
+      <td class="Training_Critic">迫力十分</td>
+      <td width="25" class="Rank_迫力十分">B</td>
+      <td></td>
+    </tr>
+    <tr class="OikiriDataHead7 HorseList">
+      <td rowspan="1" class="Waku4"><span>4</span></td>
+      <td rowspan="1" class="Umaban">7</td>
+      <td rowspan="1" class="Horse_Info fc">
+        <div class="Horse_Name"><a href="#">オタルエバー</a></div>
+      </td>
+      <td class="Training_Critic">反応平凡</td>
+      <td width="25" class="Rank_反応平凡">C</td>
+      <td></td>
+    </tr>
+    </tbody>
+    </table>
+    </body></html>
+    """
+
+    def test_parse_valid_html(self) -> None:
+        """正常な HTML から 3 頭分のエントリーを取得できる."""
+        entries = NetkeibaScraper._parse_oikiri_html("202608020211", self._VALID_HTML)
+
+        assert len(entries) == 3
+
+        # 馬番 1
+        assert entries[0].horse_number == 1
+        assert entries[0].nk_training_brief == "キビキビ"
+        assert entries[0].nk_training_evaluation == "B"
+
+        # 馬番 2
+        assert entries[1].horse_number == 2
+        assert entries[1].nk_training_brief == "迫力十分"
+        assert entries[1].nk_training_evaluation == "B"
+
+        # 馬番 7
+        assert entries[2].horse_number == 7
+        assert entries[2].nk_training_brief == "反応平凡"
+        assert entries[2].nk_training_evaluation == "C"
+
+    def test_race_id_preserved(self) -> None:
+        """race_id がエントリーに正しく設定される."""
+        entries = NetkeibaScraper._parse_oikiri_html("202608020211", self._VALID_HTML)
+        for entry in entries:
+            assert entry.race_id == "202608020211"
+
+    def test_no_table(self) -> None:
+        """テーブルが見つからない場合は空リストを返す."""
+        html = "<html><body><p>データなし</p></body></html>"
+        entries = NetkeibaScraper._parse_oikiri_html("R001", html)
+        assert entries == []
+
+    def test_header_only(self) -> None:
+        """ヘッダ行のみでデータ行がない場合."""
+        html = """
+        <table id="All_Oikiri_Table">
+        <tr><th>枠</th><th>馬番</th><th>馬名</th></tr>
+        </table>
+        """
+        entries = NetkeibaScraper._parse_oikiri_html("R001", html)
+        assert entries == []
+
+    def test_no_training_critic(self) -> None:
+        """Training_Critic がない場合は nk_training_brief が None."""
+        html = """
+        <table id="All_Oikiri_Table">
+        <tr>
+          <td class="Waku1"><span>1</span></td>
+          <td class="Umaban">5</td>
+          <td class="Horse_Info fc">
+            <div class="Horse_Name">テスト</div>
+          </td>
+          <td width="25" class="Rank_好調">A</td>
+          <td></td>
+        </tr>
+        </table>
+        """
+        entries = NetkeibaScraper._parse_oikiri_html("R001", html)
+        assert len(entries) == 1
+        assert entries[0].horse_number == 5
+        assert entries[0].nk_training_brief is None
+        assert entries[0].nk_training_evaluation == "A"
+
+    def test_no_rank(self) -> None:
+        """Rank_ クラスがない場合は nk_training_evaluation が None."""
+        html = """
+        <table id="All_Oikiri_Table">
+        <tr>
+          <td class="Waku1"><span>1</span></td>
+          <td class="Umaban">3</td>
+          <td class="Horse_Info fc">
+            <div class="Horse_Name">テスト</div>
+          </td>
+          <td class="Training_Critic">好調持続</td>
+          <td></td>
+        </tr>
+        </table>
+        """
+        entries = NetkeibaScraper._parse_oikiri_html("R001", html)
+        assert len(entries) == 1
+        assert entries[0].horse_number == 3
+        assert entries[0].nk_training_brief == "好調持続"
+        assert entries[0].nk_training_evaluation is None
+
+    def test_various_evaluations(self) -> None:
+        """A〜D の各評価が正しく取得される."""
+        html = """
+        <table id="All_Oikiri_Table">
+        <tr>
+          <td class="Waku1"><span>1</span></td>
+          <td class="Umaban">1</td>
+          <td class="Horse_Info fc"><div class="Horse_Name">馬A</div></td>
+          <td class="Training_Critic">絶好調</td>
+          <td class="Rank_絶好調">A</td>
+          <td></td>
+        </tr>
+        <tr>
+          <td class="Waku2"><span>2</span></td>
+          <td class="Umaban">3</td>
+          <td class="Horse_Info fc"><div class="Horse_Name">馬B</div></td>
+          <td class="Training_Critic">平凡</td>
+          <td class="Rank_平凡">C</td>
+          <td></td>
+        </tr>
+        <tr>
+          <td class="Waku3"><span>3</span></td>
+          <td class="Umaban">5</td>
+          <td class="Horse_Info fc"><div class="Horse_Name">馬C</div></td>
+          <td class="Training_Critic">不安</td>
+          <td class="Rank_不安">D</td>
+          <td></td>
+        </tr>
+        </table>
+        """
+        entries = NetkeibaScraper._parse_oikiri_html("R001", html)
+        assert len(entries) == 3
+        assert entries[0].nk_training_evaluation == "A"
+        assert entries[1].nk_training_evaluation == "C"
+        assert entries[2].nk_training_evaluation == "D"

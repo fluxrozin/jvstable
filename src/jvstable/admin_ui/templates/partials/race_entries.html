@@ -41,7 +41,7 @@
                     <td class="text-muted">{% if e.horse_sex_cd == '1' %}牡{% elif e.horse_sex_cd == '2' %}牝{% elif e.horse_sex_cd == '3' %}セ{% endif %}{{ e.horse_age or '' }}</td>
                     <td class="text-end">{{ e.impost_weight or '—' }}</td>
                     <td>{{ (e.jockey_name or '—')|replace(' ', '')|replace('　', '')|normalize_race_name }}</td>
-                    <td>{{ e.discourse_evaluation or '—' }}</td>
+                    <td>{{ e.kb_discourse_evaluation or '—' }}</td>
                     <td>
                         {% if e.body_weight %}
                             {{ e.body_weight }}

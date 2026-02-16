@@ -207,7 +207,7 @@ alwaysApply: true
 
 **データ量が膨大になるテーブルは年単位でパーティショニングし、`pg_partman` で自動管理する。**
 
-**パーティショニング対象（pg_partman 管理、9テーブル）**:
+**パーティショニング対象（pg_partman 管理、10テーブル）**:
 
 - `race_entries`: 年単位（`race_date`カラム、1986年〜）
 - `race_entries_extra`: 年単位（`race_date`カラム、1986年〜）
@@ -218,6 +218,7 @@ alwaysApply: true
 - `race_entry_stats`: 年単位（`race_date`カラム、2004年〜）
 - `race_events`: 年単位（`happened_at`カラム、1986年〜）
 - `race_entry_snapshots`: 年単位（`snapshot_time`カラム、1986年〜）
+- `race_comments_features`: 年単位（`race_date`カラム、1986年〜）
 
 **パーティション管理**:
 

@@ -95,7 +95,7 @@
 | ---------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | `dm`                   | Data Mining   | `post_dm_type`, `post_dm_time`, `post_dm_rank`, `post_dm_error_plus`, `post_dm_error_minus`, `dm_mining_predictions` | JV-Data のデータマイニング予想。走破タイム・順位を予測する                 |
 | `tm`                   | Target Mining | `tm_score`, `tm_mining_predictions`                                                                                  | JV-Data のターゲットマイニング予想。スコアで予測する                       |
-| `discourse_evaluation` | 談話評価      | `race_entries_extra.discourse_evaluation`                                                                            | 関係者談話（厩舎関係者・記者等）に基づく出走馬の評価。スクレイピングで取得 |
+| `kb_discourse_evaluation` | 談話評価      | `race_entries_extra.kb_discourse_evaluation`                                                                            | 関係者談話（厩舎関係者・記者等）に基づく出走馬の評価。競馬ブックからスクレイピングで取得 |
 
 ---
 

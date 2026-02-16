@@ -1,7 +1,5 @@
 """コマンドラインインターフェース."""
 
-import jvstable._env  # noqa: F401  # isort: skip  # .env を他のモジュールより先に読み込む
-
 import argparse
 import os
 import platform
@@ -18,8 +16,10 @@ from jvstable.orchestration.check_stubs import (
     run_check_stubs,
 )
 
+from .analyze_comments import analyze_comments
 from .audit import check_integrity_cmd, link_postponed_cmd
 from .check_stubs import check_stubs_cmd
+from .embed_comments import embed_comments
 from .init_db import init_db
 from .scrape import scrape
 from .seed import (
@@ -47,6 +47,8 @@ __all__ = [
     # コマンド関数
     "init_db",
     "scrape",
+    "analyze_comments",
+    "embed_comments",
     "seed_code_masters_cmd",
     "seed_courses_cmd",
     "refresh_pedigree_cmd",
@@ -415,6 +417,96 @@ def main() -> None:
                 once=getattr(args, "once", False),
             ),
         )
+
+    # analyze-commentsコマンド
+    analyze_parser = subparsers.add_parser(
+        "analyze-comments",
+        help="コメントを LLM で構造化して race_comments_features に格納する",
+    )
+    analyze_parser.add_argument(
+        "--race-id",
+        default=None,
+        help="特定レースのみ処理（YYYYMMDDJJRR 形式）",
+    )
+    analyze_parser.add_argument(
+        "--target-column",
+        choices=["kb_stable_comment", "nk_stable_comment", "kb_training_analysis"],
+        default=None,
+        help="特定カラムのみ処理（省略時は全カラム）",
+    )
+    analyze_parser.add_argument(
+        "--from",
+        dest="backfill_from",
+        default=None,
+        help="バックフィル開始日（YYYY-MM-DD 形式）。指定時は該当日以降の未処理分を対象とする",
+    )
+    analyze_parser.add_argument(
+        "--prompt-version",
+        default=None,
+        help="プロンプトバージョン（省略時はデフォルト）",
+    )
+    analyze_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="API を呼ばずにプロンプトを確認する",
+    )
+    analyze_parser.add_argument(
+        "--log-file",
+        default="logs/analyze-comments.log",
+        help="ログ出力先ファイルパス（既定: logs/analyze-comments.log）",
+    )
+    analyze_parser.set_defaults(
+        func=lambda args: analyze_comments(
+            race_id=getattr(args, "race_id", None),
+            target_column=getattr(args, "target_column", None),
+            backfill_from=getattr(args, "backfill_from", None),
+            prompt_version=getattr(args, "prompt_version", None),
+            dry_run=getattr(args, "dry_run", False),
+            log_file=getattr(args, "log_file", None),
+        ),
+    )
+
+    # embed-commentsコマンド
+    embed_parser = subparsers.add_parser(
+        "embed-comments",
+        help="コメントをベクトル化して race_comments_embeddings に格納する",
+    )
+    embed_parser.add_argument(
+        "--race-id",
+        default=None,
+        help="特定レースのみ処理（YYYYMMDDJJRR 形式）",
+    )
+    embed_parser.add_argument(
+        "--target-column",
+        choices=[
+            "kb_stable_comment",
+            "nk_stable_comment",
+            "kb_training_analysis",
+            "kb_training_brief",
+            "nk_training_brief",
+        ],
+        default=None,
+        help="特定カラムのみ処理（省略時は全 5 カラム）",
+    )
+    embed_parser.add_argument(
+        "--from",
+        dest="backfill_from",
+        default=None,
+        help="バックフィル開始日（YYYY-MM-DD 形式）。指定時は該当日以降の未処理分を対象とする",
+    )
+    embed_parser.add_argument(
+        "--log-file",
+        default="logs/embed-comments.log",
+        help="ログ出力先ファイルパス（既定: logs/embed-comments.log）",
+    )
+    embed_parser.set_defaults(
+        func=lambda args: embed_comments(
+            race_id=getattr(args, "race_id", None),
+            target_column=getattr(args, "target_column", None),
+            backfill_from=getattr(args, "backfill_from", None),
+            log_file=getattr(args, "log_file", None),
+        ),
+    )
 
     # scrapeコマンド
     scrape_parser = subparsers.add_parser(

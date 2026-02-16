@@ -387,9 +387,9 @@ class TestParseDanwaHtmlSvg:
 
         assert len(entries) == 1
         assert entries[0].horse_number == 1
-        assert entries[0].discourse_evaluation == "◉"
-        assert entries[0].stable_comment_source == "尾形和師"
-        assert "ノリマル" in (entries[0].stable_comment or "")
+        assert entries[0].kb_discourse_evaluation == "◉"
+        assert entries[0].kb_stable_comment_source == "尾形和師"
+        assert "ノリマル" in (entries[0].kb_stable_comment or "")
 
     def test_text_and_svg_mixed(self) -> None:
         """テキスト評価記号の馬と SVG 評価記号の馬が混在するケース."""
@@ -422,10 +422,10 @@ class TestParseDanwaHtmlSvg:
         assert len(entries) == 2
         # 馬A: テキスト評価 ○
         assert entries[0].horse_number == 1
-        assert entries[0].discourse_evaluation == "○"
+        assert entries[0].kb_discourse_evaluation == "○"
         # 馬B: SVG 評価 ◉（外輪 + 内塗り = ◎ と ○ の中間）
         assert entries[1].horse_number == 2
-        assert entries[1].discourse_evaluation == "◉"
+        assert entries[1].kb_discourse_evaluation == "◉"
 
     def test_text_eval_takes_precedence_over_svg(self) -> None:
         """テキストから評価が取れた場合は SVG よりテキストを優先する.
@@ -451,7 +451,7 @@ class TestParseDanwaHtmlSvg:
 
         assert len(entries) == 1
         # テキストの ▲ が優先される（SVG は ○ だが使わない）
-        assert entries[0].discourse_evaluation == "▲"
+        assert entries[0].kb_discourse_evaluation == "▲"
 
 
 class TestParseDanwaHtmlWarnings:
@@ -483,7 +483,7 @@ class TestParseDanwaHtmlWarnings:
             entries = KeibabookScraper._parse_danwa_html("202602141005", html)
 
         assert len(entries) == 1
-        assert entries[0].discourse_evaluation == "★"
+        assert entries[0].kb_discourse_evaluation == "★"
         assert any("既知の評価記号体系外" in msg for msg in caplog.messages)
 
     def test_known_eval_no_warning(self, caplog: pytest.LogCaptureFixture) -> None:
@@ -508,7 +508,7 @@ class TestParseDanwaHtmlWarnings:
             entries = KeibabookScraper._parse_danwa_html("202602141005", html)
 
         assert len(entries) == 1
-        assert entries[0].discourse_evaluation == "○"
+        assert entries[0].kb_discourse_evaluation == "○"
         assert not any("既知の評価記号体系外" in msg for msg in caplog.messages)
 
     def test_unclassified_svg_warns(self, caplog: pytest.LogCaptureFixture) -> None:
@@ -633,14 +633,14 @@ class TestParseTrainingHtml:
         assert len(entries) == 2
         assert entries[0].race_id == "202405010511"
         assert entries[0].horse_number == 1
-        assert entries[0].training_brief == "一息入るも上々"
+        assert entries[0].kb_training_brief == "一息入るも上々"
         assert (
-            entries[0].training_analysis
+            entries[0].kb_training_analysis
             == "スピード感のある走り。あとは滞在で落ち着きがあれば"
         )
         assert entries[1].horse_number == 2
-        assert entries[1].training_brief == "好仕上がり"
-        assert entries[1].training_analysis == "動きが素軽い"
+        assert entries[1].kb_training_brief == "好仕上がり"
+        assert entries[1].kb_training_analysis == "動きが素軽い"
 
     def test_parse_training_no_semekaisetu(self) -> None:
         """攻め解説がない馬もエントリーとして取得する.
@@ -672,14 +672,14 @@ class TestParseTrainingHtml:
 
         assert len(entries) == 3
         assert entries[0].horse_number == 1
-        assert entries[0].training_brief == "一息入るも上々"
-        assert entries[0].training_analysis is None
+        assert entries[0].kb_training_brief == "一息入るも上々"
+        assert entries[0].kb_training_analysis is None
         assert entries[1].horse_number == 2
-        assert entries[1].training_brief == "好仕上がり"
-        assert entries[1].training_analysis is None
+        assert entries[1].kb_training_brief == "好仕上がり"
+        assert entries[1].kb_training_analysis is None
         assert entries[2].horse_number == 3
-        assert entries[2].training_brief == "平凡"
-        assert entries[2].training_analysis is None
+        assert entries[2].kb_training_brief == "平凡"
+        assert entries[2].kb_training_analysis is None
 
     def test_parse_training_mixed(self) -> None:
         """攻め解説がある馬とない馬が混在するケース.
@@ -717,14 +717,14 @@ class TestParseTrainingHtml:
 
         assert len(entries) == 3
         assert entries[0].horse_number == 1
-        assert entries[0].training_brief == "一息入る"
-        assert entries[0].training_analysis is None
+        assert entries[0].kb_training_brief == "一息入る"
+        assert entries[0].kb_training_analysis is None
         assert entries[1].horse_number == 2
-        assert entries[1].training_brief == "好調"
-        assert entries[1].training_analysis == "動きが素軽い"
+        assert entries[1].kb_training_brief == "好調"
+        assert entries[1].kb_training_analysis == "動きが素軽い"
         assert entries[2].horse_number == 3
-        assert entries[2].training_brief == "平凡"
-        assert entries[2].training_analysis is None
+        assert entries[2].kb_training_brief == "平凡"
+        assert entries[2].kb_training_analysis is None
 
     def test_parse_training_no_data(self) -> None:
         """調教データが見つからない場合は空リストを返す."""

@@ -426,15 +426,18 @@ CREATE TABLE race_entries_extra (
     horse_number INTEGER NOT NULL,       -- 馬番。race_entries と結合するキー
     race_date DATE NOT NULL,             -- パーティションキー（races.race_date から冗長化。race_entries と同一）
 
-    -- 厩舎コメント（使用頻度が低い長文のため race_entries から分離）
-    stable_comment TEXT,                 -- 厩舎コメント（調教コメント等の自由文。長文テキスト）
-    stable_comment_source VARCHAR(20),   -- 厩舎コメントの出典（例: 調教映像、記者コメント、外部API等）
-    stable_comment_date DATE,            -- 厩舎コメントの日付（取得日または発表日）
-    discourse_evaluation VARCHAR(20),    -- 談話評価（関係者談話に基づく評価。スクレイピングで取得）
+    -- 競馬ブック スクレイピング情報
+    kb_stable_comment TEXT,              -- 厩舎コメント（競馬ブック。調教コメント等の自由文）
+    kb_stable_comment_source VARCHAR(20),-- 厩舎コメントの出典（競馬ブック。例: 調教映像、記者コメント等）
+    kb_discourse_evaluation VARCHAR(20), -- 談話評価（競馬ブック。関係者談話に基づく評価）
+    kb_training_brief TEXT,              -- 調教短評（競馬ブック。調教内容の短い評価テキスト）
+    kb_training_analysis TEXT,           -- 調教解説（競馬ブック。調教内容の詳細な解説テキスト）
 
-    -- 調教情報（スクレイピングで取得）
-    training_brief TEXT,                 -- 調教短評（調教内容の短い評価テキスト）
-    training_analysis TEXT,              -- 調教解説（調教内容の詳細な解説テキスト）
+    -- netkeiba スクレイピング情報
+    nk_stable_comment TEXT,              -- 厩舎コメント（netkeiba）
+    nk_stable_evaluation VARCHAR(20),    -- 厩舎評価（netkeiba。厩舎の評価コード）
+    nk_training_brief TEXT,              -- 調教短評（netkeiba。調教内容の短い評価テキスト）
+    nk_training_evaluation VARCHAR(20),  -- 調教評価（netkeiba。調教の評価コード）
 
     -- メタデータ
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,  -- レコード作成日時
@@ -474,12 +477,15 @@ SELECT partman.create_parent(
 CREATE VIEW v_race_entries_full AS
 SELECT
     re.*,
-    rex.stable_comment,
-    rex.stable_comment_source,
-    rex.stable_comment_date,
-    rex.discourse_evaluation,
-    rex.training_brief,
-    rex.training_analysis
+    rex.kb_stable_comment,
+    rex.kb_stable_comment_source,
+    rex.kb_discourse_evaluation,
+    rex.kb_training_brief,
+    rex.kb_training_analysis,
+    rex.nk_stable_comment,
+    rex.nk_stable_evaluation,
+    rex.nk_training_brief,
+    rex.nk_training_evaluation
 FROM race_entries re
 LEFT JOIN race_entries_extra rex
     ON re.race_id = rex.race_id AND re.horse_number = rex.horse_number;

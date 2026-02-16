@@ -697,8 +697,8 @@ def load_jvdata_spec(path: str) -> list[dict]:
 | サイト | クラス | データ種別 | 保存先テーブル | 認証 |
 |---|---|---|---|---|
 | netkeiba | `NetkeibaScraper` | レース名 | `races.race_name_netkeiba` | プレミアムログイン |
-| 競馬ブック | `KeibabookScraper` | 談話（厩舎の話） | `race_entries_extra.discourse_evaluation`, `stable_comment` 等 | 会員ログイン |
-| 競馬ブック | `KeibabookScraper` | 調教データ | `race_entries_extra.training_brief`, `training_analysis` | 会員ログイン |
+| 競馬ブック | `KeibabookScraper` | 談話（厩舎の話） | `race_entries_extra.kb_discourse_evaluation`, `kb_stable_comment` 等 | 会員ログイン |
+| 競馬ブック | `KeibabookScraper` | 調教データ | `race_entries_extra.kb_training_brief`, `kb_training_analysis` | 会員ログイン |
 | 西田式 | `NishidaScraper` | スピード指数 | `race_entries.post_speed_figure_nishida` | 不要 |
 
 #### CLI 統合

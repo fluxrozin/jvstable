@@ -15,6 +15,8 @@
 7. [dm_mining_predictions（タイム型データマイニング予想）](#7-dm_mining_predictionsタイム型データマイニング予想)
 8. [tm_mining_predictions（対戦型データマイニング予想）](#8-tm_mining_predictions対戦型データマイニング予想)
 9. [etl_watermarks（増分取得用水準）](#9-etl_watermarks増分取得用水準)
+10. [race_comments_features（コメント構造化特徴量）](#10-race_comments_featuresコメント構造化特徴量)
+11. [race_comments_embeddings（コメントベクトル埋め込み）](#11-race_comments_embeddingsコメントベクトル埋め込み)
 
 ---
 
@@ -538,6 +540,259 @@ CREATE TABLE etl_watermarks (
 
 ---
 
+## 10. race_comments_features（コメント構造化特徴量）
+
+`race_entries_extra` のテキストカラム（厩舎コメント、調教短評等）を LLM で分析し、構造化された特徴量を JSONB で格納するテーブルである。LightGBM 等の予測モデルへの入力として使用する。
+
+### 用途
+
+- LLM による自然言語テキストの構造化（自信度スコア、感情分析、懸念事項の抽出等）
+- 予測モデルの特徴量エンジニアリング
+- プロンプトバージョン管理による分析結果の再現性確保
+
+### 設計方針
+
+- **JSONB で柔軟性を確保**: プロンプトを変えて抽出項目が増えても DDL 変更なしで対応できる。プロンプト設計が安定した段階で、頻出フィルタ項目をトップレベルカラムに昇格させるリファクタリングを検討する
+- **モデル・プロンプトの組み合わせ管理**: `llm_model` + `prompt_version` でユニーク制約を構成し、A/B テストやモデル切替時に新旧の結果を共存させられる
+- **パーティションあり**: `race_entries` / `race_entries_extra` と同じ `race_date` 年単位パーティションを使用する。`v_ml_features` 等との JOIN 時にパーティションプルーニングが効く
+- **再生成**: プロンプト変更時は該当の `(llm_model, prompt_version)` を DELETE → 再生成する
+
+### テーブル定義
+
+```sql
+CREATE TABLE race_comments_features (
+    id SERIAL,
+    race_id VARCHAR(12) NOT NULL,
+    horse_number INTEGER NOT NULL,
+    race_date DATE NOT NULL,                  -- パーティションキー
+
+    -- 分析メタデータ
+    target_column VARCHAR(50) NOT NULL,       -- 分析対象カラム名（例: 'kb_stable_comment', 'nk_training_brief'）
+    llm_model VARCHAR(50) NOT NULL,           -- LLM モデル名（例: 'gemini-2.0-flash', 'gpt-4o-2024-08-06'）
+    prompt_version VARCHAR(20) NOT NULL DEFAULT 'v1.0', -- プロンプトバージョン
+
+    -- LLM 出力（JSONB で柔軟性を確保）
+    -- 例: {"confidence": 8, "is_fat": false, "tone": "positive", "concerns": ["gate"]}
+    analysis_result JSONB NOT NULL,
+
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+
+    PRIMARY KEY (id, race_date),
+    -- 同一馬・同一カラム・同一モデル・同一プロンプトの分析は 1 件のみ
+    CONSTRAINT uk_race_comments_features UNIQUE (
+        race_id, horse_number, target_column, llm_model, prompt_version, race_date
+    ),
+    FOREIGN KEY (race_id) REFERENCES races(race_id)
+) PARTITION BY RANGE (race_date);
+
+-- パーティション定義は [partitions.md](partitions.md) を参照。DDL は schemas/init.sql を正本とする。
+```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。
+
+### 分析対象カラム（`target_column` の値）
+
+LLM 構造化の対象は以下の 3 カラムである。`kb_training_brief` / `nk_training_brief` は短文（5〜10文字）のため LLM 構造化のコスパが悪く、キーワードマッチまたはベクトル類似度で活用する。
+
+| `target_column` | データソース | 内容 | LLM 構造化 |
+|---|---|---|---|
+| `kb_stable_comment` | 競馬ブック | 厩舎コメント（調教コメント等の自由文） | **対象** |
+| `nk_stable_comment` | netkeiba | 厩舎コメント（質問＋回答形式） | **対象** |
+| `kb_training_analysis` | 競馬ブック | 調教解説（重賞・OP クラスのみ） | **対象** |
+| `kb_training_brief` | 競馬ブック | 調教短評（定型句 5〜10文字） | 対象外 |
+| `nk_training_brief` | netkeiba | 調教短評（定型句 5〜10文字） | 対象外 |
+
+### LLM モデルの選定
+
+**Gemini 2.0 Flash** を採用する（2026年2月時点）。出力トークンがコストの 8 割を占めるため、出力単価の安さが最重要である。`response_schema` 指定により JSON スキーマ準拠の出力を強制でき、パース失敗リスクはほぼゼロである。
+
+| モデル | Input / 1M | Output / 1M | 年間コスト（推定） | 備考 |
+|---|---|---|---|---|
+| **Gemini 2.0 Flash**（採用） | $0.10 | $0.40 | **~$8** | 低コスト・高速 |
+| GPT-4o-mini | $0.15 | $0.60 | ~$12 | 構造化出力が堅牢 |
+| Gemini 2.5 Flash | $0.30 | $2.50 | ~$44 | 推論力は不要でオーバースペック |
+
+### `analysis_result` JSONB スキーマ
+
+`analysis_result` の内部構造は `target_column` ごとに異なる。プロンプトバージョン（`prompt_version`）の変更に伴いフィールドが増減する可能性があるため JSONB で柔軟性を確保している。以下は **v1.1** 時点のスキーマ定義である。
+
+正本は `src/jvstable/ml/prompts.py` のプロンプト定義であり、本セクションはそのリファレンスである。
+
+#### stable_comment 用（kb_stable_comment / nk_stable_comment 共通、v1.1: 11フィールド）
+
+| フィールド | 型 | 値域 | NOT NULL | 説明 |
+|---|---|---|---|---|
+| `confidence` | int | 1–5 | YES | 陣営自信度（ルーブリック準拠） |
+| `prev_excuse` | bool | true / false | YES | 前走敗因への言及有無 |
+| `prev_excuse_type` | str \| null | `pace` / `position` / `interference` / `surface` / `distance` / `start` / `condition` / `other` | NO | 前走敗因の種別（`prev_excuse=false` 時は null） |
+| `improvement_expected` | bool | true / false | YES | 上積み・変わり身の期待表明 |
+| `fit_mention` | str | `positive` / `negative` / `none` | YES | 距離・コース適性への言及 |
+| `equipment_change` | bool | true / false | YES | 装具変更への言及 |
+| `temperament_concern` | bool | true / false | YES | 気性面の課題への言及 |
+| `rest_context` | str | `fresh` / `second_start` / `short_interval` / `none` | YES | 休み明け文脈 |
+| `gate_concern` | bool | true / false | YES | ゲート・発馬課題への言及 |
+| `health_concern` | bool | true / false | YES | 健康・故障懸念への言及 |
+| `body_mention` | str | `positive` / `negative` / `none` | YES | 馬体への言及 |
+
+出力例:
+
+```json
+{
+  "confidence": 4,
+  "prev_excuse": true,
+  "prev_excuse_type": "position",
+  "improvement_expected": true,
+  "fit_mention": "positive",
+  "equipment_change": false,
+  "temperament_concern": false,
+  "rest_context": "second_start",
+  "gate_concern": false,
+  "health_concern": false,
+  "body_mention": "none"
+}
+```
+
+#### training_analysis 用（kb_training_analysis、v1.1: 9フィールド）
+
+| フィールド | 型 | 値域 | NOT NULL | 説明 |
+|---|---|---|---|---|
+| `overall_score` | int | 1–5 | YES | 調教総合評価（ルーブリック準拠） |
+| `fitness_trend` | str | `improving` / `stable` / `declining` | YES | 状態変化の方向 |
+| `intensity` | str | `heavy` / `moderate` / `light` | YES | 調教強度 |
+| `movement_score` | int | 1–5 | YES | 動きの質 |
+| `workmate_result` | str \| null | `ahead` / `even` / `behind` | NO | 併走結果（併走なし時は null） |
+| `workmate_level` | str \| null | `superior` / `equal` / `inferior` | NO | 併走相手の格（併走なし時は null） |
+| `response` | str \| null | `light` / `moderate` / `hard` | NO | 手応え（余裕度）（判断不能時は null） |
+| `body_condition` | str \| null | `tightened` / `normal` / `heavy` | NO | 馬体の状態（言及なし時は null） |
+| `temperament` | str \| null | `calm` / `normal` / `high` | NO | テンション・精神面（言及なし時は null） |
+
+出力例:
+
+```json
+{
+  "overall_score": 5,
+  "fitness_trend": "improving",
+  "intensity": "moderate",
+  "movement_score": 5,
+  "workmate_result": "ahead",
+  "workmate_level": "superior",
+  "response": "light",
+  "body_condition": "tightened",
+  "temperament": "normal"
+}
+```
+
+---
+
+## 11. race_comments_embeddings（コメントベクトル埋め込み）
+
+`race_entries_extra` のテキストカラムをエンベディングモデルでベクトル化し、pgvector で格納するテーブルである。RAG（検索拡張生成）や類似コメント検索に使用する。
+
+### 用途
+
+- 類似コメント検索（「過去に同様の厩舎コメントがあったレースの結果を調べる」等）
+- RAG パイプラインでの検索ソース
+- テキスト特徴量のベクトル表現として予測モデルに入力
+
+### 設計方針
+
+- **パーティションなし**: ベクトル類似検索（HNSW / IVFFlat）はグローバルインデックスを前提とする。パーティション分割すると各パーティションに個別のインデックスが作られ、KNN 検索が非効率になるため、非パーティションとする
+- **次元数はメインモデルに合わせて固定**: モデル変更時は `TRUNCATE → ALTER COLUMN vector_data TYPE vector(N) → 再生成` で対応する
+- **`source_text` を再掲**: ベクトル検索結果の表示やデバッグ時に JOIN なしで元テキストを返せるようにする
+- **`embedding_model` でモデルを記録**: モデル変更時の追跡可能性を確保する
+
+### テーブル定義
+
+```sql
+-- pgvector 拡張が前提（init.sql で CREATE EXTENSION vector 済み）
+CREATE TABLE race_comments_embeddings (
+    id BIGSERIAL PRIMARY KEY,
+    race_id VARCHAR(12) NOT NULL,
+    horse_number INTEGER NOT NULL,
+    race_date DATE NOT NULL,                    -- JOIN 用（パーティションキーではない）
+
+    -- 分析メタデータ
+    target_column VARCHAR(50) NOT NULL,         -- 埋め込み対象カラム名（例: 'kb_stable_comment'）
+    embedding_model VARCHAR(50) NOT NULL,       -- モデル名（例: 'cl-nagoya/ruri-v3-70m'）
+
+    -- ベクトルデータ（次元数はメインモデルに合わせて固定）
+    vector_data vector(384),                    -- Ruri v3-70m: 384 次元
+
+    -- デバッグ・RAG レスポンス表示用（元テキスト再掲）
+    source_text TEXT,
+
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+
+    -- 同一馬・同一カラム・同一モデルの埋め込みは 1 件のみ
+    CONSTRAINT uk_race_comments_embeddings UNIQUE (
+        race_id, horse_number, target_column, embedding_model
+    ),
+    FOREIGN KEY (race_id) REFERENCES races(race_id)
+);
+```
+
+**インデックス定義**: `schemas/indexes.sql` を参照。
+
+### エンベディングモデルの選定
+
+NAS（Synology DS1823xs+, Ryzen V1780B 4C/8T, GPU なし）上でローカル CPU 推論を行う前提で選定する。
+
+| モデル | パラメータ | 次元 | メモリ | 推論速度（目安） | 位置づけ |
+|---|---|---|---|---|---|
+| **Ruri v3-70m**（推奨） | 70M | 384 | ~280 MB | ~10 ms/件 | 日本語特化・軽量。NAS で余裕で動作 |
+| multilingual-e5-small | 118M | 384 | ~450 MB | ~15 ms/件 | 多言語対応。実績豊富 |
+| Ruri v3-310m | 315M | 768 | ~1.2 GB | ~40 ms/件 | 日本語最高精度。RAM 16 GB 以上推奨 |
+
+- **第 1 候補は Ruri v3-70m**: 名古屋大学開発の日本語特化モデルで、384 次元・70M パラメータと軽量でありながら日本語ベンチマーク（JMTEB）で高いスコアを記録している。競馬コメントは日本語テキストであるため、多言語モデルより日本語特化モデルが適切である
+- 10 年分（約 49 万件 × 5 カラム = 最大 245 万件）の全件処理は **数時間**で完了する見込みであり、NAS のバックグラウンドジョブとして夜間に実行可能である
+
+### 容量見積もり（10 年間）
+
+前提: 年間 3,500 レース × 14 頭 = 49,000 件/年、10 年で 490,000 件。
+
+| シナリオ | 行数 | 純データ量 | HNSW インデックス込み |
+|---|---|---|---|
+| 全件 × 5 カラム | 2,450,000 | 4.3 GB | 6.4 GB |
+| 全件 × 3 カラム | 1,470,000 | 2.6 GB | 3.8 GB |
+| 50% × 5 カラム | 1,225,000 | 2.1 GB | 3.2 GB |
+
+1 行あたり約 1.8 KB（うちベクトル 1,536 bytes = 384 次元 × 4 bytes/float）。
+
+### HNSW インデックスパラメータ
+
+```sql
+CREATE INDEX idx_race_comments_embeddings_hnsw
+    ON race_comments_embeddings
+    USING hnsw (vector_data vector_cosine_ops)
+    WITH (m = 16, ef_construction = 64);
+```
+
+- `m = 16`: 各ノードの接続数。精度と速度のバランス（デフォルト 16）
+- `ef_construction = 64`: インデックス構築時の探索幅。大きいほど高精度だが構築が遅い
+- `vector_cosine_ops`: コサイン類似度で検索する
+
+### 類似検索クエリ例
+
+```sql
+-- 特定のコメントに類似した過去のコメントを検索
+SELECT
+    e.race_id,
+    e.horse_number,
+    e.source_text,
+    e.vector_data <=> :query_vector AS distance
+FROM race_comments_embeddings e
+WHERE e.target_column = 'nk_stable_comment'
+  AND e.embedding_model = 'cl-nagoya/ruri-v3-70m'
+ORDER BY e.vector_data <=> :query_vector
+LIMIT 10;
+```
+
+---
+
 ## 関連ドキュメント
 
 - マテリアライズドビュー・SQL 関数の定義は [views.md](views.md) を参照すること
+- テキストカラムの元テーブル定義は [tables-races.md §3 race_entries_extra](tables-races.md#3-race_entries_extra出走馬追加情報) を参照すること
+- 容量計画は [capacity.md](capacity.md) を参照すること
+- コメント構造化・ベクトル化パイプラインの詳細（プロンプト設計・バッチ処理・コスト見積もり）は [../development/comment-analysis.md](../development/comment-analysis.md) を参照すること

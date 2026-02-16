@@ -12,7 +12,6 @@ import os
 import random
 import re
 from dataclasses import dataclass
-from datetime import date
 from typing import TYPE_CHECKING
 
 from bs4 import BeautifulSoup
@@ -339,17 +338,16 @@ class DanwaEntry:
 
     1 頭分の談話データ。race_entries_extra テーブルに保存する。
 
-    ``discourse_evaluation`` はレース予想の印（本命・対抗等）ではなく、
+    ``kb_discourse_evaluation`` はレース予想の印（本命・対抗等）ではなく、
     厩舎関係者が語る **馬の仕上がり・状態に対する評価** である。
     ◎ が最も良い状態、× が不安あり、といった意味合いになる。
     """
 
     race_id: str
     horse_number: int
-    discourse_evaluation: str | None
-    stable_comment_source: str | None
-    stable_comment: str | None
-    stable_comment_date: date | None = None
+    kb_discourse_evaluation: str | None
+    kb_stable_comment_source: str | None
+    kb_stable_comment: str | None
 
 
 @dataclass
@@ -361,8 +359,8 @@ class TrainingEntry:
 
     race_id: str
     horse_number: int
-    training_brief: str | None
-    training_analysis: str | None
+    kb_training_brief: str | None
+    kb_training_analysis: str | None
 
 
 def _parse_danwa_text(text: str) -> tuple[str | None, str | None, str | None]:
@@ -389,8 +387,8 @@ def _parse_danwa_text(text: str) -> tuple[str | None, str | None, str | None]:
         text: 談話テキスト（<p> 内のテキスト）
 
     Returns:
-        (discourse_evaluation, stable_comment_source, stable_comment)
-        stable_comment は常に元のテキスト全体を保持する。
+        (kb_discourse_evaluation, kb_stable_comment_source, kb_stable_comment)
+        kb_stable_comment は常に元のテキスト全体を保持する。
         テキストが空の場合は ``(None, None, None)`` を返す。
     """
     text = text.strip()
@@ -875,8 +873,8 @@ class KeibabookScraper:
                             TrainingEntry(
                                 race_id=race_id,
                                 horse_number=current_horse_number,
-                                training_brief=current_brief,
-                                training_analysis=None,
+                                kb_training_brief=current_brief,
+                                kb_training_analysis=None,
                             )
                         )
                     current_horse_number = int(umaban_text)
@@ -897,8 +895,8 @@ class KeibabookScraper:
                     TrainingEntry(
                         race_id=race_id,
                         horse_number=current_horse_number,
-                        training_brief=current_brief,
-                        training_analysis=analysis,
+                        kb_training_brief=current_brief,
+                        kb_training_analysis=analysis,
                     )
                 )
                 current_horse_number = None
@@ -910,16 +908,16 @@ class KeibabookScraper:
                 TrainingEntry(
                     race_id=race_id,
                     horse_number=current_horse_number,
-                    training_brief=current_brief,
-                    training_analysis=None,
+                    kb_training_brief=current_brief,
+                    kb_training_analysis=None,
                 )
             )
 
         if not entries:
             logger.warning("調教データが 0 件: race_id=%s", race_id)
         else:
-            brief_count = sum(1 for e in entries if e.training_brief)
-            analysis_count = sum(1 for e in entries if e.training_analysis)
+            brief_count = sum(1 for e in entries if e.kb_training_brief)
+            analysis_count = sum(1 for e in entries if e.kb_training_analysis)
             logger.info(
                 "調教データを取得: race_id=%s (短評=%d/%d件, 攻め解説=%d/%d件)",
                 race_id,
@@ -1022,10 +1020,9 @@ class KeibabookScraper:
                     DanwaEntry(
                         race_id=race_id,
                         horse_number=current_horse_number,
-                        discourse_evaluation=evaluation,
-                        stable_comment_source=source,
-                        stable_comment=comment,
-                        stable_comment_date=date.today(),
+                        kb_discourse_evaluation=evaluation,
+                        kb_stable_comment_source=source,
+                        kb_stable_comment=comment,
                     )
                 )
                 current_horse_number = None
@@ -1040,9 +1037,9 @@ class KeibabookScraper:
         if not entries:
             logger.warning("談話が 0 件: race_id=%s", race_id)
         else:
-            comment_count = sum(1 for e in entries if e.stable_comment)
-            source_count = sum(1 for e in entries if e.stable_comment_source)
-            eval_count = sum(1 for e in entries if e.discourse_evaluation)
+            comment_count = sum(1 for e in entries if e.kb_stable_comment)
+            source_count = sum(1 for e in entries if e.kb_stable_comment_source)
+            eval_count = sum(1 for e in entries if e.kb_discourse_evaluation)
             logger.info(
                 "談話を取得: race_id=%s (コメント=%d/%d件, 出典=%d/%d件, 評価=%d/%d件)",
                 race_id,

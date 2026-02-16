@@ -191,7 +191,7 @@ second フェーズ（発走 25〜35 分前）で 0B41（時系列オッズ）�
 
 ### 6.3 検知結果の保存
 
-`race_entries.odds_anomaly` カラム（JSONB）に保存する。
+`race_entries.odds_anomaly` カラム（JSONB）に保存する。特徴量に加え、算出に使用した t1〜t6 の単勝オッズ値を `snapshots` キーに格納する。
 
 ```json
 {
@@ -204,9 +204,24 @@ second フェーズ（発走 25〜35 分前）で 0B41（時系列オッズ）�
   "timing_ratio": 2.4,
   "direction_reversals": 0,
   "popularity_shift": -3,
-  "data_points": 156
+  "data_points": 156,
+  "snapshots": {
+    "t1": 12.5,
+    "t2": 10.8,
+    "t3": 7.3,
+    "t4": 5.9,
+    "t5": 4.2,
+    "t6": 2.0
+  }
 }
 ```
+
+**snapshots の仕様**:
+
+- 各値は該当時点における単勝オッズ（倍率）である
+- 特徴量算出の過程で既に参照済みの値を保存するため、追加の DB アクセスは不要である
+- フォールバック時（0B41 取得失敗、§6.2）は `snapshots` キーを含まない（`type` のみの簡易 JSON となる）
+- ML 特徴量として生値を直接利用可能であり、`odds_win_history` からの逆引きが不要となる
 
 ---
 

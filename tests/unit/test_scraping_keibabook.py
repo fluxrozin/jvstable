@@ -329,21 +329,21 @@ class TestDataclasses:
         entry = DanwaEntry(
             race_id="202506050311",
             horse_number=1,
-            discourse_evaluation="◎",
-            stable_comment_source="矢野助手",
-            stable_comment="テストコメント",
+            kb_discourse_evaluation="◎",
+            kb_stable_comment_source="矢野助手",
+            kb_stable_comment="テストコメント",
         )
         assert entry.race_id == "202506050311"
-        assert entry.stable_comment_date is None
+        assert entry.kb_stable_comment == "テストコメント"
 
     def test_training_entry(self) -> None:
         entry = TrainingEntry(
             race_id="202506050311",
             horse_number=3,
-            training_brief="好仕上がり",
-            training_analysis="テスト分析",
+            kb_training_brief="好仕上がり",
+            kb_training_analysis="テスト分析",
         )
-        assert entry.training_brief == "好仕上がり"
+        assert entry.kb_training_brief == "好仕上がり"
 
 
 # ------------------------------------------------------------------
@@ -376,8 +376,8 @@ class TestParseDanwaHtml:
         result = KeibabookScraper._parse_danwa_html("R001", html)
         assert len(result) == 1
         assert result[0].horse_number == 1
-        assert result[0].discourse_evaluation == "○"
-        assert result[0].stable_comment_source == "山田助手"
+        assert result[0].kb_discourse_evaluation == "○"
+        assert result[0].kb_stable_comment_source == "山田助手"
 
     def test_danwa_without_horse_number(self) -> None:
         html = """
@@ -431,8 +431,8 @@ class TestParseTrainingHtml:
         result = KeibabookScraper._parse_training_html("R001", html)
         assert len(result) == 1
         assert result[0].horse_number == 1
-        assert result[0].training_brief == "好仕上がり"
-        assert result[0].training_analysis == "攻めの解説テキスト"
+        assert result[0].kb_training_brief == "好仕上がり"
+        assert result[0].kb_training_analysis == "攻めの解説テキスト"
 
     def test_training_no_analysis(self) -> None:
         html = """
@@ -445,8 +445,8 @@ class TestParseTrainingHtml:
         """
         result = KeibabookScraper._parse_training_html("R001", html)
         assert len(result) == 1
-        assert result[0].training_brief == "普通"
-        assert result[0].training_analysis is None
+        assert result[0].kb_training_brief == "普通"
+        assert result[0].kb_training_analysis is None
 
     def test_empty_training(self) -> None:
         html = "<html><body><table></table></body></html>"

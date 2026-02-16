@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import date
 from pathlib import Path
 
 from jvstable.scraping.checkpoint import ScrapeCheckpoint
@@ -56,10 +55,9 @@ class TestScrapeCheckpointDanwa:
             DanwaEntry(
                 race_id="202405010511",
                 horse_number=1,
-                discourse_evaluation="◎",
-                stable_comment_source="keibabook",
-                stable_comment="好調",
-                stable_comment_date=date(2024, 5, 1),
+                kb_discourse_evaluation="◎",
+                kb_stable_comment_source="keibabook",
+                kb_stable_comment="好調",
             ),
         ]
 
@@ -69,20 +67,19 @@ class TestScrapeCheckpointDanwa:
         assert len(loaded) == 1
         assert loaded[0].race_id == "202405010511"
         assert loaded[0].horse_number == 1
-        assert loaded[0].discourse_evaluation == "◎"
-        assert loaded[0].stable_comment_date == date(2024, 5, 1)
+        assert loaded[0].kb_discourse_evaluation == "◎"
+        assert loaded[0].kb_stable_comment == "好調"
 
-    def test_none_date(self, tmp_path: Path) -> None:
-        """stable_comment_date が None の場合も正しく復元できる."""
+    def test_none_fields(self, tmp_path: Path) -> None:
+        """NULL フィールドの場合も正しく復元できる."""
         cp = ScrapeCheckpoint(base_dir=tmp_path)
         entries = [
             DanwaEntry(
                 race_id="202405010511",
                 horse_number=2,
-                discourse_evaluation=None,
-                stable_comment_source=None,
-                stable_comment=None,
-                stable_comment_date=None,
+                kb_discourse_evaluation=None,
+                kb_stable_comment_source=None,
+                kb_stable_comment=None,
             ),
         ]
 
@@ -90,8 +87,8 @@ class TestScrapeCheckpointDanwa:
         loaded = cp.load_danwa()
 
         assert len(loaded) == 1
-        assert loaded[0].stable_comment_date is None
-        assert loaded[0].discourse_evaluation is None
+        assert loaded[0].kb_stable_comment is None
+        assert loaded[0].kb_discourse_evaluation is None
 
 
 class TestScrapeCheckpointTraining:
@@ -104,8 +101,8 @@ class TestScrapeCheckpointTraining:
             TrainingEntry(
                 race_id="202405010511",
                 horse_number=3,
-                training_brief="一息入るも上々",
-                training_analysis="スピード感のある走り",
+                kb_training_brief="一息入るも上々",
+                kb_training_analysis="スピード感のある走り",
             ),
         ]
 
@@ -114,7 +111,7 @@ class TestScrapeCheckpointTraining:
 
         assert len(loaded) == 1
         assert loaded[0].race_id == "202405010511"
-        assert loaded[0].training_brief == "一息入るも上々"
+        assert loaded[0].kb_training_brief == "一息入るも上々"
 
 
 class TestScrapeCheckpointSpeedFigure:
@@ -179,9 +176,9 @@ class TestScrapeCheckpointCleanup:
                 DanwaEntry(
                     race_id="001",
                     horse_number=1,
-                    discourse_evaluation="○",
-                    stable_comment_source="kb",
-                    stable_comment="良い",
+                    kb_discourse_evaluation="○",
+                    kb_stable_comment_source="kb",
+                    kb_stable_comment="良い",
                 )
             ]
         )

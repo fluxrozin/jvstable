@@ -143,3 +143,12 @@ CREATE INDEX IF NOT EXISTS idx_dm_mining_predictions_race ON dm_mining_predictio
 CREATE INDEX IF NOT EXISTS idx_dm_mining_predictions_made ON dm_mining_predictions(made_date DESC, made_hm);
 CREATE INDEX IF NOT EXISTS idx_tm_mining_predictions_race ON tm_mining_predictions(race_id);
 CREATE INDEX IF NOT EXISTS idx_tm_mining_predictions_made ON tm_mining_predictions(made_date DESC, made_hm);
+
+-- 4.13 race_comments_features（コメント構造化特徴量）
+CREATE INDEX IF NOT EXISTS idx_race_comments_features_result ON race_comments_features USING GIN (analysis_result);
+CREATE INDEX IF NOT EXISTS idx_race_comments_features_model ON race_comments_features (llm_model, prompt_version, race_date DESC);
+
+-- 4.14 race_comments_embeddings（コメントベクトル埋め込み）
+CREATE INDEX IF NOT EXISTS idx_race_comments_embeddings_hnsw ON race_comments_embeddings USING hnsw (vector_data vector_cosine_ops) WITH (m = 16, ef_construction = 64);
+CREATE INDEX IF NOT EXISTS idx_race_comments_embeddings_race ON race_comments_embeddings (race_id, target_column);
+CREATE INDEX IF NOT EXISTS idx_race_comments_embeddings_date ON race_comments_embeddings (race_date DESC);

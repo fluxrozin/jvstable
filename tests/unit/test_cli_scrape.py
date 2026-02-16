@@ -257,18 +257,16 @@ class TestSaveDanwaToDb:
             DanwaEntry(
                 race_id="202405010511",
                 horse_number=1,
-                discourse_evaluation="好走",
-                stable_comment_source="keibabook",
-                stable_comment="コメント1",
-                stable_comment_date=date(2024, 5, 1),
+                kb_discourse_evaluation="好走",
+                kb_stable_comment_source="keibabook",
+                kb_stable_comment="コメント1",
             ),
             DanwaEntry(
                 race_id="202405010511",
                 horse_number=2,
-                discourse_evaluation="要注意",
-                stable_comment_source="keibabook",
-                stable_comment="コメント2",
-                stable_comment_date=date(2024, 5, 1),
+                kb_discourse_evaluation="要注意",
+                kb_stable_comment_source="keibabook",
+                kb_stable_comment="コメント2",
             ),
         ]
 
@@ -309,10 +307,9 @@ class TestSaveDanwaToDb:
             DanwaEntry(
                 race_id="202405010511",
                 horse_number=1,
-                discourse_evaluation="好走",
-                stable_comment_source="keibabook",
-                stable_comment="コメント1",
-                stable_comment_date=date(2024, 5, 1),
+                kb_discourse_evaluation="好走",
+                kb_stable_comment_source="keibabook",
+                kb_stable_comment="コメント1",
             ),
         ]
 
@@ -336,7 +333,7 @@ class TestSaveDanwaToDb:
         call_args = conn.execute.call_args
         sql_text = str(call_args[0][0])
         assert "ON CONFLICT" in sql_text
-        assert "stable_comment_date" in sql_text
+        assert "kb_stable_comment" in sql_text
 
 
 class TestGetKeibabookTargets:
@@ -511,8 +508,8 @@ class TestSaveTrainingToDb:
             MagicMock(
                 race_id="202405010511",
                 horse_number=1,
-                training_brief="一息入るも上々",
-                training_analysis="スピード感のある走り",
+                kb_training_brief="一息入るも上々",
+                kb_training_analysis="スピード感のある走り",
             ),
         ]
 
@@ -535,8 +532,8 @@ class TestSaveTrainingToDb:
         assert upserted == 1
         call_args = conn.execute.call_args
         sql_text = str(call_args[0][0])
-        assert "training_brief" in sql_text
-        assert "training_analysis" in sql_text
+        assert "kb_training_brief" in sql_text
+        assert "kb_training_analysis" in sql_text
         assert "ON CONFLICT" in sql_text
 
     def test_save_training_to_db_empty(self) -> None:
@@ -659,7 +656,7 @@ class TestCollectKeibabookTraining:
         entry = MagicMock(
             race_id="202405010511",
             horse_number=1,
-            training_brief="一息入るも上々",
+            kb_training_brief="一息入るも上々",
         )
         scraper.scrape_training = AsyncMock(return_value=[entry])
 
