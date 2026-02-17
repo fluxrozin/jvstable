@@ -146,7 +146,18 @@ class TestSaveResults:
 
 
 class TestGetModelOfflineFallback:
-    """_get_model のオフラインフォールバックのテスト."""
+    """_get_model のオフラインフォールバックのテスト.
+
+    sentence_transformers の実インポート（torch 等の重い依存）を回避するため、
+    sys.modules にフェイクモジュールを差し込んでテストする。
+    """
+
+    @staticmethod
+    def _fake_st_module(mock_cls: MagicMock) -> MagicMock:
+        """SentenceTransformer をモックした偽 sentence_transformers モジュールを生成する."""
+        fake_mod = MagicMock()
+        fake_mod.SentenceTransformer = mock_cls
+        return fake_mod
 
     def test_offline_fallback_downloads_on_cache_miss(
         self, mocker: MockerFixture
@@ -163,9 +174,10 @@ class TestGetModelOfflineFallback:
                 raise OSError("Connection error")
             return MagicMock()
 
-        mock_st = mocker.patch(
-            "sentence_transformers.SentenceTransformer",
-            side_effect=_side_effect,
+        mock_cls = MagicMock(side_effect=_side_effect)
+        mocker.patch.dict(
+            "sys.modules",
+            {"sentence_transformers": self._fake_st_module(mock_cls)},
         )
 
         embedder = CommentEmbedder()
@@ -174,7 +186,7 @@ class TestGetModelOfflineFallback:
         model = embedder._get_model()
 
         assert model is not None
-        assert mock_st.call_count == 2
+        assert mock_cls.call_count == 2
         assert os.environ["HF_HUB_OFFLINE"] == "1"
 
     def test_offline_fallback_restores_env_on_retry_failure(
@@ -182,9 +194,10 @@ class TestGetModelOfflineFallback:
     ) -> None:
         """リトライも失敗した場合でも HF_HUB_OFFLINE を復元する."""
         mocker.patch.dict("os.environ", {"HF_HUB_OFFLINE": "1"})
-        mock_st = mocker.patch(
-            "sentence_transformers.SentenceTransformer",
-            side_effect=OSError("Connection error"),
+        mock_cls = MagicMock(side_effect=OSError("Connection error"))
+        mocker.patch.dict(
+            "sys.modules",
+            {"sentence_transformers": self._fake_st_module(mock_cls)},
         )
 
         embedder = CommentEmbedder()
@@ -194,14 +207,15 @@ class TestGetModelOfflineFallback:
             embedder._get_model()
 
         assert os.environ["HF_HUB_OFFLINE"] == "1"
-        assert mock_st.call_count == 2
+        assert mock_cls.call_count == 2
 
     def test_oserror_without_offline_mode_raises(self, mocker: MockerFixture) -> None:
         """HF_HUB_OFFLINE 未設定時の OSError はそのまま送出する."""
         mocker.patch.dict("os.environ", {}, clear=False)
-        mocker.patch(
-            "sentence_transformers.SentenceTransformer",
-            side_effect=OSError("Model not found"),
+        mock_cls = MagicMock(side_effect=OSError("Model not found"))
+        mocker.patch.dict(
+            "sys.modules",
+            {"sentence_transformers": self._fake_st_module(mock_cls)},
         )
 
         embedder = CommentEmbedder()
