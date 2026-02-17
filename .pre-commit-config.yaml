@@ -13,3 +13,9 @@ repos:
         entry: uv run ruff format --force-exclude
         language: system
         types: [python]
+      - id: clean-cache
+        name: clean cache directories
+        entry: powershell -NoProfile -Command "foreach ($n in @('__pycache__','.pytest_cache','.ruff_cache','.mypy_cache','.cache')) { Get-ChildItem -Recurse -Directory -Filter $n -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force }"
+        language: system
+        always_run: true
+        pass_filenames: false

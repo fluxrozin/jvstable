@@ -91,11 +91,11 @@
 
 カラム名に使用する略語・ドメイン固有の用語を以下に定義する。
 
-| 略語・用語             | 正式名称      | 使用箇所                                                                                                             | 説明                                                                       |
-| ---------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `dm`                   | Data Mining   | `post_dm_type`, `post_dm_time`, `post_dm_rank`, `post_dm_error_plus`, `post_dm_error_minus`, `dm_mining_predictions` | JV-Data のデータマイニング予想。走破タイム・順位を予測する                 |
-| `tm`                   | Target Mining | `tm_score`, `tm_mining_predictions`                                                                                  | JV-Data のターゲットマイニング予想。スコアで予測する                       |
-| `kb_discourse_evaluation` | 談話評価      | `race_entries_extra.kb_discourse_evaluation`                                                                            | 関係者談話（厩舎関係者・記者等）に基づく出走馬の評価。競馬ブックからスクレイピングで取得 |
+| 略語・用語                | 正式名称      | 使用箇所                                                                                                             | 説明                                                                                     |
+| ------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `dm`                      | Data Mining   | `post_dm_type`, `post_dm_time`, `post_dm_rank`, `post_dm_error_plus`, `post_dm_error_minus`, `dm_mining_predictions` | JV-Data のデータマイニング予想。走破タイム・順位を予測する                               |
+| `tm`                      | Target Mining | `tm_score`, `tm_mining_predictions`                                                                                  | JV-Data のターゲットマイニング予想。スコアで予測する                                     |
+| `kb_discourse_evaluation` | 談話評価      | `race_entries_extra.kb_discourse_evaluation`                                                                         | 関係者談話（厩舎関係者・記者等）に基づく出走馬の評価。競馬ブックからスクレイピングで取得 |
 
 ---
 
@@ -153,7 +153,7 @@
 | -------------- | ----------------------------- | ------------------------------------------------------- |
 | `idx_`         | `idx_{テーブル名}_{カラム名}` | `idx_race_entries_horse_date`, `idx_horses_sire_cd`     |
 | `idx_mv_`      | `idx_mv_{MV名}_{カラム名}`    | `idx_mv_horse_statistics_pk`, `idx_mv_ml_features_date` |
-| `uk_`          | `uk_{テーブル名}_{用途}`      | `uk_race_entries_unique`, `uk_races_unique`              |
+| `uk_`          | `uk_{テーブル名}_{用途}`      | `uk_race_entries_unique`, `uk_races_unique`             |
 
 ### 制約
 
@@ -289,59 +289,59 @@ $$ LANGUAGE plpgsql IMMUTABLE;
 
 **派生カラム（GENERATED）**:
 
-| カラム      | 生成元                          | 説明                                             |
-| ----------- | ------------------------------- | ------------------------------------------------ |
-| `year`      | `EXTRACT(YEAR FROM race_date)`                                          | 年（VARCHAR(4)、パーティション・ユニーク制約用） |
+| カラム      | 生成元                                                             | 説明                                             |
+| ----------- | ------------------------------------------------------------------ | ------------------------------------------------ |
+| `year`      | `EXTRACT(YEAR FROM race_date)`                                     | 年（VARCHAR(4)、パーティション・ユニーク制約用） |
 | `month_day` | `EXTRACT(MONTH FROM race_date)` \|\| `EXTRACT(DAY FROM race_date)` | 月日（VARCHAR(4)、ユニーク制約用）               |
 
 ### 出走馬情報（race_entries）
 
-| JV-Data（ローマ字）  | データベース（英語）                   | 説明                                                                                                                                                                                                 |
-| -------------------- | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `KettoNum`           | `horse_cd`                             | 血統登録番号                                                                                                                                                                                         |
-| `Wakuban`            | `bracket_number`                       | 枠番                                                                                                                                                                                                 |
-| `Umaban`             | `horse_number`                         | 馬番（NULL=仮登録）                                                                                                                                                                                  |
-| `Bamei`              | `horse_name`                           | 馬名（スナップショット）                                                                                                                                                                             |
-| `SexCd`              | `horse_sex_cd`                         | 性別コード                                                                                                                                                                                           |
-| `Barei`              | `horse_age`                            | 馬齢                                                                                                                                                                                                 |
-| `UmaKigoCd`          | `horse_symbol_cd`                      | 馬記号コード                                                                                                                                                                                         |
-| `KisyuCode`          | `jockey_cd`                            | 騎手コード                                                                                                                                                                                           |
-| `KisyuName`          | `jockey_name`                          | 騎手名（マスタ参照）                                                                                                                                                                                 |
-| （騎手マスタ）       | `jockey_short_name`                    | 騎手略称                                                                                                                                                                                             |
-| `MinaraiCd`          | `apprentice_cd`                        | 見習コード                                                                                                                                                                                           |
-| `KisyuCodeBefore`    | `jockey_cd_before`                     | 騎手コード（変更前）                                                                                                                                                                                 |
-| `KisyuNameBefore`    | `jockey_name_before`                   | 騎手名（変更前）                                                                                                                                                                                     |
-| `MinaraiCdBefore`    | `apprentice_cd_before`                 | 見習コード（変更前）                                                                                                                                                                                 |
-| `ChokyosiCode`       | `trainer_cd`                           | 調教師コード                                                                                                                                                                                         |
-| `ChokyosiName`       | `trainer_name`                         | 調教師名（マスタ参照）                                                                                                                                                                               |
-| （調教師マスタ）     | `trainer_short_name`                   | 調教師略称                                                                                                                                                                                           |
-| `BanusiCode`         | `owner_cd`                             | 馬主コード                                                                                                                                                                                           |
-| `BanusiName`         | `owner_name`                           | 馬主名                                                                                                                                                                                               |
-| `Fuku`               | `clothing_info`                        | 服色情報                                                                                                                                                                                             |
-| `Blinker`            | `blinker`                              | ブリンカー使用区分                                                                                                                                                                                   |
-| `Futan`              | `impost_weight`                        | 負担重量（DECIMAL(4,1), ETLで÷10）                                                                                                                                                                   |
-| `FutanBefore`        | `impost_weight_before`                 | 負担重量（変更前）                                                                                                                                                                                   |
-| `Bataijyu`           | `body_weight`                          | 馬体重                                                                                                                                                                                               |
-| `ZogenFugo`          | `weight_diff_sign`                     | 馬体重増減符号                                                                                                                                                                                       |
-| `ZogenSa`            | `weight_diff`                          | 馬体重増減差                                                                                                                                                                                         |
-| `IjyoCd`             | `exception_cd`                         | 異常区分コード                                                                                                                                                                                       |
-| （派生）             | `is_cancelled`                         | 出走取消フラグ（exception_cdから導出）                                                                                                                                                               |
-| `Odds`               | `odds`                                 | 単勝オッズ（DECIMAL(10,2), ETLで÷10）                                                                                                                                                                |
-| `Ninki`              | `popularity`                           | 人気順                                                                                                                                                                                               |
+| JV-Data（ローマ字）  | データベース（英語）                   | 説明                                                                                                                                                                       |
+| -------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `KettoNum`           | `horse_cd`                             | 血統登録番号                                                                                                                                                               |
+| `Wakuban`            | `bracket_number`                       | 枠番                                                                                                                                                                       |
+| `Umaban`             | `horse_number`                         | 馬番（NULL=仮登録）                                                                                                                                                        |
+| `Bamei`              | `horse_name`                           | 馬名（スナップショット）                                                                                                                                                   |
+| `SexCd`              | `horse_sex_cd`                         | 性別コード                                                                                                                                                                 |
+| `Barei`              | `horse_age`                            | 馬齢                                                                                                                                                                       |
+| `UmaKigoCd`          | `horse_symbol_cd`                      | 馬記号コード                                                                                                                                                               |
+| `KisyuCode`          | `jockey_cd`                            | 騎手コード                                                                                                                                                                 |
+| `KisyuName`          | `jockey_name`                          | 騎手名（マスタ参照）                                                                                                                                                       |
+| （騎手マスタ）       | `jockey_short_name`                    | 騎手略称                                                                                                                                                                   |
+| `MinaraiCd`          | `apprentice_cd`                        | 見習コード                                                                                                                                                                 |
+| `KisyuCodeBefore`    | `jockey_cd_before`                     | 騎手コード（変更前）                                                                                                                                                       |
+| `KisyuNameBefore`    | `jockey_name_before`                   | 騎手名（変更前）                                                                                                                                                           |
+| `MinaraiCdBefore`    | `apprentice_cd_before`                 | 見習コード（変更前）                                                                                                                                                       |
+| `ChokyosiCode`       | `trainer_cd`                           | 調教師コード                                                                                                                                                               |
+| `ChokyosiName`       | `trainer_name`                         | 調教師名（マスタ参照）                                                                                                                                                     |
+| （調教師マスタ）     | `trainer_short_name`                   | 調教師略称                                                                                                                                                                 |
+| `BanusiCode`         | `owner_cd`                             | 馬主コード                                                                                                                                                                 |
+| `BanusiName`         | `owner_name`                           | 馬主名                                                                                                                                                                     |
+| `Fuku`               | `clothing_info`                        | 服色情報                                                                                                                                                                   |
+| `Blinker`            | `blinker`                              | ブリンカー使用区分                                                                                                                                                         |
+| `Futan`              | `impost_weight`                        | 負担重量（DECIMAL(4,1), ETLで÷10）                                                                                                                                         |
+| `FutanBefore`        | `impost_weight_before`                 | 負担重量（変更前）                                                                                                                                                         |
+| `Bataijyu`           | `body_weight`                          | 馬体重                                                                                                                                                                     |
+| `ZogenFugo`          | `weight_diff_sign`                     | 馬体重増減符号                                                                                                                                                             |
+| `ZogenSa`            | `weight_diff`                          | 馬体重増減差                                                                                                                                                               |
+| `IjyoCd`             | `exception_cd`                         | 異常区分コード                                                                                                                                                             |
+| （派生）             | `is_cancelled`                         | 出走取消フラグ（exception_cdから導出）                                                                                                                                     |
+| `Odds`               | `odds`                                 | 単勝オッズ（DECIMAL(10,2), ETLで÷10）                                                                                                                                      |
+| `Ninki`              | `popularity`                           | 人気順                                                                                                                                                                     |
 | （計算値）           | `odds_anomaly`                         | オッズ異常検知結果（JSONB、`realtime` コマンドで投入。`drop`:急落/-50%以上, `surge`:急騰/+100%以上, NULL:正常。詳細は [realtime.md](../operations/realtime.md) §6.3 参照） |
-| `NyusenJyuni`        | `post_finish_order`                    | 入線順位（事後情報）                                                                                                                                                                                 |
-| `KakuteiJyuni`       | `post_final_position`                  | 確定着順（事後情報）                                                                                                                                                                                 |
-| `Time`               | `post_time`                            | 走破タイム（VARCHAR(4)、事後情報）                                                                                                                                                                   |
-| （派生）             | `post_time_sec`                        | 走破タイム秒（DECIMAL(5,1)、`post_time`から変換）                                                                                                                                                    |
-| `ChakusaCd`          | `post_margin_cd`                       | 着差コード（事後情報）                                                                                                                                                                               |
-| （派生）             | `post_margin_length`                   | 着差馬身数（DECIMAL(4,2)、`post_margin_cd`から換算）                                                                                                                                                 |
-| `Jyuni1c`～`Jyuni4c` | `post_position_1c`～`post_position_4c` | コーナー順位（事後情報）                                                                                                                                                                             |
-| `HaronTimeL3`        | `post_last_3f_time`                    | 後3ハロンタイム（DECIMAL(4,1)、事後情報）                                                                                                                                                            |
-| `Honsyokin`          | `post_prize_money`                     | 獲得本賞金（DECIMAL(12,0)、ETLで×100）。※ `races.post_prize_money` は着順別配列で JSONB                                                                                                              |
-| `Fukasyokin`         | `post_prize_money_additional`          | 獲得付加賞金（DECIMAL(12,0)、ETLで×100）。※ `races.post_prize_money_additional` は着順別配列で JSONB                                                                                                 |
-| （派生）             | `post_time_diff_sec`                   | 勝ち馬とのタイム差（DECIMAL(4,1)）                                                                                                                                                                   |
-| （派生）             | `post_speed_figure`                    | 簡易スピード指数（DECIMAL(5,1)）                                                                                                                                                                     |
-| （外部）             | `post_speed_figure_nishida`            | 西田式スピード指数（DECIMAL(6,2)、https://jiro8.sakura.ne.jp/ からスクレイピング）                                                                                                                   |
+| `NyusenJyuni`        | `post_finish_order`                    | 入線順位（事後情報）                                                                                                                                                       |
+| `KakuteiJyuni`       | `post_final_position`                  | 確定着順（事後情報）                                                                                                                                                       |
+| `Time`               | `post_time`                            | 走破タイム（VARCHAR(4)、事後情報）                                                                                                                                         |
+| （派生）             | `post_time_sec`                        | 走破タイム秒（DECIMAL(5,1)、`post_time`から変換）                                                                                                                          |
+| `ChakusaCd`          | `post_margin_cd`                       | 着差コード（事後情報）                                                                                                                                                     |
+| （派生）             | `post_margin_length`                   | 着差馬身数（DECIMAL(4,2)、`post_margin_cd`から換算）                                                                                                                       |
+| `Jyuni1c`～`Jyuni4c` | `post_position_1c`～`post_position_4c` | コーナー順位（事後情報）                                                                                                                                                   |
+| `HaronTimeL3`        | `post_last_3f_time`                    | 後3ハロンタイム（DECIMAL(4,1)、事後情報）                                                                                                                                  |
+| `Honsyokin`          | `post_prize_money`                     | 獲得本賞金（DECIMAL(12,0)、ETLで×100）。※ `races.post_prize_money` は着順別配列で JSONB                                                                                    |
+| `Fukasyokin`         | `post_prize_money_additional`          | 獲得付加賞金（DECIMAL(12,0)、ETLで×100）。※ `races.post_prize_money_additional` は着順別配列で JSONB                                                                       |
+| （派生）             | `post_time_diff_sec`                   | 勝ち馬とのタイム差（DECIMAL(4,1)）                                                                                                                                         |
+| （派生）             | `post_speed_figure`                    | 簡易スピード指数（DECIMAL(5,1)）                                                                                                                                           |
+| （外部）             | `post_speed_figure_nishida`            | 西田式スピード指数（DECIMAL(6,2)、<https://jiro8.sakura.ne.jp/> からスクレイピング）                                                                                       |
 
 **冗長化カラム（`races`テーブルから同期）**:
 
@@ -587,8 +587,8 @@ JV-Dataは**Shift_JIS（全角2バイト、半角1バイト）**で提供され�
 
 | JV-Data仕様           | データベース型 | 変換ルール                                      |
 | --------------------- | -------------- | ----------------------------------------------- |
-| String(36) Shift_JIS  | VARCHAR(36)   | JV-Dataのバイト長をそのまま文字数として使用する |
-| String(200) Shift_JIS | VARCHAR(200)  | 同上（余裕を持たせたサイズも可）                |
+| String(36) Shift_JIS  | VARCHAR(36)    | JV-Dataのバイト長をそのまま文字数として使用する |
+| String(200) Shift_JIS | VARCHAR(200)   | 同上（余裕を持たせたサイズも可）                |
 
 **原則**: JV-Dataのバイト長をそのままVARCHARの文字数として使用する。PostgreSQLのVARCHAR型は文字数基準であり、実用上十分である。超過時はグラフェム境界で安全に切り詰め、`error_logs`に記録する。
 
@@ -614,7 +614,7 @@ JV-Dataは**Shift_JIS（全角2バイト、半角1バイト）**で提供され�
 
 | JV-Data型  | データベース型 | 変換ルール                           | 例                                              |
 | ---------- | -------------- | ------------------------------------ | ----------------------------------------------- |
-| 数値配列   | NUMERIC[]      | 数値配列はNUMERIC[]型                | `post_lap_time NUMERIC[]`                        |
+| 数値配列   | NUMERIC[]      | 数値配列はNUMERIC[]型                | `post_lap_time NUMERIC[]`                       |
 | 可変長配列 | JSONB          | 配列データ、可変長データ、疎なデータ | `graded_race_info JSONB`, `horse_numbers JSONB` |
 | ネスト構造 | JSONB          | 複合構造体はJSONBで保持              | `post_corner_info JSONB`, `career_record JSONB` |
 
@@ -660,21 +660,21 @@ JV-Dataは**Shift_JIS（全角2バイト、半角1バイト）**で提供され�
 
 ### 仕様書
 
-| 種別                | パス                                                                   |
-| ------------------- | ---------------------------------------------------------------------- |
+| 種別                | パス                                                              |
+| ------------------- | ----------------------------------------------------------------- |
 | JV-Data IF仕様書    | `references/JVData_IF_Specifications.pdf`                         |
 | JV-Data仕様（CSV）  | `references/JVData_Specifications_*.csv`（class / code / format） |
 | JV-Data構造体（C#） | `references/JVData_Struct.cs`                                     |
 
 ### データベース設計
 
-| ドキュメント                           | 内容                               |
-| -------------------------------------- | ---------------------------------- |
-| `schemas/init.sql`                     | テーブル定義の正本（全カラム）     |
-| `schemas/indexes.sql`                  | インデックス定義                   |
-| `schemas/views.sql`                    | ビュー・マテリアライズドビュー定義 |
-| `docs/database/tables-master.md`       | マスタテーブル設計                 |
-| `docs/database/tables-races.md`        | レース系テーブル設計               |
-| `docs/database/tables-odds.md`         | オッズ・払戻テーブル設計           |
-| `docs/database/tables-auxiliary.md`    | 補助テーブル・MV設計               |
-| `docs/etl/README.md`                   | ETL概要                            |
+| ドキュメント                        | 内容                               |
+| ----------------------------------- | ---------------------------------- |
+| `schemas/init.sql`                  | テーブル定義の正本（全カラム）     |
+| `schemas/indexes.sql`               | インデックス定義                   |
+| `schemas/views.sql`                 | ビュー・マテリアライズドビュー定義 |
+| `docs/database/tables-master.md`    | マスタテーブル設計                 |
+| `docs/database/tables-races.md`     | レース系テーブル設計               |
+| `docs/database/tables-odds.md`      | オッズ・払戻テーブル設計           |
+| `docs/database/tables-auxiliary.md` | 補助テーブル・MV設計               |
+| `docs/etl/README.md`                | ETL概要                            |

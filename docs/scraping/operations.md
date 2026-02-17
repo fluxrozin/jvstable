@@ -10,11 +10,11 @@
 
 `--start-date` / `--end-date` で対象範囲を指定する。省略時は ±3 日間がデフォルトである。
 
-| モード | オプション | 対象範囲 | 用途 |
-| --- | --- | --- | --- |
-| **日次**（デフォルト） | なし | ±3 日間の全レース（強制上書き） | 日次更新（NAS タスクスケジューラ） |
-| **日次（未取得のみ）** | `--no-force` | ±3 日間の未取得分のみ | リクエスト数を抑えたい場合 |
-| **バックフィル** | `--start-date ... --end-date ...` | 指定範囲の全レース | 手動実行 |
+| モード                 | オプション                        | 対象範囲                        | 用途                               |
+| ---------------------- | --------------------------------- | ------------------------------- | ---------------------------------- |
+| **日次**（デフォルト） | なし                              | ±3 日間の全レース（強制上書き） | 日次更新（NAS タスクスケジューラ） |
+| **日次（未取得のみ）** | `--no-force`                      | ±3 日間の未取得分のみ           | リクエスト数を抑えたい場合         |
+| **バックフィル**       | `--start-date ... --end-date ...` | 指定範囲の全レース              | 手動実行                           |
 
 ### 1.2 メイン処理との分離
 
@@ -28,14 +28,15 @@
 
 `uv run jvstable scrape` で実行する。オプションは `src/jvstable/cli/__init__.py` の `scrape_parser` で定義されている。
 
-| オプション | 型 | 既定値 | 説明 |
-| --- | --- | --- | --- |
-| `--source` | `choices` | `all`（環境変数 `SCRAPE_SOURCE` で上書き可） | 対象サイト: `all`, `netkeiba`, `keibabook`, `nishida` |
-| `--start-date` | `str` | `None`（省略時は実行日の 3 日前） | 開始日（YYYY-MM-DD 形式） |
-| `--end-date` | `str` | `None`（省略時は実行日の 3 日後） | 終了日（YYYY-MM-DD 形式） |
-| `--no-force` | `store_true` | `false`（強制上書き） | 未取得分のみ対象とする |
-| `--no-headless` | `store_true` | `false`（ヘッドレス） | ブラウザを表示する（目視確認用） |
-| `--log-file` | `str` | `logs/scrape.log`（環境変数 `SCRAPE_LOG_FILE` で上書き可） | ログ出力先ファイルパス |
+| オプション      | 型           | 既定値                                                     | 説明                                                  |
+| --------------- | ------------ | ---------------------------------------------------------- | ----------------------------------------------------- |
+| `--source`      | `choices`    | `all`（環境変数 `SCRAPE_SOURCE` で上書き可）               | 対象サイト: `all`, `netkeiba`, `keibabook`, `nishida` |
+| `--start-date`  | `str`        | `None`（省略時は実行日の 3 日前）                          | 開始日（YYYY-MM-DD 形式）                             |
+| `--end-date`    | `str`        | `None`（省略時は実行日の 3 日後）                          | 終了日（YYYY-MM-DD 形式）                             |
+| `--no-force`    | `store_true` | `false`（強制上書き）                                      | 未取得分のみ対象とする                                |
+| `--skip-vpn`    | `store_true` | `false`（VPN 接続）                                        | VPN 接続をスキップする（ローカル開発時向け）          |
+| `--no-headless` | `store_true` | `false`（ヘッドレス）                                      | ブラウザを表示する（目視確認用）                      |
+| `--log-file`    | `str`        | `logs/scrape.log`（環境変数 `SCRAPE_LOG_FILE` で上書き可） | ログ出力先ファイルパス                                |
 
 **デフォルト動作（強制上書き）**: スクレイピングデータは外部サイト側で更新されることがあるため、デフォルトで強制上書きモードが有効である。対象範囲内の全レースを再取得し、最新の値で上書きする。DB 書き込みは UPSERT/UPDATE であるため、再取得は安全である。`--no-force` を指定すると未取得分のみに切り替わる。
 
@@ -45,24 +46,24 @@
 
 `cli/scrape.py` の `scrape()` 関数および `main()` 関数で参照される環境変数を以下に示す。
 
-| 環境変数 | 説明 | 既定値 |
-| --- | --- | --- |
-| `SCRAPE_SOURCE` | 対象サイト（`all` / `netkeiba` / `keibabook` / `nishida`） | `all` |
-| `SCRAPE_START_DATE` | 開始日（YYYY-MM-DD）。Docker 環境で日付を指定する場合に使用 | なし（±3 日） |
-| `SCRAPE_END_DATE` | 終了日（YYYY-MM-DD） | なし（±3 日） |
-| `SCRAPE_NO_FORCE` | `1` / `true` / `yes` で未取得分のみに限定する | なし（強制上書き） |
-| `SCRAPE_RATE_LIMIT_SEC` | レート制限秒数（ランダムジッターの基本値） | `2` |
-| `SCRAPE_SKIP_VPN` | `1` / `true` / `yes` で VPN 接続をスキップする | なし（VPN 接続） |
-| `SCRAPE_VPN_ROTATE_INTERVAL` | VPN ローテーション + DB フラッシュのラウンド間隔。`0` で無効 | `20` |
-| `SCRAPE_LOG_FILE` | ログ出力先ファイルパス | `logs/scrape.log` |
-| `BROWSER_HEADLESS` | ヘッドレスモード（`true` / `false`） | `true` |
-| `BROWSER_SLOW_MO` | ブラウザ操作の遅延（ミリ秒、デバッグ用） | `0` |
-| `BROWSER_STORAGE_STATE_DIR` | セッション保存先ディレクトリ | なし |
-| `NETKEIBA_USERNAME` | netkeiba ログイン ID | （必須） |
-| `NETKEIBA_PASSWORD` | netkeiba パスワード | （必須） |
-| `KEIBABOOK_USERNAME` | 競馬ブック ログイン ID | （必須） |
-| `KEIBABOOK_PASSWORD` | 競馬ブック パスワード | （必須） |
-| `NORDVPN_TOKEN` | NordVPN アクセストークン | （Docker 実行時は必須） |
+| 環境変数                     | 説明                                                         | 既定値                  |
+| ---------------------------- | ------------------------------------------------------------ | ----------------------- |
+| `SCRAPE_SOURCE`              | 対象サイト（`all` / `netkeiba` / `keibabook` / `nishida`）   | `all`                   |
+| `SCRAPE_START_DATE`          | 開始日（YYYY-MM-DD）。Docker 環境で日付を指定する場合に使用  | なし（±3 日）           |
+| `SCRAPE_END_DATE`            | 終了日（YYYY-MM-DD）                                         | なし（±3 日）           |
+| `SCRAPE_NO_FORCE`            | `1` / `true` / `yes` で未取得分のみに限定する                | なし（強制上書き）      |
+| `SCRAPE_RATE_LIMIT_SEC`      | レート制限秒数（ランダムジッターの基本値）                   | `2`                     |
+| `SCRAPE_SKIP_VPN`            | `1` / `true` / `yes` で VPN 接続をスキップする               | なし（VPN 接続）        |
+| `SCRAPE_VPN_ROTATE_INTERVAL` | VPN ローテーション + DB フラッシュのラウンド間隔。`0` で無効 | `20`                    |
+| `SCRAPE_LOG_FILE`            | ログ出力先ファイルパス                                       | `logs/scrape.log`       |
+| `BROWSER_HEADLESS`           | ヘッドレスモード（`true` / `false`）                         | `true`                  |
+| `BROWSER_SLOW_MO`            | ブラウザ操作の遅延（ミリ秒、デバッグ用）                     | `0`                     |
+| `BROWSER_STORAGE_STATE_DIR`  | セッション保存先ディレクトリ                                 | なし                    |
+| `NETKEIBA_USERNAME`          | netkeiba ログイン ID                                         | （必須）                |
+| `NETKEIBA_PASSWORD`          | netkeiba パスワード                                          | （必須）                |
+| `KEIBABOOK_USERNAME`         | 競馬ブック ログイン ID                                       | （必須）                |
+| `KEIBABOOK_PASSWORD`         | 競馬ブック パスワード                                        | （必須）                |
+| `NORDVPN_TOKEN`              | NordVPN アクセストークン                                     | （Docker 実行時は必須） |
 
 ---
 
@@ -79,34 +80,33 @@ uv run playwright install chromium
 ```
 
 ```powershell
-# 全サイト（ブラウザ表示）
-uv run jvstable scrape --no-headless
+# 全サイト（VPN スキップ + ブラウザ表示）
+uv run jvstable scrape --skip-vpn --no-headless
 
 # netkeiba のみ
-uv run jvstable scrape --source netkeiba --no-headless
+uv run jvstable scrape --source netkeiba --skip-vpn --no-headless
 
 # 競馬ブックのみ
-uv run jvstable scrape --source keibabook --no-headless
+uv run jvstable scrape --source keibabook --skip-vpn --no-headless
 
 # 西田式のみ
-uv run jvstable scrape --source nishida --no-headless
+uv run jvstable scrape --source nishida --skip-vpn --no-headless
 
 # 日付範囲を指定
-uv run jvstable scrape --start-date 2021-06-01 --end-date 2021-06-30
+uv run jvstable scrape --skip-vpn --start-date 2021-06-01 --end-date 2021-06-30
 
 # 未取得分のみ
-uv run jvstable scrape --no-force
+uv run jvstable scrape --skip-vpn --no-force
 
 # バックフィル（広い範囲を指定）
-uv run jvstable scrape --start-date 2020-01-01 --end-date 2024-12-31
+uv run jvstable scrape --skip-vpn --start-date 2020-01-01 --end-date 2024-12-31
 ```
 
-VPN スキップやセッション保存先は環境変数で設定する。
+セッション保存先は環境変数で設定する。`--skip-vpn` は環境変数 `SCRAPE_SKIP_VPN=1` でも有効化できる（Docker 環境向け）。
 
 ```powershell
-$env:SCRAPE_SKIP_VPN = "1"
 $env:BROWSER_STORAGE_STATE_DIR = "./sessions"
-uv run jvstable scrape --source netkeiba --no-headless
+uv run jvstable scrape --source netkeiba --skip-vpn --no-headless
 ```
 
 ### 4.2 Docker コンテナでの実行（本番）
@@ -168,22 +168,22 @@ docker-compose run --rm -e SCRAPE_SKIP_VPN=1 scraper
 
 `docker-compose.yml` の `scraper` サービスの主要設定:
 
-| 設定 | 値 | 理由 |
-| --- | --- | --- |
-| `build.dockerfile` | `Dockerfile.scraper` | スクレイピング専用イメージ |
-| `cap_add` | `NET_ADMIN`, `NET_RAW`, `SYS_MODULE` | NordVPN が iptables・TUN デバイスを操作するため |
-| `sysctls` | `net.ipv6.conf.all.disable_ipv6=0` | NordVPN の IPv6 対応 |
-| `devices` | `/dev/net/tun` | VPN トンネルデバイス |
-| `restart` | `no` | ワンショット実行 |
-| `env_file` | `.env` | 環境変数の読み込み |
+| 設定               | 値                                   | 理由                                            |
+| ------------------ | ------------------------------------ | ----------------------------------------------- |
+| `build.dockerfile` | `Dockerfile.scraper`                 | スクレイピング専用イメージ                      |
+| `cap_add`          | `NET_ADMIN`, `NET_RAW`, `SYS_MODULE` | NordVPN が iptables・TUN デバイスを操作するため |
+| `sysctls`          | `net.ipv6.conf.all.disable_ipv6=0`   | NordVPN の IPv6 対応                            |
+| `devices`          | `/dev/net/tun`                       | VPN トンネルデバイス                            |
+| `restart`          | `no`                                 | ワンショット実行                                |
+| `env_file`         | `.env`                               | 環境変数の読み込み                              |
 
 **コンテナ内の環境変数上書き**:
 
-| 変数 | 値 | 理由 |
-|------|-----|------|
-| `DB_HOST` | `db` | Docker 内部ネットワーク向け |
-| `DB_PORT` | `5432` | Docker 内部ネットワーク向け |
-| `BROWSER_STORAGE_STATE_DIR` | `/app/sessions` | コンテナ内パスに固定 |
+| 変数                        | 値              | 理由                        |
+| --------------------------- | --------------- | --------------------------- |
+| `DB_HOST`                   | `db`            | Docker 内部ネットワーク向け |
+| `DB_PORT`                   | `5432`          | Docker 内部ネットワーク向け |
+| `BROWSER_STORAGE_STATE_DIR` | `/app/sessions` | コンテナ内パスに固定        |
 
 #### ボリュームマウント
 
@@ -199,22 +199,22 @@ docker-compose run --rm -e SCRAPE_SKIP_VPN=1 scraper
 
 `docker-compose.override.yml` で開発時の設定を上書きできる。
 
-| 設定 | 説明 |
-|------|------|
-| `volumes: ./src:/app/src:ro` | ソースコードをマウント（再ビルド不要） |
-| `SCRAPE_SKIP_VPN` | VPN をスキップ |
-| `BROWSER_HEADLESS` | ブラウザ表示制御 |
-| `LOG_LEVEL: DEBUG` | デバッグログ |
-| `stdin_open: true`, `tty: true` | インタラクティブモード |
+| 設定                            | 説明                                   |
+| ------------------------------- | -------------------------------------- |
+| `volumes: ./src:/app/src:ro`    | ソースコードをマウント（再ビルド不要） |
+| `SCRAPE_SKIP_VPN`               | VPN をスキップ                         |
+| `BROWSER_HEADLESS`              | ブラウザ表示制御                       |
+| `LOG_LEVEL: DEBUG`              | デバッグログ                           |
+| `stdin_open: true`, `tty: true` | インタラクティブモード                 |
 
 ### 4.3 NAS タスクスケジューラでの定期実行
 
 スクレイピングコンテナは Synology NAS 上で動作するため、**DSM のタスクスケジューラ**で定期実行する。Windows タスクスケジューラではない点に注意すること。
 
-| タスク | 実行場所 | 時刻 | 説明 |
-| --- | --- | --- | --- |
-| `load-data` | Windows | 20:25 | JV-Link から当日データを取り込み |
-| `scraper` | NAS | 21:00 | DB の未取得分を検出してスクレイピング |
+| タスク      | 実行場所 | 時刻  | 説明                                  |
+| ----------- | -------- | ----- | ------------------------------------- |
+| `load-data` | Windows  | 20:25 | JV-Link から当日データを取り込み      |
+| `scraper`   | NAS      | 21:00 | DB の未取得分を検出してスクレイピング |
 
 ```bash
 # DSM タスクスケジューラに登録するスクリプト
@@ -242,10 +242,10 @@ Playwright の `storage_state` 機能を使用し、Cookie / LocalStorage をフ
 
 ### 5.2 設定
 
-| 設定方法 | 説明 |
-| --- | --- |
-| 環境変数 | `BROWSER_STORAGE_STATE_DIR=./sessions` |
-| Docker | `docker-compose.yml` で `/app/sessions` に自動設定 |
+| 設定方法 | 説明                                               |
+| -------- | -------------------------------------------------- |
+| 環境変数 | `BROWSER_STORAGE_STATE_DIR=./sessions`             |
+| Docker   | `docker-compose.yml` で `/app/sessions` に自動設定 |
 
 セッションファイルはサイトごとに分離される。各サイトで異なるブラウザプロファイル（UA・viewport 等）を使用するためである。
 
@@ -259,10 +259,10 @@ Playwright の `storage_state` 機能を使用し、Cookie / LocalStorage をフ
 
 ### 5.3 セッション有効性チェック
 
-| サイト | チェック方法 | タイムアウト |
-| --- | --- | --- |
-| netkeiba | `www.netkeiba.com` にアクセスし、ログアウトリンクの存在を確認 | 15秒 |
-| 競馬ブック | `s.keibabook.co.jp/mypage/top` にアクセスし、リダイレクトがないか確認 | 15秒 |
+| サイト     | チェック方法                                                          | タイムアウト |
+| ---------- | --------------------------------------------------------------------- | ------------ |
+| netkeiba   | `www.netkeiba.com` にアクセスし、ログアウトリンクの存在を確認         | 15秒         |
+| 競馬ブック | `s.keibabook.co.jp/mypage/top` にアクセスし、リダイレクトがないか確認 | 15秒         |
 
 セッションが無効な場合は通常のフォームログインにフォールバックする。
 
@@ -276,12 +276,12 @@ Playwright の `storage_state` 機能を使用し、Cookie / LocalStorage をフ
 
 ### 6.1 ログレベル
 
-| レベル | 内容 |
-| --- | --- |
-| INFO | 取得開始・完了・件数・セッション状態 |
+| レベル  | 内容                                   |
+| ------- | -------------------------------------- |
+| INFO    | 取得開始・完了・件数・セッション状態   |
 | WARNING | リトライ発生・ログイン失敗（スキップ） |
-| ERROR | 取得失敗・パースエラー |
-| DEBUG | セッション検証結果・ブラウザ操作詳細 |
+| ERROR   | 取得失敗・パースエラー                 |
+| DEBUG   | セッション検証結果・ブラウザ操作詳細   |
 
 ### 6.2 セッション関連のログ例
 

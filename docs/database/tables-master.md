@@ -39,23 +39,23 @@ CREATE TABLE courses (
     course_cd VARCHAR(2) NOT NULL,       -- 競馬場コード（例: '01'=札幌, '05'=東京）
     track_cd VARCHAR(2) NOT NULL,        -- トラックコード（芝・ダート、内外回り等）
     distance INTEGER NOT NULL,           -- 距離（メートル）
-    
+
     -- コース基本情報（JV-Data COMM / JV_CS_COURSE 由来）
     modification_date DATE,              -- コース改修年月日
     course_description TEXT,             -- コース説明
-    
+
     -- コース物理特性（外部データ/スクレイピングで補完）
     course_name VARCHAR(50),             -- コース名（例: 東京 芝 2400m）
     straight_distance DECIMAL(5, 1),     -- 直線距離（m）
     elevation_diff DECIMAL(3, 1),        -- 高低差（m）
     rotation_direction VARCHAR(10),      -- 回り（'Right', 'Left', 'Straight'）
     full_gate INTEGER,                   -- フルゲート頭数
-    
+
     -- メタデータ
     jv_created_date DATE,                     -- JV-Dataデータ作成年月日（yyyymmdd形式）
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    
+
     PRIMARY KEY (course_cd, track_cd, distance)
 );
 ```
@@ -87,17 +87,17 @@ CREATE TABLE course_records (
     track_cd VARCHAR(2) NOT NULL,        -- トラックコード（コード表2009）
     distance INTEGER NOT NULL,          -- 距離（メートル）
     record_category VARCHAR(1) NOT NULL,    -- レコード区分（1:基準タイム 2:コースレコード）
-    
+
     record_time VARCHAR(4),             -- レコードタイム（例: 1085 = 1:08.5、JV_RC_RECORD.RecTime）
     record_time_sec NUMERIC(5, 2),      -- 秒数（例: 1085 → 68.5秒）。ETL で record_time から Python が算出して投入
-    
+
     -- トレーサビリティ（任意）
     set_race_id VARCHAR(12),             -- このレコードを更新したレース（races.race_id）
     set_date DATE,                      -- 更新日（レース開催日）
-    
+
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    
+
     PRIMARY KEY (course_cd, track_cd, distance, record_category),
     CONSTRAINT chk_course_records_record_category CHECK (record_category IN ('1', '2'))
 );
@@ -134,7 +134,7 @@ CREATE TABLE horses (
     horse_name VARCHAR(100) NOT NULL,
     horse_name_phonetic VARCHAR(80),       -- 馬名カナ
     horse_name_eng VARCHAR(160),       -- 馬名英字
-    
+
     -- 基本情報（JV_UM_UMA）
     birth_date DATE,                    -- 生年月日
     horse_sex_cd VARCHAR(1),            -- 性別コード
@@ -155,7 +155,7 @@ CREATE TABLE horses (
     birthplace_name VARCHAR(20),        -- 産地名（SanchiName）
     owner_cd VARCHAR(6),                -- 馬主コード（BanusiCode）
     owner_name VARCHAR(64),             -- 馬主名（BanusiName）
-    
+
     -- 賞金累計（単位: 百円）
     total_flat_prize BIGINT,            -- 平地本賞金累計（RuikeiHonsyoHeiti）
     total_steeple_prize BIGINT,         -- 障害本賞金累計（RuikeiHonsyoSyogai）
@@ -163,7 +163,7 @@ CREATE TABLE horses (
     total_steeple_added_prize BIGINT,  -- 障害付加賞金累計（RuikeiFukaSyogai）
     total_flat_obtained_prize BIGINT,   -- 平地収得賞金累計（RuikeiSyutokuHeichi）
     total_steeple_obtained_prize BIGINT,-- 障害収得賞金累計（RuikeiSyutokuSyogai）
-    
+
     -- 着回数（CHAKUKAISU3_INFO: 1着〜5着+着外の6要素、JSONB配列）
     finish_total JSONB,                    -- 総合着回数（中央+地方+海外）
     finish_jra JSONB,                      -- 中央合計着回数
@@ -176,37 +176,37 @@ CREATE TABLE horses (
     running_style_closer_count INTEGER,            -- 差し回数（running_style_type=3）
     running_style_finisher_count INTEGER,           -- 追込回数（running_style_type=4）
     race_count INTEGER,                 -- 登録レース数（RaceCount）
-    
+
     -- JV-Data元データ保持用
     breeding_num VARCHAR(10),           -- 繁殖登録番号（Ketto3Info[0].HansyokuNum）
-    
+
     -- ============================================
     -- 血統情報（非正規化、高速取得用）
     -- ============================================
     -- 父馬（1代目）
     sire_cd VARCHAR(10),                -- 父馬の血統登録番号
     sire_name VARCHAR(100),             -- 父馬名（非正規化）
-    
+
     -- 母馬（1代目）
     dam_cd VARCHAR(10),                 -- 母馬の血統登録番号
     dam_name VARCHAR(100),              -- 母馬名（非正規化）
-    
+
     -- 父父（2代目）
     sire_sire_cd VARCHAR(10),
     sire_sire_name VARCHAR(100),
-    
+
     -- 父母（2代目）
     sire_dam_cd VARCHAR(10),
     sire_dam_name VARCHAR(100),
-    
+
     -- 母父（2代目）- ブルードメアサイアー
     dam_sire_cd VARCHAR(10),
     dam_sire_name VARCHAR(100),
-    
+
     -- 母母（2代目）
     dam_dam_cd VARCHAR(10),
     dam_dam_name VARCHAR(100),
-    
+
     -- ============================================
     -- 3代血統情報（非正規化）
     -- ============================================
@@ -226,13 +226,13 @@ CREATE TABLE horses (
     dam_dam_sire_name VARCHAR(100),
     dam_dam_dam_cd VARCHAR(10),           -- 母母母
     dam_dam_dam_name VARCHAR(100),
-    
+
     -- メタデータ
     jv_created_date DATE,                -- JV-Dataデータ作成年月日（yyyymmdd形式）
     is_stub BOOLEAN DEFAULT FALSE,       -- ゴーストレコードフラグ
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    
+
     CONSTRAINT chk_horses_status CHECK (status IS NULL OR status IN ('active', 'retired', 'deceased', 'deleted')),
     CONSTRAINT fk_horses_trainer_cd FOREIGN KEY (trainer_cd) REFERENCES trainers(trainer_cd),
     CONSTRAINT fk_horses_breeder_cd FOREIGN KEY (breeder_cd) REFERENCES breeders(breeder_cd),
@@ -244,11 +244,11 @@ CREATE TABLE horses (
 
 他のマスタテーブル（`jockeys`, `trainers`）では JV-Data の `DelKubun`（抹消区分）をそのまま `deletion_type` として保持するが、`horses` テーブルでは ETL 時にアプリケーション向けの `status` に変換する。
 
-| JV-Data `DelKubun` | `status` 値 | 意味 |
-|---|---|---|
-| `'0'` | `'active'` | 現役 |
-| `'1'` | `'retired'` | 抹消（引退） |
-| 空・NULL | `NULL` | 未確定 |
+| JV-Data `DelKubun` | `status` 値 | 意味         |
+| ------------------ | ----------- | ------------ |
+| `'0'`              | `'active'`  | 現役         |
+| `'1'`              | `'retired'` | 抹消（引退） |
+| 空・NULL           | `NULL`      | 未確定       |
 
 CHECK 制約では `'deceased'`（死亡）・`'deleted'`（登録抹消）も許容するが、現在の ETL では `DelKubun` の `0`/`1` の2値のみ使用する。将来的に外部データソースからの補完で `deceased` 等を設定する拡張が可能である。
 
@@ -261,7 +261,7 @@ CHECK 制約では `'deceased'`（死亡）・`'deleted'`（登録抹消）も�
 3代血統まで非正規化されているため、JOINなしで血統情報を取得できる。
 
 ```sql
-SELECT 
+SELECT
     horse_cd, horse_name,
     sire_cd, sire_name,
     dam_cd, dam_name,
@@ -285,13 +285,13 @@ BEGIN
         -- 1代目（直接の子）
         UPDATE horses SET sire_name = NEW.horse_name WHERE sire_cd = NEW.horse_cd;
         UPDATE horses SET dam_name = NEW.horse_name WHERE dam_cd = NEW.horse_cd;
-        
+
         -- 2代目（孫）
         UPDATE horses SET sire_sire_name = NEW.horse_name WHERE sire_sire_cd = NEW.horse_cd;
         UPDATE horses SET sire_dam_name = NEW.horse_name WHERE sire_dam_cd = NEW.horse_cd;
         UPDATE horses SET dam_sire_name = NEW.horse_name WHERE dam_sire_cd = NEW.horse_cd;
         UPDATE horses SET dam_dam_name = NEW.horse_name WHERE dam_dam_cd = NEW.horse_cd;
-        
+
         -- 3代目（曾孫）
         UPDATE horses SET sire_sire_sire_name = NEW.horse_name WHERE sire_sire_sire_cd = NEW.horse_cd;
         UPDATE horses SET sire_sire_dam_name = NEW.horse_name WHERE sire_sire_dam_cd = NEW.horse_cd;
@@ -328,10 +328,10 @@ BEGIN
     WHERE child.sire_cd = parent.horse_cd
       AND child.sire_name IS DISTINCT FROM parent.horse_name
       AND child.sire_cd IS NOT NULL;
-    
+
     GET DIAGNOSTICS inconsistency_count = ROW_COUNT;
     RAISE NOTICE 'Fixed % sire_name inconsistencies', inconsistency_count;
-    
+
     -- 母馬名の不整合を検出・修正
     UPDATE horses child
     SET dam_name = parent.horse_name
@@ -339,13 +339,13 @@ BEGIN
     WHERE child.dam_cd = parent.horse_cd
       AND child.dam_name IS DISTINCT FROM parent.horse_name
       AND child.dam_cd IS NOT NULL;
-    
+
     GET DIAGNOSTICS inconsistency_count = ROW_COUNT;
     RAISE NOTICE 'Fixed % dam_name inconsistencies', inconsistency_count;
-    
+
     -- 統計情報の更新
     ANALYZE horses;
-    
+
     RAISE NOTICE 'Pedigree consistency check completed at %', NOW();
 END;
 $$;
@@ -364,7 +364,7 @@ CREATE TABLE jockeys (
     jockey_name_phonetic VARCHAR(30),        -- 騎手名半角カナ
     jockey_name_eng VARCHAR(80),         -- 騎手名欧字
     jockey_short_name VARCHAR(8),        -- 騎手名略称
-    
+
     -- 基本情報
     birth_date DATE,                     -- 生年月日
     gender_cd VARCHAR(1),                -- 性別区分
@@ -372,16 +372,16 @@ CREATE TABLE jockeys (
     apprentice_cd VARCHAR(1),            -- 見習コード
     region_cd VARCHAR(1),                -- 東西所属コード（1:関東, 2:関西, 3:地方, 4:外国）
     invitation_area VARCHAR(20),         -- 招待地域名
-    
+
     -- 所属情報
     trainer_cd VARCHAR(5),               -- 所属調教師コード
     trainer_short_name VARCHAR(8),       -- 所属調教師名略称
-    
+
     -- 免許情報
     issue_date DATE,                     -- 騎手免許交付年月日
     deletion_date DATE,                  -- 騎手免許抹消年月日
     deletion_type VARCHAR(1),            -- 抹消区分
-    
+
     -- 騎手マスタフル仕様（JV_KS_KISYU 4173バイト）
     data_division VARCHAR(1),             -- データ区分（レコードヘッダ DataKubun）
     license_history JSONB,                   -- 初騎乗情報（2件: 平地・障害 HATUKIJYO_INFO）
@@ -390,7 +390,7 @@ CREATE TABLE jockeys (
     current_season_record JSONB,                    -- 本年成績（HON_ZEN_RUIKEISEI_INFO 1件目）
     prior_season_record JSONB,                    -- 前年成績（HON_ZEN_RUIKEISEI_INFO 2件目）
     career_record JSONB,                        -- 累計成績（HON_ZEN_RUIKEISEI_INFO 3件目）
-    
+
     -- メタデータ
     jv_created_date DATE,                -- JV-Dataデータ作成年月日（yyyymmdd形式）
     is_stub BOOLEAN DEFAULT FALSE,       -- ゴーストレコードフラグ
@@ -427,25 +427,25 @@ CREATE TABLE trainers (
     trainer_name_phonetic VARCHAR(30),        -- 調教師名半角カナ
     trainer_name_eng VARCHAR(80),         -- 調教師名欧字
     trainer_short_name VARCHAR(8),        -- 調教師名略称
-    
+
     -- 基本情報
     birth_date DATE,                      -- 生年月日
     gender_cd VARCHAR(1),                 -- 性別コード（位置194 SexCD）
     region_cd VARCHAR(1),                 -- 東西所属コード（位置195 TozaiCD、1:関東, 2:関西, 3:地方, 4:外国）
     invitation_area VARCHAR(20),          -- 招待地区（位置196 Syotai）
-    
+
     -- 免許情報
     issue_date DATE,                      -- 調教師免許交付年月日
     deletion_date DATE,                   -- 調教師免許抹消年月日
     deletion_type VARCHAR(1),             -- 抹消区分
-    
+
     -- 拡張（CH 3862バイトフル）
     data_division VARCHAR(1),                -- データ区分（ヘッダ）
     recent_results JSONB,                  -- 最近重賞勝利 SAIKIN_JYUSYO_INFO×3（位置216、各163B）
     current_season_record JSONB,                     -- 本年成績 HON_ZEN_RUIKEISEI_INFO（位置705、1052B）
     prior_season_record JSONB,                     -- 前年成績 HON_ZEN_RUIKEISEI_INFO（位置1757、1052B）
     career_record JSONB,                         -- 累計成績 HON_ZEN_RUIKEISEI_INFO（位置2809、1052B）
-    
+
     -- メタデータ
     jv_created_date DATE,                 -- JV-Dataデータ作成年月日（yyyymmdd形式）
     is_stub BOOLEAN DEFAULT FALSE,        -- ゴーストレコードフラグ
@@ -469,18 +469,18 @@ JV_BR_BREEDER構造体に対応する。生産者の基本情報および本年�
 ```sql
 CREATE TABLE breeders (
     breeder_cd VARCHAR(8) PRIMARY KEY,    -- 生産者コード（JV: 12, 8バイト）
-    
+
     -- 名称（JV_BR_BREEDER）
     breeder_name_co VARCHAR(72),           -- 生産者名(法人格有)（JV: 20, 72バイト）
     breeder_name VARCHAR(72) NOT NULL,    -- 生産者名(法人格無)（JV: 92, 72バイト）
     breeder_name_phonetic VARCHAR(72),        -- 生産者名半角カナ（JV: 164, 72バイト）
     breeder_name_eng VARCHAR(168),        -- 生産者名欧字（JV: 236, 168バイト）
-    
+
     -- 住所・成績（1段ネストなし）
     address VARCHAR(20),                   -- 生産者住所自治省名（JV: 404, 20バイト）
     current_season_record JSONB,                      -- 本年成績 SEI_RUIKEI_INFO 1件目（JV: 424, 60B）
     career_record JSONB,                          -- 累計成績 SEI_RUIKEI_INFO 2件目（JV: 484, 60B）
-    
+
     -- メタデータ
     jv_created_date DATE,                 -- JV-Dataデータ作成年月日（yyyymmdd形式）
     is_stub BOOLEAN DEFAULT FALSE,        -- ゴーストレコードフラグ
@@ -511,7 +511,7 @@ CREATE TABLE owners (
     racing_colors VARCHAR(60),           -- 服色標示（JV: 296, 60）
     current_season_record JSONB,                     -- 本年成績 SEI_RUIKEI_INFO 1件目（JV: 356, 60B）
     career_record JSONB,                        -- 累計成績 SEI_RUIKEI_INFO 2件目（JV: 416, 60B）
-    
+
     -- メタデータ
     jv_created_date DATE,                 -- JV-Dataデータ作成年月日（yyyymmdd形式）
     is_stub BOOLEAN DEFAULT FALSE,        -- ゴーストレコードフラグ
@@ -543,11 +543,11 @@ CREATE TABLE code_masters (
     code_name VARCHAR(100) NOT NULL,      -- コード名（日本語）
     code_name_eng VARCHAR(100),           -- コード名（英語）
     display_order INTEGER,                -- 表示順
-    
+
     -- メタデータ
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    
+
     PRIMARY KEY (code_type, code_value)
 );
 ```
@@ -575,7 +575,7 @@ code_type とフィールド名の対応、JV-Data仕様書のコード表番号
 
 ```sql
 -- グレード名を取得するJOIN
-SELECT 
+SELECT
     r.race_id,
     r.race_name,
     r.grade_cd,

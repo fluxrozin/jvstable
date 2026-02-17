@@ -42,11 +42,11 @@ uv run jvstable apply-indexes
 
 ### 1.4 所要時間の目安
 
-| 期間 | 所要時間（目安） |
-|------|-----------------|
-| 1 年分 | 数時間 |
-| 5 年分 | 1〜2 日 |
-| 全期間（約 40 年） | 1〜2 週間 |
+| 期間               | 所要時間（目安） |
+| ------------------ | ---------------- |
+| 1 年分             | 数時間           |
+| 5 年分             | 1〜2 日          |
+| 全期間（約 40 年） | 1〜2 週間        |
 
 JV-Link の取得速度は API 側の制限を受ける。
 
@@ -113,33 +113,33 @@ uv run jvstable realtime --race-id 202501180511
 
 ### 2.3 実行タイミングの目安
 
-| 時刻 | コマンド | 目的 |
-|------|---------|------|
-| 8:00 | `realtime` | リアルタイム速報取得を開始 |
-| 9:00 | `load-data`（morning） | 蓄積系データ取得（DM/TM・出走表等） |
-| 20:00 | `realtime --once` | 速報データ一括回収（取得漏れ補完） |
-| 20:25 | `load-data`（night） | 確定成績・払戻・マスタ更新 |
-| 21:00 | `check-integrity` + `check-stubs` | 整合性チェック |
+| 時刻  | コマンド                          | 目的                                |
+| ----- | --------------------------------- | ----------------------------------- |
+| 8:00  | `realtime`                        | リアルタイム速報取得を開始          |
+| 9:00  | `load-data`（morning）            | 蓄積系データ取得（DM/TM・出走表等） |
+| 20:00 | `realtime --once`                 | 速報データ一括回収（取得漏れ補完）  |
+| 20:25 | `load-data`（night）              | 確定成績・払戻・マスタ更新          |
+| 21:00 | `check-integrity` + `check-stubs` | 整合性チェック                      |
 
 morning（load-data）と realtime の同時実行時は UPSERT の `COALESCE` 保護により、realtime で取得済みのデータを上書きしない。
 
 ### 2.4 JVOpen と JVRTOpen の違い
 
-| 項目 | JVOpen（蓄積系） | JVRTOpen（リアルタイム系） |
-|------|------------------|---------------------------|
-| 用途 | 履歴・マスタ・確定データ | 速報データ（オッズ・馬体重等） |
-| 取得単位 | 日付範囲 | レース単位 |
-| コマンド | `load-data` | `realtime` |
+| 項目     | JVOpen（蓄積系）         | JVRTOpen（リアルタイム系）     |
+| -------- | ------------------------ | ------------------------------ |
+| 用途     | 履歴・マスタ・確定データ | 速報データ（オッズ・馬体重等） |
+| 取得単位 | 日付範囲                 | レース単位                     |
+| コマンド | `load-data`              | `realtime`                     |
 
 ### 2.5 自動化
 
-| タスク名 | コマンド | 実行時刻 |
-|----------|---------|----------|
-| JVStable-Realtime | `realtime` | 毎日 8:00 |
-| JVStable-Morning | `load-data` | 毎日 9:00 |
-| JVStable-RealtimeOnce | `realtime --once` | 毎日 20:00 |
-| JVStable-Night | `load-data` | 毎日 20:25 |
-| JVStable-Audit | `check-integrity` + `check-stubs` | 毎日 21:00 |
+| タスク名              | コマンド                          | 実行時刻   |
+| --------------------- | --------------------------------- | ---------- |
+| JVStable-Realtime     | `realtime`                        | 毎日 8:00  |
+| JVStable-Morning      | `load-data`                       | 毎日 9:00  |
+| JVStable-RealtimeOnce | `realtime --once`                 | 毎日 20:00 |
+| JVStable-Night        | `load-data`                       | 毎日 20:25 |
+| JVStable-Audit        | `check-integrity` + `check-stubs` | 毎日 21:00 |
 
 詳細な登録手順は [automation.md](automation.md) を参照する。
 

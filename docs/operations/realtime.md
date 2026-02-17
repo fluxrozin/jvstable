@@ -12,13 +12,13 @@ JVRTOpen を使用したリアルタイム速報データ取得コマンド（`r
 
 ### 1.2 JVOpen と JVRTOpen の違い
 
-| 項目 | JVOpen（蓄積系） | JVRTOpen（リアルタイム系） |
-|------|------------------|---------------------------|
-| 用途 | 履歴・マスタ・確定データ | 速報データ（オッズ・馬体重等） |
-| 取得単位 | 日付範囲（fromtime〜） | **レース単位**（YYYYMMDDJJRR） |
-| key 形式 | YYYYMMDDHHMMSS | YYYYMMDDJJRR（12 桁）または YYYYMMDD（8 桁） |
-| コマンド | `load-data` | `realtime` |
-| option 引数 | 1〜4 | なし |
+| 項目        | JVOpen（蓄積系）         | JVRTOpen（リアルタイム系）                   |
+| ----------- | ------------------------ | -------------------------------------------- |
+| 用途        | 履歴・マスタ・確定データ | 速報データ（オッズ・馬体重等）               |
+| 取得単位    | 日付範囲（fromtime〜）   | **レース単位**（YYYYMMDDJJRR）               |
+| key 形式    | YYYYMMDDHHMMSS           | YYYYMMDDJJRR（12 桁）または YYYYMMDD（8 桁） |
+| コマンド    | `load-data`              | `realtime`                                   |
+| option 引数 | 1〜4                     | なし                                         |
 
 ### 1.3 制約
 
@@ -30,26 +30,26 @@ JVRTOpen を使用したリアルタイム速報データ取得コマンド（`r
 
 ## 2. 取得対象 dataspec
 
-| dataspec | 名称 | key 形式 | レコード種別 | 反映先 |
-|----------|------|----------|-------------|--------|
-| **0B15** | 速報レース情報 | レース単位 | RA, SE, HR | races, race_entries, payouts |
-| **0B31** | 速報オッズ（単複枠） | レース単位 | O1 | odds, odds_win_history |
-| **0B32** | 速報オッズ（馬連） | レース単位 | O2 | odds |
-| **0B33** | 速報オッズ（ワイド） | レース単位 | O3 | odds |
-| **0B34** | 速報オッズ（馬単） | レース単位 | O4 | odds |
-| **0B20** | 速報票数（全賭式） | レース単位 | H1, H6 | races.post_ticket_pools |
-| **0B11** | 速報馬体重 | レース単位 | WH | race_entries.body_weight |
-| **0B14** | 速報開催情報（一括） | **開催日単位** | WE, AV, JC, TC, CC | races, race_entries |
-| **0B13** | 速報タイム型マイニング予想 | レース単位 | DM | dm_mining_predictions |
-| **0B17** | 速報対戦型マイニング予想 | レース単位 | TM | tm_mining_predictions |
-| **0B41** | 時系列オッズ（単複枠） | レース単位 | O1 | odds_win_history（専用パス） |
+| dataspec | 名称                       | key 形式       | レコード種別       | 反映先                       |
+| -------- | -------------------------- | -------------- | ------------------ | ---------------------------- |
+| **0B15** | 速報レース情報             | レース単位     | RA, SE, HR         | races, race_entries, payouts |
+| **0B31** | 速報オッズ（単複枠）       | レース単位     | O1                 | odds, odds_win_history       |
+| **0B32** | 速報オッズ（馬連）         | レース単位     | O2                 | odds                         |
+| **0B33** | 速報オッズ（ワイド）       | レース単位     | O3                 | odds                         |
+| **0B34** | 速報オッズ（馬単）         | レース単位     | O4                 | odds                         |
+| **0B20** | 速報票数（全賭式）         | レース単位     | H1, H6             | races.post_ticket_pools      |
+| **0B11** | 速報馬体重                 | レース単位     | WH                 | race_entries.body_weight     |
+| **0B14** | 速報開催情報（一括）       | **開催日単位** | WE, AV, JC, TC, CC | races, race_entries          |
+| **0B13** | 速報タイム型マイニング予想 | レース単位     | DM                 | dm_mining_predictions        |
+| **0B17** | 速報対戦型マイニング予想   | レース単位     | TM                 | tm_mining_predictions        |
+| **0B41** | 時系列オッズ（単複枠）     | レース単位     | O1                 | odds_win_history（専用パス） |
 
 ### 投入しないレコード
 
-| レコード種別 | 名称 | 理由 |
-|-------------|------|------|
-| O5 | オッズ（3 連複） | 組み合わせ数が膨大のため対象外 |
-| O6 | オッズ（3 連単） | 組み合わせ数が膨大のため対象外 |
+| レコード種別 | 名称             | 理由                           |
+| ------------ | ---------------- | ------------------------------ |
+| O5           | オッズ（3 連複） | 組み合わせ数が膨大のため対象外 |
+| O6           | オッズ（3 連単） | 組み合わせ数が膨大のため対象外 |
 
 ---
 
@@ -61,20 +61,20 @@ JVRTOpen を使用したリアルタイム速報データ取得コマンド（`r
 uv run jvstable realtime [オプション]
 ```
 
-| オプション | 説明 | 既定値 |
-|-----------|------|--------|
-| `--target-date YYYY-MM-DD` | 取得対象日 | 当日 |
-| `--race-id ID` | レース ID（YYYYMMDDJJRR、カンマ区切り可） | — |
-| `--once` | 1 回実行して終了 | false |
-| `--log-file PATH` | ログ出力先 | `logs/real-time.log` |
+| オプション                 | 説明                                      | 既定値               |
+| -------------------------- | ----------------------------------------- | -------------------- |
+| `--target-date YYYY-MM-DD` | 取得対象日                                | 当日                 |
+| `--race-id ID`             | レース ID（YYYYMMDDJJRR、カンマ区切り可） | —                    |
+| `--once`                   | 1 回実行して終了                          | false                |
+| `--log-file PATH`          | ログ出力先                                | `logs/real-time.log` |
 
 ### 3.2 実行モード
 
-| モード | コマンド例 | 説明 |
-|--------|-----------|------|
-| ポーリング | `uv run jvstable realtime` | 5 分間隔で自動巡回。全レース完了または最終レース発走後 60 分で終了 |
-| 1 回実行 | `uv run jvstable realtime --once` | 全レースの速報を即時取得して終了 |
-| オンデマンド | `uv run jvstable realtime --race-id 202602141011` | 指定レースのみ即時取得 |
+| モード       | コマンド例                                        | 説明                                                               |
+| ------------ | ------------------------------------------------- | ------------------------------------------------------------------ |
+| ポーリング   | `uv run jvstable realtime`                        | 5 分間隔で自動巡回。全レース完了または最終レース発走後 60 分で終了 |
+| 1 回実行     | `uv run jvstable realtime --once`                 | 全レースの速報を即時取得して終了                                   |
+| オンデマンド | `uv run jvstable realtime --race-id 202602141011` | 指定レースのみ即時取得                                             |
 
 ### 3.3 動作フロー
 
@@ -110,22 +110,22 @@ uv run jvstable realtime [オプション]
 
 ### 4.1 レコード種別と反映先
 
-| レコード種別 | dataspec | 反映先テーブル | 反映方式 |
-|-------------|----------|---------------|---------|
-| RA | 0B15 | races | UPSERT |
-| SE | 0B15 | race_entries | UPSERT |
-| HR | 0B15 | payouts | UPSERT |
-| O1 | 0B31 | odds, odds_win_history | UPSERT / INSERT |
-| O2〜O4 | 0B32〜0B34 | odds | UPSERT |
-| H1, H6 | 0B20 | races.post_ticket_pools | UPDATE |
-| WH | 0B11 | race_entries.body_weight | UPDATE |
-| WE | 0B14 | races | UPDATE |
-| AV | 0B14 | race_entries | UPDATE |
-| JC | 0B14 | race_entries | UPDATE |
-| TC | 0B14 | races.start_time | UPDATE |
-| CC | 0B14 | races.distance, track_cd | UPDATE |
-| DM | 0B13 | dm_mining_predictions | UPSERT |
-| TM | 0B17 | tm_mining_predictions | UPSERT |
+| レコード種別 | dataspec   | 反映先テーブル           | 反映方式        |
+| ------------ | ---------- | ------------------------ | --------------- |
+| RA           | 0B15       | races                    | UPSERT          |
+| SE           | 0B15       | race_entries             | UPSERT          |
+| HR           | 0B15       | payouts                  | UPSERT          |
+| O1           | 0B31       | odds, odds_win_history   | UPSERT / INSERT |
+| O2〜O4       | 0B32〜0B34 | odds                     | UPSERT          |
+| H1, H6       | 0B20       | races.post_ticket_pools  | UPDATE          |
+| WH           | 0B11       | race_entries.body_weight | UPDATE          |
+| WE           | 0B14       | races                    | UPDATE          |
+| AV           | 0B14       | race_entries             | UPDATE          |
+| JC           | 0B14       | race_entries             | UPDATE          |
+| TC           | 0B14       | races.start_time         | UPDATE          |
+| CC           | 0B14       | races.distance, track_cd | UPDATE          |
+| DM           | 0B13       | dm_mining_predictions    | UPSERT          |
+| TM           | 0B17       | tm_mining_predictions    | UPSERT          |
 
 ### 4.2 確定値と速報値の上書き禁止
 
@@ -154,38 +154,38 @@ second フェーズ（発走 25〜35 分前）で 0B41（時系列オッズ）�
 
 **6 点の定義**:
 
-| 時点 | 定義 | 用途 |
-|------|------|------|
-| T1 | 最古の時点 | ベースライン |
-| T2 | 発走 240 分前 | 当日朝の市場形成 |
-| T3 | 発走 120 分前 | 情報流入の初期段階 |
-| T4 | 発走 90 分前 | 中間トレンドの方向確認 |
-| T5 | 発走 60 分前 | 主要変動期 |
-| T6 | 発走 30 分前 | 最終スナップショット |
+| 時点 | 定義          | 用途                   |
+| ---- | ------------- | ---------------------- |
+| T1   | 最古の時点    | ベースライン           |
+| T2   | 発走 240 分前 | 当日朝の市場形成       |
+| T3   | 発走 120 分前 | 情報流入の初期段階     |
+| T4   | 発走 90 分前  | 中間トレンドの方向確認 |
+| T5   | 発走 60 分前  | 主要変動期             |
+| T6   | 発走 30 分前  | 最終スナップショット   |
 
 **算出する特徴量**:
 
-| 特徴量 | 説明 |
-|--------|------|
-| `type` | 異常種別（`change_rate_60_30` から導出。`drop`: -50% 以下, `surge`: +100% 以上, `null`: 正常） |
-| `change_rate_60_30` | T5→T6 変化率 |
-| `overall_trend` | 全体トレンドの傾き |
-| `day_change` | T1→T2 変化率 |
-| `acceleration` | 加速度（急落/漸減の判別） |
-| `max_segment_change` | 最大変動区間 |
-| `timing_ratio` | 後半集中度 |
-| `direction_reversals` | 方向転換回数 |
-| `popularity_shift` | 人気順位変動幅 |
-| `data_points` | 算出に使用したデータポイント数 |
+| 特徴量                | 説明                                                                                           |
+| --------------------- | ---------------------------------------------------------------------------------------------- |
+| `type`                | 異常種別（`change_rate_60_30` から導出。`drop`: -50% 以下, `surge`: +100% 以上, `null`: 正常） |
+| `change_rate_60_30`   | T5→T6 変化率                                                                                   |
+| `overall_trend`       | 全体トレンドの傾き                                                                             |
+| `day_change`          | T1→T2 変化率                                                                                   |
+| `acceleration`        | 加速度（急落/漸減の判別）                                                                      |
+| `max_segment_change`  | 最大変動区間                                                                                   |
+| `timing_ratio`        | 後半集中度                                                                                     |
+| `direction_reversals` | 方向転換回数                                                                                   |
+| `popularity_shift`    | 人気順位変動幅                                                                                 |
+| `data_points`         | 算出に使用したデータポイント数                                                                 |
 
 ### 6.2 フォールバック（0B41 取得失敗時）
 
 0B41 が取得できなかった場合は、0B31（first/second フェーズで取得済み）由来の `odds_win_history` から発走 60 分前と 30 分前の 2 点を比較し、簡易的な異常判定を行う。
 
-| パターン | 条件例 | 意味 |
-|---------|-------|------|
-| 急落 | 変動率 -50% 以上 | 急に人気集中 |
-| 急騰 | 変動率 +100% 以上 | 人気離散 |
+| パターン | 条件例            | 意味         |
+| -------- | ----------------- | ------------ |
+| 急落     | 変動率 -50% 以上  | 急に人気集中 |
+| 急騰     | 変動率 +100% 以上 | 人気離散     |
 
 この場合、保存される JSONB には `type` のみが設定され、8 特徴量は含まれない。
 
@@ -229,13 +229,13 @@ second フェーズ（発走 25〜35 分前）で 0B41（時系列オッズ）�
 
 日中のポーリングモードはタイミングウィンドウ（各 10 分幅）の制約があるため取得漏れが発生し得る。また、以下のデータは蓄積系の `load-data` では取得できない。
 
-| データ | 保存先 | 備考 |
-|--------|--------|------|
-| 時系列オッズ履歴 | `odds_win_history`（150+ 件/レース） | 0B41 由来 |
-| オッズ異常検知特徴量 | `race_entries.odds_anomaly` | 時系列から算出 |
-| 変更イベントログ | `race_events` | リアルタイム専用 |
-| スナップショット | `race_entry_snapshots` | リアルタイム専用 |
-| 変更前の値 | `_before` カラム各種 | 0B14（JC/WE 等）由来 |
+| データ               | 保存先                               | 備考                 |
+| -------------------- | ------------------------------------ | -------------------- |
+| 時系列オッズ履歴     | `odds_win_history`（150+ 件/レース） | 0B41 由来            |
+| オッズ異常検知特徴量 | `race_entries.odds_anomaly`          | 時系列から算出       |
+| 変更イベントログ     | `race_events`                        | リアルタイム専用     |
+| スナップショット     | `race_entry_snapshots`               | リアルタイム専用     |
+| 変更前の値           | `_before` カラム各種                 | 0B14（JC/WE 等）由来 |
 
 そのため、毎日 20:00 に `realtime --once` を実行し、20:25 の `load-data` の前にこれらを回収する運用とする。once モードでは `fetch_all=True` で全 dataspec + 0B41 を取得し、§6 のオッズ異常検知（拡張検知 → フォールバック）も実行する。ポーリングモードで取得漏れしたレースの異常検知もここで補完される。
 
@@ -250,17 +250,17 @@ uv run jvstable realtime --once --log-file logs/real-time-once.log
 
 ### 8.1 JVRTOpen の戻り値
 
-| return_code | 意味 | 対処 |
-|-------------|------|------|
-| >= 0 | 成功 | 正常処理 |
-| -1 | 該当データなし | スキップ |
-| -111 | dataspec パラメータ不正 | ログ出力して終了 |
-| -114 | key パラメータ不正 | ログ出力してスキップ |
-| -201 | JVInit 未実行 | JVInit を実行して再試行 |
-| -202 | 前回の JVClose 未実行 | JVClose を実行して再試行 |
-| -301〜-303 | 認証エラー | ログ出力して終了 |
-| -401〜-431 | サーバーエラー | リトライまたは終了 |
-| -504 | サーバーメンテナンス中 | 待機して再試行 |
+| return_code | 意味                    | 対処                     |
+| ----------- | ----------------------- | ------------------------ |
+| >= 0        | 成功                    | 正常処理                 |
+| -1          | 該当データなし          | スキップ                 |
+| -111        | dataspec パラメータ不正 | ログ出力して終了         |
+| -114        | key パラメータ不正      | ログ出力してスキップ     |
+| -201        | JVInit 未実行           | JVInit を実行して再試行  |
+| -202        | 前回の JVClose 未実行   | JVClose を実行して再試行 |
+| -301〜-303  | 認証エラー              | ログ出力して終了         |
+| -401〜-431  | サーバーエラー          | リトライまたは終了       |
+| -504        | サーバーメンテナンス中  | 待機して再試行           |
 
 ### 8.2 Fail-Soft 設計
 
@@ -270,11 +270,11 @@ uv run jvstable realtime --once --log-file logs/real-time-once.log
 
 ### 8.3 リトライ設計
 
-| エラー種別 | リトライ回数 | 待機時間 | 失敗時の挙動 |
-|-----------|------------|---------|-------------|
-| JV-Link 接続エラー | 3 回 | 10 秒 | スキップして次レースへ |
-| DB 接続エラー | 3 回 | 10 秒 | プロセス終了 |
-| 1 レース取得失敗 | — | — | ログ記録して次レースへ |
+| エラー種別         | リトライ回数 | 待機時間 | 失敗時の挙動           |
+| ------------------ | ------------ | -------- | ---------------------- |
+| JV-Link 接続エラー | 3 回         | 10 秒    | スキップして次レースへ |
+| DB 接続エラー      | 3 回         | 10 秒    | プロセス終了           |
+| 1 レース取得失敗   | —            | —        | ログ記録して次レースへ |
 
 ---
 
@@ -282,16 +282,16 @@ uv run jvstable realtime --once --log-file logs/real-time-once.log
 
 速報系レコードのパーサ・ローダーは既に実装済みである。
 
-| モジュール | 対象レコード |
-|-----------|-------------|
-| `parsers/races.py` | RA, SE |
-| `loaders/races.py` | races, race_entries |
-| `parsers/odds.py` | O1〜O4, H1, HR |
-| `loaders/odds.py` | odds, odds_win_history, payouts |
-| `parsers/speed_report.py` | WH, WE, AV, JC, TC, CC |
-| `loaders/speed_report.py` | race_entries, races |
-| `parsers/mining.py` | DM, TM |
-| `loaders/mining.py` | dm_mining_predictions, tm_mining_predictions |
+| モジュール                | 対象レコード                                 |
+| ------------------------- | -------------------------------------------- |
+| `parsers/races.py`        | RA, SE                                       |
+| `loaders/races.py`        | races, race_entries                          |
+| `parsers/odds.py`         | O1〜O4, H1, HR                               |
+| `loaders/odds.py`         | odds, odds_win_history, payouts              |
+| `parsers/speed_report.py` | WH, WE, AV, JC, TC, CC                       |
+| `loaders/speed_report.py` | race_entries, races                          |
+| `parsers/mining.py`       | DM, TM                                       |
+| `loaders/mining.py`       | dm_mining_predictions, tm_mining_predictions |
 
 ---
 

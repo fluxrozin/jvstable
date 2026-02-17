@@ -37,7 +37,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 ml = [
-    "google-genai>=1.63.0",
+    "openai>=1.82.0",
     "pgvector>=0.4.2",
     "sentence-transformers>=4.0.0",
 ]
@@ -82,13 +82,14 @@ markers = [
 ]
 addopts = [
     "-n", "auto",              # pytest-xdist: 並列実行
-    "--dist", "worksteal",     # pytest-xdist: ワークスティール分散
+    "--dist", "loadgroup",     # pytest-xdist: グループ分散（integration テストを 1 ワーカーに集約）
     "--strict-markers",        # 未登録マーカーをエラーにする
     "--tb=short",              # トレースバックを短縮表示
 ]
 # pytest-timeout: ハングしたテストを強制終了
 timeout = 30
 timeout_method = "thread"
+timeout_func_only = true
 
 [tool.coverage.run]
 source = ["src/jvstable"]

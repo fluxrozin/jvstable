@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from ..browser import BrowserManager, goto_with_retry, wait_and_click, wait_and_fill
+from ..browser import BrowserManager, goto_with_retry
 
 if TYPE_CHECKING:
     from datetime import date
@@ -99,10 +99,14 @@ class NkCommentEntry:
     """netkeiba 厩舎コメントエントリー.
 
     1 頭分の厩舎コメントと評価。race_entries_extra テーブルの
-    ``nk_stable_comment`` / ``nk_stable_evaluation`` に保存する。
+    ``nk_stable_comment`` / ``nk_stable_comment_extracted`` /
+    ``nk_stable_evaluation`` に保存する。
 
     ``nk_stable_comment`` は記者の質問（dt）と回答（dd）を連結した文字列で、
     回答部分の先頭に ``A　`` を付与する。
+
+    ``nk_stable_comment_extracted`` は ``<dd>`` 要素のテキストから
+    ``<span>`` 要素（話者名など）を除外した純粋なコメントテキストである。
 
     ``nk_stable_evaluation`` は ◎ / ○ / △ のいずれか。
     """
@@ -110,6 +114,7 @@ class NkCommentEntry:
     race_id: str
     horse_number: int
     nk_stable_comment: str | None
+    nk_stable_comment_extracted: str | None
     nk_stable_evaluation: str | None
 
 
@@ -176,51 +181,53 @@ class NetkeibaScraper:
     async def _check_session_valid(self) -> bool:
         """保存済みセッションが有効か確認する.
 
-        マイページにアクセスし、ログインページへリダイレクトされるかで判定する。
+        セッションファイルが存在する場合、netkeiba のページにアクセスし
+        ナビゲーション内のリンクで判定する。
+
+        - 「ログイン」リンクがある → 未ログイン（セッション無効）
+        - 「ログアウト」リンクがある → ログイン済み（セッション有効）
+
         有効な場合はページを self._page に保持する。
 
         Returns:
             セッションが有効な場合は True
         """
+        # セッション保存先が未設定 → 検証不要
         if self.browser.config.storage_state_dir is None:
+            return False
+
+        # セッションファイルが存在しない → 検証不要
+        state_path = self.browser._storage_state_path
+        if state_path is None or not state_path.exists():
+            logger.debug("セッションファイルが存在しない → セッション検証をスキップ")
             return False
 
         page = None
         try:
             page = await self.browser.new_page(stealth=True)
             await page.goto(
-                NETKEIBA_MYPAGE_URL,
+                NETKEIBA_BASE_URL,
                 wait_until="load",
                 timeout=15000,
             )
 
-            current_url = page.url
-
-            # ログインページにリダイレクトされた場合はセッション無効
-            if (
-                "pid=login" in current_url
-                or "regist.netkeiba.com/account" in current_url
-            ):
-                logger.debug(
-                    "マイページからログインページにリダイレクト: セッション無効"
-                )
+            # 「ログイン」リンクがある → 未ログイン
+            login_link = await page.query_selector(
+                'a[href*="pid=login"], a:has-text("ログイン")'
+            )
+            if login_link:
+                logger.debug("「ログイン」リンクを検出 → セッション無効")
                 await page.close()
                 return False
 
-            # ログイン済みの指標を確認
-            logout_link = await page.query_selector(
-                'a[href*="logout"], a:has-text("ログアウト")'
-            )
-            mypage_link = await page.query_selector(
-                'a[href*="my.netkeiba.com"], a[href*="mypage"],'
-                ' a:has-text("マイページ")'
-            )
+            # 「ログイン」リンクが存在しない → セッション有効
+            # netkeiba ではログイン後「アカウント」が表示され
+            # 「ログアウト」はドロップダウン内に隠れるため、
+            # 「ログイン」リンクの不在をもって有効と判定する。
+            logger.debug("「ログイン」リンクなし → セッション有効")
+            self._page = page
+            return True
 
-            if logout_link or mypage_link or "netkeiba.com" in current_url:
-                self._page = page
-                return True
-
-            await page.close()
         except Exception:
             logger.debug("セッション検証中にエラー（無視して通常ログインへ）")
             if page is not None:
@@ -266,76 +273,138 @@ class NetkeibaScraper:
             # ログインページに移動
             await self._page.goto(NETKEIBA_LOGIN_URL, wait_until="load")
             await self._wait_rate_limit()
+            logger.debug("ログインページ読み込み完了: URL=%s", self._page.url)
 
-            # ログインフォームに入力
-            # netkeibaのログインフォームセレクター
-            # 注: セレクターはサイトの変更により更新が必要になる場合がある
-            await wait_and_fill(
-                self._page,
-                'input[name="login_id"]',
+            # フォームの action/method を確認（デバッグ用）
+            form_el = await self._page.query_selector("form")
+            if form_el:
+                form_action = await form_el.get_attribute("action") or "(なし)"
+                form_method = await form_el.get_attribute("method") or "(なし)"
+                logger.debug(
+                    "フォーム属性: action=%s, method=%s", form_action, form_method
+                )
+            else:
+                logger.debug("form 要素が見つからない")
+
+            # 認証情報の確認（ユーザー名のみ表示）
+            logger.debug(
+                "認証情報: username=%s, password長=%d",
                 self.credentials.username,
-            )
-            await wait_and_fill(
-                self._page,
-                'input[name="pswd"]',
-                self.credentials.password,
+                len(self.credentials.password),
             )
 
-            # ログインボタンをクリック
-            await wait_and_click(
-                self._page, 'input[type="submit"], button[type="submit"]'
+            # reCAPTCHA / hCaptcha の検出
+            captcha = await self._page.query_selector(
+                'iframe[src*="recaptcha"], iframe[src*="hcaptcha"],'
+                " .g-recaptcha, .h-captcha, [data-sitekey]"
             )
-
-            # ログイン完了を待機
-            await self._page.wait_for_load_state("load")
-            await self._wait_rate_limit()
-
-            # ログイン成功の確認
-            current_url = self._page.url
-
-            # 方法1: ログインページから離脱していれば成功
-            # ログイン後は db.netkeiba.com や my.netkeiba.com 等へリダイレクトされる
-            is_still_on_login = "regist.netkeiba.com/account" in current_url
-
-            # 方法2: ログアウトリンクの存在
-            logout_link = await self._page.query_selector(
-                'a[href*="logout"], .logout, #logout'
-            )
-
-            # 方法3: netkeiba.com のサブドメインにいる
-            is_on_netkeiba = "netkeiba.com" in current_url
-
-            if (not is_still_on_login and is_on_netkeiba) or logout_link:
-                self._logged_in = True
-                # セッション状態を保存
-                await self.browser.save_storage_state()
-                logger.info(
-                    "netkeibaログイン成功（セッション保存済み）: URL=%s",
-                    current_url,
+            if captcha:
+                logger.error(
+                    "CAPTCHA が検出された → 自動ログイン不可。"
+                    "ブラウザで手動ログインしてセッションを保存すること"
                 )
-                return LoginResult(
-                    success=True,
-                    message="ログイン成功",
-                    username=self.credentials.username,
-                )
-
-            # ログインページに留まっている場合はエラーメッセージを確認
-            error_element = await self._page.query_selector(
-                ".error, .errMsg, .login-error"
-            )
-            if error_element:
-                error_text = await error_element.text_content()
-                logger.error("netkeibaログイン失敗: %s", error_text)
                 return LoginResult(
                     success=False,
-                    message=f"ログイン失敗: {error_text}",
+                    message="CAPTCHA が検出された（手動ログインが必要）",
                 )
 
-            # 不明なエラー
-            logger.warning("netkeibaログイン結果不明: URL=%s", current_url)
+            # ログインフォームのフィールドを検出
+            # 注: セレクターはサイトの変更により更新が必要になる場合がある
+            login_id_field = await self._page.query_selector('input[name="login_id"]')
+            pswd_field = await self._page.query_selector('input[name="pswd"]')
+
+            if not login_id_field or not pswd_field:
+                # フォールバック: type 属性で検索
+                login_id_field = login_id_field or await self._page.query_selector(
+                    'input[type="email"], input[type="text"][autocomplete="username"]'
+                )
+                pswd_field = pswd_field or await self._page.query_selector(
+                    'input[type="password"]'
+                )
+                logger.debug(
+                    "フォームフィールド検出（フォールバック）: login_id=%s, pswd=%s",
+                    login_id_field is not None,
+                    pswd_field is not None,
+                )
+
+            if not login_id_field or not pswd_field:
+                logger.error(
+                    "ログインフォームのフィールドが見つからない: "
+                    "login_id=%s, pswd=%s, URL=%s",
+                    login_id_field is not None,
+                    pswd_field is not None,
+                    self._page.url,
+                )
+                return LoginResult(
+                    success=False,
+                    message="ログインフォームのフィールドが見つからない",
+                )
+
+            # フォームに入力（click → type でイベントを確実に発火させる）
+            await login_id_field.click()
+            await login_id_field.fill("")
+            await login_id_field.type(self.credentials.username)
+            logger.debug("ログインID入力完了")
+
+            await pswd_field.click()
+            await pswd_field.fill("")
+            await pswd_field.type(self.credentials.password)
+            logger.debug("パスワード入力完了")
+
+            # パスワードフィールドで Enter を押してログインフォームを送信する。
+            # ページ上に複数の form が存在し、submit ボタンのセレクターが
+            # 検索フォームのボタンを誤って拾う問題を回避するため、
+            # フォーカス中のフィールドが属するフォームを直接送信する。
+            async with self._page.expect_navigation(wait_until="load", timeout=15000):
+                await pswd_field.press("Enter")
+            logger.debug("ログインフォーム送信（Enter キー）")
+
+            await self._wait_rate_limit()
+            logger.debug("ログインフォーム送信後: URL=%s", self._page.url)
+
+            # ページのテキスト内容を取得（デバッグ用、先頭500文字）
+            try:
+                body_text = await self._page.inner_text("body")
+                logger.debug("送信後ページ内容（先頭500文字）: %s", body_text[:500])
+            except Exception:
+                logger.debug("ページ内容の取得に失敗")
+
+            # ログイン成功の確認（ページ上のリンクで判定）
+            current_url = self._page.url
+
+            # 「ログイン」リンクがある → ログインできていない
+            login_link = await self._page.query_selector(
+                'a[href*="pid=login"], a:has-text("ログイン")'
+            )
+            if login_link:
+                # エラーメッセージがあれば表示
+                error_element = await self._page.query_selector(
+                    ".error, .errMsg, .login-error"
+                )
+                error_text = ""
+                if error_element:
+                    error_text = (await error_element.text_content()) or ""
+                msg = error_text or f"ログインリンクが残存: {current_url}"
+                logger.error("netkeibaログイン失敗: %s", msg)
+                return LoginResult(
+                    success=False,
+                    message=f"ログイン失敗: {msg}",
+                )
+
+            # 「ログイン」リンクが存在しない → ログイン成功
+            # netkeiba ではログイン後「アカウント」リンクが表示され
+            # 「ログアウト」はドロップダウン内に隠れるため、
+            # 「ログイン」リンクの不在をもって成功と判定する。
+            self._logged_in = True
+            await self.browser.save_storage_state()
+            logger.info(
+                "netkeibaログイン成功（セッション保存済み）: URL=%s",
+                current_url,
+            )
             return LoginResult(
-                success=False,
-                message=f"ログイン結果を確認できない: {current_url}",
+                success=True,
+                message="ログイン成功",
+                username=self.credentials.username,
             )
 
         except Exception as e:
@@ -623,6 +692,7 @@ class NetkeibaScraper:
 
             # コメントを取得
             comment: str | None = None
+            comment_extracted: str | None = None
             comment_cell = tr.find("dl", class_="Comment_Cell")
             if comment_cell:
                 dt = comment_cell.find("dt")
@@ -631,6 +701,20 @@ class NetkeibaScraper:
                 dd_text = dd.get_text(strip=True) if dd else ""
                 if dt_text or dd_text:
                     comment = f"{dt_text}\nA　{dd_text}" if dd_text else dt_text
+
+                # nk_stable_comment_extracted: dd 要素から span を除外したテキスト
+                if dd is not None:
+                    from bs4 import NavigableString
+
+                    parts: list[str] = []
+                    for child in dd.children:
+                        if isinstance(child, NavigableString):
+                            parts.append(str(child))
+                        elif child.name != "span":
+                            parts.append(child.get_text())
+                    extracted = "".join(parts).strip()
+                    if extracted:
+                        comment_extracted = extracted
 
             # 評価を取得
             evaluation: str | None = None
@@ -662,6 +746,7 @@ class NetkeibaScraper:
                     race_id=race_id,
                     horse_number=horse_number,
                     nk_stable_comment=comment,
+                    nk_stable_comment_extracted=comment_extracted,
                     nk_stable_evaluation=evaluation,
                 )
             )

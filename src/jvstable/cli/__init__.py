@@ -20,6 +20,7 @@ from .analyze_comments import analyze_comments
 from .audit import check_integrity_cmd, link_postponed_cmd
 from .check_stubs import check_stubs_cmd
 from .embed_comments import embed_comments
+from .extract_comments import extract_comments
 from .init_db import init_db
 from .scrape import scrape
 from .seed import (
@@ -50,6 +51,7 @@ __all__ = [
     "scrape",
     "analyze_comments",
     "embed_comments",
+    "extract_comments",
     "seed_code_masters_cmd",
     "seed_courses_cmd",
     "refresh_pedigree_cmd",
@@ -435,10 +437,55 @@ def main() -> None:
             ),
         )
 
+    # extract-commentsコマンド
+    extract_parser = subparsers.add_parser(
+        "extract-comments",
+        help="kb_stable_comment からプレフィックスを除去して kb_stable_comment_extracted に格納する",
+    )
+    extract_parser.add_argument(
+        "--race-id",
+        default=None,
+        help="特定レースのみ処理（YYYYMMDDJJRR 形式）",
+    )
+    extract_parser.add_argument(
+        "--start-date",
+        default=None,
+        help="開始日（YYYY-MM-DD 形式）。省略時は実行日の3日前",
+    )
+    extract_parser.add_argument(
+        "--end-date",
+        default=None,
+        help="終了日（YYYY-MM-DD 形式）。省略時は実行日の3日後",
+    )
+    extract_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="処理済みレースも含めて強制的に再処理する（既存結果を上書き）",
+    )
+    extract_parser.add_argument(
+        "--log-file",
+        default="logs/extract-comments.log",
+        help="ログ出力先ファイルパス（既定: logs/extract-comments.log）",
+    )
+    extract_parser.set_defaults(
+        func=lambda args: extract_comments(
+            race_id=getattr(args, "race_id", None),
+            start_date=getattr(args, "start_date", None),
+            end_date=getattr(args, "end_date", None),
+            force=getattr(args, "force", False),
+            log_file=getattr(args, "log_file", None),
+        ),
+    )
+
     # analyze-commentsコマンド
     analyze_parser = subparsers.add_parser(
         "analyze-comments",
         help="コメントを LLM で構造化して race_comments_features に格納する",
+    )
+    analyze_parser.add_argument(
+        "--batch",
+        action="store_true",
+        help="Batch API で処理する（初回バックフィル / 再生成用、コスト 50%% OFF）。--race-id とは併用不可",
     )
     analyze_parser.add_argument(
         "--race-id",
@@ -452,15 +499,24 @@ def main() -> None:
         help="特定カラムのみ処理（省略時は全カラム）",
     )
     analyze_parser.add_argument(
-        "--from",
-        dest="backfill_from",
+        "--start-date",
         default=None,
-        help="バックフィル開始日（YYYY-MM-DD 形式）。指定時は該当日以降の未処理分を対象とする",
+        help="開始日（YYYY-MM-DD 形式）。省略時は実行日の3日前",
+    )
+    analyze_parser.add_argument(
+        "--end-date",
+        default=None,
+        help="終了日（YYYY-MM-DD 形式）。省略時は実行日の3日後",
     )
     analyze_parser.add_argument(
         "--prompt-version",
         default=None,
         help="プロンプトバージョン（省略時はデフォルト）",
+    )
+    analyze_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="処理済みレースも含めて強制的に再処理する（既存結果を上書き）",
     )
     analyze_parser.add_argument(
         "--dry-run",
@@ -476,9 +532,12 @@ def main() -> None:
         func=lambda args: analyze_comments(
             race_id=getattr(args, "race_id", None),
             target_column=getattr(args, "target_column", None),
-            backfill_from=getattr(args, "backfill_from", None),
+            start_date=getattr(args, "start_date", None),
+            end_date=getattr(args, "end_date", None),
             prompt_version=getattr(args, "prompt_version", None),
+            force=getattr(args, "force", False),
             dry_run=getattr(args, "dry_run", False),
+            batch=getattr(args, "batch", False),
             log_file=getattr(args, "log_file", None),
         ),
     )
@@ -496,8 +555,8 @@ def main() -> None:
     embed_parser.add_argument(
         "--target-column",
         choices=[
-            "kb_stable_comment",
-            "nk_stable_comment",
+            "kb_stable_comment_extracted",
+            "nk_stable_comment_extracted",
             "kb_training_analysis",
             "kb_training_brief",
             "nk_training_brief",
@@ -506,10 +565,19 @@ def main() -> None:
         help="特定カラムのみ処理（省略時は全 5 カラム）",
     )
     embed_parser.add_argument(
-        "--from",
-        dest="backfill_from",
+        "--start-date",
         default=None,
-        help="バックフィル開始日（YYYY-MM-DD 形式）。指定時は該当日以降の未処理分を対象とする",
+        help="開始日（YYYY-MM-DD 形式）。省略時は実行日の3日前",
+    )
+    embed_parser.add_argument(
+        "--end-date",
+        default=None,
+        help="終了日（YYYY-MM-DD 形式）。省略時は実行日の3日後",
+    )
+    embed_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="処理済みレースも含めて強制的に再処理する（既存結果を上書き）",
     )
     embed_parser.add_argument(
         "--log-file",
@@ -520,7 +588,9 @@ def main() -> None:
         func=lambda args: embed_comments(
             race_id=getattr(args, "race_id", None),
             target_column=getattr(args, "target_column", None),
-            backfill_from=getattr(args, "backfill_from", None),
+            start_date=getattr(args, "start_date", None),
+            end_date=getattr(args, "end_date", None),
+            force=getattr(args, "force", False),
             log_file=getattr(args, "log_file", None),
         ),
     )
@@ -552,6 +622,11 @@ def main() -> None:
         help="未取得分のみ対象とする（既定は既取得分も含めて強制上書き）",
     )
     scrape_parser.add_argument(
+        "--skip-vpn",
+        action="store_true",
+        help="VPN 接続をスキップする（ローカル開発時向け。環境変数 SCRAPE_SKIP_VPN=1 と同等）",
+    )
+    scrape_parser.add_argument(
         "--no-headless",
         action="store_true",
         help="ブラウザを表示する（ローカル開発時に目視確認用）",
@@ -567,6 +642,7 @@ def main() -> None:
             start_date=getattr(args, "start_date", None),
             end_date=getattr(args, "end_date", None),
             no_force=getattr(args, "no_force", False),
+            skip_vpn=getattr(args, "skip_vpn", False),
             log_file=getattr(args, "log_file", None),
             headless=not getattr(args, "no_headless", False),
         ),

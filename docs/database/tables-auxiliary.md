@@ -35,13 +35,13 @@ CREATE TABLE pedigree_closure (
     ancestor_cd VARCHAR(10) NOT NULL,    -- 祖先馬コード
     descendant_cd VARCHAR(10) NOT NULL,  -- 子孫馬コード
     generation INTEGER NOT NULL,         -- 世代数（1=親, 2=祖父母, ..., 5=5代前）
-    
+
     -- 検索効率化のための冗長フィールド
     ancestor_name VARCHAR(100),
     descendant_name VARCHAR(100),
-    
+
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    
+
     PRIMARY KEY (ancestor_cd, descendant_cd, generation)
 );
 ```
@@ -75,12 +75,12 @@ CREATE TABLE pedigree_closure (
 
 **再構築の劇的高速化方策**（実装済みまたは検討案）:
 
-| 方策 | 効果 | 備考 |
-|------|------|------|
-| **再帰 CTE 廃止・世代別 INSERT** | 大 | 再帰 CTE をやめ、1〜3 代は horses の非正規化カラムから直接 INSERT、4・5 代は「前世代 × horses」の単純 JOIN で INSERT。プランナがインデックスを効かせやすく、メモリも抑えられる。 |
-| **work_mem の増加** | 中 | `SET LOCAL work_mem = '512MB'` などで GROUP BY / ハッシュ結合のディスク溢出を抑制。 |
-| **breeding_horses の正規化インデックス** | 小〜中 | `idx_breeding_horses_horse_cd_norm` を追加し、4・5 代拡張時の JOIN をインデックス検索にできるようにする。 |
-| **UNLOGGED 化（手順内のみ）** | 大（I/O 削減） | 再構築中だけ `pedigree_closure` を UNLOGGED にし、完了後に LOGGED に戻す。クラッシュ時は閉包を再構築する前提で WAL と I/O を削減。 |
+| 方策                                     | 効果           | 備考                                                                                                                                                                             |
+| ---------------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **再帰 CTE 廃止・世代別 INSERT**         | 大             | 再帰 CTE をやめ、1〜3 代は horses の非正規化カラムから直接 INSERT、4・5 代は「前世代 × horses」の単純 JOIN で INSERT。プランナがインデックスを効かせやすく、メモリも抑えられる。 |
+| **work_mem の増加**                      | 中             | `SET LOCAL work_mem = '512MB'` などで GROUP BY / ハッシュ結合のディスク溢出を抑制。                                                                                              |
+| **breeding_horses の正規化インデックス** | 小〜中         | `idx_breeding_horses_horse_cd_norm` を追加し、4・5 代拡張時の JOIN をインデックス検索にできるようにする。                                                                        |
+| **UNLOGGED 化（手順内のみ）**            | 大（I/O 削減） | 再構築中だけ `pedigree_closure` を UNLOGGED にし、完了後に LOGGED に戻す。クラッシュ時は閉包を再構築する前提で WAL と I/O を削減。                                               |
 
 上記のうち「再帰 CTE 廃止・世代別 INSERT」を採用した実装が `schemas/init.sql` の `refresh_pedigree_closure` である。
 
@@ -110,6 +110,7 @@ CREATE TABLE pedigree_closure (
 3. **`breeding_horses.horse_cd` も非ユニーク**: `horse_cd = '0000000000'` が 86,000 件以上あり、gen-3 の `ancestor_cd = '0000000000'`（15,000 件以上）とのクロスプロダクトで爆発する
 
 これに対し、`breeding_horses.breeding_reg_no`（PK）は：
+
 - **ユニーク**: 1 行しかマッチしないため爆発しない
 - **形式一致**: `ancestor_cd`（繁殖登録番号）と同じ形式なので正しく JOIN できる
 - **`'0000000000'` フィルタ**: プロシージャで明示的に除外する
@@ -152,9 +153,9 @@ JV-Data の **HN**（繁殖馬マスタ、レコード種別 HN / JV_HN_HANSYOKU
 
 ### JV-Data 対応
 
-| 仕様 | レコード種別 | 構造体 | 主な項目 |
-|------|-------------|--------|----------|
-| １８．繁殖馬マスタ | HN (251B) | JV_HN_HANSYOKU | 繁殖登録番号(キー)、血統登録番号、馬名、馬名カナ、馬名英字、生年、性別コード、毛色コード、繁殖馬持込区分、輸入年、産地名、父馬繁殖登録番号、母馬繁殖登録番号 |
+| 仕様               | レコード種別 | 構造体         | 主な項目                                                                                                                                                     |
+| ------------------ | ------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| １８．繁殖馬マスタ | HN (251B)    | JV_HN_HANSYOKU | 繁殖登録番号(キー)、血統登録番号、馬名、馬名カナ、馬名英字、生年、性別コード、毛色コード、繁殖馬持込区分、輸入年、産地名、父馬繁殖登録番号、母馬繁殖登録番号 |
 
 ### テーブル定義
 
@@ -198,10 +199,10 @@ JV-Data 仕様（HN 項番6）では、血統登録番号の**初期値**は `0`
 
 SK は**現行では未実装**。HN は上記のとおり pedigree フェーズで BLDN から取得し `breeding_horses` に投入している。以下は SK や UM に依存しない構成を検討する場合の参照用である。
 
-| 仕様 | レコード種別 | 主な項目 | 閉包への使われ方 |
-|------|-------------|----------|------------------|
-| １８．繁殖馬マスタ | HN (251B) | 繁殖登録番号(キー)、血統登録番号、父馬繁殖登録番号、母馬繁殖登録番号 | 繁殖登録番号↔血統登録番号の対応。親子は「父馬/母馬 繁殖登録番号」をHNで血統登録番号に変換して (ancestor_cd, descendant_cd, 1) を生成。HNのみで再帰すれば5代まで構築可能。 |
-| １９．産駒マスタ | SK (208B) | 血統登録番号(キー)、3代血統 繁殖登録番号(14繰返×10B) | 血統登録番号=子孫、14位置=父・母・父父・父母・母父・母母・…・母母母。各位置の繁殖登録番号をHNで血統登録番号に変換し、(ancestor_cd, descendant_cd, generation) を生成。SKからは**3代**まで一括取得可能。 |
+| 仕様               | レコード種別 | 主な項目                                                             | 閉包への使われ方                                                                                                                                                                                        |
+| ------------------ | ------------ | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| １８．繁殖馬マスタ | HN (251B)    | 繁殖登録番号(キー)、血統登録番号、父馬繁殖登録番号、母馬繁殖登録番号 | 繁殖登録番号↔血統登録番号の対応。親子は「父馬/母馬 繁殖登録番号」をHNで血統登録番号に変換して (ancestor_cd, descendant_cd, 1) を生成。HNのみで再帰すれば5代まで構築可能。                               |
+| １９．産駒マスタ   | SK (208B)    | 血統登録番号(キー)、3代血統 繁殖登録番号(14繰返×10B)                 | 血統登録番号=子孫、14位置=父・母・父父・父母・母父・母母・…・母母母。各位置の繁殖登録番号をHNで血統登録番号に変換し、(ancestor_cd, descendant_cd, generation) を生成。SKからは**3代**まで一括取得可能。 |
 
 **対応関係の要点**
 
@@ -230,31 +231,31 @@ CREATE TABLE training_records (
     training_time VARCHAR(4),
     training_timestamp TIMESTAMP WITH TIME ZONE,
     training_center_type VARCHAR(1),    -- トレセン区分（0:美浦, 1:栗東）
-    
+
     -- コース情報
     training_course_cd VARCHAR(1),      -- 調教コース（0～4、JV-Data Course）
     course_type VARCHAR(10) NOT NULL,   -- 坂路, ウッド, ダート等
     track_direction VARCHAR(1),
     track_condition VARCHAR(1),  -- 調教馬場状態（JV ChokyoBaba）
-    
+
     -- タイム情報（JSONB）
     lap_times JSONB,
     furlong_4_time VARCHAR(4),
     lap_1_time VARCHAR(3),
-    
+
     -- 調教評価
     evaluation_rank VARCHAR(2),
     training_comment TEXT,
-    
+
     -- 出走レースID（推定。JV にないため refresh_training_record_race_ids で race_entries から対応付け）
     race_id VARCHAR(12),
-    
+
     -- メタデータ
     jv_created_date DATE,                -- JV-Dataデータ作成年月日（yyyymmdd形式）
     source_type VARCHAR(10),
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    
+
     PRIMARY KEY (id, training_date),
     UNIQUE(horse_cd, training_date, training_time, course_type, training_course_cd)
 ) PARTITION BY RANGE (training_date);
@@ -305,15 +306,15 @@ CREATE TABLE training_records (
 
 ### テーブル概要
 
-| 項目 | 値 |
-|------|-----|
-| テーブル名 | race_entry_stats |
-| JV-Data対応 | JV_CK_CHAKU |
-| 主キー | (id, race_date) |
-| ユニーク制約 | (race_id, horse_cd, race_date) |
-| 外部キー | race_id → races(race_id) |
+| 項目           | 値                                               |
+| -------------- | ------------------------------------------------ |
+| テーブル名     | race_entry_stats                                 |
+| JV-Data対応    | JV_CK_CHAKU                                      |
+| 主キー         | (id, race_date)                                  |
+| ユニーク制約   | (race_id, horse_cd, race_date)                   |
+| 外部キー       | race_id → races(race_id)                         |
 | パーティション | 年単位（race_date）、pg_partman 管理、2004年開始 |
-| カラム数 | 約370 |
+| カラム数       | 約370                                            |
 
 ### カラム構成
 
@@ -347,21 +348,21 @@ ETL処理中のエラーやデータ品質問題を記録する。Fail-Soft設�
 ```sql
 CREATE TABLE error_logs (
     id BIGSERIAL PRIMARY KEY,
-    
+
     -- エラー発生源
     process_name VARCHAR(50) NOT NULL,
     error_type VARCHAR(50) NOT NULL,
     severity_level VARCHAR(10) DEFAULT 'ERROR',
-    
+
     -- エラー詳細
     error_message TEXT NOT NULL,
     stack_trace TEXT,
-    
+
     -- データコンテキスト
     source_table VARCHAR(50),
     source_record_id VARCHAR(100),
     error_data JSONB,
-    
+
     -- 時刻
     occurred_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     resolved_at TIMESTAMP WITH TIME ZONE,
@@ -380,14 +381,14 @@ CREATE TABLE error_logs (
 ```sql
 CREATE TABLE audit_logs (
     id BIGSERIAL PRIMARY KEY,
-    
+
     table_name VARCHAR(50) NOT NULL,
     record_id VARCHAR(100) NOT NULL,
     operation VARCHAR(10) NOT NULL,    -- 'INSERT', 'UPDATE', 'DELETE'
-    
+
     old_values JSONB,
     new_values JSONB,
-    
+
     changed_by VARCHAR(50),
     changed_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
@@ -409,28 +410,28 @@ JV-Data の **DM**（タイム型データマイニング予想、レコード�
 
 ### JV-Data 対応
 
-| 仕様 | レコード種別 | 構造体 | 主な項目 |
-|------|-------------|--------|----------|
-| ２８．タイム型データマイニング予想 | DM (303B) | JV_DM_INFO | レコードヘッダー、RACE_ID、データ作成時分、&lt;マイニング予想&gt; 18件（馬番・予想走破タイム・予想誤差＋／－） |
+| 仕様                               | レコード種別 | 構造体     | 主な項目                                                                                                       |
+| ---------------------------------- | ------------ | ---------- | -------------------------------------------------------------------------------------------------------------- |
+| ２８．タイム型データマイニング予想 | DM (303B)    | JV_DM_INFO | レコードヘッダー、RACE_ID、データ作成時分、&lt;マイニング予想&gt; 18件（馬番・予想走破タイム・予想誤差＋／－） |
 
 ```sql
 CREATE TABLE dm_mining_predictions (
     race_id VARCHAR(12) NOT NULL REFERENCES races(race_id),
     horse_number SMALLINT NOT NULL,          -- 馬番（01～18）
     prediction_phase VARCHAR(1) NOT NULL,         -- データ区分（1:前日 2:当日 3:直前 7:成績 0:削除）
-    
+
     -- タイム型マイニング予想（JV DM_INFO 由来）
     dm_time VARCHAR(5),                      -- 予想走破タイム（9分99秒99形式）
     dm_error_plus VARCHAR(4),               -- 予想誤差(信頼度)＋（99秒99で設定）
     dm_error_minus VARCHAR(4),              -- 予想誤差(信頼度)－（99秒99で設定）
-    
+
     -- データ作成情報
     made_date DATE,                         -- データ作成年月日（yyyymmdd）
     made_hm VARCHAR(4),                     -- データ作成時分（HHMM）
-    
+
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    
+
     PRIMARY KEY (race_id, horse_number, prediction_phase)
 );
 ```
@@ -457,26 +458,26 @@ JV-Data の **TM**（対戦型データマイニング予想、レコード種�
 
 ### JV-Data 対応
 
-| 仕様 | レコード種別 | 構造体 | 主な項目 |
-|------|-------------|--------|----------|
-| ２９．対戦型データマイニング予想 | TM (141B) | JV_TM_INFO | レコードヘッダー、RACE_ID、データ作成時分、&lt;マイニング予想&gt; 18件（馬番・予測スコア） |
+| 仕様                             | レコード種別 | 構造体     | 主な項目                                                                                   |
+| -------------------------------- | ------------ | ---------- | ------------------------------------------------------------------------------------------ |
+| ２９．対戦型データマイニング予想 | TM (141B)    | JV_TM_INFO | レコードヘッダー、RACE_ID、データ作成時分、&lt;マイニング予想&gt; 18件（馬番・予測スコア） |
 
 ```sql
 CREATE TABLE tm_mining_predictions (
     race_id VARCHAR(12) NOT NULL REFERENCES races(race_id),
     horse_number SMALLINT NOT NULL,          -- 馬番（01～18）
     prediction_phase VARCHAR(1) NOT NULL,         -- データ区分（1:前日 2:当日 3:直前 7:成績 0:削除）
-    
+
     -- 対戦型マイニング予想（JV TM_INFO 由来）
     tm_score VARCHAR(5),                     -- 予測スコア（000.0～100.0、右から1バイト目を小数点第1位）
-    
+
     -- データ作成情報
     made_date DATE,                         -- データ作成年月日（yyyymmdd）
     made_hm VARCHAR(4),                     -- データ作成時分（HHMM）
-    
+
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    
+
     PRIMARY KEY (race_id, horse_number, prediction_phase)
 );
 ```
@@ -568,7 +569,7 @@ CREATE TABLE race_comments_features (
 
     -- 分析メタデータ
     target_column VARCHAR(50) NOT NULL,       -- 分析対象カラム名（例: 'kb_stable_comment', 'nk_training_brief'）
-    llm_model VARCHAR(50) NOT NULL,           -- LLM モデル名（例: 'gemini-2.5-flash', 'gpt-4o-2024-08-06'）
+    llm_model VARCHAR(50) NOT NULL,           -- LLM モデル名（例: 'gpt-5-nano-2025-08-07'）
     prompt_version VARCHAR(20) NOT NULL DEFAULT 'v1.0', -- プロンプトバージョン
 
     -- LLM 出力（JSONB で柔軟性を確保）
@@ -595,23 +596,25 @@ CREATE TABLE race_comments_features (
 
 LLM 構造化の対象は以下の 3 カラムである。`kb_training_brief` / `nk_training_brief` は短文（5〜10文字）のため LLM 構造化のコスパが悪く、キーワードマッチまたはベクトル類似度で活用する。
 
-| `target_column` | データソース | 内容 | LLM 構造化 |
-|---|---|---|---|
-| `kb_stable_comment` | 競馬ブック | 厩舎コメント（調教コメント等の自由文） | **対象** |
-| `nk_stable_comment` | netkeiba | 厩舎コメント（質問＋回答形式） | **対象** |
-| `kb_training_analysis` | 競馬ブック | 調教解説（重賞・OP クラスのみ） | **対象** |
-| `kb_training_brief` | 競馬ブック | 調教短評（定型句 5〜10文字） | 対象外 |
-| `nk_training_brief` | netkeiba | 調教短評（定型句 5〜10文字） | 対象外 |
+| `target_column`        | データソース | 内容                                   | LLM 構造化 |
+| ---------------------- | ------------ | -------------------------------------- | ---------- |
+| `kb_stable_comment`    | 競馬ブック   | 厩舎コメント（調教コメント等の自由文） | **対象**   |
+| `nk_stable_comment`    | netkeiba     | 厩舎コメント（質問＋回答形式）         | **対象**   |
+| `kb_training_analysis` | 競馬ブック   | 調教解説（重賞・OP クラスのみ）        | **対象**   |
+| `kb_training_brief`    | 競馬ブック   | 調教短評（定型句 5〜10文字）           | 対象外     |
+| `nk_training_brief`    | netkeiba     | 調教短評（定型句 5〜10文字）           | 対象外     |
 
 ### LLM モデルの選定
 
-**Gemini 2.0 Flash** を採用する（2026年2月時点）。出力トークンがコストの 8 割を占めるため、出力単価の安さが最重要である。`response_schema` 指定により JSON スキーマ準拠の出力を強制でき、パース失敗リスクはほぼゼロである。
+**OpenAI gpt-5-nano-2025-08-07** を採用する（2026年2月時点）。本タスクは「短い日本語テキスト → 固定スキーマの JSON」という単純な分類・スコアリングであり、推論力は不要である。Structured Outputs により JSON スキーマ準拠の出力を強制でき、パース失敗リスクはほぼゼロである。Batch API を併用することで、初回バックフィルのコストを 50% に抑えられる。
 
-| モデル | Input / 1M | Output / 1M | 年間コスト（推定） | 備考 |
-|---|---|---|---|---|
-| **Gemini 2.0 Flash**（採用） | $0.10 | $0.40 | **~$8** | 低コスト・高速 |
-| GPT-4o-mini | $0.15 | $0.60 | ~$12 | 構造化出力が堅牢 |
-| Gemini 2.5 Flash | $0.30 | $2.50 | ~$44 | 推論力は不要でオーバースペック |
+| モデル                              | Input / 1M | Output / 1M | 年間コスト（推定） | 備考                                 |
+| ----------------------------------- | ---------- | ----------- | ------------------ | ------------------------------------ |
+| **gpt-5-nano（通常 API）**（採用）  | $0.10      | $0.40       | **~$8**            | 日次更新用。即時レスポンス           |
+| **gpt-5-nano（Batch API）**（採用） | $0.05      | $0.20       | —                  | 初回バックフィル / 再生成用。50% OFF |
+| Gemini 2.0 Flash                    | $0.10      | $0.40       | ~$8                | 低コスト・高速                       |
+
+日次更新は通常 API、初回バックフィルおよびプロンプト改訂時の再生成は Batch API を使用する。詳細は [../development/comment-analysis.md §3](../development/comment-analysis.md#3-構造化パイプラインllm) を参照すること。
 
 ### `analysis_result` JSONB スキーマ
 
@@ -621,19 +624,19 @@ LLM 構造化の対象は以下の 3 カラムである。`kb_training_brief` / 
 
 #### stable_comment 用（kb_stable_comment / nk_stable_comment 共通、v1.1: 11フィールド）
 
-| フィールド | 型 | 値域 | NOT NULL | 説明 |
-|---|---|---|---|---|
-| `confidence` | int | 1–5 | YES | 陣営自信度（ルーブリック準拠） |
-| `prev_excuse` | bool | true / false | YES | 前走敗因への言及有無 |
-| `prev_excuse_type` | str \| null | `pace` / `position` / `interference` / `surface` / `distance` / `start` / `condition` / `other` | NO | 前走敗因の種別（`prev_excuse=false` 時は null） |
-| `improvement_expected` | bool | true / false | YES | 上積み・変わり身の期待表明 |
-| `fit_mention` | str | `positive` / `negative` / `none` | YES | 距離・コース適性への言及 |
-| `equipment_change` | bool | true / false | YES | 装具変更への言及 |
-| `temperament_concern` | bool | true / false | YES | 気性面の課題への言及 |
-| `rest_context` | str | `fresh` / `second_start` / `short_interval` / `none` | YES | 休み明け文脈 |
-| `gate_concern` | bool | true / false | YES | ゲート・発馬課題への言及 |
-| `health_concern` | bool | true / false | YES | 健康・故障懸念への言及 |
-| `body_mention` | str | `positive` / `negative` / `none` | YES | 馬体への言及 |
+| フィールド             | 型          | 値域                                                                                            | NOT NULL | 説明                                            |
+| ---------------------- | ----------- | ----------------------------------------------------------------------------------------------- | -------- | ----------------------------------------------- |
+| `confidence`           | int         | 1–5                                                                                             | YES      | 陣営自信度（ルーブリック準拠）                  |
+| `prev_excuse`          | bool        | true / false                                                                                    | YES      | 前走敗因への言及有無                            |
+| `prev_excuse_type`     | str \| null | `pace` / `position` / `interference` / `surface` / `distance` / `start` / `condition` / `other` | NO       | 前走敗因の種別（`prev_excuse=false` 時は null） |
+| `improvement_expected` | bool        | true / false                                                                                    | YES      | 上積み・変わり身の期待表明                      |
+| `fit_mention`          | str         | `positive` / `negative` / `none`                                                                | YES      | 距離・コース適性への言及                        |
+| `equipment_change`     | bool        | true / false                                                                                    | YES      | 装具変更への言及                                |
+| `temperament_concern`  | bool        | true / false                                                                                    | YES      | 気性面の課題への言及                            |
+| `rest_context`         | str         | `fresh` / `second_start` / `short_interval` / `none`                                            | YES      | 休み明け文脈                                    |
+| `gate_concern`         | bool        | true / false                                                                                    | YES      | ゲート・発馬課題への言及                        |
+| `health_concern`       | bool        | true / false                                                                                    | YES      | 健康・故障懸念への言及                          |
+| `body_mention`         | str         | `positive` / `negative` / `none`                                                                | YES      | 馬体への言及                                    |
 
 出力例:
 
@@ -655,17 +658,17 @@ LLM 構造化の対象は以下の 3 カラムである。`kb_training_brief` / 
 
 #### training_analysis 用（kb_training_analysis、v1.1: 9フィールド）
 
-| フィールド | 型 | 値域 | NOT NULL | 説明 |
-|---|---|---|---|---|
-| `overall_score` | int | 1–5 | YES | 調教総合評価（ルーブリック準拠） |
-| `fitness_trend` | str | `improving` / `stable` / `declining` | YES | 状態変化の方向 |
-| `intensity` | str | `heavy` / `moderate` / `light` | YES | 調教強度 |
-| `movement_score` | int | 1–5 | YES | 動きの質 |
-| `workmate_result` | str \| null | `ahead` / `even` / `behind` | NO | 併走結果（併走なし時は null） |
-| `workmate_level` | str \| null | `superior` / `equal` / `inferior` | NO | 併走相手の格（併走なし時は null） |
-| `response` | str \| null | `light` / `moderate` / `hard` | NO | 手応え（余裕度）（判断不能時は null） |
-| `body_condition` | str \| null | `tightened` / `normal` / `heavy` | NO | 馬体の状態（言及なし時は null） |
-| `temperament` | str \| null | `calm` / `normal` / `high` | NO | テンション・精神面（言及なし時は null） |
+| フィールド        | 型          | 値域                                 | NOT NULL | 説明                                    |
+| ----------------- | ----------- | ------------------------------------ | -------- | --------------------------------------- |
+| `overall_score`   | int         | 1–5                                  | YES      | 調教総合評価（ルーブリック準拠）        |
+| `fitness_trend`   | str         | `improving` / `stable` / `declining` | YES      | 状態変化の方向                          |
+| `intensity`       | str         | `heavy` / `moderate` / `light`       | YES      | 調教強度                                |
+| `movement_score`  | int         | 1–5                                  | YES      | 動きの質                                |
+| `workmate_result` | str \| null | `ahead` / `even` / `behind`          | NO       | 併走結果（併走なし時は null）           |
+| `workmate_level`  | str \| null | `superior` / `equal` / `inferior`    | NO       | 併走相手の格（併走なし時は null）       |
+| `response`        | str \| null | `light` / `moderate` / `hard`        | NO       | 手応え（余裕度）（判断不能時は null）   |
+| `body_condition`  | str \| null | `tightened` / `normal` / `heavy`     | NO       | 馬体の状態（言及なし時は null）         |
+| `temperament`     | str \| null | `calm` / `normal` / `high`           | NO       | テンション・精神面（言及なし時は null） |
 
 出力例:
 
@@ -738,11 +741,11 @@ CREATE TABLE race_comments_embeddings (
 
 NAS（Synology DS1823xs+, Ryzen V1780B 4C/8T, GPU なし）上でローカル CPU 推論を行う前提で選定する。
 
-| モデル | パラメータ | 次元 | メモリ | 推論速度（目安） | 位置づけ |
-|---|---|---|---|---|---|
-| **Ruri v3-70m**（推奨） | 70M | 384 | ~280 MB | ~10 ms/件 | 日本語特化・軽量。NAS で余裕で動作 |
-| multilingual-e5-small | 118M | 384 | ~450 MB | ~15 ms/件 | 多言語対応。実績豊富 |
-| Ruri v3-310m | 315M | 768 | ~1.2 GB | ~40 ms/件 | 日本語最高精度。RAM 16 GB 以上推奨 |
+| モデル                  | パラメータ | 次元 | メモリ  | 推論速度（目安） | 位置づけ                           |
+| ----------------------- | ---------- | ---- | ------- | ---------------- | ---------------------------------- |
+| **Ruri v3-70m**（推奨） | 70M        | 384  | ~280 MB | ~10 ms/件        | 日本語特化・軽量。NAS で余裕で動作 |
+| multilingual-e5-small   | 118M       | 384  | ~450 MB | ~15 ms/件        | 多言語対応。実績豊富               |
+| Ruri v3-310m            | 315M       | 768  | ~1.2 GB | ~40 ms/件        | 日本語最高精度。RAM 16 GB 以上推奨 |
 
 - **第 1 候補は Ruri v3-70m**: 名古屋大学開発の日本語特化モデルで、384 次元・70M パラメータと軽量でありながら日本語ベンチマーク（JMTEB）で高いスコアを記録している。競馬コメントは日本語テキストであるため、多言語モデルより日本語特化モデルが適切である
 - 10 年分（約 49 万件 × 5 カラム = 最大 245 万件）の全件処理は **数時間**で完了する見込みであり、NAS のバックグラウンドジョブとして夜間に実行可能である
@@ -751,11 +754,11 @@ NAS（Synology DS1823xs+, Ryzen V1780B 4C/8T, GPU なし）上でローカル CP
 
 前提: 年間 3,500 レース × 14 頭 = 49,000 件/年、10 年で 490,000 件。
 
-| シナリオ | 行数 | 純データ量 | HNSW インデックス込み |
-|---|---|---|---|
-| 全件 × 5 カラム | 2,450,000 | 4.3 GB | 6.4 GB |
-| 全件 × 3 カラム | 1,470,000 | 2.6 GB | 3.8 GB |
-| 50% × 5 カラム | 1,225,000 | 2.1 GB | 3.2 GB |
+| シナリオ        | 行数      | 純データ量 | HNSW インデックス込み |
+| --------------- | --------- | ---------- | --------------------- |
+| 全件 × 5 カラム | 2,450,000 | 4.3 GB     | 6.4 GB                |
+| 全件 × 3 カラム | 1,470,000 | 2.6 GB     | 3.8 GB                |
+| 50% × 5 カラム  | 1,225,000 | 2.1 GB     | 3.2 GB                |
 
 1 行あたり約 1.8 KB（うちベクトル 1,536 bytes = 384 次元 × 4 bytes/float）。
 

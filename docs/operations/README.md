@@ -6,17 +6,17 @@ JVStable の導入・運用に必要な手順とリファレンスを集約し�
 
 ## ドキュメント一覧
 
-| ファイル | 内容 |
-|----------|------|
-| [setup.md](setup.md) | 初回セットアップ（前提条件・依存・.env・Docker・init-db・C# ブリッジ） |
-| [commands.md](commands.md) | CLI コマンドリファレンス（全 16 コマンド・オプション・実行例） |
-| [scenarios.md](scenarios.md) | 運用シナリオ（初回構築・日次更新・障害対応） |
-| [automation.md](automation.md) | Windows 自動化（NSSM サービス・タスクスケジューラ・installer） |
-| [docker.md](docker.md) | Docker 構成（db・backups・pgadmin・scraper） |
-| [migration.md](migration.md) | Alembic マイグレーション運用 |
-| [backup.md](backup.md) | バックアップ・リカバリ |
+| ファイル                           | 内容                                                                     |
+| ---------------------------------- | ------------------------------------------------------------------------ |
+| [setup.md](setup.md)               | 初回セットアップ（前提条件・依存・.env・Docker・init-db・C# ブリッジ）   |
+| [commands.md](commands.md)         | CLI コマンドリファレンス（全 16 コマンド・オプション・実行例）           |
+| [scenarios.md](scenarios.md)       | 運用シナリオ（初回構築・日次更新・障害対応）                             |
+| [automation.md](automation.md)     | Windows 自動化（NSSM サービス・タスクスケジューラ・installer）           |
+| [docker.md](docker.md)             | Docker 構成（db・backups・pgadmin・scraper）                             |
+| [migration.md](migration.md)       | Alembic マイグレーション運用                                             |
+| [backup.md](backup.md)             | バックアップ・リカバリ                                                   |
 | [data-quality.md](data-quality.md) | データ品質チェック・監視（check-integrity・check-stubs・ログ・監視項目） |
-| [realtime.md](realtime.md) | リアルタイム速報データ取得の設計・運用 |
+| [realtime.md](realtime.md)         | リアルタイム速報データ取得の設計・運用                                   |
 
 ---
 

@@ -6,24 +6,47 @@ JV-Data の各レコード種別に対する ETL 処理（マッピング、処�
 
 ## 目次
 
-1. [レース詳細（RA）](#1-レース詳細ra)
-2. [馬毎レース情報（SE）](#2-馬毎レース情報se)
-3. [オッズ情報（O1-O6）](#3-オッズ情報o1-o6)
-4. [払戻金情報（HR）](#4-払戻金情報hr)
-5. [票数情報（H1, H6）](#5-票数情報h1-h6)
-6. [調教記録（HC, WC）](#6-調教記録hc-wc)
-7. [コース情報（CS）](#7-コース情報cs)
-8. [レコードマスタ（RC）](#8-レコードマスタrc)
-9. [繁殖馬マスタ（HN）](#9-繁殖馬マスタhn)
-10. [マスタデータ（UM, KS, CH, BN, BR）](#10-マスタデータum-ks-ch-bn-br)
-11. [マイニング予想（DM, TM）](#11-マイニング予想dm-tm)
-12. [除外情報（JG）](#12-除外情報jg)
-13. [速報系レコード（WH, WE, AV, JC, TC, CC）](#13-速報系レコードwh-we-av-jc-tc-cc)
-14. [出走別着度数（CK）](#14-出走別着度数ck)
-15. [開催スケジュール（YS）](#15-開催スケジュールys)
-16. [変更情報の取り込みフロー](#16-変更情報の取り込みフロー)
-17. [スナップショット生成ポリシー](#17-スナップショット生成ポリシー)
-18. [地方・海外データの欠損対応](#18-地方海外データの欠損対応)
+- [レコード種別別ETL設計詳細](#レコード種別別etl設計詳細)
+  - [目次](#目次)
+  - [全体アーキテクチャ](#全体アーキテクチャ)
+    - [データフロー](#データフロー)
+    - [フェーズ別レコード種別マッピング](#フェーズ別レコード種別マッピング)
+    - [スキップリスト（read\_loop.py）](#スキップリストread_looppy)
+    - [バッチサイズ定数（`orchestration/constants.py`）](#バッチサイズ定数orchestrationconstantspy)
+  - [1. レース詳細（RA）](#1-レース詳細ra)
+  - [2. 馬毎レース情報（SE）](#2-馬毎レース情報se)
+  - [3. オッズ情報（O1-O6）](#3-オッズ情報o1-o6)
+  - [4. 払戻金情報（HR）](#4-払戻金情報hr)
+  - [5. 票数情報（H1, H6）](#5-票数情報h1-h6)
+  - [6. 調教記録（HC, WC）](#6-調教記録hc-wc)
+  - [7. コース情報（CS）](#7-コース情報cs)
+    - [データソースと役割](#データソースと役割)
+    - [ETLフロー詳細](#etlフロー詳細)
+      - [Phase 1: JV-Data ロード (必須)](#phase-1-jv-data-ロード-必須)
+      - [Phase 2: 外部データ補完 (任意/ベストエフォート)](#phase-2-外部データ補完-任意ベストエフォート)
+    - [JV\_CS\_COURSE マッピング](#jv_cs_course-マッピング)
+  - [8. レコードマスタ（RC）](#8-レコードマスタrc)
+  - [9. 繁殖馬マスタ（HN）](#9-繁殖馬マスタhn)
+  - [10. マスタデータ（UM, KS, CH, BN, BR）](#10-マスタデータum-ks-ch-bn-br)
+  - [11. マイニング予想（DM, TM）](#11-マイニング予想dm-tm)
+  - [12. 除外情報（JG）](#12-除外情報jg)
+  - [13. 速報系レコード（WH, WE, AV, JC, TC, CC）](#13-速報系レコードwh-we-av-jc-tc-cc)
+    - [WH（馬体重）→ `race_entries`](#wh馬体重-race_entries)
+    - [WE（天候・馬場状態）→ `races`](#we天候馬場状態-races)
+    - [AV（出走取消・競走除外）→ `race_entries`](#av出走取消競走除外-race_entries)
+    - [JC（騎手変更）→ `race_entries`](#jc騎手変更-race_entries)
+    - [TC（発走時刻変更）→ `races`](#tc発走時刻変更-races)
+    - [CC（コース変更）→ `races`](#ccコース変更-races)
+  - [14. 出走別着度数（CK）](#14-出走別着度数ck)
+  - [15. 開催スケジュール（YS）](#15-開催スケジュールys)
+  - [16. 変更情報の取り込みフロー](#16-変更情報の取り込みフロー)
+    - [騎手変更 (JV\_JC\_INFO)](#騎手変更-jv_jc_info)
+    - [出走取消・競走除外 (JV\_AV\_INFO)](#出走取消競走除外-jv_av_info)
+    - [天候・馬場状態変更 (JV\_WE\_WEATHER)](#天候馬場状態変更-jv_we_weather)
+    - [発走時刻・コース変更 (JV\_TC\_INFO / JV\_CC\_INFO)](#発走時刻コース変更-jv_tc_info--jv_cc_info)
+  - [17. スナップショット生成ポリシー](#17-スナップショット生成ポリシー)
+  - [18. 地方・海外データの欠損対応](#18-地方海外データの欠損対応)
+  - [関連ドキュメント](#関連ドキュメント)
 
 ---
 
@@ -39,14 +62,14 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 ### フェーズ別レコード種別マッピング
 
-| フェーズ | 処理対象レコード | ハンドラ | バッファ |
-|:------:|:-----------------|:---------|:---------|
-| **masters** | UM, KS, CH, BN, BR, RC | `handle_master_record()` | `MasterBuffer` |
-| **races** | RA, SE, CS, HC(skip), WC(skip), DM, TM, YS | `handle_race_record()` 等 | `RaceBuffer`, `CoursesBuffer`, `MiningBuffer` |
-| **stats** | CK | `handle_stats_record()` | `StatsBuffer` |
-| **odds** | O1-O4, HR, H1, H6, WH/WE/AV/JC/TC/CC(option=2), DM/TM(option=2) | `handle_odds_record()` 等 | `OddsBuffer` |
-| **mining** | DM, TM | `handle_mining_record()` | `MiningBuffer` |
-| **pedigree** | HN | `handle_breeding_record()` | `BreedingBuffer` |
+|   フェーズ   | 処理対象レコード                                                | ハンドラ                   | バッファ                                      |
+| :----------: | :-------------------------------------------------------------- | :------------------------- | :-------------------------------------------- |
+| **masters**  | UM, KS, CH, BN, BR, RC                                          | `handle_master_record()`   | `MasterBuffer`                                |
+|  **races**   | RA, SE, CS, HC(skip), WC(skip), DM, TM, YS                      | `handle_race_record()` 等  | `RaceBuffer`, `CoursesBuffer`, `MiningBuffer` |
+|  **stats**   | CK                                                              | `handle_stats_record()`    | `StatsBuffer`                                 |
+|   **odds**   | O1-O4, HR, H1, H6, WH/WE/AV/JC/TC/CC(option=2), DM/TM(option=2) | `handle_odds_record()` 等  | `OddsBuffer`                                  |
+|  **mining**  | DM, TM                                                          | `handle_mining_record()`   | `MiningBuffer`                                |
+| **pedigree** | HN                                                              | `handle_breeding_record()` | `BreedingBuffer`                              |
 
 ### スキップリスト（read_loop.py）
 
@@ -58,22 +81,22 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 ### バッチサイズ定数（`orchestration/constants.py`）
 
-| 定数名 | 値 | 用途 |
-|:-------|:---|:-----|
-| `MASTER_BATCH_UPSERT_SIZE` | 500 | マスタ系バッチ UPSERT の1回あたり件数 |
-| `MASTER_BATCH_COMMIT_SIZE` | 1000 | マスタ系コミット間隔 |
-| `RACES_BATCH_COMMIT_SIZE` | 20 | レースフェーズのコミット間隔（レース数） |
-| `ODDS_BATCH_SIZE` | 10000 | オッズ一括投入のバッチサイズ |
-| `ODDS_COMMIT_EVERY_BATCHES` | 10 | オッズコミット間隔（バッチ回数） |
-| `ODDS_PARALLEL_THRESHOLD` | 5000 | オッズ並列処理の閾値（行数） |
-| `ODDS_PARALLEL_MAX_WORKERS` | 1 | オッズ並列ワーカー数上限（デッドロック回避のため 1 に設定） |
-| `ODDS_USE_COPY_STRATEGY` | True | COPY 戦略の有効化フラグ |
-| `MINING_BATCH_UPSERT_SIZE` | 200 | マイニングバッチ UPSERT の1回あたり件数 |
-| `BREEDING_BATCH_UPSERT_SIZE` | 200 | 血統バッチ UPSERT の1回あたり件数 |
-| `BREEDING_BATCH_COMMIT_SIZE` | 1000 | 血統コミット間隔 |
-| `STATS_BATCH_UPSERT_SIZE` | 2000 | 出走別着度数バッチ UPSERT の1回あたり件数（COPY 戦略） |
-| `STATS_BATCH_COMMIT_SIZE` | 5000 | 出走別着度数コミット間隔 |
-| `JV_READ_BUFFER_SIZE` | 110000 | JVRead バッファサイズ（H6対応） |
+| 定数名                       | 値     | 用途                                                        |
+| :--------------------------- | :----- | :---------------------------------------------------------- |
+| `MASTER_BATCH_UPSERT_SIZE`   | 500    | マスタ系バッチ UPSERT の1回あたり件数                       |
+| `MASTER_BATCH_COMMIT_SIZE`   | 1000   | マスタ系コミット間隔                                        |
+| `RACES_BATCH_COMMIT_SIZE`    | 20     | レースフェーズのコミット間隔（レース数）                    |
+| `ODDS_BATCH_SIZE`            | 10000  | オッズ一括投入のバッチサイズ                                |
+| `ODDS_COMMIT_EVERY_BATCHES`  | 10     | オッズコミット間隔（バッチ回数）                            |
+| `ODDS_PARALLEL_THRESHOLD`    | 5000   | オッズ並列処理の閾値（行数）                                |
+| `ODDS_PARALLEL_MAX_WORKERS`  | 1      | オッズ並列ワーカー数上限（デッドロック回避のため 1 に設定） |
+| `ODDS_USE_COPY_STRATEGY`     | True   | COPY 戦略の有効化フラグ                                     |
+| `MINING_BATCH_UPSERT_SIZE`   | 200    | マイニングバッチ UPSERT の1回あたり件数                     |
+| `BREEDING_BATCH_UPSERT_SIZE` | 200    | 血統バッチ UPSERT の1回あたり件数                           |
+| `BREEDING_BATCH_COMMIT_SIZE` | 1000   | 血統コミット間隔                                            |
+| `STATS_BATCH_UPSERT_SIZE`    | 2000   | 出走別着度数バッチ UPSERT の1回あたり件数（COPY 戦略）      |
+| `STATS_BATCH_COMMIT_SIZE`    | 5000   | 出走別着度数コミット間隔                                    |
+| `JV_READ_BUFFER_SIZE`        | 110000 | JVRead バッファサイズ（H6対応）                             |
 
 ---
 
@@ -98,63 +121,63 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 3. **マッピング**:
 
-   | JV-Data フィールド | DB カラム | 特記 |
-   |:-------------------|:----------|:-----|
-   | Year + MonthDay + JyoCD + RaceNum | `race_id` | YYYYMMDDJJRR形式で構築 |
-   | KaisaiNengappi | `date` | Year + MonthDay → `YYYY-MM-DD` |
-   | JyoCD | `course_cd` | |
-   | Kaiji | `round_number` | 2桁ゼロ埋め |
-   | Nichiji | `day_number` | 2桁ゼロ埋め |
-   | RaceNum | `race_number` | 1-14の範囲でバリデーション |
-   | YoubiCD | `weekday_cd` | |
-   | Hondai | `race_name` | |
-   | Fukudai | `race_name_sub` | |
-   | Kakko | `race_name_bracket` | |
-   | HondaiEng | `race_name_eng` | |
-   | FukudaiEng | `race_name_sub_eng` | |
-   | KakkoEng | `race_name_bracket_eng` | |
-   | Ryakusyo10 | `race_name_short_10` | |
-   | Ryakusyo6 | `race_name_short_6` | |
-   | Ryakusyo3 | `race_name_short_3` | |
-   | Kubun | `race_type` | |
-   | GradeCD | `grade_cd` | A-L・空白のみ許可、不正値は NULL |
-   | GradeCDBefore | `grade_cd_before` | 同上 |
-   | RaceTypeCd | `race_type_cd` | |
-   | QualificationCd | `qualification_cd` | |
-   | WeightClassCd | `weight_class_cd` | |
-   | EligibilityCodes[5] | `eligibility_codes` | JSONB配列、全空なら NULL |
-   | EligibilityName | `eligibility_name` | |
-   | Kyori | `distance` | |
-   | KyoriBefore | `distance_before` | |
-   | TrackCD | `track_cd` | |
-   | TrackCDBefore | `track_cd_before` | |
-   | CourseTypeCd | `course_type_cd` | |
-   | CourseTypeCdBefore | `course_type_cd_before` | |
-   | TokuNum, Nkai | `graded_race_info` | JSONB: `[toku_num, nkai]` |
-   | HassoJikoku | `start_time` | HHMM形式文字列 |
-   | ─ | `start_time_value` | `start_time` から TIME 型に変換 |
-   | HassoJikokuBefore | `start_time_before` | |
-   | TorokuTosu | `entry_count` | |
-   | ShussoTosu | `starter_count` | |
-   | TenkoCD | `weather_cd` | |
-   | BabaJoutaiCD | `track_condition_cd` | |
-   | TrackMoisture | `track_moisture` | |
-   | NyusenTosu | `post_finisher_count` | 事後情報 |
-   | LapTime[25] | `post_lap_time` | NUMERIC[] 配列（÷10、小数1桁） |
-   | SteeplechaseMileTime | `post_steeplechase_mile_time` | 事後情報 |
-   | HaronTimeS3 | `post_first_3f_time` | 事後情報 |
-   | HaronTimeS4 | `post_first_4f_time` | 事後情報 |
-   | HaronTimeL3 | `post_last_3f_time` | 事後情報 |
-   | HaronTimeL4 | `post_last_4f_time` | 事後情報 |
-   | PrizeMoney[7] | `post_prize_money` | JSONB配列（×100、万円→円） |
-   | PrizeMoneyBefore[5] | `post_prize_money_before` | 同上 |
-   | PrizeMoneyAdditional[5] | `post_prize_money_additional` | 同上 |
-   | PrizeMoneyAdditionalBefore[3] | `post_prize_money_additional_before` | 同上 |
-   | CornerInfo[4] | `post_corner_info` | JSONB: `[{corner, syukaisu, jyuni}]` |
-   | RecordUpdateType | `post_record_update_type` | 事後情報 |
-   | ─ | `post_record_type` | `course_records` テーブルから参照 |
-   | ─ | `post_record_time` | `course_records` テーブルから参照 |
-   | RECORD_ID.MakeDate | `jv_created_date` | ISO日付に変換 |
+   | JV-Data フィールド                | DB カラム                            | 特記                                 |
+   | :-------------------------------- | :----------------------------------- | :----------------------------------- |
+   | Year + MonthDay + JyoCD + RaceNum | `race_id`                            | YYYYMMDDJJRR形式で構築               |
+   | KaisaiNengappi                    | `date`                               | Year + MonthDay → `YYYY-MM-DD`       |
+   | JyoCD                             | `course_cd`                          |                                      |
+   | Kaiji                             | `round_number`                       | 2桁ゼロ埋め                          |
+   | Nichiji                           | `day_number`                         | 2桁ゼロ埋め                          |
+   | RaceNum                           | `race_number`                        | 1-14の範囲でバリデーション           |
+   | YoubiCD                           | `weekday_cd`                         |                                      |
+   | Hondai                            | `race_name`                          |                                      |
+   | Fukudai                           | `race_name_sub`                      |                                      |
+   | Kakko                             | `race_name_bracket`                  |                                      |
+   | HondaiEng                         | `race_name_eng`                      |                                      |
+   | FukudaiEng                        | `race_name_sub_eng`                  |                                      |
+   | KakkoEng                          | `race_name_bracket_eng`              |                                      |
+   | Ryakusyo10                        | `race_name_short_10`                 |                                      |
+   | Ryakusyo6                         | `race_name_short_6`                  |                                      |
+   | Ryakusyo3                         | `race_name_short_3`                  |                                      |
+   | Kubun                             | `race_type`                          |                                      |
+   | GradeCD                           | `grade_cd`                           | A-L・空白のみ許可、不正値は NULL     |
+   | GradeCDBefore                     | `grade_cd_before`                    | 同上                                 |
+   | RaceTypeCd                        | `race_type_cd`                       |                                      |
+   | QualificationCd                   | `qualification_cd`                   |                                      |
+   | WeightClassCd                     | `weight_class_cd`                    |                                      |
+   | EligibilityCodes[5]               | `eligibility_codes`                  | JSONB配列、全空なら NULL             |
+   | EligibilityName                   | `eligibility_name`                   |                                      |
+   | Kyori                             | `distance`                           |                                      |
+   | KyoriBefore                       | `distance_before`                    |                                      |
+   | TrackCD                           | `track_cd`                           |                                      |
+   | TrackCDBefore                     | `track_cd_before`                    |                                      |
+   | CourseTypeCd                      | `course_type_cd`                     |                                      |
+   | CourseTypeCdBefore                | `course_type_cd_before`              |                                      |
+   | TokuNum, Nkai                     | `graded_race_info`                   | JSONB: `[toku_num, nkai]`            |
+   | HassoJikoku                       | `start_time`                         | HHMM形式文字列                       |
+   | ─                                 | `start_time_value`                   | `start_time` から TIME 型に変換      |
+   | HassoJikokuBefore                 | `start_time_before`                  |                                      |
+   | TorokuTosu                        | `entry_count`                        |                                      |
+   | ShussoTosu                        | `starter_count`                      |                                      |
+   | TenkoCD                           | `weather_cd`                         |                                      |
+   | BabaJoutaiCD                      | `track_condition_cd`                 |                                      |
+   | TrackMoisture                     | `track_moisture`                     |                                      |
+   | NyusenTosu                        | `post_finisher_count`                | 事後情報                             |
+   | LapTime[25]                       | `post_lap_time`                      | NUMERIC[] 配列（÷10、小数1桁）       |
+   | SteeplechaseMileTime              | `post_steeplechase_mile_time`        | 事後情報                             |
+   | HaronTimeS3                       | `post_first_3f_time`                 | 事後情報                             |
+   | HaronTimeS4                       | `post_first_4f_time`                 | 事後情報                             |
+   | HaronTimeL3                       | `post_last_3f_time`                  | 事後情報                             |
+   | HaronTimeL4                       | `post_last_4f_time`                  | 事後情報                             |
+   | PrizeMoney[7]                     | `post_prize_money`                   | JSONB配列（×100、万円→円）           |
+   | PrizeMoneyBefore[5]               | `post_prize_money_before`            | 同上                                 |
+   | PrizeMoneyAdditional[5]           | `post_prize_money_additional`        | 同上                                 |
+   | PrizeMoneyAdditionalBefore[3]     | `post_prize_money_additional_before` | 同上                                 |
+   | CornerInfo[4]                     | `post_corner_info`                   | JSONB: `[{corner, syukaisu, jyuni}]` |
+   | RecordUpdateType                  | `post_record_update_type`            | 事後情報                             |
+   | ─                                 | `post_record_type`                   | `course_records` テーブルから参照    |
+   | ─                                 | `post_record_time`                   | `course_records` テーブルから参照    |
+   | RECORD_ID.MakeDate                | `jv_created_date`                    | ISO日付に変換                        |
 
 ---
 
@@ -180,75 +203,75 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 3. **マッピング**:
 
-   | JV-Data フィールド | DB カラム | 特記 |
-   |:-------------------|:----------|:-----|
-   | RACE_ID | `race_id` | YYYYMMDDJJRR形式 |
-   | RACE_ID → race_date | `race_date` | 冗長化フィールド |
-   | RACE_ID → jyo_cd | `course_cd` | 冗長化フィールド |
-   | RECORD_ID.record_type | `data_division` | |
-   | Wakuban | `bracket_number` | 1-8でバリデーション |
-   | Umaban | `horse_number` | 1-18でバリデーション、範囲外は NULL（暫定） |
-   | KettoNum | `horse_cd` | **必須** |
-   | Bamei | `horse_name` | |
-   | SymbolCd | `horse_symbol_cd` | |
-   | SexCd | `horse_sex_cd` | |
-   | BreedCd | `breed_cd` | |
-   | CoatColorCd | `coat_color_cd` | |
-   | Age | `horse_age` | |
-   | BelongingCd | `region_cd` | |
-   | ChokyosiCode | `trainer_cd` | |
-   | ChokyosiRyakusyo | `trainer_short_name` | |
-   | ─ | `trainer_name` | `trainers` テーブルから取得（冗長化）|
-   | BanusiCode | `owner_cd` | |
-   | BanusiName | `owner_name` | |
-   | Fukusyoku | `clothing_info` | |
-   | Futan | `impost_weight` | ≥1000→÷100, ≥100→÷10、40.0-80.0 でクランプ |
-   | FutanBefore | `impost_weight_before` | 同上の正規化 |
-   | Blinker | `blinker` | |
-   | KisyuCode | `jockey_cd` | |
-   | KisyuCodeBefore | `jockey_cd_before` | |
-   | KisyuRyakusyo | `jockey_short_name` | |
-   | KisyuNameBefore | `jockey_name_before` | |
-   | ─ | `jockey_name` | `jockeys` テーブルから取得（冗長化）|
-   | MinaraiCD | `apprentice_cd` | |
-   | MinaraiCDBefore | `apprentice_cd_before` | |
-   | Bataiju | `body_weight` | 300-700 の範囲外は NULL |
-   | ZogenSa（符号） | `weight_diff_sign` | |
-   | ZogenSa（差） | `weight_diff` | |
-   | IjyoCD | `exception_cd` | 空なら "0" |
-   | ─ | `is_cancelled` | `exception_cd` が "1","2","3" なら TRUE |
-   | Odds | `odds` | ÷10（例: 3521 → 352.1） |
-   | Ninki | `popularity` | |
-   | ChakuJyuni（入線） | `post_finish_order` | 事後情報 |
-   | KakuteiJyuni | `post_final_position` | 1-18 でバリデーション |
-   | DJType | `post_dead_heat_type` | |
-   | DJCount | `post_dead_heat_count` | |
-   | ─ | `post_is_dead_heat` | `post_dead_heat_count > 0` なら TRUE |
-   | Time | `post_time` | HHMM形式文字列 |
-   | ─ | `post_time_sec` | `post_time` から秒（float）に変換 |
-   | ChakusaCD | `post_margin_cd` | |
-   | ─ | `post_margin_length` | `post_margin_cd` からコード変換（例: "1__" → 1.00） |
-   | ChakusaCDPlus | `post_margin_plus_cd` | |
-   | ChakusaCDPlusPlus | `post_margin_plus_plus_cd` | |
-   | Jyuni1c | `post_position_1c` | 通過順位 |
-   | Jyuni2c | `post_position_2c` | |
-   | Jyuni3c | `post_position_3c` | |
-   | Jyuni4c | `post_position_4c` | |
-   | Honsyokin | `post_prize_money` | ×100（万円→円） |
-   | Fukasyokin | `post_prize_money_additional` | ×100 |
-   | KohanS4F | `post_last_4f_time` | 事後情報 |
-   | KohanS3F | `post_last_3f_time` | 事後情報 |
-   | WinnerInfo[3] | `post_winner_info` | JSONB: `[{horse_cd, horse_name}]` |
-   | ─ | `post_winner_horse_cd` | `post_winner_info` の先頭 horse_cd |
-   | TimeDiff | `post_time_diff_sec` | ÷10、小数1桁 |
-   | RecordUpdateType | `post_record_update_type` | |
-   | DMType | `post_dm_type` | レース確定後の確定値（post_ プレフィックス） |
-   | DMTime | `post_dm_time` | レース確定後の確定値（post_ プレフィックス） |
-   | DMErrorPlus | `post_dm_error_plus` | レース確定後の確定値（post_ プレフィックス） |
-   | DMErrorMinus | `post_dm_error_minus` | レース確定後の確定値（post_ プレフィックス） |
-   | DMRank | `post_dm_rank` | レース確定後の確定値（post_ プレフィックス） |
-   | RunningStyleType | `running_style_type` | |
-   | RECORD_ID.MakeDate | `jv_created_date` | ISO日付に変換 |
+   | JV-Data フィールド    | DB カラム                     | 特記                                                  |
+   | :-------------------- | :---------------------------- | :---------------------------------------------------- |
+   | RACE_ID               | `race_id`                     | YYYYMMDDJJRR形式                                      |
+   | RACE_ID → race_date   | `race_date`                   | 冗長化フィールド                                      |
+   | RACE_ID → jyo_cd      | `course_cd`                   | 冗長化フィールド                                      |
+   | RECORD_ID.record_type | `data_division`               |                                                       |
+   | Wakuban               | `bracket_number`              | 1-8でバリデーション                                   |
+   | Umaban                | `horse_number`                | 1-18でバリデーション、範囲外は NULL（暫定）           |
+   | KettoNum              | `horse_cd`                    | **必須**                                              |
+   | Bamei                 | `horse_name`                  |                                                       |
+   | SymbolCd              | `horse_symbol_cd`             |                                                       |
+   | SexCd                 | `horse_sex_cd`                |                                                       |
+   | BreedCd               | `breed_cd`                    |                                                       |
+   | CoatColorCd           | `coat_color_cd`               |                                                       |
+   | Age                   | `horse_age`                   |                                                       |
+   | BelongingCd           | `region_cd`                   |                                                       |
+   | ChokyosiCode          | `trainer_cd`                  |                                                       |
+   | ChokyosiRyakusyo      | `trainer_short_name`          |                                                       |
+   | ─                     | `trainer_name`                | `trainers` テーブルから取得（冗長化）                 |
+   | BanusiCode            | `owner_cd`                    |                                                       |
+   | BanusiName            | `owner_name`                  |                                                       |
+   | Fukusyoku             | `clothing_info`               |                                                       |
+   | Futan                 | `impost_weight`               | ≥1000→÷100, ≥100→÷10、40.0-80.0 でクランプ            |
+   | FutanBefore           | `impost_weight_before`        | 同上の正規化                                          |
+   | Blinker               | `blinker`                     |                                                       |
+   | KisyuCode             | `jockey_cd`                   |                                                       |
+   | KisyuCodeBefore       | `jockey_cd_before`            |                                                       |
+   | KisyuRyakusyo         | `jockey_short_name`           |                                                       |
+   | KisyuNameBefore       | `jockey_name_before`          |                                                       |
+   | ─                     | `jockey_name`                 | `jockeys` テーブルから取得（冗長化）                  |
+   | MinaraiCD             | `apprentice_cd`               |                                                       |
+   | MinaraiCDBefore       | `apprentice_cd_before`        |                                                       |
+   | Bataiju               | `body_weight`                 | 300-700 の範囲外は NULL                               |
+   | ZogenSa（符号）       | `weight_diff_sign`            |                                                       |
+   | ZogenSa（差）         | `weight_diff`                 |                                                       |
+   | IjyoCD                | `exception_cd`                | 空なら "0"                                            |
+   | ─                     | `is_cancelled`                | `exception_cd` が "1","2","3" なら TRUE               |
+   | Odds                  | `odds`                        | ÷10（例: 3521 → 352.1）                               |
+   | Ninki                 | `popularity`                  |                                                       |
+   | ChakuJyuni（入線）    | `post_finish_order`           | 事後情報                                              |
+   | KakuteiJyuni          | `post_final_position`         | 1-18 でバリデーション                                 |
+   | DJType                | `post_dead_heat_type`         |                                                       |
+   | DJCount               | `post_dead_heat_count`        |                                                       |
+   | ─                     | `post_is_dead_heat`           | `post_dead_heat_count > 0` なら TRUE                  |
+   | Time                  | `post_time`                   | HHMM形式文字列                                        |
+   | ─                     | `post_time_sec`               | `post_time` から秒（float）に変換                     |
+   | ChakusaCD             | `post_margin_cd`              |                                                       |
+   | ─                     | `post_margin_length`          | `post_margin_cd` からコード変換（例: "1\_\_" → 1.00） |
+   | ChakusaCDPlus         | `post_margin_plus_cd`         |                                                       |
+   | ChakusaCDPlusPlus     | `post_margin_plus_plus_cd`    |                                                       |
+   | Jyuni1c               | `post_position_1c`            | 通過順位                                              |
+   | Jyuni2c               | `post_position_2c`            |                                                       |
+   | Jyuni3c               | `post_position_3c`            |                                                       |
+   | Jyuni4c               | `post_position_4c`            |                                                       |
+   | Honsyokin             | `post_prize_money`            | ×100（万円→円）                                       |
+   | Fukasyokin            | `post_prize_money_additional` | ×100                                                  |
+   | KohanS4F              | `post_last_4f_time`           | 事後情報                                              |
+   | KohanS3F              | `post_last_3f_time`           | 事後情報                                              |
+   | WinnerInfo[3]         | `post_winner_info`            | JSONB: `[{horse_cd, horse_name}]`                     |
+   | ─                     | `post_winner_horse_cd`        | `post_winner_info` の先頭 horse_cd                    |
+   | TimeDiff              | `post_time_diff_sec`          | ÷10、小数1桁                                          |
+   | RecordUpdateType      | `post_record_update_type`     |                                                       |
+   | DMType                | `post_dm_type`                | レース確定後の確定値（post\_ プレフィックス）         |
+   | DMTime                | `post_dm_time`                | レース確定後の確定値（post\_ プレフィックス）         |
+   | DMErrorPlus           | `post_dm_error_plus`          | レース確定後の確定値（post\_ プレフィックス）         |
+   | DMErrorMinus          | `post_dm_error_minus`         | レース確定後の確定値（post\_ プレフィックス）         |
+   | DMRank                | `post_dm_rank`                | レース確定後の確定値（post\_ プレフィックス）         |
+   | RunningStyleType      | `running_style_type`          |                                                       |
+   | RECORD_ID.MakeDate    | `jv_created_date`             | ISO日付に変換                                         |
 
 4. **冗長フィールドの同期**（`sync_race_entries_redundant_batch()`）:
    - `race_date`: `races.race_date` から取得（必須）
@@ -294,14 +317,14 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 3. **マッピング**:
 
-   | レコード | odds_type | horse_numbers | 値カラム |
-   |:---------|:----------|:-------------|:---------|
-   | O1 単勝 | `'win'` | `[馬番]` | `odds_value`（÷10） |
-   | O1 複勝 | `'place'` | `[馬番]` | `odds_low`, `odds_high`（÷10） |
-   | O1 枠連 | `'quinella_bracket'` | `[枠番, 枠番]` | `odds_value`（÷10） |
-   | O2 馬連 | `'quinella'` | `[馬番, 馬番]`（ソート済） | `odds_value`（÷10） |
-   | O3 ワイド | `'wide'` | `[馬番, 馬番]`（ソート済） | `odds_low`, `odds_high`（÷10） |
-   | O4 馬単 | `'exacta'` | `[馬番, 馬番]`（順序保持） | `odds_value`（÷10） |
+   | レコード  | odds_type            | horse_numbers              | 値カラム                       |
+   | :-------- | :------------------- | :------------------------- | :----------------------------- |
+   | O1 単勝   | `'win'`              | `[馬番]`                   | `odds_value`（÷10）            |
+   | O1 複勝   | `'place'`            | `[馬番]`                   | `odds_low`, `odds_high`（÷10） |
+   | O1 枠連   | `'quinella_bracket'` | `[枠番, 枠番]`             | `odds_value`（÷10）            |
+   | O2 馬連   | `'quinella'`         | `[馬番, 馬番]`（ソート済） | `odds_value`（÷10）            |
+   | O3 ワイド | `'wide'`             | `[馬番, 馬番]`（ソート済） | `odds_low`, `odds_high`（÷10） |
+   | O4 馬単   | `'exacta'`           | `[馬番, 馬番]`（順序保持） | `odds_value`（÷10）            |
 
    **オッズ変換**: JV-Data のオッズ値は10倍整数（例: 3521 → 352.1）。`odds_jv_to_float()` で÷10に変換する。
 
@@ -325,16 +348,16 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 3. **マッピング**:
 
-   | 券種 | payout_type | horse_numbers | 特記 |
-   |:-----|:-----------|:-------------|:-----|
-   | 単勝（PayTansyo[3]） | `'win'` | `[馬番]` | |
-   | 複勝（PayFukusyo[5]） | `'place'` | `[馬番]` | |
-   | 枠連（PayWakuren[3]） | `'quinella_bracket'` | `[枠番, 枠番]` | |
-   | 馬連（PayUmaren[3]） | `'quinella'` | `[馬番, 馬番]`（ソート済） | |
-   | ワイド（PayWide[7]） | `'wide'` | `[馬番, 馬番]`（ソート済） | |
-   | 馬単（PayUmatan[6]） | `'exacta'` | `[馬番, 馬番]`（順序保持） | |
-   | 3連複（PaySanren[3]） | `'trio'` | `[馬番, 馬番, 馬番]`（ソート済） | |
-   | 3連単（PaySanrentan[6]） | `'trifecta'` | `[馬番, 馬番, 馬番]`（順序保持） | |
+   | 券種                     | payout_type          | horse_numbers                    | 特記 |
+   | :----------------------- | :------------------- | :------------------------------- | :--- |
+   | 単勝（PayTansyo[3]）     | `'win'`              | `[馬番]`                         |      |
+   | 複勝（PayFukusyo[5]）    | `'place'`            | `[馬番]`                         |      |
+   | 枠連（PayWakuren[3]）    | `'quinella_bracket'` | `[枠番, 枠番]`                   |      |
+   | 馬連（PayUmaren[3]）     | `'quinella'`         | `[馬番, 馬番]`（ソート済）       |      |
+   | ワイド（PayWide[7]）     | `'wide'`             | `[馬番, 馬番]`（ソート済）       |      |
+   | 馬単（PayUmatan[6]）     | `'exacta'`           | `[馬番, 馬番]`（順序保持）       |      |
+   | 3連複（PaySanren[3]）    | `'trio'`             | `[馬番, 馬番, 馬番]`（ソート済） |      |
+   | 3連単（PaySanrentan[6]） | `'trifecta'`         | `[馬番, 馬番, 馬番]`（順序保持） |      |
 
    **horse_numbers の順序**: quinella, wide, trio はソート済み。exacta, trifecta は順序保持（着順に意味があるため）。
 
@@ -411,10 +434,10 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 ### データソースと役割
 
-| 優先度 | ソース名 | 構造体/URL | 取得データ | 役割 |
-|:---:|---------|------------|-----------|------|
-| **1** | **JV-Data** | **JV_CS_COURSE** | 競馬場CD, トラックCD, 距離, 改修年月日, コース説明 | **ベースレコード作成**（信頼性高・停止リスク低） |
-| **2** | **外部データ** | netkeiba等 | 直線距離, 高低差, フルゲート | **物理定数の補完 (UPDATE)**（分析用付加情報） |
+| 優先度 | ソース名       | 構造体/URL       | 取得データ                                         | 役割                                             |
+| :----: | -------------- | ---------------- | -------------------------------------------------- | ------------------------------------------------ |
+| **1**  | **JV-Data**    | **JV_CS_COURSE** | 競馬場CD, トラックCD, 距離, 改修年月日, コース説明 | **ベースレコード作成**（信頼性高・停止リスク低） |
+| **2**  | **外部データ** | netkeiba等       | 直線距離, 高低差, フルゲート                       | **物理定数の補完 (UPDATE)**（分析用付加情報）    |
 
 ### ETLフロー詳細
 
@@ -422,13 +445,13 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 1. **入力**: `JV_CS_COURSE` (レコードID: CS)
 2. **処理**:
-    - phase=races 時は `CoursesBuffer` でバッチ処理（`MASTER_BATCH_UPSERT_SIZE`=500件ごと）
-    - phase=races 以外は即時 `upsert_course()` で個別処理
-    - `courses` テーブルに対して `UPSERT` (INSERT ON CONFLICT) を実行
-    - `course_cd`, `track_cd`, `distance` をキーとする
+   - phase=races 時は `CoursesBuffer` でバッチ処理（`MASTER_BATCH_UPSERT_SIZE`=500件ごと）
+   - phase=races 以外は即時 `upsert_course()` で個別処理
+   - `courses` テーブルに対して `UPSERT` (INSERT ON CONFLICT) を実行
+   - `course_cd`, `track_cd`, `distance` をキーとする
 3. **完了状態**:
-    - 全ての有効なコースレコードが存在する状態
-    - この時点でシステム（レース分析等）は稼働可能となる（物理定数はNULLの状態）
+   - 全ての有効なコースレコードが存在する状態
+   - この時点でシステム（レース分析等）は稼働可能となる（物理定数はNULLの状態）
 
 #### Phase 2: 外部データ補完 (任意/ベストエフォート)
 
@@ -436,10 +459,10 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 1. **入力**: Webスクレイピング (Playwright)
 2. **処理**:
-    - Phase 1で作成されたレコードに対し、`UPDATE` を実行
-    - 対象カラム: `straight_distance`, `elevation_diff`, `full_gate` 等
+   - Phase 1で作成されたレコードに対し、`UPDATE` を実行
+   - 対象カラム: `straight_distance`, `elevation_diff`, `full_gate` 等
 3. **リスク対策 (Fail-Soft)**:
-    - DOM構造変更等でスクレイピングが失敗しても、Phase 1のデータが保護されているため、システム全体は停止しない
+   - DOM構造変更等でスクレイピングが失敗しても、Phase 1のデータが保護されているため、システム全体は停止しない
 
 ### JV_CS_COURSE マッピング
 
@@ -518,13 +541,13 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 1. **対象テーブル・キー**:
 
-   | レコード | テーブル | 主キー | ローダー関数 |
-   |:---------|:---------|:-------|:-------------|
-   | UM | `horses` | `horse_cd` | `upsert_horses_batch()` |
-   | KS | `jockeys` | `jockey_cd` | `upsert_jockeys_batch()` |
-   | CH | `trainers` | `trainer_cd` | `upsert_trainers_batch()` |
-   | BN | `owners` | `owner_cd` | `upsert_owners_batch()` |
-   | BR | `breeders` | `breeder_cd` | `upsert_breeders_batch()` |
+   | レコード | テーブル   | 主キー       | ローダー関数              |
+   | :------- | :--------- | :----------- | :------------------------ |
+   | UM       | `horses`   | `horse_cd`   | `upsert_horses_batch()`   |
+   | KS       | `jockeys`  | `jockey_cd`  | `upsert_jockeys_batch()`  |
+   | CH       | `trainers` | `trainer_cd` | `upsert_trainers_batch()` |
+   | BN       | `owners`   | `owner_cd`   | `upsert_owners_batch()`   |
+   | BR       | `breeders` | `breeder_cd` | `upsert_breeders_batch()` |
 
 2. **処理フロー**:
    - `MasterBuffer` にレコード種別ごとに蓄積
@@ -538,12 +561,12 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
    - 主キー以外の全カラムを更新
    - ゴーストレコード（`is_stub=TRUE`）も正規データで上書き
 
-5. **`horses.status` の変換ロジック**:
+4. **`horses.status` の変換ロジック**:
    - 他のマスタ（`jockeys`, `trainers`）は JV-Data の `DelKubun` をそのまま `deletion_type` として保持する
    - `horses` のみ ETL 時に `DelKubun` → `status` に変換する（`deletion_type` カラムは存在しない）
    - 変換表: `'0'` → `'active'`（現役）、`'1'` → `'retired'`（抹消）、空/NULL → `NULL`（未確定）
 
-4. **ゴーストレコード（スタブ）**:
+5. **ゴーストレコード（スタブ）**:
    - SE ロード時に未登録のマスタコード（`horse_cd`, `jockey_cd`, `trainer_cd`, `owner_cd`）があれば、`is_stub=TRUE` でスタブを自動作成
    - `ensure_stub_masters_for_race_entries_batch()` でバッチ処理（既存コードを先にチェックし、不足分のみ INSERT）
    - 後続のマスタロードで正規データに上書きされる
@@ -561,10 +584,10 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 1. **対象テーブル**:
 
-   | レコード | テーブル |
-   |:---------|:---------|
-   | DM | `dm_mining_predictions` |
-   | TM | `tm_mining_predictions` |
+   | レコード | テーブル                |
+   | :------- | :---------------------- |
+   | DM       | `dm_mining_predictions` |
+   | TM       | `tm_mining_predictions` |
 
 2. **処理フロー**:
    - phase=races, mining, または odds（option=2）で処理
@@ -601,56 +624,56 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 ### WH（馬体重）→ `race_entries`
 
-| フィールド | カラム | 特記 |
-|:-----------|:-------|:-----|
-| HorseNumber | WHERE 条件 | |
-| BodyWeight | `body_weight` | 0 または 999 は NULL |
-| WeightDiffSign | `weight_diff_sign` | |
-| WeightDiff | `weight_diff` | 999 は NULL |
+| フィールド     | カラム             | 特記                 |
+| :------------- | :----------------- | :------------------- |
+| HorseNumber    | WHERE 条件         |                      |
+| BodyWeight     | `body_weight`      | 0 または 999 は NULL |
+| WeightDiffSign | `weight_diff_sign` |                      |
+| WeightDiff     | `weight_diff`      | 999 は NULL          |
 
 ### WE（天候・馬場状態）→ `races`
 
-| フィールド | カラム | 特記 |
-|:-----------|:-------|:-----|
-| race_id_prefix | WHERE 条件 | `LIKE prefix_pattern` で該当レース全件更新 |
-| WeatherCd | `weather_cd` | COALESCE で既存値保持 |
-| TrackConditionCd | `track_condition_cd` | COALESCE で既存値保持 |
-| WeatherCdBefore | `weather_cd_before` | |
-| TrackConditionCdBefore | `track_condition_cd_before` | |
+| フィールド             | カラム                      | 特記                                       |
+| :--------------------- | :-------------------------- | :----------------------------------------- |
+| race_id_prefix         | WHERE 条件                  | `LIKE prefix_pattern` で該当レース全件更新 |
+| WeatherCd              | `weather_cd`                | COALESCE で既存値保持                      |
+| TrackConditionCd       | `track_condition_cd`        | COALESCE で既存値保持                      |
+| WeatherCdBefore        | `weather_cd_before`         |                                            |
+| TrackConditionCdBefore | `track_condition_cd_before` |                                            |
 
 ### AV（出走取消・競走除外）→ `race_entries`
 
-| フィールド | カラム | 特記 |
-|:-----------|:-------|:-----|
+| フィールド  | カラム         | 特記                    |
+| :---------- | :------------- | :---------------------- |
 | ExceptionCd | `exception_cd` | 空なら "1" をデフォルト |
-| ─ | `is_cancelled` | TRUE に設定 |
+| ─           | `is_cancelled` | TRUE に設定             |
 
 ### JC（騎手変更）→ `race_entries`
 
-| フィールド | カラム | 特記 |
-|:-----------|:-------|:-----|
-| JockeyCd（変更後） | `jockey_cd` | COALESCE で既存値保持 |
-| JockeyName（変更後） | `jockey_name` | COALESCE で既存値保持 |
-| ApprenticeCd（変更後） | `apprentice_cd` | COALESCE で既存値保持 |
-| JockeyCdBefore | `jockey_cd_before` | |
-| JockeyNameBefore | `jockey_name_before` | |
-| ApprenticeCdBefore | `apprentice_cd_before` | |
+| フィールド             | カラム                 | 特記                  |
+| :--------------------- | :--------------------- | :-------------------- |
+| JockeyCd（変更後）     | `jockey_cd`            | COALESCE で既存値保持 |
+| JockeyName（変更後）   | `jockey_name`          | COALESCE で既存値保持 |
+| ApprenticeCd（変更後） | `apprentice_cd`        | COALESCE で既存値保持 |
+| JockeyCdBefore         | `jockey_cd_before`     |                       |
+| JockeyNameBefore       | `jockey_name_before`   |                       |
+| ApprenticeCdBefore     | `apprentice_cd_before` |                       |
 
 ### TC（発走時刻変更）→ `races`
 
-| フィールド | カラム | 特記 |
-|:-----------|:-------|:-----|
-| StartTime | `start_time` | COALESCE で既存値保持 |
-| StartTimeBefore | `start_time_before` | |
+| フィールド      | カラム              | 特記                  |
+| :-------------- | :------------------ | :-------------------- |
+| StartTime       | `start_time`        | COALESCE で既存値保持 |
+| StartTimeBefore | `start_time_before` |                       |
 
 ### CC（コース変更）→ `races`
 
-| フィールド | カラム | 特記 |
-|:-----------|:-------|:-----|
-| Distance | `distance` | COALESCE で既存値保持 |
-| TrackCd | `track_cd` | COALESCE で既存値保持 |
-| DistanceBefore | `distance_before` | |
-| TrackCdBefore | `track_cd_before` | |
+| フィールド     | カラム            | 特記                  |
+| :------------- | :---------------- | :-------------------- |
+| Distance       | `distance`        | COALESCE で既存値保持 |
+| TrackCd        | `track_cd`        | COALESCE で既存値保持 |
+| DistanceBefore | `distance_before` |                       |
+| TrackCdBefore  | `track_cd_before` |                       |
 
 ---
 
@@ -677,20 +700,20 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 **投入先テーブル**: `race_entry_stats`
 
-| パース元フィールド | DBカラム | 備考 |
-|:--|:--|:--|
-| race_id | `race_id` | レースID（12桁） |
-| horse_cd | `horse_cd` | 馬コード |
-| race_date | `race_date` | レース日付（パーティションキー） |
-| horse_finish_* | `horse_finish_*` | 馬の着度数統計（JSONB） |
-| jockey_cd | `jockey_cd` | 騎手コード |
-| jockey_year_* / jockey_career_* | `jockey_year_*` / `jockey_career_*` | 騎手年度・通算成績（JSONB） |
-| trainer_cd | `trainer_cd` | 調教師コード |
-| trainer_year_* / trainer_career_* | `trainer_year_*` / `trainer_career_*` | 調教師年度・通算成績（JSONB） |
-| owner_cd | `owner_cd` | 馬主コード |
-| owner_year_* / owner_career_* | `owner_year_*` / `owner_career_*` | 馬主年度・通算成績（JSONB） |
-| breeder_cd | `breeder_cd` | 生産者コード |
-| breeder_year_* / breeder_career_* | `breeder_year_*` / `breeder_career_*` | 生産者年度・通算成績（JSONB） |
+| パース元フィールド               | DBカラム                              | 備考                             |
+| :------------------------------- | :------------------------------------ | :------------------------------- |
+| race_id                          | `race_id`                             | レースID（12桁）                 |
+| horse_cd                         | `horse_cd`                            | 馬コード                         |
+| race_date                        | `race_date`                           | レース日付（パーティションキー） |
+| horse*finish*\*                  | `horse_finish_*`                      | 馬の着度数統計（JSONB）          |
+| jockey_cd                        | `jockey_cd`                           | 騎手コード                       |
+| jockey*year*_/ jockey*career*_   | `jockey_year_*` / `jockey_career_*`   | 騎手年度・通算成績（JSONB）      |
+| trainer_cd                       | `trainer_cd`                          | 調教師コード                     |
+| trainer*year*_/ trainer*career*_ | `trainer_year_*` / `trainer_career_*` | 調教師年度・通算成績（JSONB）    |
+| owner_cd                         | `owner_cd`                            | 馬主コード                       |
+| owner*year*_/ owner*career*_     | `owner_year_*` / `owner_career_*`     | 馬主年度・通算成績（JSONB）      |
+| breeder_cd                       | `breeder_cd`                          | 生産者コード                     |
+| breeder*year*_/ breeder*career*_ | `breeder_year_*` / `breeder_career_*` | 生産者年度・通算成績（JSONB）    |
 
 ---
 
@@ -716,12 +739,12 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 3. **マッピング**:
 
-   | JV-Data フィールド | DB カラム / 処理 | 特記 |
-   |:-------------------|:-----------------|:-----|
-   | Year + MonthDay + JyoCD | `race_id_prefix` | WHERE 条件（LIKE 検索） |
-   | DataKubun | `data_division` | 1:予定(年末) 2:予定(直前) 3:終了 9:開催中止 0:削除 |
-   | YoubiCD | `weekday_cd` | |
-   | JyusyoInfo[3] | `graded_races` | 重賞情報（最大3レース分。JSONB として参照用） |
+   | JV-Data フィールド      | DB カラム / 処理 | 特記                                               |
+   | :---------------------- | :--------------- | :------------------------------------------------- |
+   | Year + MonthDay + JyoCD | `race_id_prefix` | WHERE 条件（LIKE 検索）                            |
+   | DataKubun               | `data_division`  | 1:予定(年末) 2:予定(直前) 3:終了 9:開催中止 0:削除 |
+   | YoubiCD                 | `weekday_cd`     |                                                    |
+   | JyusyoInfo[3]           | `graded_races`   | 重賞情報（最大3レース分。JSONB として参照用）      |
 
 **注意**: YS は `parse_record()` ディスパッチャで `parse_ys()` を呼び出してパースされる。レース番号を含まない `RACE_ID2` 形式のため、`race_id_prefix` でのプレフィックス一致検索を行う。
 
@@ -776,8 +799,8 @@ WHERE race_id = [RaceID];
 UPDATE races SET start_time = [変更後時刻] WHERE race_id = [RaceID];
 
 -- コース変更（芝→ダート等）
-UPDATE races 
-SET track_cd = [変更後トラックCD], 
+UPDATE races
+SET track_cd = [変更後トラックCD],
     distance = [変更後距離]
 WHERE race_id = [RaceID];
 ```
@@ -799,10 +822,10 @@ WHERE race_id = [RaceID];
 BEGIN;
 -- 1) pre_race: 上書き前の現行状態を保存
 INSERT INTO race_entry_snapshots (race_id, horse_number, snapshot_timing, snapshot_time, payload)
-SELECT 
-    re.race_id, 
-    re.horse_number, 
-    'pre_race', 
+SELECT
+    re.race_id,
+    re.horse_number,
+    'pre_race',
     NOW(),
     to_jsonb(re) || jsonb_build_object('weather_cd', r.weather_cd, 'track_condition_cd', r.track_condition_cd)
 FROM race_entries re
@@ -814,10 +837,10 @@ WHERE re.race_id = [RaceID];
 
 -- 3) post_race: 上書き後の最終状態を保存
 INSERT INTO race_entry_snapshots (race_id, horse_number, snapshot_timing, snapshot_time, payload)
-SELECT 
-    re.race_id, 
-    re.horse_number, 
-    'post_race', 
+SELECT
+    re.race_id,
+    re.horse_number,
+    'post_race',
     NOW(),
     to_jsonb(re) || jsonb_build_object('weather_cd', r.weather_cd, 'track_condition_cd', r.track_condition_cd)
 FROM race_entries re

@@ -32,20 +32,20 @@
 
 ### 設計の特徴
 
-| 特徴                             | 説明                                                                     |
-| -------------------------------- | ------------------------------------------------------------------------ |
-| JSONB型の採用                    | 配列データの効率的な保存と高速検索を実現する                             |
-| 事前・事後情報の明確な分離       | `post_`プレフィックスによる命名規則で区別する                            |
-| 国際的な命名規則                 | JV-Dataのローマ字読みを英語名に統一する                                  |
-| 冗長化によるパフォーマンス最適化 | `race_date`の冗長化、騎手名・調教師名のスナップショット保持を行う        |
-| 堅牢なデータ整合性               | 外部キー制約、チェック制約、ユニーク制約を適切に設定する                 |
-| 最新マスタ正の方針               | 名称変更履歴を持たず、常に最新情報を正とする（YAGNI適用）                |
-| ゴーストレコードパターン         | データロード順序依存を解消しつつFK制約を維持する                         |
-| データ品質モニタリング           | 残留ゴースト検知など、システムの健全性を維持する                         |
+| 特徴                             | 説明                                                                      |
+| -------------------------------- | ------------------------------------------------------------------------- |
+| JSONB型の採用                    | 配列データの効率的な保存と高速検索を実現する                              |
+| 事前・事後情報の明確な分離       | `post_`プレフィックスによる命名規則で区別する                             |
+| 国際的な命名規則                 | JV-Dataのローマ字読みを英語名に統一する                                   |
+| 冗長化によるパフォーマンス最適化 | `race_date`の冗長化、騎手名・調教師名のスナップショット保持を行う         |
+| 堅牢なデータ整合性               | 外部キー制約、チェック制約、ユニーク制約を適切に設定する                  |
+| 最新マスタ正の方針               | 名称変更履歴を持たず、常に最新情報を正とする（YAGNI適用）                 |
+| ゴーストレコードパターン         | データロード順序依存を解消しつつFK制約を維持する                          |
+| データ品質モニタリング           | 残留ゴースト検知など、システムの健全性を維持する                          |
 | パーティショニング               | 10テーブルを年単位でレンジパーティション（pg_partman + pg_cron 自動管理） |
-| 速報データ統合                   | 6種の速報（WH/WE/AV/JC/TC/CC）を既存テーブルに統合する                   |
-| グラフ分析対応                   | 血統・人脈・異質・競走関係のVIEWを提供する                               |
-| 機械学習対応                     | MV によるフラットビュー、時系列JSON、統計の事前計算を行う                |
+| 速報データ統合                   | 6種の速報（WH/WE/AV/JC/TC/CC）を既存テーブルに統合する                    |
+| グラフ分析対応                   | 血統・人脈・異質・競走関係のVIEWを提供する                                |
+| 機械学習対応                     | MV によるフラットビュー、時系列JSON、統計の事前計算を行う                 |
 
 ---
 
@@ -197,18 +197,18 @@ JV-Dataの30以上の構造体を25テーブル + 11MV + 12VIEW に統合して�
 
 ### パーティション対象テーブル
 
-| テーブル               | パーティションキー | 型                       | 範囲                     |
-| ---------------------- | ------------------ | ------------------------ | ------------------------ |
-| `race_entries`         | `race_date`        | DATE                     | 1986～現在年+2 + DEFAULT |
-| `race_entries_extra`   | `race_date`        | DATE                     | 1986～現在年+2 + DEFAULT |
-| `odds`                 | `race_date`        | DATE                     | 1986～現在年+2 + DEFAULT |
-| `odds_win_history`     | `race_date`        | DATE                     | 1986～現在年+2 + DEFAULT |
-| `payouts`              | `race_date`        | DATE                     | 1986～現在年+2 + DEFAULT |
-| `training_records`     | `training_date`    | DATE                     | 1986～現在年+2 + DEFAULT |
-| `race_entry_stats`     | `race_date`        | DATE                     | 2004～現在年+2 + DEFAULT |
-| `race_events`          | `happened_at`      | TIMESTAMP WITH TIME ZONE | 1986～現在年+2 + DEFAULT |
-| `race_entry_snapshots` | `snapshot_time`    | TIMESTAMP WITH TIME ZONE | 1986～現在年+2 + DEFAULT |
-| `race_comments_features` | `race_date`      | DATE                     | 1986～現在年+2 + DEFAULT |
+| テーブル                 | パーティションキー | 型                       | 範囲                     |
+| ------------------------ | ------------------ | ------------------------ | ------------------------ |
+| `race_entries`           | `race_date`        | DATE                     | 1986～現在年+2 + DEFAULT |
+| `race_entries_extra`     | `race_date`        | DATE                     | 1986～現在年+2 + DEFAULT |
+| `odds`                   | `race_date`        | DATE                     | 1986～現在年+2 + DEFAULT |
+| `odds_win_history`       | `race_date`        | DATE                     | 1986～現在年+2 + DEFAULT |
+| `payouts`                | `race_date`        | DATE                     | 1986～現在年+2 + DEFAULT |
+| `training_records`       | `training_date`    | DATE                     | 1986～現在年+2 + DEFAULT |
+| `race_entry_stats`       | `race_date`        | DATE                     | 2004～現在年+2 + DEFAULT |
+| `race_events`            | `happened_at`      | TIMESTAMP WITH TIME ZONE | 1986～現在年+2 + DEFAULT |
+| `race_entry_snapshots`   | `snapshot_time`    | TIMESTAMP WITH TIME ZONE | 1986～現在年+2 + DEFAULT |
+| `race_comments_features` | `race_date`        | DATE                     | 1986～現在年+2 + DEFAULT |
 
 ### パーティション管理方式
 
@@ -262,21 +262,21 @@ JSONB型は柔軟性が高いが、数千万件規模のデータに対してJSO
 
 ### JSONB使用箇所の一覧
 
-| テーブル               | カラム                                             | 内容                         |
-| ---------------------- | -------------------------------------------------- | ---------------------------- |
-| `races`                | `graded_race_info`                                 | 重賞情報（グレード・距離等） |
-| `races`                | `eligibility_codes`                                | 出走条件コード配列           |
-| `races`                | `post_corner_info`                                 | コーナー通過順位             |
-| `races`                | `post_prize_money` / `post_prize_money_additional` | 着順別賞金                   |
-| `race_entries`         | `post_winner_info`                                 | 勝ち馬情報                   |
-| `horses`               | `finish_total`, `finish_jra` 等                    | 着回数統計                   |
-| `jockeys`, `trainers`  | `career_record`, `current_season_record` 等        | 成績統計                     |
-| `odds`                 | `horse_numbers`                                    | 馬番組合せ                   |
-| `payouts`              | `horse_numbers`                                    | 馬番組合せ                   |
-| `training_records`     | `lap_times`                                        | ラップタイム配列             |
-| `race_events`          | `payload`                                          | イベント詳細                 |
-| `race_entry_snapshots` | `payload`                                          | スナップショットデータ       |
-| `race_comments_features` | `analysis_result`                                | LLM構造化結果（target_column別スキーマ） |
+| テーブル                 | カラム                                             | 内容                                     |
+| ------------------------ | -------------------------------------------------- | ---------------------------------------- |
+| `races`                  | `graded_race_info`                                 | 重賞情報（グレード・距離等）             |
+| `races`                  | `eligibility_codes`                                | 出走条件コード配列                       |
+| `races`                  | `post_corner_info`                                 | コーナー通過順位                         |
+| `races`                  | `post_prize_money` / `post_prize_money_additional` | 着順別賞金                               |
+| `race_entries`           | `post_winner_info`                                 | 勝ち馬情報                               |
+| `horses`                 | `finish_total`, `finish_jra` 等                    | 着回数統計                               |
+| `jockeys`, `trainers`    | `career_record`, `current_season_record` 等        | 成績統計                                 |
+| `odds`                   | `horse_numbers`                                    | 馬番組合せ                               |
+| `payouts`                | `horse_numbers`                                    | 馬番組合せ                               |
+| `training_records`       | `lap_times`                                        | ラップタイム配列                         |
+| `race_events`            | `payload`                                          | イベント詳細                             |
+| `race_entry_snapshots`   | `payload`                                          | スナップショットデータ                   |
+| `race_comments_features` | `analysis_result`                                  | LLM構造化結果（target_column別スキーマ） |
 
 ---
 
@@ -401,58 +401,58 @@ GNN・Embedding 向けにリレーショナルデータからエッジリスト�
 
 ### 補助テーブル（11テーブル）
 
-| #   | テーブル                     | 説明                                                       |
-| --- | ---------------------------- | ---------------------------------------------------------- |
-| 1   | `race_entry_stats`           | 出走別着度数スナップショット、`race_date` でパーティション |
-| 2   | `training_records`           | 調教記録（坂路・ウッド）、`training_date` でパーティション |
-| 3   | `breeding_horses`            | 繁殖馬マスタ（血統閉包4・5代用）                           |
-| 4   | `pedigree_closure`           | 血統閉包テーブル（5代対応）                                |
-| 5   | `dm_mining_predictions`      | タイム型データマイニング予想                               |
-| 6   | `tm_mining_predictions`      | 対戦型データマイニング予想                                 |
-| 7   | `error_logs`                 | エラーログ                                                 |
-| 8   | `audit_logs`                 | データ監査ログ                                             |
-| 9   | `etl_watermarks`             | 増分取得用水準                                             |
-| 10  | `race_comments_features`     | LLM 構造化特徴量、`race_date` でパーティション             |
-| 11  | `race_comments_embeddings`   | ベクトル埋め込み（pgvector）、パーティションなし           |
+| #   | テーブル                   | 説明                                                       |
+| --- | -------------------------- | ---------------------------------------------------------- |
+| 1   | `race_entry_stats`         | 出走別着度数スナップショット、`race_date` でパーティション |
+| 2   | `training_records`         | 調教記録（坂路・ウッド）、`training_date` でパーティション |
+| 3   | `breeding_horses`          | 繁殖馬マスタ（血統閉包4・5代用）                           |
+| 4   | `pedigree_closure`         | 血統閉包テーブル（5代対応）                                |
+| 5   | `dm_mining_predictions`    | タイム型データマイニング予想                               |
+| 6   | `tm_mining_predictions`    | 対戦型データマイニング予想                                 |
+| 7   | `error_logs`               | エラーログ                                                 |
+| 8   | `audit_logs`               | データ監査ログ                                             |
+| 9   | `etl_watermarks`           | 増分取得用水準                                             |
+| 10  | `race_comments_features`   | LLM 構造化特徴量、`race_date` でパーティション             |
+| 11  | `race_comments_embeddings` | ベクトル埋め込み（pgvector）、パーティションなし           |
 
 → 参照: [tables-auxiliary.md](tables-auxiliary.md)
 
 ### 分析用ビュー（12ビュー）
 
-| #   | ビュー                              | 説明                                                        |
-| --- | ----------------------------------- | ----------------------------------------------------------- |
-| 1   | `v_race_entries_valid`              | JRA 正常出走のみフィルタ（`data_division` + `exception_cd='0'`） |
-| 2   | `v_horse_previous_races`            | 前走データフィルタ（JRA + 取消除外を除外）                  |
-| 3   | `v_race_entries_with_pedigree`      | 出馬表+3代血統（JRA + プレースホルダ除外、JOIN 1回）        |
-| 4   | `v_horse_race_sequence`             | 馬の全レース履歴を時系列JSON配列に集約（Transformer/RNN用） |
-| 5   | `v_ml_features`                     | ML 特徴量（レース前情報のみ、推論用）                       |
-| 6   | `v_ml_train_dataset`                | ML 学習データセット（特徴量 + ラベル）                      |
-| ~~7~~   | ~~`v_ml_entry_all_features_legacy`~~    | 廃止済み（2026-02-17）                                     |
-| 8   | `v_graph_pedigree_edges`            | 血統グラフエッジリスト                                      |
-| 9   | `v_graph_human_edges`               | 人脈グラフエッジリスト（JRA フィルタ）                      |
-| 10  | `v_graph_hetero_edges`              | 異質グラフエッジリスト（JRA フィルタ）                      |
-| 11  | `v_graph_competition_edges`         | 競走関係グラフエッジリスト（JRA フィルタ）                  |
-| 12  | `v_race_external_ids`               | 外部サイト用レースID変換                                    |
+| #     | ビュー                               | 説明                                                             |
+| ----- | ------------------------------------ | ---------------------------------------------------------------- |
+| 1     | `v_race_entries_valid`               | JRA 正常出走のみフィルタ（`data_division` + `exception_cd='0'`） |
+| 2     | `v_horse_previous_races`             | 前走データフィルタ（JRA + 取消除外を除外）                       |
+| 3     | `v_race_entries_with_pedigree`       | 出馬表+3代血統（JRA + プレースホルダ除外、JOIN 1回）             |
+| 4     | `v_horse_race_sequence`              | 馬の全レース履歴を時系列JSON配列に集約（Transformer/RNN用）      |
+| 5     | `v_ml_features`                      | ML 特徴量（レース前情報のみ、推論用）                            |
+| 6     | `v_ml_train_dataset`                 | ML 学習データセット（特徴量 + ラベル）                           |
+| ~~7~~ | ~~`v_ml_entry_all_features_legacy`~~ | 廃止済み（2026-02-17）                                           |
+| 8     | `v_graph_pedigree_edges`             | 血統グラフエッジリスト                                           |
+| 9     | `v_graph_human_edges`                | 人脈グラフエッジリスト（JRA フィルタ）                           |
+| 10    | `v_graph_hetero_edges`               | 異質グラフエッジリスト（JRA フィルタ）                           |
+| 11    | `v_graph_competition_edges`          | 競走関係グラフエッジリスト（JRA フィルタ）                       |
+| 12    | `v_race_external_ids`                | 外部サイト用レースID変換                                         |
 
 → 参照: [views.md](views.md)、[views-graph.md](views-graph.md)
 
 ### 統計マテリアライズドビュー（11 MV + 2 関数）
 
-| #   | MV / 関数名                      | 説明                                                |
-| --- | --------------------------------- | --------------------------------------------------- |
-| 1   | `mv_ml_features`                  | ML用フラットビュー（JSONB→数値展開、JRA 10場）      |
-| 2   | `mv_horse_statistics`             | 馬の着度数統計                                      |
-| 3   | `mv_jockey_statistics`            | 騎手の着度数統計                                    |
-| 4   | `mv_trainer_statistics`           | 調教師の着度数統計                                  |
-| 5   | `mv_jockey_trainer_statistics`    | 騎手×調教師コンビ統計                               |
-| 6   | `mv_jockey_course_statistics`     | 騎手別コース成績統計（JRA 10場）                    |
-| 7   | `mv_horse_course_statistics`      | 馬別コース成績統計（JRA 10場）                      |
-| 8   | `mv_trainer_course_statistics`    | 調教師別コース成績統計（JRA 10場）                  |
-| 9   | `mv_sire_statistics`              | 種牡馬の産駒成績統計                                |
-| 10  | `mv_sire_course_statistics`       | 種牡馬コース適性統計（JRA 10場）                    |
-| 11  | `mv_broodmare_sire_statistics`    | 母父（BMS）統計                                     |
-| 12  | `fn_horse_recent_stats()`         | 馬の指定日基準直近統計（旧 MV 代替）                |
-| 13  | `fn_jockey_recent_stats()`        | 騎手の指定日基準直近統計（旧 MV 代替）              |
+| #   | MV / 関数名                    | 説明                                           |
+| --- | ------------------------------ | ---------------------------------------------- |
+| 1   | `mv_ml_features`               | ML用フラットビュー（JSONB→数値展開、JRA 10場） |
+| 2   | `mv_horse_statistics`          | 馬の着度数統計                                 |
+| 3   | `mv_jockey_statistics`         | 騎手の着度数統計                               |
+| 4   | `mv_trainer_statistics`        | 調教師の着度数統計                             |
+| 5   | `mv_jockey_trainer_statistics` | 騎手×調教師コンビ統計                          |
+| 6   | `mv_jockey_course_statistics`  | 騎手別コース成績統計（JRA 10場）               |
+| 7   | `mv_horse_course_statistics`   | 馬別コース成績統計（JRA 10場）                 |
+| 8   | `mv_trainer_course_statistics` | 調教師別コース成績統計（JRA 10場）             |
+| 9   | `mv_sire_statistics`           | 種牡馬の産駒成績統計                           |
+| 10  | `mv_sire_course_statistics`    | 種牡馬コース適性統計（JRA 10場）               |
+| 11  | `mv_broodmare_sire_statistics` | 母父（BMS）統計                                |
+| 12  | `fn_horse_recent_stats()`      | 馬の指定日基準直近統計（旧 MV 代替）           |
+| 13  | `fn_jockey_recent_stats()`     | 騎手の指定日基準直近統計（旧 MV 代替）         |
 
 一括更新: `CALL refresh_all_statistics()`（11 MV を CONCURRENTLY で更新）
 

@@ -6,14 +6,14 @@ JVStable を初めて使用する際の環境構築手順を説明する。
 
 ## 1. 前提条件
 
-| 項目 | 要件 |
-|------|------|
-| **OS** | Windows（JV-Link COM が Windows 専用のため） |
-| **Python** | 3.13（64bit）。JV-Link COM は C# ブリッジ（32bit）が処理するため、Python は 64bit で動作する |
-| **uv** | パッケージ管理・実行（`uv run` でコマンド実行） |
-| **Docker** | PostgreSQL・pgAdmin・バックアップ・スクレイパーのコンテナ実行に必要 |
-| **JV-Link** | データ取得時のみ必要（JRA-VAN Data Lab. SDK に含まれる） |
-| **.NET SDK** | 10.0 以上（C# ブリッジのビルドに必要。データ取得時のみ） |
+| 項目         | 要件                                                                                         |
+| ------------ | -------------------------------------------------------------------------------------------- |
+| **OS**       | Windows（JV-Link COM が Windows 専用のため）                                                 |
+| **Python**   | 3.13（64bit）。JV-Link COM は C# ブリッジ（32bit）が処理するため、Python は 64bit で動作する |
+| **uv**       | パッケージ管理・実行（`uv run` でコマンド実行）                                              |
+| **Docker**   | PostgreSQL・pgAdmin・バックアップ・スクレイパーのコンテナ実行に必要                          |
+| **JV-Link**  | データ取得時のみ必要（JRA-VAN Data Lab. SDK に含まれる）                                     |
+| **.NET SDK** | 10.0 以上（C# ブリッジのビルドに必要。データ取得時のみ）                                     |
 
 ---
 
@@ -35,33 +35,33 @@ Copy-Item .env.example .env
 
 ### 3.1 必須設定
 
-| 変数 | 説明 | 例 |
-|------|------|-----|
-| `DB_HOST` | PostgreSQL ホスト名または IP | `localhost` |
-| `DB_PORT` | ポート番号 | `5432` |
-| `DB_NAME` | データベース名 | `jvstable_db` |
-| `DB_USER` | 接続ユーザ名 | `myuser` |
-| `DB_PASSWORD` | 接続パスワード | `mypassword` |
+| 変数          | 説明                         | 例            |
+| ------------- | ---------------------------- | ------------- |
+| `DB_HOST`     | PostgreSQL ホスト名または IP | `localhost`   |
+| `DB_PORT`     | ポート番号                   | `5432`        |
+| `DB_NAME`     | データベース名               | `jvstable_db` |
+| `DB_USER`     | 接続ユーザ名                 | `myuser`      |
+| `DB_PASSWORD` | 接続パスワード               | `mypassword`  |
 
 ### 3.2 オプション設定
 
-| 変数 | 説明 | 既定値 |
-|------|------|--------|
-| `LOG_LEVEL` | コンソール出力のログレベル | `INFO` |
-| `LOG_FILE_LEVEL` | ファイル出力のログレベル | `DEBUG` |
-| `JVLINK_BRIDGE_PATH` | C# ブリッジの実行ファイルパス（省略時は自動探索） | — |
-| `ADMIN_UI_PORT` | 管理 UI のポート | `8080` |
-| `PGADMIN_PORT` | pgAdmin のポート | `5050` |
-| `PGADMIN_EMAIL` | pgAdmin ログイン用メール | `admin@localhost` |
-| `PGADMIN_PASSWORD` | pgAdmin ログイン用パスワード | `admin` |
-| `BACKUP_SCHEDULE` | バックアップの cron 式 | `0 4 * * 2` |
-| `BACKUP_KEEP_DAYS` | バックアップの保持日数 | `60` |
-| `NORDVPN_TOKEN` | NordVPN アクセストークン（スクレイピング用） | — |
-| `NETKEIBA_USERNAME` / `NETKEIBA_PASSWORD` | netkeiba 認証情報 | — |
-| `KEIBABOOK_USERNAME` / `KEIBABOOK_PASSWORD` | 競馬ブック認証情報 | — |
-| `SCRAPE_SOURCE` | スクレイピング対象サイト | `all` |
-| `SCRAPE_RATE_LIMIT_SEC` | スクレイピングのレートリミット（秒） | `2` |
-| `BROWSER_STORAGE_STATE_DIR` | ブラウザセッション永続化ディレクトリ | `./sessions` |
+| 変数                                        | 説明                                              | 既定値            |
+| ------------------------------------------- | ------------------------------------------------- | ----------------- |
+| `LOG_LEVEL`                                 | コンソール出力のログレベル                        | `INFO`            |
+| `LOG_FILE_LEVEL`                            | ファイル出力のログレベル                          | `DEBUG`           |
+| `JVLINK_BRIDGE_PATH`                        | C# ブリッジの実行ファイルパス（省略時は自動探索） | —                 |
+| `ADMIN_UI_PORT`                             | 管理 UI のポート                                  | `8080`            |
+| `PGADMIN_PORT`                              | pgAdmin のポート                                  | `5050`            |
+| `PGADMIN_EMAIL`                             | pgAdmin ログイン用メール                          | `admin@localhost` |
+| `PGADMIN_PASSWORD`                          | pgAdmin ログイン用パスワード                      | `admin`           |
+| `BACKUP_SCHEDULE`                           | バックアップの cron 式                            | `0 4 * * 2`       |
+| `BACKUP_KEEP_DAYS`                          | バックアップの保持日数                            | `60`              |
+| `NORDVPN_TOKEN`                             | NordVPN アクセストークン（スクレイピング用）      | —                 |
+| `NETKEIBA_USERNAME` / `NETKEIBA_PASSWORD`   | netkeiba 認証情報                                 | —                 |
+| `KEIBABOOK_USERNAME` / `KEIBABOOK_PASSWORD` | 競馬ブック認証情報                                | —                 |
+| `SCRAPE_SOURCE`                             | スクレイピング対象サイト                          | `all`             |
+| `SCRAPE_RATE_LIMIT_SEC`                     | スクレイピングのレートリミット（秒）              | `2`               |
+| `BROWSER_STORAGE_STATE_DIR`                 | ブラウザセッション永続化ディレクトリ              | `./sessions`      |
 
 全変数の一覧は `.env.example` を参照する。
 
@@ -81,13 +81,13 @@ docker-compose up -d db pgadmin backups
 
 `Dockerfile.postgres` によりカスタムイメージ（`jvstable-postgres:18.2`）がビルドされ、以下の拡張が含まれる。
 
-| 拡張 | 用途 |
-|------|------|
-| `pg_partman` | パーティション自動管理 |
-| `pg_cron` | DB 内ジョブスケジューラ |
-| `pgvector` | ベクトル類似度検索（ML 用） |
-| `pg_stat_statements` | クエリ統計 |
-| `pg_trgm` | トライグラム類似検索 |
+| 拡張                 | 用途                        |
+| -------------------- | --------------------------- |
+| `pg_partman`         | パーティション自動管理      |
+| `pg_cron`            | DB 内ジョブスケジューラ     |
+| `pgvector`           | ベクトル類似度検索（ML 用） |
+| `pg_stat_statements` | クエリ統計                  |
+| `pg_trgm`            | トライグラム類似検索        |
 
 詳細は [docker.md](docker.md) を参照する。
 
@@ -114,11 +114,11 @@ uv run jvstable init-db
 
 **オプション**:
 
-| オプション | 説明 |
-|-----------|------|
+| オプション               | 説明                                                                               |
+| ------------------------ | ---------------------------------------------------------------------------------- |
 | `--no-recreate-database` | DB を再作成せず、既存 DB 内の MV/VIEW/TABLE を DROP してから `init.sql` を実行する |
-| `--no-seed-code-masters` | `code_masters` のシード投入をスキップする |
-| `-y` / `--yes` | 確認プロンプトをスキップする |
+| `--no-seed-code-masters` | `code_masters` のシード投入をスキップする                                          |
+| `-y` / `--yes`           | 確認プロンプトをスキップする                                                       |
 
 詳細は [commands.md#1-init-db](commands.md#1-init-db) を参照する。
 
@@ -140,9 +140,9 @@ JV-Link からデータを取得する場合、C# ブリッジ（`jvlink-bridge/
 dotnet build jvlink-bridge -c Debug && dotnet publish jvlink-bridge -c Release
 ```
 
-| 構成 | 出力先 | 用途 |
-|------|--------|------|
-| Debug | `jvlink-bridge/bin/Debug/net10.0-windows/win-x86/` | 開発・デバッグ |
+| 構成              | 出力先                                                       | 用途                                    |
+| ----------------- | ------------------------------------------------------------ | --------------------------------------- |
+| Debug             | `jvlink-bridge/bin/Debug/net10.0-windows/win-x86/`           | 開発・デバッグ                          |
 | Release (publish) | `jvlink-bridge/bin/Release/net10.0-windows/win-x86/publish/` | 本番実行（self-contained 単一ファイル） |
 
 **重要**: `load-data` コマンドは Release/publish 版の `jvlink-bridge.exe` を優先して使用する。ソースを変更した場合は `dotnet publish jvlink-bridge -c Release` を忘れずに実行すること。
@@ -181,14 +181,14 @@ C# ブリッジの詳細な設計は [../etl/jvlink-bridge.md](../etl/jvlink-bri
 
 以下が一括登録される。
 
-| 対象 | 方式 | 内容 |
-|------|------|------|
-| admin-ui | NSSM サービス | 管理 UI の常駐実行 |
-| JVStable-Realtime | タスクスケジューラ | 毎日 8:00 にリアルタイム取得 |
-| JVStable-Morning | タスクスケジューラ | 毎日 9:00 に蓄積系データ取得 |
+| 対象                  | 方式               | 内容                            |
+| --------------------- | ------------------ | ------------------------------- |
+| admin-ui              | NSSM サービス      | 管理 UI の常駐実行              |
+| JVStable-Realtime     | タスクスケジューラ | 毎日 8:00 にリアルタイム取得    |
+| JVStable-Morning      | タスクスケジューラ | 毎日 9:00 に蓄積系データ取得    |
 | JVStable-RealtimeOnce | タスクスケジューラ | 毎日 20:00 に速報データ一括取得 |
-| JVStable-Night | タスクスケジューラ | 毎日 20:25 に確定データ取得 |
-| JVStable-Audit | タスクスケジューラ | 毎日 21:00 に整合性チェック |
+| JVStable-Night        | タスクスケジューラ | 毎日 20:25 に確定データ取得     |
+| JVStable-Audit        | タスクスケジューラ | 毎日 21:00 に整合性チェック     |
 
 詳細は [automation.md](automation.md) を参照する。
 

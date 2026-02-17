@@ -9,19 +9,21 @@
 - [レース系テーブル定義](#レース系テーブル定義)
   - [目次](#目次)
   - [1. races（レース情報）](#1-racesレース情報)
-  - [2. race_entries（出走馬情報）](#2-race_entries出走馬情報)
-    - [post_ticket_pools（券種別プール情報）のデータ構造](#post_ticket_pools券種別プール情報のデータ構造)
-    - [賞金の単位（post_prize_money 等）](#賞金の単位post_prize_money-等)
-    - [race_dateの同期メカニズム](#race_dateの同期メカニズム)
-    - [post_winner_info（1着馬(相手馬)情報）のデータ構造](#post_winner_info1着馬相手馬情報のデータ構造)
+  - [2. race\_entries（出走馬情報）](#2-race_entries出走馬情報)
+    - [post\_ticket\_pools（券種別プール情報）のデータ構造](#post_ticket_pools券種別プール情報のデータ構造)
+    - [賞金の単位（post\_prize\_money 等）](#賞金の単位post_prize_money-等)
+    - [race\_dateの同期メカニズム](#race_dateの同期メカニズム)
+    - [順延レースの管理](#順延レースの管理)
+    - [post\_winner\_info（1着馬(相手馬)情報）のデータ構造](#post_winner_info1着馬相手馬情報のデータ構造)
     - [ゴーストレコード作成トリガー](#ゴーストレコード作成トリガー)
     - [パーティショニング管理](#パーティショニング管理)
     - [入線順位と確定着順の仕様](#入線順位と確定着順の仕様)
-  - [3. race_entries_extra（出走馬追加情報）](#3-race_entries_extra出走馬追加情報)
+  - [3. race\_entries\_extra（出走馬追加情報）](#3-race_entries_extra出走馬追加情報)
+    - [パーティショニング管理](#パーティショニング管理-1)
     - [結合VIEW](#結合view)
-  - [4. race_events（レース変更イベントログ）](#4-race_eventsレース変更イベントログ)
+  - [4. race\_events（レース変更イベントログ）](#4-race_eventsレース変更イベントログ)
     - [イベント種別とペイロード構造](#イベント種別とペイロード構造)
-  - [5. race_entry_snapshots（出走馬スナップショット履歴）](#5-race_entry_snapshots出走馬スナップショット履歴)
+  - [5. race\_entry\_snapshots（出走馬スナップショット履歴）](#5-race_entry_snapshots出走馬スナップショット履歴)
     - [利用方針](#利用方針)
 
 ---
@@ -428,6 +430,7 @@ CREATE TABLE race_entries_extra (
 
     -- 競馬ブック スクレイピング情報
     kb_stable_comment TEXT,              -- 厩舎コメント（競馬ブック。調教コメント等の自由文）
+    kb_stable_comment_extracted TEXT,    -- 抽出厩舎コメント（競馬ブック。kb_stable_comment からノイズを除去した抽出コメント）
     kb_stable_comment_source VARCHAR(20),-- 厩舎コメントの出典（競馬ブック。例: 調教映像、記者コメント等）
     kb_discourse_evaluation VARCHAR(20), -- 談話評価（競馬ブック。関係者談話に基づく評価）
     kb_training_brief TEXT,              -- 調教短評（競馬ブック。調教内容の短い評価テキスト）
@@ -435,6 +438,7 @@ CREATE TABLE race_entries_extra (
 
     -- netkeiba スクレイピング情報
     nk_stable_comment TEXT,              -- 厩舎コメント（netkeiba）
+    nk_stable_comment_extracted TEXT,    -- 抽出厩舎コメント（netkeiba。nk_stable_comment からノイズを除去した抽出コメント）
     nk_stable_evaluation VARCHAR(20),    -- 厩舎評価（netkeiba。厩舎の評価コード）
     nk_training_brief TEXT,              -- 調教短評（netkeiba。調教内容の短い評価テキスト）
     nk_training_evaluation VARCHAR(20),  -- 調教評価（netkeiba。調教の評価コード）
@@ -478,11 +482,13 @@ CREATE VIEW v_race_entries_full AS
 SELECT
     re.*,
     rex.kb_stable_comment,
+    rex.kb_stable_comment_extracted,
     rex.kb_stable_comment_source,
     rex.kb_discourse_evaluation,
     rex.kb_training_brief,
     rex.kb_training_analysis,
     rex.nk_stable_comment,
+    rex.nk_stable_comment_extracted,
     rex.nk_stable_evaluation,
     rex.nk_training_brief,
     rex.nk_training_evaluation
@@ -517,14 +523,14 @@ CREATE TABLE race_events (
 
 ### イベント種別とペイロード構造
 
-| イベント種別  | JV-Data        | ペイロード例                                            | 分析用途                       |
-| ------------- | -------------- | ------------------------------------------------------- | ------------------------------ |
-| WEATHER       | JV_WE_WEATHER  | `{"weather_cd": "3", "turf_cond": "2"}`                 | 天候変化によるオッズ変動分析   |
-| JOCKEY_CHANGE | JV_JC_INFO     | `{"horse_no": 5, "old": "01088", "new": "05339"}`       | 騎手変更直後の人気変動検知     |
-| CANCEL        | JV_AV_INFO     | `{"horse_no": 3, "reason": "疾病", "type": "出走取消"}` | 有力馬取消による票数流出先分析 |
-| WEIGHT        | JV_WH_BATAIJYU | `[{"horse": 1, "weight": 480, "diff": +2}]`             | 馬体重発表後のオッズ急変分析   |
-| START_TIME_CHANGE | JV_TC_INFO | `{"old": "1530", "new": "1540"}`                         | 発走遅延時の影響分析           |
-| COURSE_CHANGE | JV_TC_INFO     | `{"type": "COURSE", "distance_before": 2000, "distance": 1800}` | コース変更時の影響分析   |
+| イベント種別      | JV-Data        | ペイロード例                                                    | 分析用途                       |
+| ----------------- | -------------- | --------------------------------------------------------------- | ------------------------------ |
+| WEATHER           | JV_WE_WEATHER  | `{"weather_cd": "3", "turf_cond": "2"}`                         | 天候変化によるオッズ変動分析   |
+| JOCKEY_CHANGE     | JV_JC_INFO     | `{"horse_no": 5, "old": "01088", "new": "05339"}`               | 騎手変更直後の人気変動検知     |
+| CANCEL            | JV_AV_INFO     | `{"horse_no": 3, "reason": "疾病", "type": "出走取消"}`         | 有力馬取消による票数流出先分析 |
+| WEIGHT            | JV_WH_BATAIJYU | `[{"horse": 1, "weight": 480, "diff": +2}]`                     | 馬体重発表後のオッズ急変分析   |
+| START_TIME_CHANGE | JV_TC_INFO     | `{"old": "1530", "new": "1540"}`                                | 発走遅延時の影響分析           |
+| COURSE_CHANGE     | JV_TC_INFO     | `{"type": "COURSE", "distance_before": 2000, "distance": 1800}` | コース変更時の影響分析         |
 
 ---
 

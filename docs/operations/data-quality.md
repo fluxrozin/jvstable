@@ -6,11 +6,11 @@ DB 内部の一貫性と件数傾向からデータ品質の異常を検知す�
 
 ## 1. 監査の種類
 
-| 種類 | コマンド | 目的 |
-|------|---------|------|
-| **整合性チェック** | `check-integrity` | テーブル間の一貫性（冗長化・FK・重複なし・状態矛盾等） |
-| **残留ゴースト検知** | `check-stubs` | 7 日以上 `is_stub=TRUE` のままのレコードを検出 |
-| **期間別件数サマリ** | `check-integrity --start-date ... --end-date ...` | 日付ごとの件数で欠損・異常を発見 |
+| 種類                 | コマンド                                          | 目的                                                   |
+| -------------------- | ------------------------------------------------- | ------------------------------------------------------ |
+| **整合性チェック**   | `check-integrity`                                 | テーブル間の一貫性（冗長化・FK・重複なし・状態矛盾等） |
+| **残留ゴースト検知** | `check-stubs`                                     | 7 日以上 `is_stub=TRUE` のままのレコードを検出         |
+| **期間別件数サマリ** | `check-integrity --start-date ... --end-date ...` | 日付ごとの件数で欠損・異常を発見                       |
 
 > **補足（Run vs DB 照合を採用しない理由）**: DB は UPSERT のため、ストリームで同一キーが複数回送られると「処理件数 ＞ DB 件数」となり、不一致が重複由来か取りこぼし由来かを区別できない。ロード処理件数（`record_count_by_spec`）はログに記録されており、問題発生時の調査に利用できる。
 
@@ -27,22 +27,22 @@ uv run jvstable check-integrity --start-date 2025-01-01 --end-date 2025-12-31
 
 ### 2.1 エラー（all_ok に影響する）
 
-| # | キー | チェック内容 | 期待 |
-|---|------|------------|------|
-| 1 | `race_date_mismatches` | `race_entries.race_date` と `races.race_date` の一致 | 0 件 |
-| 2 | `duplicate_entries` | 同一 (race_id, horse_number, race_date) の重複 | 0 件 |
-| 3 | `redundant_field_mismatches` | 冗長フィールド（course_cd / track_cd / distance / track_condition_cd）の同期ずれ | 0 件 |
-| 4 | `odds_race_date_mismatches` | odds / payouts / odds_win_history の race_date と races.race_date の不一致 | 0 件 |
+| #   | キー                         | チェック内容                                                                     | 期待 |
+| --- | ---------------------------- | -------------------------------------------------------------------------------- | ---- |
+| 1   | `race_date_mismatches`       | `race_entries.race_date` と `races.race_date` の一致                             | 0 件 |
+| 2   | `duplicate_entries`          | 同一 (race_id, horse_number, race_date) の重複                                   | 0 件 |
+| 3   | `redundant_field_mismatches` | 冗長フィールド（course_cd / track_cd / distance / track_condition_cd）の同期ずれ | 0 件 |
+| 4   | `odds_race_date_mismatches`  | odds / payouts / odds_win_history の race_date と races.race_date の不一致       | 0 件 |
 
 ### 2.2 警告（all_ok に影響しない）
 
-| # | キー | チェック内容 | 備考 |
-|---|------|------------|------|
-| 5 | `races_without_entries` | 出走馬 0 頭のレース | CANCELLED レースは除外 |
-| 6 | `post_data_missing` | 確定成績が未登録の過去レース | CANCELLED レースは除外 |
-| 7 | `state_conflicts` | 状態遷移の矛盾（exception_cd と着順 / is_cancelled の不整合） | 取消なのに着順あり等 |
-| 8 | `orphaned_records` | FK なしテーブル（race_events / race_entry_snapshots）の孤立レコード | 参照先の races が存在しない |
-| 9 | `unlinked_postponed` | CANCELLED レースで順延先候補が存在するにもかかわらずリンク未設定 | `link-postponed` で解消可能 |
+| #   | キー                    | チェック内容                                                        | 備考                        |
+| --- | ----------------------- | ------------------------------------------------------------------- | --------------------------- |
+| 5   | `races_without_entries` | 出走馬 0 頭のレース                                                 | CANCELLED レースは除外      |
+| 6   | `post_data_missing`     | 確定成績が未登録の過去レース                                        | CANCELLED レースは除外      |
+| 7   | `state_conflicts`       | 状態遷移の矛盾（exception_cd と着順 / is_cancelled の不整合）       | 取消なのに着順あり等        |
+| 8   | `orphaned_records`      | FK なしテーブル（race_events / race_entry_snapshots）の孤立レコード | 参照先の races が存在しない |
+| 9   | `unlinked_postponed`    | CANCELLED レースで順延先候補が存在するにもかかわらずリンク未設定    | `link-postponed` で解消可能 |
 
 ### 2.3 期間別件数サマリ
 
@@ -66,11 +66,11 @@ uv run jvstable check-stubs
 
 ## 4. 実行タイミングと自動化
 
-| 監査種別 | 推奨タイミング |
-|----------|----------------|
-| **整合性チェック** | 日次バッチ（ETL 完了後）に `check-integrity` を実行 |
-| **期間別サマリ** | 週次・月次で `check-integrity --start-date ... --end-date ...` を実行 |
-| **残留ゴースト** | 日次で `check-stubs` を実行 |
+| 監査種別           | 推奨タイミング                                                        |
+| ------------------ | --------------------------------------------------------------------- |
+| **整合性チェック** | 日次バッチ（ETL 完了後）に `check-integrity` を実行                   |
+| **期間別サマリ**   | 週次・月次で `check-integrity --start-date ... --end-date ...` を実行 |
+| **残留ゴースト**   | 日次で `check-stubs` を実行                                           |
 
 タスクスケジューラに `JVStable-Audit` タスクを登録し、毎日 21:00（JVStable-Night 完了後）に `check-integrity` と `check-stubs` を順次実行する。詳細は [automation.md](automation.md) を参照する。
 
@@ -82,7 +82,7 @@ uv run jvstable check-stubs
 
 - 出力先: 標準出力および `--log-file` で指定したファイル
 - 形式: `日時 - モジュール - レベル - メッセージ`
-- メトリクス: `METRICS ` プレフィックスの JSON 行
+- メトリクス: `METRICS` プレフィックスの JSON 行
 
 ```
 METRICS {"event": "run_summary", "elapsed_sec": 123.45, "phases": ["races"], "record_count_by_spec": {"RA": 100}}
@@ -122,25 +122,25 @@ ETL 中のパースエラー・ロードエラーは `error_logs` テーブル�
 
 以下の CI/CD パイプラインは推奨構成であるが、現時点では GitHub Actions 等のワークフロー定義は未実装である。
 
-| ジョブ | コマンド | トリガー |
-|--------|---------|---------|
-| Lint | `uv run ruff check .` | プッシュ・PR |
-| Format | `uv run ruff format --check .` | プッシュ・PR |
-| 型チェック | `uv run ty check .` | プッシュ・PR |
-| 単体テスト | `uv run pytest -m "not integration"` | プッシュ・PR |
-| 結合テスト | `uv run pytest -m integration` | プッシュ・PR（PostgreSQL 必要） |
-| カバレッジ | `uv run pytest --cov=src/jvstable` | PR |
+| ジョブ     | コマンド                             | トリガー                        |
+| ---------- | ------------------------------------ | ------------------------------- |
+| Lint       | `uv run ruff check .`                | プッシュ・PR                    |
+| Format     | `uv run ruff format --check .`       | プッシュ・PR                    |
+| 型チェック | `uv run ty check .`                  | プッシュ・PR                    |
+| 単体テスト | `uv run pytest -m "not integration"` | プッシュ・PR                    |
+| 結合テスト | `uv run pytest -m integration`       | プッシュ・PR（PostgreSQL 必要） |
+| カバレッジ | `uv run pytest --cov=src/jvstable`   | PR                              |
 
 ---
 
 ## 8. セキュリティ
 
-| 項目 | 方針 |
-|------|------|
-| **認証情報** | `.env` で管理。ファイル権限で保護。`.gitignore` に記載済み |
-| **ネットワーク** | DB は NAS 内または VPN 内に限定 |
-| **依存関係** | `uv.lock` を利用し、定期的に脆弱性チェック |
-| **スクレイピング認証** | netkeiba / 競馬ブックのパスワードは `.env` に格納 |
+| 項目                   | 方針                                                       |
+| ---------------------- | ---------------------------------------------------------- |
+| **認証情報**           | `.env` で管理。ファイル権限で保護。`.gitignore` に記載済み |
+| **ネットワーク**       | DB は NAS 内または VPN 内に限定                            |
+| **依存関係**           | `uv.lock` を利用し、定期的に脆弱性チェック                 |
+| **スクレイピング認証** | netkeiba / 競馬ブックのパスワードは `.env` に格納          |
 
 ---
 

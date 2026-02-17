@@ -70,52 +70,52 @@
 
 ### 2.1 パッケージ構成（src/jvstable/）
 
-| モジュール | 責務 |
-|------------|------|
-| `cli/` | コマンド解析パッケージ。サブモジュール: `init_db`, `load_data`, `realtime`, `scrape`, `seed`, `audit`, `check_stubs`, `_common`（共通設定）。`load-data` / `realtime` は Windows 専用（JV-Link COM 依存）。サブコマンド一覧は [コマンドリファレンス](../operations/commands.md) 参照 |
-| `core/` | `retry`（リトライ付き実行）、`models`（データモデル `ReadAndSaveOptions`）、`types`（型定義 `PhaseLiteral`, `MastersFormatLiteral`） |
-| `infra/` | 基盤モジュールパッケージ。`jra_api`（C# ブリッジ経由の JV-Link ラッパー）、`database`（接続・エンジン作成・スキーマ初期化・watermark 管理）、`dump_manager`（ダンプファイル管理・リトライ付きダンプ実行）、`dump_reader`（JSONL ダンプファイル読み取り `DumpFileIterator`）、`bridge_process`（`BridgeProcessManager` 再エクスポート）、`error_logging`（error_logs テーブルへのエラー記録） |
-| `data_loader` | 期間・競馬場・phase に基づく取得オーケストレーション、fromtime/watermark 計算、レース存在キャッシュ |
-| `parsers/` | JV-Data パーサパッケージ。`parse_record` ディスパッチャを提供。サブモジュール: `races`, `masters`, `training`, `courses`, `odds`, `mining`, `breeding`, `schedule`, `speed_report`, `stats`, `_common` |
-| `loaders/` | データ永続化パッケージ。サブモジュール: `masters/`（馬・騎手・調教師・馬主・生産者・スタブ）、`races/`（レース・出走馬・冗長フィールド同期）、`odds`、`mining`、`courses`、`stats`、`training`、`breeding`、`schedule`、`speed_report`、`_common` |
-| `orchestration/` | ETL オーケストレーション層。詳細は §2.2 参照 |
-| `scraping/` | Web スクレイピングモジュール。Playwright + BeautifulSoup。`sites/`（netkeiba, keibabook, nishida）、`browser`、`profiles`、`vpn`、`checkpoint` |
-| `admin_ui/` | 管理 UI。FastAPI + HTMX + Alpine.js。`routes/`、`services/`、`templates/` |
-| `api` | FastAPI ベースのリアルタイムデータ取得 API。`/health`, `/realtime/race`, `/realtime/kaisai`, `/realtime/dataspecs` |
-| `exceptions` | カスタム例外（`DatabaseConnectionError`） |
+| モジュール       | 責務                                                                                                                                                                                                                                                                                                                                                                                         |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cli/`           | コマンド解析パッケージ。サブモジュール: `init_db`, `load_data`, `realtime`, `scrape`, `seed`, `audit`, `check_stubs`, `_common`（共通設定）。`load-data` / `realtime` は Windows 専用（JV-Link COM 依存）。サブコマンド一覧は [コマンドリファレンス](../operations/commands.md) 参照                                                                                                         |
+| `core/`          | `retry`（リトライ付き実行）、`models`（データモデル `ReadAndSaveOptions`）、`types`（型定義 `PhaseLiteral`, `MastersFormatLiteral`）                                                                                                                                                                                                                                                         |
+| `infra/`         | 基盤モジュールパッケージ。`jra_api`（C# ブリッジ経由の JV-Link ラッパー）、`database`（接続・エンジン作成・スキーマ初期化・watermark 管理）、`dump_manager`（ダンプファイル管理・リトライ付きダンプ実行）、`dump_reader`（JSONL ダンプファイル読み取り `DumpFileIterator`）、`bridge_process`（`BridgeProcessManager` 再エクスポート）、`error_logging`（error_logs テーブルへのエラー記録） |
+| `data_loader`    | 期間・競馬場・phase に基づく取得オーケストレーション、fromtime/watermark 計算、レース存在キャッシュ                                                                                                                                                                                                                                                                                          |
+| `parsers/`       | JV-Data パーサパッケージ。`parse_record` ディスパッチャを提供。サブモジュール: `races`, `masters`, `training`, `courses`, `odds`, `mining`, `breeding`, `schedule`, `speed_report`, `stats`, `_common`                                                                                                                                                                                       |
+| `loaders/`       | データ永続化パッケージ。サブモジュール: `masters/`（馬・騎手・調教師・馬主・生産者・スタブ）、`races/`（レース・出走馬・冗長フィールド同期）、`odds`、`mining`、`courses`、`stats`、`training`、`breeding`、`schedule`、`speed_report`、`_common`                                                                                                                                            |
+| `orchestration/` | ETL オーケストレーション層。詳細は §2.2 参照                                                                                                                                                                                                                                                                                                                                                 |
+| `scraping/`      | Web スクレイピングモジュール。Playwright + BeautifulSoup。`sites/`（netkeiba, keibabook, nishida）、`browser`、`profiles`、`vpn`、`checkpoint`                                                                                                                                                                                                                                               |
+| `admin_ui/`      | 管理 UI。FastAPI + HTMX + Alpine.js。`routes/`、`services/`、`templates/`                                                                                                                                                                                                                                                                                                                    |
+| `api`            | FastAPI ベースのリアルタイムデータ取得 API。`/health`, `/realtime/race`, `/realtime/kaisai`, `/realtime/dataspecs`                                                                                                                                                                                                                                                                           |
+| `exceptions`     | カスタム例外（`DatabaseConnectionError`）                                                                                                                                                                                                                                                                                                                                                    |
 
 ### 2.2 Orchestration（オーケストレーション層）
 
 DataLoader から抽出された責務別モジュール群。
 
-| モジュール | 責務 |
-|------------|------|
-| `phase_loaders/` | フェーズ別ストリーム管理。`_config`、`masters`、`pedigree`、`races`、`stats`、`odds`、`mining` |
-| `read_loop` | JV-Link ストリームの読み取りループ。リターンコード処理、レコードスキップ、レジューム |
-| `record_router` | レコード種別のルーティング・スキップ判定。`should_skip_raw()`、`route_record()` |
-| `phases/` | `PhaseContext`（バッファ・統計管理）と `handle_*_record`（レコード種別ごとの処理） |
-| `buffers/` | バッファ管理パッケージ（§2.3 参照） |
-| `progress` | レジューム用進捗管理（`logs/load_progress.json`） |
-| `metrics` | メトリクス収集・出力（処理件数、経過時間、ボトルネック分析） |
-| `audit` | ロード結果の照合・監査 |
-| `check_stubs` | 残留ゴースト検知 |
-| `derived_columns` | 派生カラムの一括計算・更新（`interval_days`, `post_speed_figure` 等） |
-| `constants` | 定数定義（バッチサイズ、コミット間隔等） |
+| モジュール        | 責務                                                                                           |
+| ----------------- | ---------------------------------------------------------------------------------------------- |
+| `phase_loaders/`  | フェーズ別ストリーム管理。`_config`、`masters`、`pedigree`、`races`、`stats`、`odds`、`mining` |
+| `read_loop`       | JV-Link ストリームの読み取りループ。リターンコード処理、レコードスキップ、レジューム           |
+| `record_router`   | レコード種別のルーティング・スキップ判定。`should_skip_raw()`、`route_record()`                |
+| `phases/`         | `PhaseContext`（バッファ・統計管理）と `handle_*_record`（レコード種別ごとの処理）             |
+| `buffers/`        | バッファ管理パッケージ（§2.3 参照）                                                            |
+| `progress`        | レジューム用進捗管理（`logs/load_progress.json`）                                              |
+| `metrics`         | メトリクス収集・出力（処理件数、経過時間、ボトルネック分析）                                   |
+| `audit`           | ロード結果の照合・監査                                                                         |
+| `check_stubs`     | 残留ゴースト検知                                                                               |
+| `derived_columns` | 派生カラムの一括計算・更新（`interval_days`, `post_speed_figure` 等）                          |
+| `constants`       | 定数定義（バッチサイズ、コミット間隔等）                                                       |
 
 ### 2.3 バッファクラス一覧
 
 `orchestration/buffers/` で提供するバッファクラス。ReadLoop でパース結果を蓄積し、閾値またはストリーム終了時に Loaders へフラッシュする。
 
-| クラス | 用途 | フラッシュ条件 |
-|--------|------|--------------|
-| RaceBuffer | レース・出走馬（RA/SE） | 20 レースごとにバッチコミット |
-| MasterBuffer | マスタ（BR/BN/KS/CH/UM/RC） | 種別ごと 500 件で UPSERT、1,000 件でコミット |
-| OddsBuffer | オッズ・払戻・票数（O1〜O4/HR/H1/H6） | 10,000 件ごとにバッチ UPSERT、10 バッチごとにコミット |
-| MiningBuffer | マイニング予想（DM/TM） | 200 件でバッチ UPSERT |
-| StatsBuffer | 出走別着度数（CK） | 2,000 件で COPY UPSERT、5,000 件でコミット |
-| BreedingBuffer | 繁殖馬（HN） | 200 件で UPSERT、1,000 件でコミット |
-| TrainingBuffer | 調教記録（HC/WC） | バッチ処理 |
-| CoursesBuffer | コース情報（CS） | バッチ処理 |
+| クラス         | 用途                                  | フラッシュ条件                                        |
+| -------------- | ------------------------------------- | ----------------------------------------------------- |
+| RaceBuffer     | レース・出走馬（RA/SE）               | 20 レースごとにバッチコミット                         |
+| MasterBuffer   | マスタ（BR/BN/KS/CH/UM/RC）           | 種別ごと 500 件で UPSERT、1,000 件でコミット          |
+| OddsBuffer     | オッズ・払戻・票数（O1〜O4/HR/H1/H6） | 10,000 件ごとにバッチ UPSERT、10 バッチごとにコミット |
+| MiningBuffer   | マイニング予想（DM/TM）               | 200 件でバッチ UPSERT                                 |
+| StatsBuffer    | 出走別着度数（CK）                    | 2,000 件で COPY UPSERT、5,000 件でコミット            |
+| BreedingBuffer | 繁殖馬（HN）                          | 200 件で UPSERT、1,000 件でコミット                   |
+| TrainingBuffer | 調教記録（HC/WC）                     | バッチ処理                                            |
+| CoursesBuffer  | コース情報（CS）                      | バッチ処理                                            |
 
 ---
 
@@ -129,22 +129,22 @@ C# ブリッジの詳細（動作モード、JSONL フォーマット、技術�
 
 ## 4. 技術選定
 
-| 項目 | 選定 | 理由 |
-|------|------|------|
-| 言語 | Python 3.13（64bit） | JV-Link COM は C# ブリッジ（32bit）が処理するため、Python は 64bit で動作する |
-| パッケージ管理 | uv | 高速な依存解決とロックファイル管理 |
-| C# ブリッジ | .NET 10 / WinForms / win-x86 | JV-Link COM の STA メッセージループと BSTR マーシャリングを安定的に処理するため |
-| DB | PostgreSQL 18（Docker） | `docker-compose.yml` で管理。pg_partman, pg_cron, pg_stat_statements 等の拡張を使用 |
-| DB ドライバ | psycopg2-binary | PostgreSQL 標準ドライバ |
-| ORM / 実行 | SQLAlchemy 2.0+（Core） | DDL 実行・パラメータバインド・トランザクションを明示的に制御。ORM モデルは不使用 |
-| マイグレーション | Alembic | 既存 DB のスキーマ変更管理 |
-| API | FastAPI + Uvicorn | リアルタイムデータ取得 API |
-| 管理 UI | FastAPI + HTMX + Alpine.js | 管理画面 |
-| スクレイピング | Playwright + BeautifulSoup | ヘッドレスブラウザ + HTML パース |
-| テスト | pytest | ユニットテスト・結合テスト |
-| Lint / Format | ruff | 高速な静的解析・自動整形 |
-| 型検査 | ty | Python 型チェッカー |
-| 設定 | 環境変数 + python-dotenv | DB 接続情報を .env で管理 |
+| 項目             | 選定                         | 理由                                                                                |
+| ---------------- | ---------------------------- | ----------------------------------------------------------------------------------- |
+| 言語             | Python 3.13（64bit）         | JV-Link COM は C# ブリッジ（32bit）が処理するため、Python は 64bit で動作する       |
+| パッケージ管理   | uv                           | 高速な依存解決とロックファイル管理                                                  |
+| C# ブリッジ      | .NET 10 / WinForms / win-x86 | JV-Link COM の STA メッセージループと BSTR マーシャリングを安定的に処理するため     |
+| DB               | PostgreSQL 18（Docker）      | `docker-compose.yml` で管理。pg_partman, pg_cron, pg_stat_statements 等の拡張を使用 |
+| DB ドライバ      | psycopg2-binary              | PostgreSQL 標準ドライバ                                                             |
+| ORM / 実行       | SQLAlchemy 2.0+（Core）      | DDL 実行・パラメータバインド・トランザクションを明示的に制御。ORM モデルは不使用    |
+| マイグレーション | Alembic                      | 既存 DB のスキーマ変更管理                                                          |
+| API              | FastAPI + Uvicorn            | リアルタイムデータ取得 API                                                          |
+| 管理 UI          | FastAPI + HTMX + Alpine.js   | 管理画面                                                                            |
+| スクレイピング   | Playwright + BeautifulSoup   | ヘッドレスブラウザ + HTML パース                                                    |
+| テスト           | pytest                       | ユニットテスト・結合テスト                                                          |
+| Lint / Format    | ruff                         | 高速な静的解析・自動整形                                                            |
+| 型検査           | ty                           | Python 型チェッカー                                                                 |
+| 設定             | 環境変数 + python-dotenv     | DB 接続情報を .env で管理                                                           |
 
 ---
 
@@ -154,14 +154,14 @@ ETL パイプラインの詳細は [etl/](../etl/README.md) を参照するこ�
 
 ### 5.1 6フェーズ処理
 
-| 順序 | フェーズ | ストリーム | 対象レコード | 投入先テーブル |
-|:---:|---------|-----------|-------------|--------------|
-| 1 | **masters** | DIFF → DIFN | UM, KS, CH, BN, BR, RC | horses, jockeys, trainers, owners, breeders, course_records |
-| 2 | **pedigree** | BLOD → BLDN | HN | breeding_horses |
-| 3 | **races** | RACE | RA, SE, CS, DM, TM, JG, YS | races, race_entries, courses, dm/tm_mining_predictions |
-| 4 | **stats** | SNAP → SNPN | CK | race_entry_stats |
-| 5 | **odds** | RACE（option=2） | O1〜O4, HR, H1, H6 | odds, odds_win_history, payouts, races.post_ticket_pools |
-| 6 | **mining** | MING | DM, TM | dm_mining_predictions, tm_mining_predictions |
+| 順序 | フェーズ     | ストリーム       | 対象レコード               | 投入先テーブル                                              |
+| :--: | ------------ | ---------------- | -------------------------- | ----------------------------------------------------------- |
+|  1   | **masters**  | DIFF → DIFN      | UM, KS, CH, BN, BR, RC     | horses, jockeys, trainers, owners, breeders, course_records |
+|  2   | **pedigree** | BLOD → BLDN      | HN                         | breeding_horses                                             |
+|  3   | **races**    | RACE             | RA, SE, CS, DM, TM, JG, YS | races, race_entries, courses, dm/tm_mining_predictions      |
+|  4   | **stats**    | SNAP → SNPN      | CK                         | race_entry_stats                                            |
+|  5   | **odds**     | RACE（option=2） | O1〜O4, HR, H1, H6         | odds, odds_win_history, payouts, races.post_ticket_pools    |
+|  6   | **mining**   | MING             | DM, TM                     | dm_mining_predictions, tm_mining_predictions                |
 
 mining フェーズ完了後、自動的に **apply-views** → **refresh-statistics** → **refresh-derived** が順に実行される。
 
@@ -178,13 +178,13 @@ masters ──→ races ──→ stats ──→ odds
 
 ### 5.3 エラーハンドリング（Fail-Soft）
 
-| ケース | 対応 |
-|--------|------|
-| 未知のレコード種別 | スキップし `error_logs` に記録 |
-| マスタ参照先不在 | ゴーストレコード（`is_stub=TRUE`）を作成し処理を継続 |
-| パース失敗 | 当該レコードをスキップし `error_logs` に記録 |
-| JV-Link エラー | リトライ（3 回・指数バックオフ） |
-| DB 書き込み失敗 | ロールバックしてバッチを再開 |
+| ケース             | 対応                                                 |
+| ------------------ | ---------------------------------------------------- |
+| 未知のレコード種別 | スキップし `error_logs` に記録                       |
+| マスタ参照先不在   | ゴーストレコード（`is_stub=TRUE`）を作成し処理を継続 |
+| パース失敗         | 当該レコードをスキップし `error_logs` に記録         |
+| JV-Link エラー     | リトライ（3 回・指数バックオフ）                     |
+| DB 書き込み失敗    | ロールバックしてバッチを再開                         |
 
 ---
 
@@ -202,11 +202,11 @@ ETL の実行進捗は `logs/load_progress.json` に保存される。
 
 `orchestration/derived_columns.py` で派生カラムを一括計算・更新する。`load-data` の mining フェーズ完了後に自動実行される（未計算分のみ）。`refresh-derived` コマンドで個別に実行することも可能である。
 
-| カラム | 計算ロジック |
-|--------|------------|
-| `interval_days` | 同一馬の前走からの日数 |
-| `post_pace_position_4c_ratio` | `(post_position_4c - 1) / (starter_count - 1)` |
-| `post_speed_figure` | 距離別基準値 − `post_time_sec` + 距離補正 + 馬場補正 |
+| カラム                        | 計算ロジック                                         |
+| ----------------------------- | ---------------------------------------------------- |
+| `interval_days`               | 同一馬の前走からの日数                               |
+| `post_pace_position_4c_ratio` | `(post_position_4c - 1) / (starter_count - 1)`       |
+| `post_speed_figure`           | 距離別基準値 − `post_time_sec` + 距離補正 + 馬場補正 |
 
 ---
 
@@ -216,12 +216,12 @@ ETL の実行進捗は `logs/load_progress.json` に保存される。
 
 `docker-compose.yml` で以下のサービスを管理する。
 
-| サービス | イメージ | 用途 |
-|---------|---------|------|
-| `db` | `jvstable-postgres:18.2`（カスタムビルド） | PostgreSQL 18。pg_partman, pg_cron, pg_stat_statements を含む |
-| `backups` | `prodrigestivill/postgres-backup-local:18` | 週次バックアップ（60 日保持） |
-| `pgadmin` | `dpage/pgadmin4` | DB 管理 UI |
-| `scraper` | カスタムビルド（`Dockerfile.scraper`） | スクレイピング実行環境（NordVPN 対応） |
+| サービス  | イメージ                                   | 用途                                                          |
+| --------- | ------------------------------------------ | ------------------------------------------------------------- |
+| `db`      | `jvstable-postgres:18.2`（カスタムビルド） | PostgreSQL 18。pg_partman, pg_cron, pg_stat_statements を含む |
+| `backups` | `prodrigestivill/postgres-backup-local:18` | 週次バックアップ（60 日保持）                                 |
+| `pgadmin` | `dpage/pgadmin4`                           | DB 管理 UI                                                    |
+| `scraper` | カスタムビルド（`Dockerfile.scraper`）     | スクレイピング実行環境（NordVPN 対応）                        |
 
 ### 8.2 ディレクトリ構成
 

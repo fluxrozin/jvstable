@@ -34,14 +34,14 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 データロードは以下の6フェーズで実行される。各フェーズの実装は `orchestration/phase_loaders/` にある。
 
-| # | フェーズ | データ種別 | レコード | 対象テーブル | 実装 |
-|---|---------|-----------|---------|------------|------|
-| 1 | **masters** | DIFF → DIFN | UM, KS, CH, BN, BR, RC | `horses`, `jockeys`, `trainers`, `owners`, `breeders`, `course_records` | `load_masters_phase()` |
-| 2 | **pedigree** | BLOD → BLDN | HN | `breeding_horses` | `load_pedigree_phase()` |
-| 3 | **races** | RACE | RA, SE, CS, DM, TM, JG, YS | `races`, `race_entries`, `courses`, `dm/tm_mining_predictions` | `load_races_phase()` |
-| 4 | **stats** | SNAP → SNPN | CK | `race_entry_stats` | `load_stats_phase()` |
-| 5 | **odds** | RACE (option=2) | O1-O4, HR, H1, H6, WH/WE/AV/JC/TC/CC | `odds`, `odds_win_history`, `payouts`, `races`, `race_entries` | `load_odds_phase()` |
-| 6 | **mining** | MING | DM, TM | `dm_mining_predictions`, `tm_mining_predictions` | `load_mining_phase()` |
+| #   | フェーズ     | データ種別      | レコード                             | 対象テーブル                                                            | 実装                    |
+| --- | ------------ | --------------- | ------------------------------------ | ----------------------------------------------------------------------- | ----------------------- |
+| 1   | **masters**  | DIFF → DIFN     | UM, KS, CH, BN, BR, RC               | `horses`, `jockeys`, `trainers`, `owners`, `breeders`, `course_records` | `load_masters_phase()`  |
+| 2   | **pedigree** | BLOD → BLDN     | HN                                   | `breeding_horses`                                                       | `load_pedigree_phase()` |
+| 3   | **races**    | RACE            | RA, SE, CS, DM, TM, JG, YS           | `races`, `race_entries`, `courses`, `dm/tm_mining_predictions`          | `load_races_phase()`    |
+| 4   | **stats**    | SNAP → SNPN     | CK                                   | `race_entry_stats`                                                      | `load_stats_phase()`    |
+| 5   | **odds**     | RACE (option=2) | O1-O4, HR, H1, H6, WH/WE/AV/JC/TC/CC | `odds`, `odds_win_history`, `payouts`, `races`, `race_entries`          | `load_odds_phase()`     |
+| 6   | **mining**   | MING            | DM, TM                               | `dm_mining_predictions`, `tm_mining_predictions`                        | `load_mining_phase()`   |
 
 ### フェーズの実行順序
 
@@ -58,11 +58,11 @@ masters → pedigree → races → stats → odds → mining の順に実行す�
 
 masters, pedigree, stats の3フェーズは **旧フォーマット→新フォーマット** の2段階取得を行う。
 
-| フェーズ | 第1段階（旧） | 第2段階（新） | 差分 |
-|---------|-------------|-------------|------|
-| masters | DIFF | DIFN | 生産者コード 6→8 バイト |
-| pedigree | BLOD | BLDN | 同上（HN レイアウトは同一） |
-| stats | SNAP | SNPN | 生産者セクション −6 バイト |
+| フェーズ | 第1段階（旧） | 第2段階（新） | 差分                        |
+| -------- | ------------- | ------------- | --------------------------- |
+| masters  | DIFF          | DIFN          | 生産者コード 6→8 バイト     |
+| pedigree | BLOD          | BLDN          | 同上（HN レイアウトは同一） |
+| stats    | SNAP          | SNPN          | 生産者セクション −6 バイト  |
 
 第2段階の UPSERT で旧フォーマットのデータを上書きするため、最終的には新フォーマットのデータが残る。
 
@@ -103,16 +103,16 @@ JV-Data は同一レースに対して時間経過とともに複数のレコー
 
 パフォーマンス最適化のため、`race_entries` テーブルには `races` テーブルからの冗長フィールドが含まれる。
 
-| テーブル | 冗長フィールド | 元フィールド | 用途 |
-|---------|--------------|------------|------|
-| `race_entries` | `race_date` | `races.race_date` | 前走データ取得の JOIN 回避、パーティションキー |
-| `race_entries` | `jockey_name` | `jockeys.jockey_name` | 出馬表取得の JOIN 回避（スナップショット） |
-| `race_entries` | `trainer_name` | `trainers.trainer_name` | 同上 |
-| `race_entries` | `course_cd` | `races.course_cd` | 条件付き過去走検索の高速化 |
-| `race_entries` | `track_cd` | `races.track_cd` | 同上 |
-| `race_entries` | `distance` | `races.distance` | 同上 |
-| `race_entries` | `track_condition_cd` | `races.track_condition_cd` | 同上 |
-| `race_entries` | `breed_cd` | `horses.breed_cd` | 出馬表取得の JOIN 回避 |
+| テーブル       | 冗長フィールド       | 元フィールド               | 用途                                           |
+| -------------- | -------------------- | -------------------------- | ---------------------------------------------- |
+| `race_entries` | `race_date`          | `races.race_date`          | 前走データ取得の JOIN 回避、パーティションキー |
+| `race_entries` | `jockey_name`        | `jockeys.jockey_name`      | 出馬表取得の JOIN 回避（スナップショット）     |
+| `race_entries` | `trainer_name`       | `trainers.trainer_name`    | 同上                                           |
+| `race_entries` | `course_cd`          | `races.course_cd`          | 条件付き過去走検索の高速化                     |
+| `race_entries` | `track_cd`           | `races.track_cd`           | 同上                                           |
+| `race_entries` | `distance`           | `races.distance`           | 同上                                           |
+| `race_entries` | `track_condition_cd` | `races.track_condition_cd` | 同上                                           |
+| `race_entries` | `breed_cd`           | `horses.breed_cd`          | 出馬表取得の JOIN 回避                         |
 
 ### 同期ルール
 
@@ -135,21 +135,21 @@ WHERE re.race_date != r.race_date;
 
 ## 6. テーブル別・提供タイミングとカラム投入
 
-| テーブル | 投入元レコード | 提供タイミング | null になりうる主なカラムと理由 |
-|---------|--------------|--------------|------------------------------|
-| **races** | RA | 木曜〜 | `post_*`（事後情報）はレース終了後の RA まで null |
-| **race_entries** | SE | 木曜〜 | `post_*`（事後情報）はレース終了後の SE まで null。冗長化フィールドはマスタ未着時に null |
-| **horses** | UM | 随時 | UM 受信時に投入 |
-| **jockeys** | KS | 随時 | KS 受信時に投入 |
-| **trainers** | CH | 随時 | CH 受信時に投入 |
-| **owners** | BN | 随時 | BN 受信時に投入 |
-| **breeders** | BR | 随時 | BR 受信時に投入 |
-| **courses** | CS | 随時 | CS 受信時に投入 |
-| **odds** | O1-O4 | 発売中 | 確定値（単勝〜馬単） |
-| **payouts** | HR | レース後 | レース確定後に投入 |
-| **races.post_ticket_pools** | H1, H6 | 確定後 | 券種別プール合計は確定後 |
-| **race_entry_stats** | CK | レース後 | 2004 年以降のデータのみ |
-| **training_records** | HC, WC | 毎日 | 現状スキップ（将来有効化予定） |
+| テーブル                    | 投入元レコード | 提供タイミング | null になりうる主なカラムと理由                                                          |
+| --------------------------- | -------------- | -------------- | ---------------------------------------------------------------------------------------- |
+| **races**                   | RA             | 木曜〜         | `post_*`（事後情報）はレース終了後の RA まで null                                        |
+| **race_entries**            | SE             | 木曜〜         | `post_*`（事後情報）はレース終了後の SE まで null。冗長化フィールドはマスタ未着時に null |
+| **horses**                  | UM             | 随時           | UM 受信時に投入                                                                          |
+| **jockeys**                 | KS             | 随時           | KS 受信時に投入                                                                          |
+| **trainers**                | CH             | 随時           | CH 受信時に投入                                                                          |
+| **owners**                  | BN             | 随時           | BN 受信時に投入                                                                          |
+| **breeders**                | BR             | 随時           | BR 受信時に投入                                                                          |
+| **courses**                 | CS             | 随時           | CS 受信時に投入                                                                          |
+| **odds**                    | O1-O4          | 発売中         | 確定値（単勝〜馬単）                                                                     |
+| **payouts**                 | HR             | レース後       | レース確定後に投入                                                                       |
+| **races.post_ticket_pools** | H1, H6         | 確定後         | 券種別プール合計は確定後                                                                 |
+| **race_entry_stats**        | CK             | レース後       | 2004 年以降のデータのみ                                                                  |
+| **training_records**        | HC, WC         | 毎日           | 現状スキップ（将来有効化予定）                                                           |
 
 ### 運用上のポイント
 
@@ -261,17 +261,17 @@ WHERE race_id = :race_id;
 
 ### 7.8 パターンまとめ
 
-| パターン | 実装箇所 | 説明 |
-|---------|---------|------|
-| `unnest()` バッチ INSERT | `loaders/races/` | 配列を展開して1クエリで複数行を投入 |
+| パターン                              | 実装箇所                              | 説明                                 |
+| ------------------------------------- | ------------------------------------- | ------------------------------------ |
+| `unnest()` バッチ INSERT              | `loaders/races/`                      | 配列を展開して1クエリで複数行を投入  |
 | `pg_insert().on_conflict_do_update()` | `loaders/masters/`, `loaders/odds.py` | SQLAlchemy の PostgreSQL 方言 UPSERT |
-| `ANY()` バッチルックアップ | `loaders/races/entries.py` | 配列パラメータで IN 句相当 |
-| `COALESCE(:new, col)` | `loaders/speed_report.py` | NULL でない場合のみ更新 |
-| `_before` カラム | `loaders/speed_report.py` | 変更前の値を保持 |
-| JSONB マージ (`\|\|`) | `loaders/odds.py` | 既存 JSONB に追加・更新 |
-| `INSERT ... ON CONFLICT DO NOTHING` | `loaders/masters/stubs.py` | ゴーストレコードの冪等作成 |
-| パーティションキー付き WHERE | `loaders/speed_report.py` | `race_date` でプルーニング有効化 |
-| COPY FROM STDIN | `loaders/odds.py`, `loaders/stats.py` | 大量データの高速投入 |
+| `ANY()` バッチルックアップ            | `loaders/races/entries.py`            | 配列パラメータで IN 句相当           |
+| `COALESCE(:new, col)`                 | `loaders/speed_report.py`             | NULL でない場合のみ更新              |
+| `_before` カラム                      | `loaders/speed_report.py`             | 変更前の値を保持                     |
+| JSONB マージ (`\|\|`)                 | `loaders/odds.py`                     | 既存 JSONB に追加・更新              |
+| `INSERT ... ON CONFLICT DO NOTHING`   | `loaders/masters/stubs.py`            | ゴーストレコードの冪等作成           |
+| パーティションキー付き WHERE          | `loaders/speed_report.py`             | `race_date` でプルーニング有効化     |
+| COPY FROM STDIN                       | `loaders/odds.py`, `loaders/stats.py` | 大量データの高速投入                 |
 
 ---
 
@@ -279,20 +279,20 @@ WHERE race_id = :race_id;
 
 `orchestration/constants.py` に定義されているバッチサイズ定数。
 
-| 定数名 | 値 | 用途 |
-|--------|---|------|
-| `MASTER_BATCH_UPSERT_SIZE` | 500 | マスタ系バッチ UPSERT の1回あたり件数 |
-| `MASTER_BATCH_COMMIT_SIZE` | 1000 | マスタ系コミット間隔 |
-| `RACES_BATCH_COMMIT_SIZE` | 20 | レースフェーズのコミット間隔（レース数） |
-| `ODDS_BATCH_SIZE` | 10000 | オッズ一括投入のバッチサイズ |
-| `ODDS_COMMIT_EVERY_BATCHES` | 10 | オッズコミット間隔（バッチ回数） |
-| `ODDS_USE_COPY_STRATEGY` | True | COPY 戦略の有効化フラグ |
-| `MINING_BATCH_UPSERT_SIZE` | 200 | マイニングバッチ UPSERT（※現在 MiningBuffer は `MASTER_BATCH_UPSERT_SIZE`(500) を使用） |
-| `BREEDING_BATCH_UPSERT_SIZE` | 200 | 血統バッチ UPSERT |
-| `BREEDING_BATCH_COMMIT_SIZE` | 1000 | 血統コミット間隔 |
-| `STATS_BATCH_UPSERT_SIZE` | 2000 | CK バッチ UPSERT（COPY 戦略） |
-| `STATS_BATCH_COMMIT_SIZE` | 5000 | CK コミット間隔 |
-| `JV_READ_BUFFER_SIZE` | 110000 | JVRead バッファサイズ（H6 対応） |
+| 定数名                       | 値     | 用途                                                                                    |
+| ---------------------------- | ------ | --------------------------------------------------------------------------------------- |
+| `MASTER_BATCH_UPSERT_SIZE`   | 500    | マスタ系バッチ UPSERT の1回あたり件数                                                   |
+| `MASTER_BATCH_COMMIT_SIZE`   | 1000   | マスタ系コミット間隔                                                                    |
+| `RACES_BATCH_COMMIT_SIZE`    | 20     | レースフェーズのコミット間隔（レース数）                                                |
+| `ODDS_BATCH_SIZE`            | 10000  | オッズ一括投入のバッチサイズ                                                            |
+| `ODDS_COMMIT_EVERY_BATCHES`  | 10     | オッズコミット間隔（バッチ回数）                                                        |
+| `ODDS_USE_COPY_STRATEGY`     | True   | COPY 戦略の有効化フラグ                                                                 |
+| `MINING_BATCH_UPSERT_SIZE`   | 200    | マイニングバッチ UPSERT（※現在 MiningBuffer は `MASTER_BATCH_UPSERT_SIZE`(500) を使用） |
+| `BREEDING_BATCH_UPSERT_SIZE` | 200    | 血統バッチ UPSERT                                                                       |
+| `BREEDING_BATCH_COMMIT_SIZE` | 1000   | 血統コミット間隔                                                                        |
+| `STATS_BATCH_UPSERT_SIZE`    | 2000   | CK バッチ UPSERT（COPY 戦略）                                                           |
+| `STATS_BATCH_COMMIT_SIZE`    | 5000   | CK コミット間隔                                                                         |
+| `JV_READ_BUFFER_SIZE`        | 110000 | JVRead バッファサイズ（H6 対応）                                                        |
 
 ---
 

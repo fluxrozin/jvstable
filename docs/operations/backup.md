@@ -6,10 +6,10 @@ PostgreSQL のバックアップとリカバリの手順を説明する。
 
 ## 1. バックアップ方針
 
-| 項目 | 方針 |
-|------|------|
+| 項目                | 方針                                                          |
+| ------------------- | ------------------------------------------------------------- |
 | **DB バックアップ** | docker-compose の `backups` サービスによる pg_dump の定期実行 |
-| **アプリ設定** | `.env` とスケジュール定義を別途バックアップ |
+| **アプリ設定**      | `.env` とスケジュール定義を別途バックアップ                   |
 
 本プロジェクトでは、`docker-compose.yml` の `backups` サービス（[prodrigestivill/postgres-backup-local](https://github.com/prodrigestivill/docker-postgres-backup-local)）を用いて、PostgreSQL コンテナ（`db`）に接続し、スケジュールに従って pg_dump を実行する。ホストの cron やタスクスケジューラは不要である。
 
@@ -27,11 +27,11 @@ PostgreSQL のバックアップとリカバリの手順を説明する。
 
 ### 2.2 環境変数
 
-| 変数 | 説明 | 既定値 |
-|------|------|--------|
-| `SCHEDULE` | cron 式（実行間隔） | `@weekly` |
-| `BACKUP_KEEP_DAYS` | 保持日数 | `60` |
-| `BACKUP_SUFFIX` | ファイル拡張子 | `.sql.gz` |
+| 変数               | 説明                | 既定値    |
+| ------------------ | ------------------- | --------- |
+| `SCHEDULE`         | cron 式（実行間隔） | `@weekly` |
+| `BACKUP_KEEP_DAYS` | 保持日数            | `60`      |
+| `BACKUP_SUFFIX`    | ファイル拡張子      | `.sql.gz` |
 
 `.env` で `BACKUP_SCHEDULE` を設定すると compose の `SCHEDULE` に渡される（例: `0 4 * * 2` = 毎週火曜 4:00）。
 
@@ -78,11 +78,11 @@ docker compose up -d
 zcat ./pgdumps/last/jvstable_db-20260203-105926.sql.gz | docker exec -i jvstable-postgres psql -U myuser -d jvstable_db
 ```
 
-| オプション | 説明 |
-|-----------|------|
-| `-i` | 標準入力を受け付けるため必須 |
-| `-U` | `.env` の `DB_USER` |
-| `-d` | `.env` の `DB_NAME` |
+| オプション | 説明                         |
+| ---------- | ---------------------------- |
+| `-i`       | 標準入力を受け付けるため必須 |
+| `-U`       | `.env` の `DB_USER`          |
+| `-d`       | `.env` の `DB_NAME`          |
 
 ---
 

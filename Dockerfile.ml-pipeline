@@ -1,5 +1,5 @@
 # ML パイプライン用 Docker イメージ
-# コメント構造化（Gemini API）とベクトル化（Ruri v3-70m ローカル推論）を実行する。
+# コメント構造化（OpenAI gpt-5-nano API）とベクトル化（Ruri v3-70m ローカル推論）を実行する。
 # スクレイピング用コンテナ（Dockerfile.scraper）とは独立した環境。
 # VPN / Playwright は不要。
 
@@ -34,6 +34,9 @@ COPY src/ ./src/
 # Python 依存関係のインストール（ml グループを含む、dev は除外）
 RUN uv sync --no-dev --group ml
 ENV PATH="/app/.venv/bin:$PATH"
+
+# Embedding モデルの事前キャッシュ（HF_HUB_OFFLINE=1 に備える）
+RUN python3 -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('cl-nagoya/ruri-v3-70m')"
 
 # ログディレクトリの作成
 RUN mkdir -p /app/logs

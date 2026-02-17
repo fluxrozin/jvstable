@@ -51,8 +51,15 @@ CLI は `uv run jvstable <command>` で実行する（`uv run python -m jvstable
 | `init-db` | スキーマ初期化 + code_masters シード投入。`--no-seed-code-masters` でシード省略、`--no-recreate-database` で DB 再作成を回避、`-y` で確認スキップ |
 | `load-data` | JV-Link 経由で指定期間のデータ取得（Windows 専用）。`--phase` で段階指定（masters / races / stats / odds / mining / pedigree）、`--setup` で初回構築用、`--force` で完了済みフェーズを再実行 |
 | `realtime` | 開催当日の速報データ取得（Windows 専用）。`--once` でポーリングせず 1 回実行、`--race-id` で特定レースを指定 |
-| `scrape` | Web スクレイピング（Docker コンテナ内で実行推奨）。`--source` で対象指定（netkeiba / keibabook / nishida / all） |
+| `scrape` | Web スクレイピング（Docker コンテナ内で実行推奨）。`--source` で対象指定（netkeiba / keibabook / nishida / all）、`--skip-vpn` / `--no-headless` でローカル開発用 |
 
+### ML パイプライン
+
+| コマンド | 説明 |
+|----------|------|
+| `extract-comments` | `kb_stable_comment` からプレフィックスを正規表現で除去し `kb_stable_comment_extracted` に格納する |
+| `analyze-comments` | コメントテキストを LLM（OpenAI gpt-5-nano）で構造化し `race_comments_features` に格納する。`--batch` で Batch API（コスト 50% OFF）、`--dry-run` でプロンプト確認 |
+| `embed-comments` | コメントテキストを Ruri v3-70m でベクトル化し `race_comments_embeddings` に格納する（ローカル CPU 推論、API コスト不要） |
 
 ### メンテナンス
 
@@ -65,6 +72,7 @@ CLI は `uv run jvstable <command>` で実行する（`uv run python -m jvstable
 | `refresh-pedigree [N]` | pedigree_closure を再構築（N=3〜5 世代、既定 4） |
 | `refresh-training-race-ids` | 調教レコードのレース ID を推定更新 |
 | `refresh-statistics` | 統計マテリアライズドビューを一括更新 |
+| `refresh-backtest-statistics` | バックテスト用 MV（mv_payout_normalized, mv_multi_race_trends, mv_backtest_feature_vector, mv_price_drift）を一括更新 |
 | `refresh-derived` | 派生カラム（interval_days, post_pace_position_4c_ratio, post_speed_figure）を更新。`--target` で個別指定、`--force` で全件再計算 |
 | `link-postponed` | 順延レースの postponed_to_date / original_date を一括設定 |
 
@@ -99,11 +107,30 @@ Playwright + BeautifulSoup で以下のサイトからデータを取得する�
 
 | サイト | 取得データ | 格納先 |
 |--------|-----------|--------|
-| netkeiba | レース名 | `races.race_name_netkeiba` |
-| 競馬ブック | 談話・調教 | `race_entries_extra` |
+| netkeiba | レース名・厩舎コメント | `races.race_name_netkeiba`、`race_entries_extra.nk_stable_comment` |
+| 競馬ブック | 厩舎の話（談話）・調教短評・攻め解説 | `race_entries_extra` |
 | 西田式 | スピード指数 | `race_entries.post_speed_figure_nishida` |
 
 チェックポイント機能（JSONL）により、中断時は自動的に再開位置から継続する。VPN ローテーションとレート制限で安定的に巡回する。
+
+## ML パイプライン
+
+スクレイピングで取得したコメントテキストを構造化・ベクトル化し、予測モデルの特徴量として活用する。`ml-pipeline` コンテナ（NAS 上 Docker）での実行を推奨する。
+
+| パイプライン | 入力 | 出力 | 用途 |
+|-------------|------|------|------|
+| 抽出（正規表現） | `kb_stable_comment` | ノイズ除去済みテキスト | 前処理 |
+| 構造化（LLM） | コメントテキスト | JSON（スコア・分類） | LightGBM 特徴量 |
+| ベクトル化（Embedding） | コメントテキスト | 384 次元ベクトル | 類似検索・RAG |
+
+```powershell
+# 日次パイプライン（抽出 → 構造化 → ベクトル化）
+uv run jvstable extract-comments
+uv run jvstable analyze-comments
+uv run jvstable embed-comments
+```
+
+前提条件: `.env` に `OPENAI_API_KEY` を設定し、`uv sync --group ml` で ML 依存をインストールすること。詳細は [docs/development/comment-analysis.md](docs/development/comment-analysis.md) を参照。
 
 ## Docker 構成
 
@@ -114,6 +141,7 @@ Playwright + BeautifulSoup で以下のサイトからデータを取得する�
 | `db` | PostgreSQL 18.2（pg_partman, pg_cron, pg_stat_statements）。メモリ 4GB、`./pgdata` にマウント |
 | `backups` | 定期バックアップ（既定: 週次、60 日保持）。`./pgdumps` に保存 |
 | `pgadmin` | pgAdmin 4（既定ポート: 5050） |
+| `ml-pipeline` | ML パイプライン用コンテナ（OpenAI API + Ruri v3-70m ローカル推論）。コメント構造化・ベクトル化を実行 |
 | `scraper` | スクレイピング用コンテナ（NordVPN + Playwright + Chromium） |
 
 ```powershell
@@ -122,6 +150,12 @@ docker compose up -d db
 
 # 全サービス起動
 docker compose up -d
+
+# ML パイプライン実行（コメント構造化）
+docker compose run --rm ml-pipeline analyze-comments
+
+# ML パイプライン実行（ベクトル化）
+docker compose run --rm ml-pipeline embed-comments
 
 # スクレイピング実行
 docker compose run --rm scraper
@@ -173,6 +207,7 @@ jvstable/
 │   ├── core/          # ドメインモデル・共通型
 │   ├── infra/         # DB 接続・JV-Link API ラッパー・ダンプリーダー
 │   ├── loaders/       # データ永続化（UPSERT・バッチ処理）
+│   ├── ml/            # ML パイプライン（LLM 構造化・Embedding）
 │   ├── orchestration/ # フェーズ制御・進捗管理・派生カラム・監査
 │   ├── parsers/       # JV-Data バイナリパーサー
 │   ├── scraping/      # Web スクレイピング（Playwright + VPN）
@@ -186,9 +221,10 @@ jvstable/
 ├── docs/              # 設計・運用ドキュメント
 ├── tests/             # ユニットテスト・結合テスト
 ├── docker/            # Docker 関連（entrypoint.sh）
-├── Dockerfile.scraper # スクレイピング用イメージ
-├── Dockerfile.postgres # PostgreSQL 拡張追加イメージ（pg_partman, pg_cron）
-└── docker-compose.yml # サービス定義
+├── Dockerfile.ml-pipeline # ML パイプライン用イメージ（OpenAI API + Ruri v3-70m）
+├── Dockerfile.scraper     # スクレイピング用イメージ
+├── Dockerfile.postgres    # PostgreSQL 拡張追加イメージ（pg_partman, pg_cron）
+└── docker-compose.yml     # サービス定義
 ```
 
 ## ドキュメント
@@ -204,6 +240,7 @@ jvstable/
 | [docs/database/](docs/database/) | データベース設計・テーブル定義 |
 | [docs/etl/](docs/etl/) | ETL パイプライン・JV-Link ブリッジ |
 | [docs/scraping/](docs/scraping/) | スクレイピング設計・運用 |
+| [docs/development/comment-analysis.md](docs/development/comment-analysis.md) | コメント構造化・ベクトル化パイプライン |
 | [docs/admin-ui/](docs/admin-ui/) | 管理 UI 設計 |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | トラブルシューティング |
 

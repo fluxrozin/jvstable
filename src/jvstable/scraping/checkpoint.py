@@ -19,7 +19,11 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from jvstable.scraping.sites.keibabook import DanwaEntry, TrainingEntry
-    from jvstable.scraping.sites.netkeiba import RaceNameEntry
+    from jvstable.scraping.sites.netkeiba import (
+        NkCommentEntry,
+        NkTrainingEntry,
+        RaceNameEntry,
+    )
     from jvstable.scraping.sites.nishida import SpeedFigureEntry
 
 logger = logging.getLogger(__name__)
@@ -29,8 +33,17 @@ _RACE_NAMES_FILE = "race_names.jsonl"
 _DANWA_FILE = "danwa.jsonl"
 _TRAINING_FILE = "training.jsonl"
 _SPEED_FIGURE_FILE = "speed_figure.jsonl"
+_NK_COMMENTS_FILE = "nk_comments.jsonl"
+_NK_TRAINING_FILE = "nk_training.jsonl"
 
-_ALL_FILES = [_RACE_NAMES_FILE, _DANWA_FILE, _TRAINING_FILE, _SPEED_FIGURE_FILE]
+_ALL_FILES = [
+    _RACE_NAMES_FILE,
+    _DANWA_FILE,
+    _TRAINING_FILE,
+    _SPEED_FIGURE_FILE,
+    _NK_COMMENTS_FILE,
+    _NK_TRAINING_FILE,
+]
 
 
 def _json_default(obj: object) -> str:
@@ -96,6 +109,14 @@ class ScrapeCheckpoint:
         """スピード指数エントリーを JSONL に追記する."""
         self._append_lines(_SPEED_FIGURE_FILE, [asdict(e) for e in entries])
 
+    def append_nk_comments(self, entries: list[NkCommentEntry]) -> None:
+        """netkeiba 厩舎コメントエントリーを JSONL に追記する."""
+        self._append_lines(_NK_COMMENTS_FILE, [asdict(e) for e in entries])
+
+    def append_nk_training(self, entries: list[NkTrainingEntry]) -> None:
+        """netkeiba 調教評価エントリーを JSONL に追記する."""
+        self._append_lines(_NK_TRAINING_FILE, [asdict(e) for e in entries])
+
     # ------------------------------------------------------------------
     # 読み込み
     # ------------------------------------------------------------------
@@ -135,6 +156,18 @@ class ScrapeCheckpoint:
         from jvstable.scraping.sites.nishida import SpeedFigureEntry
 
         return [SpeedFigureEntry(**d) for d in self._read_lines(_SPEED_FIGURE_FILE)]
+
+    def load_nk_comments(self) -> list[NkCommentEntry]:
+        """JSONL から netkeiba 厩舎コメントエントリーを復元する."""
+        from jvstable.scraping.sites.netkeiba import NkCommentEntry
+
+        return [NkCommentEntry(**d) for d in self._read_lines(_NK_COMMENTS_FILE)]
+
+    def load_nk_training(self) -> list[NkTrainingEntry]:
+        """JSONL から netkeiba 調教評価エントリーを復元する."""
+        from jvstable.scraping.sites.netkeiba import NkTrainingEntry
+
+        return [NkTrainingEntry(**d) for d in self._read_lines(_NK_TRAINING_FILE)]
 
     # ------------------------------------------------------------------
     # 件数取得

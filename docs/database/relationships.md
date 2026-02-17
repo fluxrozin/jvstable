@@ -535,15 +535,15 @@ CREATE UNIQUE INDEX idx_race_entries_tentative ON race_entries (race_id, horse_c
 
 ### 8.1 トリガー一覧表
 
-| トリガー名                                | テーブル       | タイミング                         | 目的                           | 関数名                         |
-| ----------------------------------------- | -------------- | ---------------------------------- | ------------------------------ | ------------------------------ |
-| `trg_update_descendant_pedigree`          | `horses`       | AFTER UPDATE（`horse_name`変更時） | 血統名称の更新伝播             | `update_descendant_pedigree()` |
-| `trg_ensure_horse_master_refs`            | `horses`       | BEFORE INSERT OR UPDATE            | ゴーストレコード作成（調教師・生産者・馬主） | `ensure_horse_master_refs()` |
-| `trg_ensure_jockey_exists_before_insert`  | `race_entries` | BEFORE INSERT OR UPDATE            | ゴーストレコード作成（騎手）   | `ensure_jockey_exists()`       |
-| `trg_ensure_trainer_exists_before_insert` | `race_entries` | BEFORE INSERT OR UPDATE            | ゴーストレコード作成（調教師） | `ensure_trainer_exists()`      |
-| `trg_ensure_owner_exists_before_insert`   | `race_entries` | BEFORE INSERT OR UPDATE            | ゴーストレコード作成（馬主）   | `ensure_owner_exists()`        |
-| `trg_ensure_horse_exists_before_insert`   | `race_entries` | BEFORE INSERT OR UPDATE            | ゴーストレコード作成（馬）     | `ensure_horse_exists()`        |
-| `trg_ensure_trainer_exists_on_jockeys`    | `jockeys`      | BEFORE INSERT OR UPDATE            | ゴーストレコード作成（所属調教師） | `ensure_trainer_exists()`  |
+| トリガー名                                | テーブル       | タイミング                         | 目的                                         | 関数名                         |
+| ----------------------------------------- | -------------- | ---------------------------------- | -------------------------------------------- | ------------------------------ |
+| `trg_update_descendant_pedigree`          | `horses`       | AFTER UPDATE（`horse_name`変更時） | 血統名称の更新伝播                           | `update_descendant_pedigree()` |
+| `trg_ensure_horse_master_refs`            | `horses`       | BEFORE INSERT OR UPDATE            | ゴーストレコード作成（調教師・生産者・馬主） | `ensure_horse_master_refs()`   |
+| `trg_ensure_jockey_exists_before_insert`  | `race_entries` | BEFORE INSERT OR UPDATE            | ゴーストレコード作成（騎手）                 | `ensure_jockey_exists()`       |
+| `trg_ensure_trainer_exists_before_insert` | `race_entries` | BEFORE INSERT OR UPDATE            | ゴーストレコード作成（調教師）               | `ensure_trainer_exists()`      |
+| `trg_ensure_owner_exists_before_insert`   | `race_entries` | BEFORE INSERT OR UPDATE            | ゴーストレコード作成（馬主）                 | `ensure_owner_exists()`        |
+| `trg_ensure_horse_exists_before_insert`   | `race_entries` | BEFORE INSERT OR UPDATE            | ゴーストレコード作成（馬）                   | `ensure_horse_exists()`        |
+| `trg_ensure_trainer_exists_on_jockeys`    | `jockeys`      | BEFORE INSERT OR UPDATE            | ゴーストレコード作成（所属調教師）           | `ensure_trainer_exists()`      |
 
 ### 8.2 ユーティリティ関数（トリガー未使用）
 

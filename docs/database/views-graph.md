@@ -6,10 +6,13 @@ Graph Neural Networks (GNN) やEmbedding（Node2Vec等）の学習データ生�
 
 ## 目次
 
-1. [血統グラフエッジ](#1-血統グラフエッジ)
-2. [人脈・関係グラフエッジ](#2-人脈関係グラフエッジ)
-3. [異質グラフエッジ](#3-異質グラフエッジ)
-4. [競走関係グラフエッジ](#4-競走関係グラフエッジ)
+- [グラフ構造分析用VIEW（GNN準備）](#グラフ構造分析用viewgnn準備)
+  - [目次](#目次)
+  - [1. 血統グラフエッジ](#1-血統グラフエッジ)
+  - [2. 人脈・関係グラフエッジ](#2-人脈関係グラフエッジ)
+  - [3. 異質グラフエッジ](#3-異質グラフエッジ)
+  - [4. 競走関係グラフエッジ](#4-競走関係グラフエッジ)
+  - [関連ドキュメント](#関連ドキュメント)
 
 ---
 
@@ -48,10 +51,10 @@ WHERE dam_cd IS NOT NULL;
 
 **出力サンプル**:
 
-| source_cd | target_cd | relation_type | weight |
-|-----------|-----------|---------------|--------|
-| `1234567890` | `0001122334` | `sire` | `1.0` |
-| `1234567890` | `0005566778` | `dam` | `1.0` |
+| source_cd    | target_cd    | relation_type | weight |
+| ------------ | ------------ | ------------- | ------ |
+| `1234567890` | `0001122334` | `sire`        | `1.0`  |
+| `1234567890` | `0005566778` | `dam`         | `1.0`  |
 
 ---
 
@@ -96,10 +99,10 @@ GROUP BY jockey_cd, trainer_cd;
 
 **出力サンプル**:
 
-| source_cd | source_type | target_cd | target_type | relation_type | weight |
-|-----------|-------------|-----------|-------------|---------------|--------|
-| `12345` | `jockey` | `67890` | `trainer` | `affiliation` | `1.0` |
-| `12345` | `jockey` | `67890` | `trainer` | `collaboration` | `150.0` |
+| source_cd | source_type | target_cd | target_type | relation_type   | weight  |
+| --------- | ----------- | --------- | ----------- | --------------- | ------- |
+| `12345`   | `jockey`    | `67890`   | `trainer`   | `affiliation`   | `1.0`   |
+| `12345`   | `jockey`    | `67890`   | `trainer`   | `collaboration` | `150.0` |
 
 ---
 
@@ -169,11 +172,11 @@ GROUP BY re.horse_cd, re.course_cd, re.track_cd, re.distance;
 
 **出力サンプル**:
 
-| source_cd | source_type | target_cd | target_type | relation_type | weight | edge_attr |
-|-----------|-------------|-----------|-------------|---------------|--------|-----------|
-| `1234567890` | `horse` | `12345` | `jockey` | `ridden_by` | `15.0` | `null` |
-| `1234567890` | `horse` | `67890` | `trainer` | `trained_by` | `30.0` | `null` |
-| `1234567890` | `horse` | `05-17-1600` | `course` | `raced_at` | `5.0` | `{"best_pos": 1, "avg_pos": 2.4}` |
+| source_cd    | source_type | target_cd    | target_type | relation_type | weight | edge_attr                         |
+| ------------ | ----------- | ------------ | ----------- | ------------- | ------ | --------------------------------- |
+| `1234567890` | `horse`     | `12345`      | `jockey`    | `ridden_by`   | `15.0` | `null`                            |
+| `1234567890` | `horse`     | `67890`      | `trainer`   | `trained_by`  | `30.0` | `null`                            |
+| `1234567890` | `horse`     | `05-17-1600` | `course`    | `raced_at`    | `5.0`  | `{"best_pos": 1, "avg_pos": 2.4}` |
 
 ---
 
@@ -189,9 +192,9 @@ GROUP BY re.horse_cd, re.course_cd, re.track_cd, re.distance;
 
 **出力サンプル**:
 
-| source_cd | target_cd | relation_type | weight | edge_attr |
-|-----------|----------|---------------|--------|-----------|
-| `1234567890` | `0987654321` | `beat` | `1.0` | `{"race_id": "202606010801", "grade_cd": "A", ...}` |
+| source_cd    | target_cd    | relation_type | weight | edge_attr                                           |
+| ------------ | ------------ | ------------- | ------ | --------------------------------------------------- |
+| `1234567890` | `0987654321` | `beat`        | `1.0`  | `{"race_id": "202606010801", "grade_cd": "A", ...}` |
 
 ```sql
 CREATE VIEW v_graph_competition_edges AS
@@ -220,7 +223,7 @@ WHERE winner.data_division IN ('7', '6')    -- JRA のみ
 -- 使用例: 特定期間の対戦関係を取得
 SELECT * FROM v_graph_competition_edges
 WHERE edge_attr->>'race_id' IN (
-    SELECT race_id FROM races 
+    SELECT race_id FROM races
     WHERE race_date >= '2026-01-01' AND race_date < '2026-02-01'
 );
 ```

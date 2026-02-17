@@ -16,9 +16,38 @@ from sqlalchemy.engine import Engine
 
 from jvstable.infra.database import create_engine_from_env
 
-from .prompts import EMBEDDING_TARGET_COLUMNS
+from .prompts import EMBEDDING_COLUMN_FALLBACKS, EMBEDDING_TARGET_COLUMNS
 
 logger = logging.getLogger(__name__)
+
+# SQL に埋め込む target_column の許可リスト
+_ALLOWED_COLUMNS = frozenset(EMBEDDING_TARGET_COLUMNS)
+
+
+def _validate_target_column(target_column: str) -> None:
+    """target_column が許可リストに含まれることを検証する.
+
+    f-string で SQL に埋め込むため、想定外の値を拒否する。
+
+    Raises:
+        ValueError: 許可されていないカラム名の場合
+    """
+    if target_column not in _ALLOWED_COLUMNS:
+        msg = f"不正な target_column: {target_column!r}（許可: {sorted(_ALLOWED_COLUMNS)}）"
+        raise ValueError(msg)
+
+
+def _column_expr(target_column: str) -> str:
+    """SQL のカラム式を返す.
+
+    フォールバック先が定義されている場合は COALESCE で包む。
+    例: ``COALESCE(kb_stable_comment_extracted, kb_stable_comment)``
+    """
+    fallback = EMBEDDING_COLUMN_FALLBACKS.get(target_column)
+    if fallback:
+        return f"COALESCE({target_column}, {fallback})"
+    return target_column
+
 
 # モデル名（環境変数でオーバーライド可能）
 DEFAULT_EMBEDDING_MODEL = "cl-nagoya/ruri-v3-70m"
@@ -48,35 +77,64 @@ class CommentEmbedder:
         return self._engine
 
     def _get_model(self) -> Any:
-        """sentence-transformers モデルを遅延ロードする."""
+        """sentence-transformers モデルを遅延ロードする.
+
+        HF_HUB_OFFLINE=1 でキャッシュが存在しない場合は、一時的に
+        オフラインモードを解除してダウンロードを試みる。
+        """
         if self._model is None:
-            from sentence_transformers import SentenceTransformer  # type: ignore[unresolved-import]
+            from sentence_transformers import SentenceTransformer
 
             logger.info("Embedding モデルをロード中: %s", self.embedding_model)
-            self._model = SentenceTransformer(self.embedding_model)
+            try:
+                self._model = SentenceTransformer(self.embedding_model)
+            except OSError:
+                if os.getenv("HF_HUB_OFFLINE") == "1":
+                    logger.warning(
+                        "オフラインモードでキャッシュが見つからないため、"
+                        "モデルをダウンロードする: %s",
+                        self.embedding_model,
+                    )
+                    saved = os.environ.pop("HF_HUB_OFFLINE")
+                    try:
+                        self._model = SentenceTransformer(self.embedding_model)
+                    finally:
+                        os.environ["HF_HUB_OFFLINE"] = saved
+                else:
+                    raise
             logger.info("Embedding モデルのロード完了")
         return self._model
 
-    def fetch_unprocessed_races(
+    def fetch_target_races(
         self,
         target_column: str,
         *,
         race_id: str | None = None,
         since: date | None = None,
+        until: date | None = None,
+        force: bool = False,
     ) -> list[str]:
-        """未処理のレース ID を取得する.
+        """処理対象のレース ID を取得する.
 
-        race_comments_embeddings に該当 (target_column, embedding_model)
-        のレコードが存在しないレースを返す。
+        force=False（デフォルト）の場合は race_comments_embeddings に該当
+        (target_column, embedding_model) のレコードが存在しないレースのみ返す。
+        force=True の場合は処理済みを含む全レースを返す。
 
         Args:
             target_column: 対象カラム名
             race_id: 特定レースのみ処理する場合に指定
             since: この日付以降のレースのみ対象
+            until: この日付以前のレースのみ対象
+            force: True の場合は処理済みレースも含めて返す
 
         Returns:
-            未処理の race_id リスト（降順）
+            対象 race_id リスト（降順）
+
+        Raises:
+            ValueError: target_column が許可リスト外の場合
         """
+        _validate_target_column(target_column)
+
         if race_id:
             return [race_id]
 
@@ -87,22 +145,32 @@ class CommentEmbedder:
 
         date_filter = ""
         if since:
-            date_filter = "AND r.race_date >= :since "
+            date_filter += "AND r.race_date >= :since "
             params["since"] = since
+        if until:
+            date_filter += "AND r.race_date <= :until "
+            params["until"] = until
 
+        not_exists_filter = ""
+        if not force:
+            not_exists_filter = (
+                "AND NOT EXISTS ( "
+                "  SELECT 1 FROM race_comments_embeddings ce "
+                "  WHERE ce.race_id = r.race_id "
+                "  AND ce.target_column = :target_column "
+                "  AND ce.embedding_model = :embedding_model "
+                ") "
+            )
+
+        col_expr = _column_expr(target_column)
         query = (
             "SELECT DISTINCT r.race_id "
             "FROM races r "
             "JOIN race_entries_extra ex ON ex.race_id = r.race_id "
-            f"WHERE ex.{target_column} IS NOT NULL "
-            f"AND ex.{target_column} != '' "
+            f"WHERE {col_expr} IS NOT NULL "
+            f"AND {col_expr} != '' "
             f"{date_filter}"
-            "AND NOT EXISTS ( "
-            "  SELECT 1 FROM race_comments_embeddings ce "
-            "  WHERE ce.race_id = r.race_id "
-            "  AND ce.target_column = :target_column "
-            "  AND ce.embedding_model = :embedding_model "
-            ") "
+            f"{not_exists_filter}"
             "ORDER BY r.race_id DESC"
         )
 
@@ -110,10 +178,12 @@ class CommentEmbedder:
             rows = conn.execute(text(query), params).fetchall()
 
         race_ids = [row[0] for row in rows]
+        mode = "強制上書き" if force else "未処理のみ"
         logger.info(
-            "未処理レース（%s, %s）: %d 件",
+            "対象レース（%s, %s, %s）: %d 件",
             target_column,
             self.embedding_model,
+            mode,
             len(race_ids),
         )
         return race_ids
@@ -123,21 +193,30 @@ class CommentEmbedder:
     ) -> list[dict[str, Any]]:
         """1 レース分のコメントを取得する.
 
+        フォールバックが定義されているカラムの場合、_extracted が NULL なら
+        元カラムの値を使用する（COALESCE）。
+
         Args:
             race_id: レース ID
             target_column: 対象カラム名
 
         Returns:
             [{"horse_number": int, "comment": str, "race_date": date}, ...]
+
+        Raises:
+            ValueError: target_column が許可リスト外の場合
         """
+        _validate_target_column(target_column)
+
+        col_expr = _column_expr(target_column)
         query = (
             "SELECT horse_number, "
-            f"  {target_column} AS comment, "
+            f"  {col_expr} AS comment, "
             "  race_date "
             "FROM race_entries_extra "
             "WHERE race_id = :race_id "
-            f"AND {target_column} IS NOT NULL "
-            f"AND {target_column} != '' "
+            f"AND {col_expr} IS NOT NULL "
+            f"AND {col_expr} != '' "
             "ORDER BY horse_number"
         )
 
@@ -251,13 +330,17 @@ class CommentEmbedder:
         target_column: str | None = None,
         race_id: str | None = None,
         since: date | None = None,
+        until: date | None = None,
+        force: bool = False,
     ) -> int:
         """パイプラインを実行する.
 
         Args:
             target_column: 対象カラム（省略時は全 5 カラム）
             race_id: 特定レースのみ処理
-            since: この日付以降のレースのみ対象（バックフィル用）
+            since: この日付以降のレースのみ対象
+            until: この日付以前のレースのみ対象
+            force: 処理済みレースも含めて強制再処理する
 
         Returns:
             処理した合計行数
@@ -266,7 +349,9 @@ class CommentEmbedder:
         total = 0
 
         for col in columns:
-            race_ids = self.fetch_unprocessed_races(col, race_id=race_id, since=since)
+            race_ids = self.fetch_target_races(
+                col, race_id=race_id, since=since, until=until, force=force
+            )
             for rid in race_ids:
                 try:
                     total += self.process_race(rid, col)

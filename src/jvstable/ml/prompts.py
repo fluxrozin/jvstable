@@ -7,12 +7,13 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-PROMPT_VERSION = "v1.1"
+PROMPT_VERSION = "v1.2"
 
 
-# ── response_schema 用 Pydantic モデル ──────────────────────────────────
+# ── Structured Outputs 用 Pydantic モデル ──────────────────────────────
 #
-# Gemini API の response_schema に渡して出力 JSON の構造を強制する。
+# OpenAI Chat Completions の response_format (Structured Outputs) に渡して
+# 出力 JSON の構造を強制する。
 # フィールド定義は tables-auxiliary.md §10「analysis_result JSONB スキーマ」
 # と一致させること。
 
@@ -85,6 +86,15 @@ STABLE_COMMENT_SYSTEM_PROMPT = """\
 あなたは競馬データ分析の専門家である。
 以下のルーブリックに従い、厩舎コメントから各馬の情報を JSON 配列で出力せよ。
 
+## 入力データの概要
+
+入力は「厩舎コメント」である。調教師・調教助手・関係者が、レース前に自厩舎の管理馬について語ったコメントを 1 馬ごとに [馬番] で並べたものである。
+
+- **発言者**: 調教師または調教助手（陣営側の主観）
+- **目的**: 馬の近況報告、レースへの意気込み、前走の振り返り
+- **バイアス**: 陣営は自馬をポジティブに表現する傾向がある。「改めて」「きっかけを」等の曖昧な願望は真の好材料ではない
+- **データソース**: 競馬ブック（地の文形式）または netkeiba（Q&A 形式）。いずれも同一スキーマで構造化する
+
 ## 出力フィールド（11項目）
 
 | フィールド | 型 | 値域 | 説明 |
@@ -149,6 +159,15 @@ TRAINING_ANALYSIS_SYSTEM_PROMPT = """\
 あなたは競馬データ分析の専門家である。
 以下のルーブリックに従い、調教解説から各馬の情報を JSON 配列で出力せよ。
 
+## 入力データの概要
+
+入力は「調教解説」である。競馬ブックの記者が、調教（トレーニング）の様子を客観的に観察・評価した解説を 1 馬ごとに [馬番] で並べたものである。
+
+- **発言者**: 競馬ブック記者（第三者の客観的評価）
+- **目的**: 調教の動き・タイム・併走結果・馬体の状態を報告
+- **対象**: 重賞・OP クラスのレースのみ（全レースには存在しない）
+- **特徴**: 厩舎コメントと異なり、ポジティブ・ネガティブ双方を率直に表現する
+
 ## 出力フィールド（9項目）
 
 | フィールド | 型 | 値域 | 説明 |
@@ -208,6 +227,25 @@ TRAINING_ANALYSIS_SYSTEM_PROMPT = """\
 ]
 """
 
+# ── ラッパーモデル（text_format に渡す） ───────────────────────────────
+#
+# OpenAI Structured Outputs はトップレベルに additionalProperties: false の
+# オブジェクトを要求するため、配列を直接返せない。
+# ラッパーモデルでリストを包む。
+
+
+class RaceStableCommentResult(BaseModel):
+    """stable_comment 用ラッパーモデル（text_format に渡す）."""
+
+    comments: list[StableCommentResult]
+
+
+class RaceTrainingAnalysisResult(BaseModel):
+    """training_analysis 用ラッパーモデル（text_format に渡す）."""
+
+    comments: list[TrainingAnalysisResult]
+
+
 # カラムとプロンプトの対応
 PROMPT_MAP: dict[str, str] = {
     "kb_stable_comment": STABLE_COMMENT_SYSTEM_PROMPT,
@@ -215,19 +253,35 @@ PROMPT_MAP: dict[str, str] = {
     "kb_training_analysis": TRAINING_ANALYSIS_SYSTEM_PROMPT,
 }
 
-# カラムと response_schema 用 Pydantic モデルの対応
+# カラムと Structured Outputs 用 Pydantic ラッパーモデルの対応
 RESPONSE_SCHEMA_MAP: dict[str, type[BaseModel]] = {
-    "kb_stable_comment": StableCommentResult,
-    "nk_stable_comment": StableCommentResult,
-    "kb_training_analysis": TrainingAnalysisResult,
+    "kb_stable_comment": RaceStableCommentResult,
+    "nk_stable_comment": RaceStableCommentResult,
+    "kb_training_analysis": RaceTrainingAnalysisResult,
 }
 
 # 構造化対象カラム一覧
 ANALYSIS_TARGET_COLUMNS: list[str] = list(PROMPT_MAP.keys())
 
-# ベクトル化対象カラム一覧（構造化対象 + 短文カラム）
+# ベクトル化対象カラム一覧（_extracted 版 + 他カラム）
+# kb_stable_comment / nk_stable_comment はノイズ除去済みの _extracted 版を使用する。
+# _extracted が NULL の場合は元カラムにフォールバックする
+# （EMBEDDING_COLUMN_FALLBACKS を参照）。
 EMBEDDING_TARGET_COLUMNS: list[str] = [
-    *ANALYSIS_TARGET_COLUMNS,
+    "kb_stable_comment_extracted",
+    "nk_stable_comment_extracted",
+    "kb_training_analysis",
     "kb_training_brief",
     "nk_training_brief",
 ]
+
+# ベクトル化対象カラムのフォールバック先
+# _extracted が NULL の場合に代わりに読み取るカラム名。
+# None の場合はフォールバックなし。
+EMBEDDING_COLUMN_FALLBACKS: dict[str, str | None] = {
+    "kb_stable_comment_extracted": "kb_stable_comment",
+    "nk_stable_comment_extracted": "nk_stable_comment",
+    "kb_training_analysis": None,
+    "kb_training_brief": None,
+    "nk_training_brief": None,
+}

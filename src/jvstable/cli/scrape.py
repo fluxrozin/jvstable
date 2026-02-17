@@ -160,6 +160,67 @@ def _get_netkeiba_target_dates(
     return dates
 
 
+def _get_netkeiba_targets(
+    start_date: str, end_date: str, *, force: bool = True
+) -> list[tuple[str, str]]:
+    """netkeiba コメント・調教評価スクレイピング対象の (race_id, netkeiba_race_id) を取得する.
+
+    v_race_external_ids ビュー経由で JRA 中央競馬のレースのみ返す。
+
+    Args:
+        start_date: 開始日（YYYY-MM-DD 形式）
+        end_date: 終了日（YYYY-MM-DD 形式）
+        force: True の場合は全レースを対象とする（強制上書き用）。
+               False の場合は nk_stable_comment が未設定のレースのみ返す。
+
+    Returns:
+        (race_id, netkeiba_race_id) のタプルリスト（降順）
+    """
+    from sqlalchemy import text
+
+    from jvstable.infra.database import create_engine_from_env
+
+    engine = create_engine_from_env()
+
+    params = {"start_date": start_date, "end_date": end_date}
+
+    if force:
+        query = (
+            "SELECT v.race_id, v.netkeiba_race_id "
+            "FROM v_race_external_ids v "
+            "WHERE v.race_date BETWEEN :start_date AND :end_date "
+            "ORDER BY v.race_id DESC"
+        )
+    else:
+        query = (
+            "SELECT v.race_id, v.netkeiba_race_id "
+            "FROM v_race_external_ids v "
+            "JOIN race_entries re ON re.race_id = v.race_id "
+            "LEFT JOIN race_entries_extra ex "
+            "  ON ex.race_id = v.race_id AND ex.horse_number = re.horse_number "
+            "WHERE v.race_date BETWEEN :start_date AND :end_date "
+            "GROUP BY v.race_id, v.netkeiba_race_id "
+            "HAVING COUNT(DISTINCT re.horse_number) "
+            "     > COUNT(DISTINCT CASE WHEN ex.nk_stable_comment IS NOT NULL "
+            "                            THEN ex.horse_number END) "
+            "ORDER BY v.race_id DESC"
+        )
+
+    with engine.connect() as conn:
+        rows = conn.execute(text(query), params).fetchall()
+
+    targets = [(row[0], row[1]) for row in rows]
+    mode = "強制上書き" if force else "未取得のみ"
+    logger.info(
+        "netkeiba コメント・調教対象 race_id（%s 〜 %s, %s）: %d 件",
+        start_date,
+        end_date,
+        mode,
+        len(targets),
+    )
+    return targets
+
+
 def _save_danwa_to_db(entries: list[DanwaEntry]) -> int:
     """スクレイピングした談話を race_entries_extra テーブルに保存する.
 
@@ -268,7 +329,8 @@ def _save_nk_comments_to_db(entries: list[NkCommentEntry]) -> int:
     """netkeiba 厩舎コメントを race_entries_extra テーブルに保存する.
 
     UPSERT で (race_id, horse_number, race_date) の一意制約に基づき挿入または更新する。
-    既に競馬ブックデータがある場合は nk_stable_comment / nk_stable_evaluation のみ更新する。
+    既に競馬ブックデータがある場合は nk_stable_comment / nk_stable_comment_extracted /
+    nk_stable_evaluation のみ更新する。
 
     Args:
         entries: NkCommentEntry のリスト
@@ -292,19 +354,23 @@ def _save_nk_comments_to_db(entries: list[NkCommentEntry]) -> int:
                 text(
                     "INSERT INTO race_entries_extra "
                     "  (race_id, horse_number, race_date,"
-                    "   nk_stable_comment, nk_stable_evaluation) "
+                    "   nk_stable_comment, nk_stable_comment_extracted,"
+                    "   nk_stable_evaluation) "
                     "VALUES "
                     "  (:race_id, :horse_number,"
                     "   (SELECT race_date FROM races WHERE race_id = :race_id),"
-                    "   :nk_stable_comment, :nk_stable_evaluation) "
+                    "   :nk_stable_comment, :nk_stable_comment_extracted,"
+                    "   :nk_stable_evaluation) "
                     "ON CONFLICT (race_id, horse_number, race_date) DO UPDATE SET "
                     "  nk_stable_comment = EXCLUDED.nk_stable_comment,"
+                    "  nk_stable_comment_extracted = EXCLUDED.nk_stable_comment_extracted,"
                     "  nk_stable_evaluation = EXCLUDED.nk_stable_evaluation"
                 ),
                 {
                     "race_id": entry.race_id,
                     "horse_number": entry.horse_number,
                     "nk_stable_comment": entry.nk_stable_comment,
+                    "nk_stable_comment_extracted": entry.nk_stable_comment_extracted,
                     "nk_stable_evaluation": entry.nk_stable_evaluation,
                 },
             )
@@ -436,6 +502,14 @@ def _flush_checkpoint_to_db(checkpoint: ScrapeCheckpoint) -> None:
     speed_figure_entries = checkpoint.load_speed_figure()
     if speed_figure_entries:
         _save_speed_figure_to_db(speed_figure_entries)
+
+    nk_comment_entries = checkpoint.load_nk_comments()
+    if nk_comment_entries:
+        _save_nk_comments_to_db(nk_comment_entries)
+
+    nk_training_entries = checkpoint.load_nk_training()
+    if nk_training_entries:
+        _save_nk_training_to_db(nk_training_entries)
 
     checkpoint.cleanup()
     logger.info("DB フラッシュ完了（チェックポイント削除済み）")
@@ -661,6 +735,74 @@ async def _collect_nishida_speed_figure(
     return all_entries
 
 
+async def _collect_netkeiba_comments(
+    scraper: NetkeibaScraper,
+    targets: list[tuple[str, str]],
+) -> list[NkCommentEntry]:
+    """指定レース ID リストの厩舎コメントを netkeiba からスクレイピングし収集する.
+
+    DB への保存は行わず、収集した全エントリーを返す。
+
+    Args:
+        scraper: ログイン済みの NetkeibaScraper
+        targets: (race_id, netkeiba_race_id) のタプルリスト
+
+    Returns:
+        収集した厩舎コメントエントリーのリスト
+    """
+    all_entries: list[NkCommentEntry] = []
+
+    for race_id, nk_race_id in targets:
+        try:
+            entries = await scraper.scrape_comments(race_id, nk_race_id)
+            if entries:
+                all_entries.extend(entries)
+        except Exception:
+            logger.exception(
+                "厩舎コメント取得に失敗: race_id=%s, netkeiba_race_id=%s",
+                race_id,
+                nk_race_id,
+            )
+            continue
+
+    logger.info("netkeiba 厩舎コメントスクレイピング完了: %d 件収集", len(all_entries))
+    return all_entries
+
+
+async def _collect_netkeiba_training(
+    scraper: NetkeibaScraper,
+    targets: list[tuple[str, str]],
+) -> list[NkTrainingEntry]:
+    """指定レース ID リストの調教評価を netkeiba からスクレイピングし収集する.
+
+    DB への保存は行わず、収集した全エントリーを返す。
+
+    Args:
+        scraper: ログイン済みの NetkeibaScraper
+        targets: (race_id, netkeiba_race_id) のタプルリスト
+
+    Returns:
+        収集した調教評価エントリーのリスト
+    """
+    all_entries: list[NkTrainingEntry] = []
+
+    for race_id, nk_race_id in targets:
+        try:
+            entries = await scraper.scrape_training(race_id, nk_race_id)
+            if entries:
+                all_entries.extend(entries)
+        except Exception:
+            logger.exception(
+                "調教評価取得に失敗: race_id=%s, netkeiba_race_id=%s",
+                race_id,
+                nk_race_id,
+            )
+            continue
+
+    logger.info("netkeiba 調教評価スクレイピング完了: %d 件収集", len(all_entries))
+    return all_entries
+
+
 async def _collect_netkeiba_race_names(
     scraper: NetkeibaScraper,
     dates: list[date],
@@ -770,6 +912,7 @@ async def _run_scraping(
     # Step 1: 対象取得（DB 読み取り）
     # ==================================================================
     netkeiba_dates: list[date] = []
+    netkeiba_targets: list[tuple[str, str]] = []  # (race_id, netkeiba_race_id)
     keibabook_targets: list[tuple[str, str]] = []  # (race_id, keibabook_race_id)
     nishida_targets: list[tuple[str, str]] = []  # (race_id, nishida_race_id)
 
@@ -777,6 +920,10 @@ async def _run_scraping(
         netkeiba_dates = _get_netkeiba_target_dates(start_date, end_date, force=force)
         if not netkeiba_dates:
             logger.info("race_name_netkeiba の補完対象なし")
+
+        netkeiba_targets = _get_netkeiba_targets(start_date, end_date, force=force)
+        if not netkeiba_targets:
+            logger.info("netkeiba コメント・調教の補完対象なし")
 
     if source in ("all", "keibabook"):
         keibabook_targets = _get_keibabook_targets(start_date, end_date, force=force)
@@ -789,7 +936,12 @@ async def _run_scraping(
             logger.info("スピード指数の補完対象なし")
 
     # スクレイピング対象がない場合は早期終了
-    if not netkeiba_dates and not keibabook_targets and not nishida_targets:
+    if (
+        not netkeiba_dates
+        and not netkeiba_targets
+        and not keibabook_targets
+        and not nishida_targets
+    ):
         logger.info("スクレイピング対象なし — 終了")
         return 0
 
@@ -834,7 +986,9 @@ async def _run_scraping(
     # ラウンドロビン対象の件数をログ出力
     parts: list[str] = []
     if netkeiba_dates:
-        parts.append(f"netkeiba={len(netkeiba_dates)}日")
+        parts.append(f"netkeiba レース名={len(netkeiba_dates)}日")
+    if netkeiba_targets:
+        parts.append(f"netkeiba コメント・調教={len(netkeiba_targets)}レース")
     if keibabook_targets:
         parts.append(f"keibabook={len(keibabook_targets)}レース")
     if nishida_targets:
@@ -853,7 +1007,7 @@ async def _run_scraping(
             keibabook_scraper: KeibabookScraper | None = None
             nishida_scraper: NishidaScraper | None = None
 
-            if netkeiba_dates:
+            if netkeiba_dates or netkeiba_targets:
                 netkeiba_config, netkeiba_referrer = _build_site_config(
                     "netkeiba", headless=headless, session_dir=session_dir
                 )
@@ -868,6 +1022,9 @@ async def _run_scraping(
                 await stack.enter_async_context(netkeiba_scraper)
                 if netkeiba_scraper.is_logged_in():
                     logger.info("netkeibaログイン成功")
+                else:
+                    logger.warning("netkeibaログインに失敗（スキップ）")
+                    netkeiba_scraper = None
 
             if keibabook_targets:
                 keibabook_config, keibabook_referrer = _build_site_config(
@@ -903,10 +1060,12 @@ async def _run_scraping(
                 await stack.enter_async_context(nishida_scraper)
 
             # --- ラウンドロビンループ ---
-            ni, ki, si = 0, 0, 0  # 各ソースの進捗インデックス
+            # ni=レース名, nci=コメント・調教, ki=競馬ブック, si=西田
+            ni, nci, ki, si = 0, 0, 0, 0
             round_num = 0
             total_rounds = max(
                 len(netkeiba_dates) if netkeiba_scraper else 0,
+                len(netkeiba_targets) if netkeiba_scraper else 0,
                 len(keibabook_targets) if keibabook_scraper else 0,
                 len(nishida_targets) if nishida_scraper else 0,
             )
@@ -915,7 +1074,7 @@ async def _run_scraping(
                 progress = False
                 round_num += 1
 
-                # netkeiba: 1 日分
+                # netkeiba レース名: 1 日分
                 if netkeiba_scraper is not None and ni < len(netkeiba_dates):
                     chunk = netkeiba_dates[ni : ni + 1]
                     entries = await _collect_netkeiba_race_names(
@@ -923,6 +1082,16 @@ async def _run_scraping(
                     )
                     checkpoint.append_race_names(entries)
                     ni += 1
+                    progress = True
+
+                # netkeiba コメント・調教: 1 レース分
+                if netkeiba_scraper is not None and nci < len(netkeiba_targets):
+                    chunk = netkeiba_targets[nci : nci + 1]
+                    c = await _collect_netkeiba_comments(netkeiba_scraper, chunk)
+                    checkpoint.append_nk_comments(c)
+                    t = await _collect_netkeiba_training(netkeiba_scraper, chunk)
+                    checkpoint.append_nk_training(t)
+                    nci += 1
                     progress = True
 
                 # keibabook: 1 レース分（談話＋調教をまとめて処理）
@@ -953,12 +1122,15 @@ async def _run_scraping(
                     counts_str = ", ".join(f"{k}={v}" for k, v in counts.items())
                     logger.info(
                         "ラウンドロビン進捗: %d/%d "
-                        "(netkeiba=%d/%d, keibabook=%d/%d, nishida=%d/%d) "
+                        "(netkeiba名=%d/%d, netkeiba コメ・調=%d/%d, "
+                        "keibabook=%d/%d, nishida=%d/%d) "
                         "[JSONL: %s]",
                         round_num,
                         total_rounds,
                         ni,
                         len(netkeiba_dates) if netkeiba_scraper else 0,
+                        nci,
+                        len(netkeiba_targets) if netkeiba_scraper else 0,
                         ki,
                         len(keibabook_targets) if keibabook_scraper else 0,
                         si,
@@ -1045,6 +1217,7 @@ def scrape(
     start_date: str | None = None,
     end_date: str | None = None,
     no_force: bool = False,
+    skip_vpn: bool = False,
     log_file: str | None = None,
     headless: bool = True,
 ) -> int:
@@ -1056,6 +1229,8 @@ def scrape(
         end_date: 終了日（YYYY-MM-DD 形式）。省略時は実行日の3日後
         no_force: True の場合は未取得分のみ対象とする。
                   False（既定）の場合は既取得分も含めて強制上書きする。
+        skip_vpn: True の場合は VPN 接続をスキップする。
+                  CLI 引数（--skip-vpn）または環境変数（SCRAPE_SKIP_VPN）で有効化する。
         log_file: ログ出力先ファイルパス
         headless: ヘッドレスモードで起動するか（False でブラウザ表示）
 
@@ -1067,7 +1242,13 @@ def scrape(
     add_log_file_handler(log_file)
     rate_limit_sec = float(os.environ.get("SCRAPE_RATE_LIMIT_SEC", "2"))
     vpn_rotate_interval = int(os.environ.get("SCRAPE_VPN_ROTATE_INTERVAL", "20"))
-    skip_vpn = os.environ.get("SCRAPE_SKIP_VPN", "").lower() in ("1", "true", "yes")
+    # CLI 引数（--skip-vpn）が True なら優先、そうでなければ環境変数を参照
+    if not skip_vpn:
+        skip_vpn = os.environ.get("SCRAPE_SKIP_VPN", "").lower() in (
+            "1",
+            "true",
+            "yes",
+        )
     session_dir = os.environ.get("BROWSER_STORAGE_STATE_DIR")
 
     today = date.today()

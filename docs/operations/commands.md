@@ -8,26 +8,26 @@ JVStable の全 CLI コマンドとオプションを説明する。正本は `s
 
 ## コマンド一覧
 
-| # | コマンド | 概要 | OS 制限 |
-|---|---------|------|---------|
-| 1 | [init-db](#1-init-db) | スキーマ初期化 | — |
-| 2 | [load-data](#2-load-data) | JV-Link データ取得・投入 | Windows |
-| 3 | [seed-code-masters](#3-seed-code-masters) | code_masters シード投入 | — |
-| 4 | [seed-courses](#4-seed-courses) | courses の手入力データ反映 | — |
-| 5 | [apply-views](#5-apply-views) | ビュー・MV の作成/更新 | — |
-| 6 | [apply-indexes](#6-apply-indexes) | インデックス作成 | — |
-| 7 | [refresh-pedigree](#7-refresh-pedigree) | 血統閉包の再構築 | — |
-| 8 | [refresh-training-race-ids](#8-refresh-training-race-ids) | 調教レコードの race_id 推定 | — |
-| 9 | [refresh-statistics](#9-refresh-statistics) | 統計 MV の一括更新 | — |
-| 9b | [refresh-backtest-statistics](#9b-refresh-backtest-statistics) | バックテスト用 MV の一括更新 | — |
-| 10 | [refresh-derived](#10-refresh-derived) | 派生カラムの更新 | — |
-| 11 | [check-stubs](#11-check-stubs) | 残留ゴースト検知 | — |
-| 12 | [check-integrity](#12-check-integrity) | DB 整合性チェック | — |
-| 13 | [link-postponed](#13-link-postponed) | 順延レースのリンク設定 | — |
-| 14 | [realtime](#14-realtime) | リアルタイム速報データ取得 | Windows |
-| 15 | [scrape](#15-scrape) | Web スクレイピング | — |
-| 16 | [analyze-comments](#16-analyze-comments) | コメント構造化（LLM） | — |
-| 17 | [embed-comments](#17-embed-comments) | コメントベクトル化 | — |
+| #   | コマンド                                                       | 概要                         | OS 制限 |
+| --- | -------------------------------------------------------------- | ---------------------------- | ------- |
+| 1   | [init-db](#1-init-db)                                          | スキーマ初期化               | —       |
+| 2   | [load-data](#2-load-data)                                      | JV-Link データ取得・投入     | Windows |
+| 3   | [seed-code-masters](#3-seed-code-masters)                      | code_masters シード投入      | —       |
+| 4   | [seed-courses](#4-seed-courses)                                | courses の手入力データ反映   | —       |
+| 5   | [apply-views](#5-apply-views)                                  | ビュー・MV の作成/更新       | —       |
+| 6   | [apply-indexes](#6-apply-indexes)                              | インデックス作成             | —       |
+| 7   | [refresh-pedigree](#7-refresh-pedigree)                        | 血統閉包の再構築             | —       |
+| 8   | [refresh-training-race-ids](#8-refresh-training-race-ids)      | 調教レコードの race_id 推定  | —       |
+| 9   | [refresh-statistics](#9-refresh-statistics)                    | 統計 MV の一括更新           | —       |
+| 9b  | [refresh-backtest-statistics](#9b-refresh-backtest-statistics) | バックテスト用 MV の一括更新 | —       |
+| 10  | [refresh-derived](#10-refresh-derived)                         | 派生カラムの更新             | —       |
+| 11  | [check-stubs](#11-check-stubs)                                 | 残留ゴースト検知             | —       |
+| 12  | [check-integrity](#12-check-integrity)                         | DB 整合性チェック            | —       |
+| 13  | [link-postponed](#13-link-postponed)                           | 順延レースのリンク設定       | —       |
+| 14  | [realtime](#14-realtime)                                       | リアルタイム速報データ取得   | Windows |
+| 15  | [scrape](#15-scrape)                                           | Web スクレイピング           | —       |
+| 16  | [analyze-comments](#16-analyze-comments)                       | コメント構造化（LLM）        | —       |
+| 17  | [embed-comments](#17-embed-comments)                           | コメントベクトル化           | —       |
 
 **Windows 制限**: JV-Link COM が Windows 専用のため、C# ブリッジ経由でデータを取得するコマンドは Windows 環境でのみ使用可能である。
 
@@ -49,12 +49,12 @@ JVStable の全 CLI コマンドとオプションを説明する。正本は `s
 uv run jvstable init-db [オプション]
 ```
 
-| オプション | 説明 |
-|-----------|------|
+| オプション               | 説明                                                                                                                   |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
 | `--no-recreate-database` | DB を再作成せず、既存 DB 内の MV/VIEW/TABLE を DROP してから `init.sql` を実行する（DROP DATABASE 権限が無い場合など） |
-| `--no-seed-code-masters` | `code_masters` シード投入をスキップする |
-| `-y` / `--yes` | 確認プロンプトをスキップして即座に実行する |
-| `--log-file PATH` | ログ出力先ファイルパス |
+| `--no-seed-code-masters` | `code_masters` シード投入をスキップする                                                                                |
+| `-y` / `--yes`           | 確認プロンプトをスキップして即座に実行する                                                                             |
+| `--log-file PATH`        | ログ出力先ファイルパス                                                                                                 |
 
 **動作**:
 
@@ -64,12 +64,12 @@ uv run jvstable init-db [オプション]
 
 **クリーンアップ**: DB 再構築に合わせて以下を自動クリーンアップする。
 
-| 対象 | 処理 |
-|------|------|
-| `logs/load_progress.json` | 進捗をリセット（全フェーズを未完了に戻す） |
-| `data/dump/` | ダンプディレクトリごと削除 |
-| `logs/test_*.log` | テスト生成物のため削除 |
-| `logs/*.log`（上記以外） | `logs/archive/` にタイムスタンプ付きでアーカイブ |
+| 対象                      | 処理                                             |
+| ------------------------- | ------------------------------------------------ |
+| `logs/load_progress.json` | 進捗をリセット（全フェーズを未完了に戻す）       |
+| `data/dump/`              | ダンプディレクトリごと削除                       |
+| `logs/test_*.log`         | テスト生成物のため削除                           |
+| `logs/*.log`（上記以外）  | `logs/archive/` にタイムスタンプ付きでアーカイブ |
 
 **admin-ui サービスの自動停止・再開**: NSSM で `jvstable-admin-ui` サービスが実行中の場合、ログファイルのロックを解放するため自動的に停止し、処理完了後に再開する。管理者権限が必要な場合は `gsudo` または `sudo`（Windows 11 24H2+）経由で昇格を試みる。
 
@@ -94,15 +94,15 @@ uv run jvstable init-db -y
 uv run jvstable load-data [オプション]
 ```
 
-| オプション | 説明 |
-|-----------|------|
-| `--start-date YYYY-MM-DD` | 取得開始日。省略時は実行日の 3 日前 |
-| `--end-date YYYY-MM-DD` | 取得終了日。省略時は実行日の 3 日後 |
-| `--phase PHASE` | 実行フェーズ（`masters` / `pedigree` / `races` / `stats` / `odds` / `mining`）。省略時は一連実行 |
-| `--setup` | option=4（セットアップ）で取得。初回構築時に使用 |
-| `--force` | 完了済みフェーズもスキップせず再実行する |
-| `--courses CODES` | 競馬場コードをカンマ区切りで指定（例: `01,05`） |
-| `--log-file PATH` | ログ出力先ファイル（既定: `logs/load-data.log`） |
+| オプション                | 説明                                                                                             |
+| ------------------------- | ------------------------------------------------------------------------------------------------ |
+| `--start-date YYYY-MM-DD` | 取得開始日。省略時は実行日の 3 日前                                                              |
+| `--end-date YYYY-MM-DD`   | 取得終了日。省略時は実行日の 3 日後                                                              |
+| `--phase PHASE`           | 実行フェーズ（`masters` / `pedigree` / `races` / `stats` / `odds` / `mining`）。省略時は一連実行 |
+| `--setup`                 | option=4（セットアップ）で取得。初回構築時に使用                                                 |
+| `--force`                 | 完了済みフェーズもスキップせず再実行する                                                         |
+| `--courses CODES`         | 競馬場コードをカンマ区切りで指定（例: `01,05`）                                                  |
+| `--log-file PATH`         | ログ出力先ファイル（既定: `logs/load-data.log`）                                                 |
 
 ### フェーズの実行順序
 
@@ -153,8 +153,8 @@ uv run jvstable load-data --start-date 2004-01-01 --end-date 2025-12-31 --phase 
 uv run jvstable seed-code-masters [--log-file PATH]
 ```
 
-| オプション | 説明 |
-|-----------|------|
+| オプション        | 説明               |
+| ----------------- | ------------------ |
 | `--log-file PATH` | ログ出力先ファイル |
 
 **用途**: `schemas/seeds/code_masters.sql` を更新した後、既存 DB にだけ反映したい場合に使用する。`init-db` 実行時に自動投入されるため、新規環境では個別実行不要である。
@@ -169,10 +169,10 @@ CSV からコースの手入力データ（直線距離・高低差・回転方�
 uv run jvstable seed-courses [CSV_PATH] [--log-file PATH]
 ```
 
-| 引数・オプション | 説明 |
-|-----------------|------|
-| `CSV_PATH` | 手入力データの CSV ファイルパス。省略時は `schemas/seeds/courses_manual.csv` |
-| `--log-file PATH` | ログ出力先ファイル |
+| 引数・オプション  | 説明                                                                         |
+| ----------------- | ---------------------------------------------------------------------------- |
+| `CSV_PATH`        | 手入力データの CSV ファイルパス。省略時は `schemas/seeds/courses_manual.csv` |
+| `--log-file PATH` | ログ出力先ファイル                                                           |
 
 **動作**: CSV の `(course_cd, track_cd, distance)` をキーとして `courses` テーブルを検索し、`straight_distance`, `elevation_diff`, `rotation_direction`, `full_gate` を UPDATE する。`courses` テーブルに存在しないキーはスキップされる。
 
@@ -194,10 +194,10 @@ uv run jvstable seed-courses "C:\path\to\custom_courses.csv"
 uv run jvstable apply-views [オプション]
 ```
 
-| オプション | 説明 |
-|-----------|------|
-| `--file PATH` | 実行する SQL ファイルのパス（省略時は `schemas/views.sql`） |
-| `--log-file PATH` | ログ出力先ファイル |
+| オプション        | 説明                                                        |
+| ----------------- | ----------------------------------------------------------- |
+| `--file PATH`     | 実行する SQL ファイルのパス（省略時は `schemas/views.sql`） |
+| `--log-file PATH` | ログ出力先ファイル                                          |
 
 > **注**: load-data の mining フェーズ完了後に自動実行される。ビュー定義のみを手動で更新したい場合は本コマンドを個別実行する。
 
@@ -211,10 +211,10 @@ uv run jvstable apply-views [オプション]
 uv run jvstable apply-indexes [オプション]
 ```
 
-| オプション | 説明 |
-|-----------|------|
-| `--file PATH` | 実行する SQL ファイルのパス（省略時は `schemas/indexes.sql`） |
-| `--log-file PATH` | ログ出力先ファイル |
+| オプション        | 説明                                                          |
+| ----------------- | ------------------------------------------------------------- |
+| `--file PATH`     | 実行する SQL ファイルのパス（省略時は `schemas/indexes.sql`） |
+| `--log-file PATH` | ログ出力先ファイル                                            |
 
 **運用の目安**: init-db → load-data → 本コマンドの順で実行すると、インデックスなしでの大量ロードが高速になる。
 
@@ -228,10 +228,10 @@ uv run jvstable apply-indexes [オプション]
 uv run jvstable refresh-pedigree [GENERATIONS] [--log-file PATH]
 ```
 
-| 引数・オプション | 説明 |
-|-----------------|------|
-| `GENERATIONS` | 閉包を構築する最大世代（`3` / `4` / `5`）。省略時は `4` |
-| `--log-file PATH` | ログ出力先ファイル |
+| 引数・オプション  | 説明                                                    |
+| ----------------- | ------------------------------------------------------- |
+| `GENERATIONS`     | 閉包を構築する最大世代（`3` / `4` / `5`）。省略時は `4` |
+| `--log-file PATH` | ログ出力先ファイル                                      |
 
 **注意事項**:
 
@@ -261,8 +261,8 @@ uv run jvstable refresh-pedigree 3
 uv run jvstable refresh-training-race-ids [--log-file PATH]
 ```
 
-| オプション | 説明 |
-|-----------|------|
+| オプション        | 説明               |
+| ----------------- | ------------------ |
 | `--log-file PATH` | ログ出力先ファイル |
 
 **用途**: load-data の後に手動または日次バッチで実行する。
@@ -277,8 +277,8 @@ uv run jvstable refresh-training-race-ids [--log-file PATH]
 uv run jvstable refresh-statistics [--log-file PATH]
 ```
 
-| オプション | 説明 |
-|-----------|------|
+| オプション        | 説明               |
+| ----------------- | ------------------ |
 | `--log-file PATH` | ログ出力先ファイル |
 
 > **注**: load-data の mining フェーズ完了後に自動実行される。特定のタイミングで MV をリフレッシュしたい場合は本コマンドを個別実行する。
@@ -298,8 +298,8 @@ uv run jvstable refresh-statistics [--log-file PATH]
 uv run jvstable refresh-backtest-statistics [--log-file PATH]
 ```
 
-| オプション | 説明 |
-|-----------|------|
+| オプション        | 説明               |
+| ----------------- | ------------------ |
 | `--log-file PATH` | ログ出力先ファイル |
 
 > **注**: load-data の mining フェーズ完了後に自動実行される。バックテスト実行前に最新化したい場合は本コマンドを個別実行する。設計の詳細は [../db-views-proposal.md](../db-views-proposal.md) を参照する。
@@ -314,19 +314,19 @@ uv run jvstable refresh-backtest-statistics [--log-file PATH]
 uv run jvstable refresh-derived [オプション]
 ```
 
-| オプション | 説明 |
-|-----------|------|
+| オプション        | 説明                                                                                                   |
+| ----------------- | ------------------------------------------------------------------------------------------------------ |
 | `--target TARGET` | 更新対象（`interval_days` / `post_pace_position_4c_ratio` / `post_speed_figure` / `all`）。既定: `all` |
-| `--force` | 既に値がある行も再計算する（IS NULL 条件を外す） |
-| `--log-file PATH` | ログ出力先ファイル |
+| `--force`         | 既に値がある行も再計算する（IS NULL 条件を外す）                                                       |
+| `--log-file PATH` | ログ出力先ファイル                                                                                     |
 
 **派生カラムの説明**:
 
-| カラム | 説明 |
-|--------|------|
-| `interval_days` | 前走からの日数（同一馬の直近有効出走との差） |
-| `post_pace_position_4c_ratio` | 4 コーナー順位率（0〜1 の比率） |
-| `post_speed_figure` | 簡易スピード指数（距離・馬場補正済み） |
+| カラム                        | 説明                                         |
+| ----------------------------- | -------------------------------------------- |
+| `interval_days`               | 前走からの日数（同一馬の直近有効出走との差） |
+| `post_pace_position_4c_ratio` | 4 コーナー順位率（0〜1 の比率）              |
+| `post_speed_figure`           | 簡易スピード指数（距離・馬場補正済み）       |
 
 **用途**: load-data の mining フェーズ完了後に自動実行される（未計算分のみ）。計算ロジック変更後は `--force` で全件再計算する。個別に実行したい場合は本コマンドを使用する。
 
@@ -351,8 +351,8 @@ uv run jvstable refresh-derived --target post_speed_figure
 uv run jvstable check-stubs [--log-file PATH]
 ```
 
-| オプション | 説明 |
-|-----------|------|
+| オプション        | 説明               |
+| ----------------- | ------------------ |
 | `--log-file PATH` | ログ出力先ファイル |
 
 **対象テーブル**: `horses`, `jockeys`, `trainers`, `owners`, `breeders`
@@ -379,32 +379,32 @@ DB 内部の整合性チェックを包括的に実行する。エラーレベ�
 uv run jvstable check-integrity [オプション]
 ```
 
-| オプション | 説明 |
-|-----------|------|
-| `--start-date YYYY-MM-DD` | 期間別件数サマリの開始日。`--end-date` と併用 |
-| `--end-date YYYY-MM-DD` | 期間別件数サマリの終了日。`--start-date` と併用 |
-| `--log-file PATH` | ログ出力先ファイル |
+| オプション                | 説明                                            |
+| ------------------------- | ----------------------------------------------- |
+| `--start-date YYYY-MM-DD` | 期間別件数サマリの開始日。`--end-date` と併用   |
+| `--end-date YYYY-MM-DD`   | 期間別件数サマリの終了日。`--start-date` と併用 |
+| `--log-file PATH`         | ログ出力先ファイル                              |
 
 ### チェック項目
 
 **エラー（終了コード 1 に影響）**:
 
-| # | チェック内容 |
-|---|------------|
-| 1 | `race_entries.race_date` と `races.race_date` の不一致 |
-| 2 | `race_entries` の重複（同一 `race_id, horse_number, race_date`） |
-| 3 | 冗長フィールド同期ずれ（`course_cd` / `track_cd` / `distance` / `track_condition_cd`） |
-| 4 | `odds` / `payouts` / `odds_win_history` の `race_date` 不一致 |
+| #   | チェック内容                                                                           |
+| --- | -------------------------------------------------------------------------------------- |
+| 1   | `race_entries.race_date` と `races.race_date` の不一致                                 |
+| 2   | `race_entries` の重複（同一 `race_id, horse_number, race_date`）                       |
+| 3   | 冗長フィールド同期ずれ（`course_cd` / `track_cd` / `distance` / `track_condition_cd`） |
+| 4   | `odds` / `payouts` / `odds_win_history` の `race_date` 不一致                          |
 
 **警告（表示のみ）**:
 
-| # | チェック内容 |
-|---|------------|
-| 5 | 出走馬 0 頭のレース |
-| 6 | 確定成績が未登録の過去レース |
-| 7 | 状態遷移の矛盾（`exception_cd` と着順 / `is_cancelled` の不整合） |
-| 8 | 孤立レコード（`race_events` / `race_entry_snapshots` の参照先なし） |
-| 9 | 順延リンク未設定の CANCELLED レース（`link-postponed` で解消可能） |
+| #   | チェック内容                                                        |
+| --- | ------------------------------------------------------------------- |
+| 5   | 出走馬 0 頭のレース                                                 |
+| 6   | 確定成績が未登録の過去レース                                        |
+| 7   | 状態遷移の矛盾（`exception_cd` と着順 / `is_cancelled` の不整合）   |
+| 8   | 孤立レコード（`race_events` / `race_entry_snapshots` の参照先なし） |
+| 9   | 順延リンク未設定の CANCELLED レース（`link-postponed` で解消可能）  |
 
 検出された不整合は `error_logs` テーブルにも自動記録される。
 
@@ -420,8 +420,8 @@ uv run jvstable check-integrity [オプション]
 uv run jvstable link-postponed [--log-file PATH]
 ```
 
-| オプション | 説明 |
-|-----------|------|
+| オプション        | 説明               |
+| ----------------- | ------------------ |
 | `--log-file PATH` | ログ出力先ファイル |
 
 **動作**: `status='CANCELLED'` のレースと、同一「論理レース枠」（`course_cd + round_number + day_number + race_number`）を共有する `SCHEDULED` / `COMPLETED` のレースをペアとして検出し、双方に日付を設定する。冪等な操作である。
@@ -436,28 +436,28 @@ uv run jvstable link-postponed [--log-file PATH]
 uv run jvstable realtime [オプション]
 ```
 
-| オプション | 説明 |
-|-----------|------|
-| `--target-date YYYY-MM-DD` | 取得対象日。省略時は当日 |
-| `--race-id ID` | レース ID（YYYYMMDDJJRR 形式、カンマ区切りで複数指定可）でオンデマンド取得 |
-| `--once` | ポーリングせず 1 回だけ実行して終了 |
-| `--log-file PATH` | ログ出力先ファイル（既定: `logs/real-time.log`） |
+| オプション                 | 説明                                                                       |
+| -------------------------- | -------------------------------------------------------------------------- |
+| `--target-date YYYY-MM-DD` | 取得対象日。省略時は当日                                                   |
+| `--race-id ID`             | レース ID（YYYYMMDDJJRR 形式、カンマ区切りで複数指定可）でオンデマンド取得 |
+| `--once`                   | ポーリングせず 1 回だけ実行して終了                                        |
+| `--log-file PATH`          | ログ出力先ファイル（既定: `logs/real-time.log`）                           |
 
 ### 実行モード
 
-| モード | コマンド例 | 説明 |
-|--------|-----------|------|
-| ポーリング | `uv run jvstable realtime` | 5 分間隔で自動巡回。発走前 2 回 + 発走後 1 回を取得 |
-| 1 回実行 | `uv run jvstable realtime --once` | 全レースの速報を即時取得して終了 |
-| オンデマンド | `uv run jvstable realtime --race-id 202602141011` | 指定レースのみ即時取得 |
+| モード       | コマンド例                                        | 説明                                                |
+| ------------ | ------------------------------------------------- | --------------------------------------------------- |
+| ポーリング   | `uv run jvstable realtime`                        | 5 分間隔で自動巡回。発走前 2 回 + 発走後 1 回を取得 |
+| 1 回実行     | `uv run jvstable realtime --once`                 | 全レースの速報を即時取得して終了                    |
+| オンデマンド | `uv run jvstable realtime --race-id 202602141011` | 指定レースのみ即時取得                              |
 
 ### 取得タイミング（ポーリングモード）
 
-| タイミング | fetch_type | 取得内容 |
-|-----------|------------|---------|
-| 発走 55〜65 分前 | `first` | オッズ・票数・レース情報・マイニング予想 |
-| 発走 25〜35 分前 | `second` | 上記 + 馬体重。スナップショット保存・異常検知実行 |
-| 発走後 35〜45 分 | `result` | 着順・タイム・払戻・確定オッズ・票数・馬体重 |
+| タイミング       | fetch_type | 取得内容                                          |
+| ---------------- | ---------- | ------------------------------------------------- |
+| 発走 55〜65 分前 | `first`    | オッズ・票数・レース情報・マイニング予想          |
+| 発走 25〜35 分前 | `second`   | 上記 + 馬体重。スナップショット保存・異常検知実行 |
+| 発走後 35〜45 分 | `result`   | 着順・タイム・払戻・確定オッズ・票数・馬体重      |
 
 詳細な設計は [realtime.md](realtime.md) を参照する。
 
@@ -471,22 +471,23 @@ Web サイトからデータをスクレイピングする。
 uv run jvstable scrape [オプション]
 ```
 
-| オプション | 説明 |
-|-----------|------|
-| `--source SOURCE` | 対象サイト（`all` / `netkeiba` / `keibabook` / `nishida`）。既定: 環境変数 `SCRAPE_SOURCE` or `all` |
-| `--start-date YYYY-MM-DD` | 開始日。省略時は実行日の 3 日前 |
-| `--end-date YYYY-MM-DD` | 終了日。省略時は実行日の 3 日後 |
-| `--no-force` | 未取得分のみ対象とする（既定は強制上書き） |
-| `--no-headless` | ブラウザを表示する（目視確認用） |
-| `--log-file PATH` | ログ出力先ファイル（既定: 環境変数 `SCRAPE_LOG_FILE` or `logs/scrape.log`） |
+| オプション                | 説明                                                                                                |
+| ------------------------- | --------------------------------------------------------------------------------------------------- |
+| `--source SOURCE`         | 対象サイト（`all` / `netkeiba` / `keibabook` / `nishida`）。既定: 環境変数 `SCRAPE_SOURCE` or `all` |
+| `--start-date YYYY-MM-DD` | 開始日。省略時は実行日の 3 日前                                                                     |
+| `--end-date YYYY-MM-DD`   | 終了日。省略時は実行日の 3 日後                                                                     |
+| `--no-force`              | 未取得分のみ対象とする（既定は強制上書き）                                                          |
+| `--skip-vpn`              | VPN 接続をスキップする（ローカル開発時向け。環境変数 `SCRAPE_SKIP_VPN=1` と同等）                   |
+| `--no-headless`           | ブラウザを表示する（目視確認用）                                                                    |
+| `--log-file PATH`         | ログ出力先ファイル（既定: 環境変数 `SCRAPE_LOG_FILE` or `logs/scrape.log`）                         |
 
 ### 取得データ
 
-| ソース | 取得内容 | 保存先 |
-|--------|---------|--------|
-| netkeiba | レース名 | `races.race_name_netkeiba` |
-| 競馬ブック | 厩舎の話（談話）・調教短評・攻め解説 | `race_entries_extra` |
-| 競馬新聞&SI | 西田式スピード指数 | `race_entries.post_speed_figure_nishida` |
+| ソース      | 取得内容                             | 保存先                                   |
+| ----------- | ------------------------------------ | ---------------------------------------- |
+| netkeiba    | レース名                             | `races.race_name_netkeiba`               |
+| 競馬ブック  | 厩舎の話（談話）・調教短評・攻め解説 | `race_entries_extra`                     |
+| 競馬新聞&SI | 西田式スピード指数                   | `race_entries.post_speed_figure_nishida` |
 
 ### 実行例
 
@@ -494,8 +495,11 @@ uv run jvstable scrape [オプション]
 # 日次更新（デフォルト: ±3日、強制上書き）
 uv run jvstable scrape
 
-# ソースを指定（ブラウザ表示）
-uv run jvstable scrape --source netkeiba --no-headless
+# ローカル開発（VPN スキップ + ブラウザ表示）
+uv run jvstable scrape --skip-vpn --no-headless
+
+# ソースを指定
+uv run jvstable scrape --source netkeiba --skip-vpn --no-headless
 
 # 未取得分のみ（リクエスト数を抑えたい場合）
 uv run jvstable scrape --no-force
@@ -513,20 +517,30 @@ uv run jvstable scrape --start-date 2020-01-01 --end-date 2024-12-31
 
 ## 16. analyze-comments
 
-`race_entries_extra` のコメントテキストを LLM（Gemini API）で構造化し、`race_comments_features` に格納する。
+`race_entries_extra` のコメントテキストを LLM（OpenAI gpt-5-nano API）で構造化し、`race_comments_features` に格納する。
 
 ```powershell
 uv run jvstable analyze-comments [オプション]
 ```
 
-| オプション | 説明 |
-|-----------|------|
-| `--race-id ID` | 特定レースのみ処理（YYYYMMDDJJRR 形式） |
-| `--target-column COL` | 特定カラムのみ処理（`kb_stable_comment` / `nk_stable_comment` / `kb_training_analysis`）。省略時は全カラム |
-| `--from YYYY-MM-DD` | バックフィル開始日。指定時は該当日以降の未処理分を対象とする |
-| `--prompt-version VER` | プロンプトバージョン（省略時はデフォルト） |
-| `--dry-run` | API を呼ばずにプロンプトを確認する |
-| `--log-file PATH` | ログ出力先ファイル（既定: `logs/analyze-comments.log`） |
+| オプション                | 説明                                                                                                       |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `--batch`                 | Batch API で処理する（初回バックフィル / 再生成用、コスト 50% OFF）。`--race-id` とは併用不可              |
+| `--race-id ID`            | 特定レースのみ処理（YYYYMMDDJJRR 形式）。通常 API で即時処理する                                           |
+| `--target-column COL`     | 特定カラムのみ処理（`kb_stable_comment` / `nk_stable_comment` / `kb_training_analysis`）。省略時は全カラム |
+| `--start-date YYYY-MM-DD` | 開始日（省略時は実行日の3日前）                                                                            |
+| `--end-date YYYY-MM-DD`   | 終了日（省略時は実行日の3日後）                                                                            |
+| `--force`                 | 処理済みレースも含めて強制再処理する（既存結果を上書き）                                                   |
+| `--prompt-version VER`    | プロンプトバージョン（省略時はデフォルト）                                                                 |
+| `--dry-run`               | API を呼ばずにプロンプトを確認する                                                                         |
+| `--log-file PATH`         | ログ出力先ファイル（既定: `logs/analyze-comments.log`）                                                    |
+
+### API モード
+
+| モード             | フラグ    | 用途                      | コスト      | レスポンス   |
+| ------------------ | --------- | ------------------------- | ----------- | ------------ |
+| 通常（デフォルト） | なし      | 日次更新                  | 通常料金    | 即時         |
+| バッチ             | `--batch` | 初回バックフィル / 再生成 | **50% OFF** | 最大 24 時間 |
 
 ### 処理単位
 
@@ -535,17 +549,17 @@ uv run jvstable analyze-comments [オプション]
 ### 実行例
 
 ```powershell
-# 未処理分を一括構造化
+# 日次更新（通常 API で未処理分を即時構造化）
 uv run jvstable analyze-comments
 
-# 特定レースのみ
+# 特定レースのみ（通常 API）
 uv run jvstable analyze-comments --race-id 202602151012
 
 # 特定カラムのみ
 uv run jvstable analyze-comments --target-column kb_stable_comment
 
-# バックフィル（10年分一括）
-uv run jvstable analyze-comments --from 2016-01-01
+# バックフィル（Batch API で 10年分一括、コスト 50% OFF）
+uv run jvstable analyze-comments --batch --start-date 2016-01-01
 
 # ドライラン（API を呼ばずにプロンプトを確認）
 uv run jvstable analyze-comments --dry-run
@@ -554,13 +568,16 @@ uv run jvstable analyze-comments --dry-run
 ### Docker 実行（ml-pipeline コンテナ）
 
 ```bash
+# 日次更新（通常 API）
 docker compose run --rm ml-pipeline analyze-comments
-docker compose run --rm ml-pipeline analyze-comments --from 2016-01-01
+
+# バックフィル（Batch API）
+docker compose run --rm ml-pipeline analyze-comments --batch --start-date 2016-01-01
 ```
 
 ### 前提条件
 
-- `.env` に `GEMINI_API_KEY` を設定する
+- `.env` に `OPENAI_API_KEY` を設定する
 - `ml` 依存グループのインストール: `uv sync --group ml`
 
 詳細な設計は [../development/comment-analysis.md](../development/comment-analysis.md) を参照する。
@@ -575,12 +592,14 @@ docker compose run --rm ml-pipeline analyze-comments --from 2016-01-01
 uv run jvstable embed-comments [オプション]
 ```
 
-| オプション | 説明 |
-|-----------|------|
-| `--race-id ID` | 特定レースのみ処理（YYYYMMDDJJRR 形式） |
-| `--target-column COL` | 特定カラムのみ処理（`kb_stable_comment` / `nk_stable_comment` / `kb_training_analysis` / `kb_training_brief` / `nk_training_brief`）。省略時は全 5 カラム |
-| `--from YYYY-MM-DD` | バックフィル開始日。指定時は該当日以降の未処理分を対象とする |
-| `--log-file PATH` | ログ出力先ファイル（既定: `logs/embed-comments.log`） |
+| オプション                | 説明                                                                                                                                                      |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--race-id ID`            | 特定レースのみ処理（YYYYMMDDJJRR 形式）                                                                                                                   |
+| `--target-column COL`     | 特定カラムのみ処理（`kb_stable_comment` / `nk_stable_comment` / `kb_training_analysis` / `kb_training_brief` / `nk_training_brief`）。省略時は全 5 カラム |
+| `--start-date YYYY-MM-DD` | 開始日（省略時は実行日の3日前）                                                                                                                           |
+| `--end-date YYYY-MM-DD`   | 終了日（省略時は実行日の3日後）                                                                                                                           |
+| `--force`                 | 処理済みレースも含めて強制再処理する（既存結果を上書き）                                                                                                  |
+| `--log-file PATH`         | ログ出力先ファイル（既定: `logs/embed-comments.log`）                                                                                                     |
 
 ### 処理方式
 
@@ -593,7 +612,7 @@ Ruri v3-70m（384 次元）を NAS 上でローカル CPU 推論する。API コ
 uv run jvstable embed-comments
 
 # バックフィル（10年分、約 7 時間）
-uv run jvstable embed-comments --from 2016-01-01
+uv run jvstable embed-comments --start-date 2016-01-01
 
 # 特定カラムのみ
 uv run jvstable embed-comments --target-column kb_stable_comment
@@ -603,7 +622,7 @@ uv run jvstable embed-comments --target-column kb_stable_comment
 
 ```bash
 docker compose run --rm ml-pipeline embed-comments
-docker compose run --rm ml-pipeline embed-comments --from 2016-01-01
+docker compose run --rm ml-pipeline embed-comments --start-date 2016-01-01
 ```
 
 ### 前提条件

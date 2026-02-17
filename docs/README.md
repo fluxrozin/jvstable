@@ -14,20 +14,20 @@ docs/
 ├── operations/      運用（セットアップ・コマンド・バックアップ・Docker）
 ├── scraping/        Web スクレイピング（netkeiba・keibabook・nishida）
 ├── admin-ui/        管理 UI（FastAPI + HTMX + DaisyUI）
-├── development/     開発（テスト戦略・ML 特徴量）
+├── development/     開発（テスト戦略・ML 特徴量・コメント構造化パイプライン）
 └── reference/       リファレンス（コード値一覧・用語集）
 ```
 
-| ディレクトリ | 内容 | 入り口 |
-|-------------|------|--------|
-| [overview/](overview/) | プロダクト仕様、システムアーキテクチャ、データソース定義 | [product.md](overview/product.md) |
-| [database/](database/) | PostgreSQL スキーマ設計の正本（テーブル・リレーション・ビュー・パーティション等） | [README.md](database/README.md) |
-| [etl/](etl/) | ETL パイプライン設計（レコード処理・カラムギャップ・エンコーディング・C# ブリッジ） | [README.md](etl/README.md) |
-| [operations/](operations/) | セットアップ・CLI コマンド・運用シナリオ・バックアップ・Docker・マイグレーション | [README.md](operations/README.md) |
-| [scraping/](scraping/) | Playwright ベースの Web スクレイピング（3 サイト対応・VPN 連携・Docker 実行） | [README.md](scraping/README.md) |
-| [admin-ui/](admin-ui/) | ブラウザベースの管理画面（DB 監視・コマンド実行・ログ閲覧） | [README.md](admin-ui/README.md) |
-| [development/](development/) | テスト戦略・品質基準・ML 特徴量定義 | [testing.md](development/testing.md) |
-| [reference/](reference/) | コード値リファレンス（29 種別）・データ辞書 | [codes.md](reference/codes.md) |
+| ディレクトリ                 | 内容                                                                                | 入り口                               |
+| ---------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------ |
+| [overview/](overview/)       | プロダクト仕様、システムアーキテクチャ、データソース定義                            | [product.md](overview/product.md)    |
+| [database/](database/)       | PostgreSQL スキーマ設計の正本（テーブル・リレーション・ビュー・パーティション等）   | [README.md](database/README.md)      |
+| [etl/](etl/)                 | ETL パイプライン設計（レコード処理・カラムギャップ・エンコーディング・C# ブリッジ） | [README.md](etl/README.md)           |
+| [operations/](operations/)   | セットアップ・CLI コマンド・運用シナリオ・バックアップ・Docker・マイグレーション    | [README.md](operations/README.md)    |
+| [scraping/](scraping/)       | Playwright ベースの Web スクレイピング（3 サイト対応・VPN 連携・Docker 実行）       | [README.md](scraping/README.md)      |
+| [admin-ui/](admin-ui/)       | ブラウザベースの管理画面（DB 監視・コマンド実行・ログ閲覧）                         | [README.md](admin-ui/README.md)      |
+| [development/](development/) | テスト戦略・品質基準・ML 特徴量定義・コメント構造化パイプライン                      | [testing.md](development/testing.md) |
+| [reference/](reference/)     | コード値リファレンス（29 種別）・データ辞書                                         | [codes.md](reference/codes.md)       |
 
 ---
 
@@ -62,8 +62,9 @@ docs/
 ### ML・分析に使いたい方
 
 1. [development/ml-features.md](development/ml-features.md) — 特徴量定義と派生カラム
-2. [database/views.md](database/views.md) — 分析用 VIEW・MV 定義
-3. [database/views-graph.md](database/views-graph.md) — GNN 用グラフ構造 VIEW
+2. [development/comment-analysis.md](development/comment-analysis.md) — コメント構造化・ベクトル化パイプライン
+3. [database/views.md](database/views.md) — 分析用 VIEW・MV 定義
+4. [database/views-graph.md](database/views-graph.md) — GNN 用グラフ構造 VIEW
 
 ---
 

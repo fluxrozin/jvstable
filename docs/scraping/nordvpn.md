@@ -6,13 +6,13 @@ Docker コンテナ内で NordVPN CLI を使用して VPN 接続を確立する�
 
 ## 1. 前提条件
 
-| 項目 | 内容 |
-|------|------|
-| Docker ホスト | Synology NAS（DSM 7.x）または Docker Desktop（WSL2）|
-| ベースイメージ | `ubuntu:24.04` |
-| NordVPN 認証 | アクセストークン方式（`NORDVPN_TOKEN`） |
-| VPN プロトコル | OpenVPN（TCP） |
-| 用途 | スクレイピング時の IP 変更によるレート制限回避 |
+| 項目           | 内容                                                 |
+| -------------- | ---------------------------------------------------- |
+| Docker ホスト  | Synology NAS（DSM 7.x）または Docker Desktop（WSL2） |
+| ベースイメージ | `ubuntu:24.04`                                       |
+| NordVPN 認証   | アクセストークン方式（`NORDVPN_TOKEN`）              |
+| VPN プロトコル | OpenVPN（TCP）                                       |
+| 用途           | スクレイピング時の IP 変更によるレート制限回避       |
 
 ### 1.1 NordVPN アクセストークンの取得
 
@@ -64,13 +64,13 @@ scraper:
   hostname: jvstable-scraper
   restart: "no"
   cap_add:
-    - NET_ADMIN       # ネットワーク設定変更に必須
-    - NET_RAW          # raw ソケット操作に必須
-    - SYS_MODULE       # カーネルモジュールロードに必要
+    - NET_ADMIN # ネットワーク設定変更に必須
+    - NET_RAW # raw ソケット操作に必須
+    - SYS_MODULE # カーネルモジュールロードに必要
   sysctls:
     - net.ipv6.conf.all.disable_ipv6=0
   devices:
-    - /dev/net/tun:/dev/net/tun   # VPN トンネルデバイス
+    - /dev/net/tun:/dev/net/tun # VPN トンネルデバイス
   env_file: .env
   environment:
     DB_HOST: db
@@ -111,15 +111,15 @@ RUN apt-get update && \
 
 `entrypoint.sh` はコンテナ起動時に以下の順序で初期化を行う。
 
-| ステップ | 処理 | 補足 |
-|---------|------|------|
-| 1 | TUN デバイスの確認・作成 | `/dev/net/tun` が存在しなければ `mknod` で作成 |
-| 2 | `modprobe tun` | TUN カーネルモジュールのロード試行（失敗しても続行） |
-| 3 | NordVPN デーモン起動 | `/etc/init.d/nordvpn start` |
-| 4 | デーモン起動待機 | 最大 60 秒（2 秒間隔 × 30 回） |
-| 5 | ネットワーク診断 | `ip link`, `nslookup`, `ping 8.8.8.8`, `iptables -L` |
-| 6 | NordVPN 設定 | `technology openvpn`, `protocol tcp`, `firewall off`, `killswitch off`, `analytics off` |
-| 7 | アプリケーション起動 | `exec "$@"` で CMD を実行 |
+| ステップ | 処理                     | 補足                                                                                    |
+| -------- | ------------------------ | --------------------------------------------------------------------------------------- |
+| 1        | TUN デバイスの確認・作成 | `/dev/net/tun` が存在しなければ `mknod` で作成                                          |
+| 2        | `modprobe tun`           | TUN カーネルモジュールのロード試行（失敗しても続行）                                    |
+| 3        | NordVPN デーモン起動     | `/etc/init.d/nordvpn start`                                                             |
+| 4        | デーモン起動待機         | 最大 60 秒（2 秒間隔 × 30 回）                                                          |
+| 5        | ネットワーク診断         | `ip link`, `nslookup`, `ping 8.8.8.8`, `iptables -L`                                    |
+| 6        | NordVPN 設定             | `technology openvpn`, `protocol tcp`, `firewall off`, `killswitch off`, `analytics off` |
+| 7        | アプリケーション起動     | `exec "$@"` で CMD を実行                                                               |
 
 ### 2.4 Python 側の VPN 管理（vpn.py）
 
@@ -193,14 +193,14 @@ VPN 接続成功後、Playwright の `wait_until="networkidle"` が広告・ト�
 
 NordVPN 接続に失敗した場合、`entrypoint.sh` の起動ログで以下の順序で診断する。
 
-| # | チェック項目 | ログの確認箇所 | 期待値 |
-|---|---|---|---|
-| 1 | TUN デバイス | `=== TUN device setup ===` | `already exists` または `created` |
-| 2 | NordVPN デーモン | `NordVPN daemon is ready` | attempt 数が表示される |
-| 3 | DNS 解決 | `-- DNS resolution test --` | IP アドレスが表示される |
-| 4 | インターネット疎通 | `Internet: OK` | `ping 8.8.8.8` が成功 |
-| 5 | **iptables** | `-- iptables modules --` | `Chain INPUT (policy ACCEPT)` |
-| 6 | NordVPN 設定 | `=== NordVPN settings ===` | `Technology: OPENVPN`, `Protocol: TCP` |
+| #   | チェック項目       | ログの確認箇所              | 期待値                                 |
+| --- | ------------------ | --------------------------- | -------------------------------------- |
+| 1   | TUN デバイス       | `=== TUN device setup ===`  | `already exists` または `created`      |
+| 2   | NordVPN デーモン   | `NordVPN daemon is ready`   | attempt 数が表示される                 |
+| 3   | DNS 解決           | `-- DNS resolution test --` | IP アドレスが表示される                |
+| 4   | インターネット疎通 | `Internet: OK`              | `ping 8.8.8.8` が成功                  |
+| 5   | **iptables**       | `-- iptables modules --`    | `Chain INPUT (policy ACCEPT)`          |
+| 6   | NordVPN 設定       | `=== NordVPN settings ===`  | `Technology: OPENVPN`, `Protocol: TCP` |
 
 ### 4.2 よくある問題と対処法
 
@@ -287,11 +287,11 @@ curl -s https://api.ipify.org
 
 ### 5.1 なぜ OpenVPN (TCP) を選択したか
 
-| テクノロジー | Docker 対応 | パフォーマンス | 安定性 |
-|---|---|---|---|
-| NordLynx (WireGuard) | **非対応**（カーネルモジュール必須） | 高速 | 高い |
-| OpenVPN (UDP) | 対応 | 中程度 | ファイアウォールでブロックされる場合あり |
-| **OpenVPN (TCP)** | **対応** | やや低速 | **最も安定** |
+| テクノロジー         | Docker 対応                          | パフォーマンス | 安定性                                   |
+| -------------------- | ------------------------------------ | -------------- | ---------------------------------------- |
+| NordLynx (WireGuard) | **非対応**（カーネルモジュール必須） | 高速           | 高い                                     |
+| OpenVPN (UDP)        | 対応                                 | 中程度         | ファイアウォールでブロックされる場合あり |
+| **OpenVPN (TCP)**    | **対応**                             | やや低速       | **最も安定**                             |
 
 Docker コンテナ環境では NordLynx が使用不可であり、OpenVPN (TCP) が最も安定した選択肢である。
 
@@ -306,11 +306,11 @@ NordVPN の firewall / killswitch 機能は、VPN 接続が切れた場合にす
 
 ### 5.3 なぜ ubuntu:24.04 を選択したか
 
-| ベースイメージ | NordVPN CLI 対応 | Playwright 対応 | イメージサイズ |
-|---|---|---|---|
-| `python:3.12-slim` | △（手動インストール必要） | ○ | 小 |
-| **`ubuntu:24.04`** | **○（公式 deb パッケージ）** | **○** | 中 |
-| `debian:bookworm` | △ | ○ | 中 |
+| ベースイメージ     | NordVPN CLI 対応             | Playwright 対応 | イメージサイズ |
+| ------------------ | ---------------------------- | --------------- | -------------- |
+| `python:3.12-slim` | △（手動インストール必要）    | ○               | 小             |
+| **`ubuntu:24.04`** | **○（公式 deb パッケージ）** | **○**           | 中             |
+| `debian:bookworm`  | △                            | ○               | 中             |
 
 NordVPN CLI は Ubuntu/Debian 向けの公式 deb パッケージを提供しており、`ubuntu:24.04` が最も素直にインストールできる。
 

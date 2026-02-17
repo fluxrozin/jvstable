@@ -16,9 +16,9 @@ JV-Data に存在しない特定項目を Web スクレイピングで補完す�
 
 ### 1.2 正本と副本の関係
 
-| 種別 | データソース | 位置付け |
-|------|-------------|---------|
-| **正本** | JV-Link (JV-Data) | すべてのデータの第一ソース |
+| 種別     | データソース       | 位置付け                         |
+| -------- | ------------------ | -------------------------------- |
+| **正本** | JV-Link (JV-Data)  | すべてのデータの第一ソース       |
 | **副本** | Web スクレイピング | JV-Data に存在しない項目の補完用 |
 
 JV-Data と外部データで同一項目が存在する場合、**JV-Data を優先**する。
@@ -34,11 +34,11 @@ JV-Data と外部データで同一項目が存在する場合、**JV-Data を�
 
 ### 2.2 エラー時の挙動
 
-| ケース | 対応 |
-|--------|------|
-| 接続エラー | リトライ後、失敗をログに記録して継続 |
-| パースエラー | 当該項目をスキップし、ログに記録 |
-| レート制限 | 待機後にリトライ |
+| ケース       | 対応                                 |
+| ------------ | ------------------------------------ |
+| 接続エラー   | リトライ後、失敗をログに記録して継続 |
+| パースエラー | 当該項目をスキップし、ログに記録     |
+| レート制限   | 待機後にリトライ                     |
 
 ---
 
@@ -48,43 +48,43 @@ JV-Data と外部データで同一項目が存在する場合、**JV-Data を�
 
 `src/jvstable/scraping/sites/` に実装されているスクレイパーは以下の 3 サイトである。
 
-| サイト | URL | 対象項目 | モジュール |
-|--------|-----|---------|-----------|
-| netkeiba | <https://www.netkeiba.com/> | レース名 | `sites/netkeiba.py` |
-| 競馬ブック | <https://s.keibabook.co.jp/> | 厩舎コメント・談話評価・調教 | `sites/keibabook.py` |
-| 競馬新聞&スピード指数 | <https://jiro8.sakura.ne.jp/> | 西田式スピード指数 | `sites/nishida.py` |
+| サイト                | URL                           | 対象項目                     | モジュール           |
+| --------------------- | ----------------------------- | ---------------------------- | -------------------- |
+| netkeiba              | <https://www.netkeiba.com/>   | レース名                     | `sites/netkeiba.py`  |
+| 競馬ブック            | <https://s.keibabook.co.jp/>  | 厩舎コメント・談話評価・調教 | `sites/keibabook.py` |
+| 競馬新聞&スピード指数 | <https://jiro8.sakura.ne.jp/> | 西田式スピード指数           | `sites/nishida.py`   |
 
 ### 3.2 取得項目とデータ保存先
 
 #### netkeiba 由来データ
 
-| 項目 | 説明 | 保存先 |
-|------|------|--------|
+| 項目               | 説明                   | 保存先                     |
+| ------------------ | ---------------------- | -------------------------- |
 | race_name_netkeiba | レース名（全角12文字） | `races.race_name_netkeiba` |
 
 #### 競馬ブック由来データ
 
-| 項目 | 説明 | 保存先 |
-|------|------|--------|
-| kb_stable_comment | 厩舎コメント | `race_entries_extra.kb_stable_comment` |
-| kb_stable_comment_source | コメント出典 | `race_entries_extra.kb_stable_comment_source` |
-| kb_discourse_evaluation | 談話評価記号（◎○▲△× 等） | `race_entries_extra.kb_discourse_evaluation` |
-| kb_training_brief | 調教短評 | `race_entries_extra.kb_training_brief` |
-| kb_training_analysis | 調教解説 | `race_entries_extra.kb_training_analysis` |
+| 項目                     | 説明                     | 保存先                                        |
+| ------------------------ | ------------------------ | --------------------------------------------- |
+| kb_stable_comment        | 厩舎コメント             | `race_entries_extra.kb_stable_comment`        |
+| kb_stable_comment_source | コメント出典             | `race_entries_extra.kb_stable_comment_source` |
+| kb_discourse_evaluation  | 談話評価記号（◎○▲△× 等） | `race_entries_extra.kb_discourse_evaluation`  |
+| kb_training_brief        | 調教短評                 | `race_entries_extra.kb_training_brief`        |
+| kb_training_analysis     | 調教解説                 | `race_entries_extra.kb_training_analysis`     |
 
 #### netkeiba由来データ（race_entries_extra）
 
-| 項目 | 説明 | 保存先 |
-|------|------|--------|
-| nk_stable_comment | 厩舎コメント | `race_entries_extra.nk_stable_comment` |
-| nk_stable_evaluation | 厩舎評価 | `race_entries_extra.nk_stable_evaluation` |
-| nk_training_brief | 調教短評 | `race_entries_extra.nk_training_brief` |
-| nk_training_evaluation | 調教評価 | `race_entries_extra.nk_training_evaluation` |
+| 項目                   | 説明         | 保存先                                      |
+| ---------------------- | ------------ | ------------------------------------------- |
+| nk_stable_comment      | 厩舎コメント | `race_entries_extra.nk_stable_comment`      |
+| nk_stable_evaluation   | 厩舎評価     | `race_entries_extra.nk_stable_evaluation`   |
+| nk_training_brief      | 調教短評     | `race_entries_extra.nk_training_brief`      |
+| nk_training_evaluation | 調教評価     | `race_entries_extra.nk_training_evaluation` |
 
 #### 競馬新聞&スピード指数由来データ
 
-| 項目 | 説明 | 保存先 |
-|------|------|--------|
+| 項目                      | 説明               | 保存先                                   |
+| ------------------------- | ------------------ | ---------------------------------------- |
 | post_speed_figure_nishida | 西田式スピード指数 | `race_entries.post_speed_figure_nishida` |
 
 ### 3.3 URL パターン
@@ -107,30 +107,30 @@ https://jiro8.sakura.ne.jp/index.php?code={nishida_race_id}
 
 各サイトは JVStable の `race_id`（YYYYMMDDJJRR）とは異なる ID 体系を使用する。`v_race_external_ids` ビュー（`schemas/views.sql`）で一括変換する。
 
-| サイト | カラム名 | 形式 | 桁数 | 例（1回東京4日12R） |
-|---|---|---|---|---|
-| JVStable | `race_id` | YYYYMMDDJJRR | 12 | `202602100512` |
-| netkeiba | `netkeiba_race_id` | YYYYJJKKDDRR | 12 | `202605010412` |
-| 競馬新聞&SI | `nishida_race_id` | YYJJKKDDRR | 10 | `2605010412` |
-| 競馬ブック | `keibabook_race_id` | YYYYKKPPDDRR | 12 | `202601040412` |
+| サイト      | カラム名            | 形式         | 桁数 | 例（1回東京4日12R） |
+| ----------- | ------------------- | ------------ | ---- | ------------------- |
+| JVStable    | `race_id`           | YYYYMMDDJJRR | 12   | `202602100512`      |
+| netkeiba    | `netkeiba_race_id`  | YYYYJJKKDDRR | 12   | `202605010412`      |
+| 競馬新聞&SI | `nishida_race_id`   | YYJJKKDDRR   | 10   | `2605010412`        |
+| 競馬ブック  | `keibabook_race_id` | YYYYKKPPDDRR | 12   | `202601040412`      |
 
 ビューは JRA 中央競馬のみ（`course_cd` '01'〜'10'）かつ CANCELLED 除外済みであるため、利用側での追加フィルタは不要である。
 
 ### 3.5 データ辞書
 
-| カラム | テーブル | 型 | NULL | 出典 |
-|--------|---------|-----|------|------|
-| race_name_netkeiba | races | VARCHAR(24) | 可 | netkeiba |
-| kb_stable_comment | race_entries_extra | TEXT | 可 | 競馬ブック |
-| kb_stable_comment_source | race_entries_extra | VARCHAR(20) | 可 | 競馬ブック |
-| kb_discourse_evaluation | race_entries_extra | VARCHAR(20) | 可 | 競馬ブック |
-| kb_training_brief | race_entries_extra | TEXT | 可 | 競馬ブック |
-| kb_training_analysis | race_entries_extra | TEXT | 可 | 競馬ブック |
-| nk_stable_comment | race_entries_extra | TEXT | 可 | netkeiba |
-| nk_stable_evaluation | race_entries_extra | VARCHAR(20) | 可 | netkeiba |
-| nk_training_brief | race_entries_extra | TEXT | 可 | netkeiba |
-| nk_training_evaluation | race_entries_extra | VARCHAR(20) | 可 | netkeiba |
-| post_speed_figure_nishida | race_entries | DECIMAL(6,2) | 可 | 競馬新聞&スピード指数 |
+| カラム                    | テーブル           | 型           | NULL | 出典                  |
+| ------------------------- | ------------------ | ------------ | ---- | --------------------- |
+| race_name_netkeiba        | races              | VARCHAR(24)  | 可   | netkeiba              |
+| kb_stable_comment         | race_entries_extra | TEXT         | 可   | 競馬ブック            |
+| kb_stable_comment_source  | race_entries_extra | VARCHAR(20)  | 可   | 競馬ブック            |
+| kb_discourse_evaluation   | race_entries_extra | VARCHAR(20)  | 可   | 競馬ブック            |
+| kb_training_brief         | race_entries_extra | TEXT         | 可   | 競馬ブック            |
+| kb_training_analysis      | race_entries_extra | TEXT         | 可   | 競馬ブック            |
+| nk_stable_comment         | race_entries_extra | TEXT         | 可   | netkeiba              |
+| nk_stable_evaluation      | race_entries_extra | VARCHAR(20)  | 可   | netkeiba              |
+| nk_training_brief         | race_entries_extra | TEXT         | 可   | netkeiba              |
+| nk_training_evaluation    | race_entries_extra | VARCHAR(20)  | 可   | netkeiba              |
+| post_speed_figure_nishida | race_entries       | DECIMAL(6,2) | 可   | 競馬新聞&スピード指数 |
 
 ---
 
@@ -138,10 +138,10 @@ https://jiro8.sakura.ne.jp/index.php?code={nishida_race_id}
 
 ### 4.1 既存テーブルへの追加
 
-| テーブル | 追加カラム | 説明 |
-|----------|-----------|------|
-| races | race_name_netkeiba | netkeiba 由来レース名 |
-| race_entries | post_speed_figure_nishida | 西田式スピード指数 |
+| テーブル     | 追加カラム                | 説明                  |
+| ------------ | ------------------------- | --------------------- |
+| races        | race_name_netkeiba        | netkeiba 由来レース名 |
+| race_entries | post_speed_figure_nishida | 西田式スピード指数    |
 
 ### 4.2 補完用テーブル
 
@@ -158,21 +158,21 @@ https://jiro8.sakura.ne.jp/index.php?code={nishida_race_id}
 
 ### 5.1 レート制限
 
-| 項目 | 値 | 説明 |
-|------|-----|------|
+| 項目           | 値      | 説明                                               |
+| -------------- | ------- | -------------------------------------------------- |
 | リクエスト間隔 | 1〜3 秒 | ランダムジッター付き（`base × uniform(0.5, 1.5)`） |
-| 並列リクエスト | 1 | 同時リクエスト数は 1 に制限 |
+| 並列リクエスト | 1       | 同時リクエスト数は 1 に制限                        |
 
 環境変数 `SCRAPE_RATE_LIMIT_SEC`（既定: `2`）で基本間隔を設定する。
 
 ### 5.2 リトライ
 
-| HTTP ステータス | 対応 |
-|----------------|------|
-| 429 Too Many Requests | 指定待機後にリトライ |
-| 500, 502, 503, 504 | 指数バックオフでリトライ |
-| 403 Forbidden | リトライしない（ログに記録） |
-| 404 Not Found | リトライしない（ログに記録） |
+| HTTP ステータス       | 対応                         |
+| --------------------- | ---------------------------- |
+| 429 Too Many Requests | 指定待機後にリトライ         |
+| 500, 502, 503, 504    | 指数バックオフでリトライ     |
+| 403 Forbidden         | リトライしない（ログに記録） |
+| 404 Not Found         | リトライしない（ログに記録） |
 
 ---
 

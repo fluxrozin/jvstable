@@ -10,10 +10,10 @@
 
 **スクレイピング専用 Docker コンテナを分離し、JV-Link 処理とは独立して実行する。**
 
-| 処理 | 実行環境 | Python | 理由 |
-|------|---------|--------|------|
-| JV-Link 処理 | Windows ホスト | 64bit（C# ブリッジが 32bit COM を処理） | JV-Link は 32bit 専用 COM |
-| スクレイピング | Docker コンテナ | 64bit | Playwright 最適化、NordVPN 対応 |
+| 処理           | 実行環境        | Python                                  | 理由                            |
+| -------------- | --------------- | --------------------------------------- | ------------------------------- |
+| JV-Link 処理   | Windows ホスト  | 64bit（C# ブリッジが 32bit COM を処理） | JV-Link は 32bit 専用 COM       |
+| スクレイピング | Docker コンテナ | 64bit                                   | Playwright 最適化、NordVPN 対応 |
 
 ### 1.2 分離の理由
 
@@ -103,15 +103,15 @@ src/jvstable/
 
 各モジュールの役割:
 
-| モジュール | クラス / 関数 | 役割 |
-|-----------|--------------|------|
-| `browser.py` | `BrowserManager`, `BrowserConfig` | Playwright ブラウザの起動・停止・セッション管理 |
-| `vpn.py` | `NordVPNManager`, `VPNStatus` | NordVPN CLI のラップ（接続・切断・ローテーション） |
-| `profiles.py` | `SiteProfile`, `DeviceFingerprint` | サイト別 UA・viewport・Referrer プロファイル |
-| `checkpoint.py` | `ScrapeCheckpoint` | JSONL ファイルへの逐次書き出しと DB フラッシュ |
-| `sites/netkeiba.py` | `NetkeibaScraper` | netkeiba からレース名をスクレイピング |
-| `sites/keibabook.py` | `KeibabookScraper` | 競馬ブックから談話・調教をスクレイピング |
-| `sites/nishida.py` | `NishidaScraper` | 西田式スピード指数をスクレイピング |
+| モジュール           | クラス / 関数                      | 役割                                               |
+| -------------------- | ---------------------------------- | -------------------------------------------------- |
+| `browser.py`         | `BrowserManager`, `BrowserConfig`  | Playwright ブラウザの起動・停止・セッション管理    |
+| `vpn.py`             | `NordVPNManager`, `VPNStatus`      | NordVPN CLI のラップ（接続・切断・ローテーション） |
+| `profiles.py`        | `SiteProfile`, `DeviceFingerprint` | サイト別 UA・viewport・Referrer プロファイル       |
+| `checkpoint.py`      | `ScrapeCheckpoint`                 | JSONL ファイルへの逐次書き出しと DB フラッシュ     |
+| `sites/netkeiba.py`  | `NetkeibaScraper`                  | netkeiba からレース名をスクレイピング              |
+| `sites/keibabook.py` | `KeibabookScraper`                 | 競馬ブックから談話・調教をスクレイピング           |
+| `sites/nishida.py`   | `NishidaScraper`                   | 西田式スピード指数をスクレイピング                 |
 
 ---
 
@@ -121,23 +121,23 @@ src/jvstable/
 
 ### 4.1 プリセットプロファイル
 
-| プロファイル | サイト | デバイス種別 | 指紋プール |
-|-------------|--------|------------|-----------|
-| `NETKEIBA_PROFILE` | netkeiba | デスクトップ | 6 種（Chrome, Edge, Safari, Firefox） |
-| `KEIBABOOK_PROFILE` | 競馬ブック | モバイル | 6 種（iPhone, Pixel, Galaxy） |
-| `NISHIDA_PROFILE` | 西田式 | デスクトップ | 6 種（Chrome, Edge, Safari, Firefox） |
+| プロファイル        | サイト     | デバイス種別 | 指紋プール                            |
+| ------------------- | ---------- | ------------ | ------------------------------------- |
+| `NETKEIBA_PROFILE`  | netkeiba   | デスクトップ | 6 種（Chrome, Edge, Safari, Firefox） |
+| `KEIBABOOK_PROFILE` | 競馬ブック | モバイル     | 6 種（iPhone, Pixel, Galaxy）         |
+| `NISHIDA_PROFILE`   | 西田式     | デスクトップ | 6 種（Chrome, Edge, Safari, Firefox） |
 
 プロファイルは `get_profile(site_name)` で取得し、`apply_profile_to_config()` で `BrowserConfig` に適用する。
 
 ### 4.2 サイト別設定の比較
 
-| 項目 | netkeiba / nishida（PC サイト） | 競馬ブック（スマホサイト） |
-|------|-------------------------------|--------------------------|
-| User-Agent | Chrome / Edge / Safari / Firefox（Windows / macOS） | Mobile Safari（iOS）/ Mobile Chrome（Android） |
-| Viewport | 1920x1080, 1366x768, 1536x864, 1440x900 | 393x852, 390x844, 412x915, 360x780 |
-| `is_mobile` | `false` | `true` |
-| `has_touch` | `false` | `true` |
-| `device_scale_factor` | `1.0` | `2.625` 〜 `3.0` |
+| 項目                  | netkeiba / nishida（PC サイト）                     | 競馬ブック（スマホサイト）                     |
+| --------------------- | --------------------------------------------------- | ---------------------------------------------- |
+| User-Agent            | Chrome / Edge / Safari / Firefox（Windows / macOS） | Mobile Safari（iOS）/ Mobile Chrome（Android） |
+| Viewport              | 1920x1080, 1366x768, 1536x864, 1440x900             | 393x852, 390x844, 412x915, 360x780             |
+| `is_mobile`           | `false`                                             | `true`                                         |
+| `has_touch`           | `false`                                             | `true`                                         |
+| `device_scale_factor` | `1.0`                                               | `2.625` 〜 `3.0`                               |
 
 起動ごとにプールからランダムに 1 つ選択し、セッション中は固定する。
 
@@ -145,10 +145,10 @@ src/jvstable/
 
 Referrer ヘッダーを偽装し、自然なユーザー遷移パターンを再現する。
 
-| 種別 | 用途 | 設定値（プールからランダム選択） |
-|------|------|-------------------------------|
+| 種別                    | 用途                             | 設定値（プールからランダム選択）                   |
+| ----------------------- | -------------------------------- | -------------------------------------------------- |
 | **エントリー Referrer** | 初回アクセス（ログインページ等） | `google.com`, `google.co.jp`, `search.yahoo.co.jp` |
-| **サイト内 Referrer** | データ取得ページへの遷移 | サイトのトップページ URL |
+| **サイト内 Referrer**   | データ取得ページへの遷移         | サイトのトップページ URL                           |
 
 エントリー Referrer は `SiteProfile.entry_referrers` プールから起動時にランダム選択し、ブラウザコンテキストの `extra_http_headers["Referer"]` に設定する。サイト内 Referrer は `SiteProfile.internal_referrer` に定義し、`page.goto(referer=...)` で明示的に設定する。
 
@@ -166,11 +166,11 @@ Referrer ヘッダーを偽装し、自然なユーザー遷移パターンを�
 
 チェックポイントディレクトリ（既定: `data/scrape/`）に以下のファイルを生成する。
 
-| ファイル名 | 内容 | 対応メソッド |
-|-----------|------|-------------|
-| `race_names.jsonl` | netkeiba レース名 | `append_race_names()` / `load_race_names()` |
-| `danwa.jsonl` | 競馬ブック談話 | `append_danwa()` / `load_danwa()` |
-| `training.jsonl` | 競馬ブック調教 | `append_training()` / `load_training()` |
+| ファイル名           | 内容               | 対応メソッド                                    |
+| -------------------- | ------------------ | ----------------------------------------------- |
+| `race_names.jsonl`   | netkeiba レース名  | `append_race_names()` / `load_race_names()`     |
+| `danwa.jsonl`        | 競馬ブック談話     | `append_danwa()` / `load_danwa()`               |
+| `training.jsonl`     | 競馬ブック調教     | `append_training()` / `load_training()`         |
 | `speed_figure.jsonl` | 西田式スピード指数 | `append_speed_figure()` / `load_speed_figure()` |
 
 ファイルは append モードで書き出すため、プロセスが途中で落ちても書き込み済みの行は保持される。
@@ -213,11 +213,11 @@ Step 3: 最終フラッシュ
 
 **1 ラウンドあたりの処理量**:
 
-| サイト | 1 ラウンドの処理量 | ページ数 |
-|--------|-------------------|---------|
-| netkeiba | 1 日分（レース一覧ページ → 複数レース名） | 1 ページ |
-| keibabook | 1 レース分（談話 + 調教） | 2 ページ |
-| nishida | 1 レース分（スピード指数） | 1 ページ |
+| サイト    | 1 ラウンドの処理量                        | ページ数 |
+| --------- | ----------------------------------------- | -------- |
+| netkeiba  | 1 日分（レース一覧ページ → 複数レース名） | 1 ページ |
+| keibabook | 1 レース分（談話 + 調教）                 | 2 ページ |
+| nishida   | 1 レース分（スピード指数）                | 1 ページ |
 
 **実行イメージ**:
 
@@ -248,9 +248,9 @@ Round N: （各サイトの残データがなくなるまで継続）
 4. VPN 再接続（新しいサーバーに接続 = IP ローテーション）
 ```
 
-| 設定 | 既定値 | 説明 |
-|------|--------|------|
-| `SCRAPE_VPN_ROTATE_INTERVAL` | `20` | ローテーション + DB フラッシュの間隔（ラウンド数） |
+| 設定                         | 既定値 | 説明                                               |
+| ---------------------------- | ------ | -------------------------------------------------- |
+| `SCRAPE_VPN_ROTATE_INTERVAL` | `20`   | ローテーション + DB フラッシュの間隔（ラウンド数） |
 
 - `SCRAPE_SKIP_VPN` 時は VPN 操作なしで DB フラッシュのみ行う
 - `0` 以下を指定するとローテーションもフラッシュも無効化する
@@ -271,21 +271,21 @@ Round N: （各サイトの残データがなくなるまで継続）
 
 スクレイピングがボット検知されないよう、複数の対策を組み合わせて実装している。
 
-| 層 | 対策 | 実装 |
-|----|------|------|
-| **ブラウザ** | Playwright Stealth（WebDriver 検出パッチ） | `playwright_stealth` |
-| **指紋** | サイト別 UA + viewport ローテーション | `profiles.py` |
-| **Referrer** | エントリー / サイト内遷移の Referrer 偽装 | `profiles.py` |
-| **タイミング** | ランダムジッター付きレート制限 | `_wait_rate_limit()` |
-| **ネットワーク** | NordVPN による IP ローテーション | `vpn.py` |
-| **セッション** | Cookie / LocalStorage 永続化（ログイン回数削減） | `browser.py` |
+| 層               | 対策                                             | 実装                 |
+| ---------------- | ------------------------------------------------ | -------------------- |
+| **ブラウザ**     | Playwright Stealth（WebDriver 検出パッチ）       | `playwright_stealth` |
+| **指紋**         | サイト別 UA + viewport ローテーション            | `profiles.py`        |
+| **Referrer**     | エントリー / サイト内遷移の Referrer 偽装        | `profiles.py`        |
+| **タイミング**   | ランダムジッター付きレート制限                   | `_wait_rate_limit()` |
+| **ネットワーク** | NordVPN による IP ローテーション                 | `vpn.py`             |
+| **セッション**   | Cookie / LocalStorage 永続化（ログイン回数削減） | `browser.py`         |
 
 ### 採用しなかった対策
 
-| 対策 | 不採用の理由 |
-|------|-------------|
+| 対策                          | 不採用の理由                                            |
+| ----------------------------- | ------------------------------------------------------- |
 | Canvas / WebGL 指紋ランダム化 | UA やデバイスとの不整合が生まれ、逆に検出されやすくなる |
-| プロキシプールローテーション | NordVPN で十分。プロキシプールは管理コストが高い |
+| プロキシプールローテーション  | NordVPN で十分。プロキシプールは管理コストが高い        |
 
 ---
 
@@ -310,10 +310,10 @@ netkeiba のレース一覧ページ（公開ページ）からレース名を�
 
 **取得ページ**:
 
-| ページ | URL パターン | 取得項目 |
-|--------|-------------|---------|
-| 厩舎の話 | `/cyuou/danwa/0/{keibabook_race_id}` | 談話評価、コメント出典、コメント本文、取得日 |
-| 調教 | `/cyuou/cyokyo/0/{keibabook_race_id}` | 調教短評、攻め解説 |
+| ページ   | URL パターン                          | 取得項目                                     |
+| -------- | ------------------------------------- | -------------------------------------------- |
+| 厩舎の話 | `/cyuou/danwa/0/{keibabook_race_id}`  | 談話評価、コメント出典、コメント本文、取得日 |
+| 調教     | `/cyuou/cyokyo/0/{keibabook_race_id}` | 調教短評、攻め解説                           |
 
 **処理フロー**:
 

@@ -295,12 +295,21 @@ class TestNetkeibaScraperAsync:
 
     @pytest.mark.anyio
     async def test_check_session_valid_success(self) -> None:
-        """セッションが有効な場合のテスト."""
+        """ログインリンクが存在しない場合はセッション有効."""
         browser = MagicMock()
         browser.config = MagicMock(storage_state_dir="/tmp/state")
+        mock_path = MagicMock()
+        mock_path.exists.return_value = True
+        browser._storage_state_path = mock_path
         page = AsyncMock()
-        page.url = "https://my.netkeiba.com/mypage"
-        page.query_selector = AsyncMock(return_value=AsyncMock())  # logout_link
+
+        async def _query_selector(selector: str) -> AsyncMock | None:
+            # 「ログイン」リンクが無い → セッション有効
+            if "ログイン" in selector or "pid=login" in selector:
+                return None
+            return None
+
+        page.query_selector = AsyncMock(side_effect=_query_selector)
         browser.new_page = AsyncMock(return_value=page)
         scraper = NetkeibaScraper(browser, rate_limit_sec=0)
         result = await scraper._check_session_valid()
@@ -308,12 +317,22 @@ class TestNetkeibaScraperAsync:
         assert scraper._page is page
 
     @pytest.mark.anyio
-    async def test_check_session_redirect_to_login(self) -> None:
-        """セッションが無効でログインページにリダイレクトされるケース."""
+    async def test_check_session_has_login_link(self) -> None:
+        """ログインリンクがある場合はセッション無効."""
         browser = MagicMock()
         browser.config = MagicMock(storage_state_dir="/tmp/state")
+        mock_path = MagicMock()
+        mock_path.exists.return_value = True
+        browser._storage_state_path = mock_path
         page = AsyncMock()
-        page.url = "https://regist.netkeiba.com/account/?pid=login"
+
+        async def _query_selector(selector: str) -> AsyncMock | None:
+            # 「ログイン」リンクがある → 未ログイン
+            if "ログイン" in selector or "pid=login" in selector:
+                return AsyncMock()
+            return None
+
+        page.query_selector = AsyncMock(side_effect=_query_selector)
         browser.new_page = AsyncMock(return_value=page)
         scraper = NetkeibaScraper(browser, rate_limit_sec=0)
         result = await scraper._check_session_valid()
@@ -321,36 +340,71 @@ class TestNetkeibaScraperAsync:
         page.close.assert_awaited()
 
     @pytest.mark.anyio
+    async def test_check_session_no_login_link_means_valid(self) -> None:
+        """ログインリンクが無ければログアウトリンクが無くてもセッション有効.
+
+        netkeiba ではログイン後「アカウント」が表示され
+        「ログアウト」はドロップダウン内に隠れるため。
+        """
+        browser = MagicMock()
+        browser.config = MagicMock(storage_state_dir="/tmp/state")
+        mock_path = MagicMock()
+        mock_path.exists.return_value = True
+        browser._storage_state_path = mock_path
+        page = AsyncMock()
+        page.query_selector = AsyncMock(return_value=None)
+        browser.new_page = AsyncMock(return_value=page)
+        scraper = NetkeibaScraper(browser, rate_limit_sec=0)
+        result = await scraper._check_session_valid()
+        assert result is True
+        assert scraper._page is page
+
+    @pytest.mark.anyio
     async def test_check_session_error_returns_false(self) -> None:
         """セッション検証中にエラーが発生した場合."""
         browser = MagicMock()
         browser.config = MagicMock(storage_state_dir="/tmp/state")
+        mock_path = MagicMock()
+        mock_path.exists.return_value = True
+        browser._storage_state_path = mock_path
         browser.new_page = AsyncMock(side_effect=Exception("browser error"))
         scraper = NetkeibaScraper(browser, rate_limit_sec=0)
         result = await scraper._check_session_valid()
         assert result is False
 
     @pytest.mark.anyio
-    async def test_check_session_no_indicators(self) -> None:
-        """ログイン指標がない場合はセッション無効."""
+    async def test_check_session_no_session_file(self) -> None:
+        """セッションファイルが存在しない場合はセッション検証をスキップ."""
         browser = MagicMock()
         browser.config = MagicMock(storage_state_dir="/tmp/state")
-        page = AsyncMock()
-        page.url = "https://other.example.com/"
-        page.query_selector = AsyncMock(return_value=None)
-        browser.new_page = AsyncMock(return_value=page)
+        mock_path = MagicMock()
+        mock_path.exists.return_value = False
+        browser._storage_state_path = mock_path
+        browser.new_page = AsyncMock()
         scraper = NetkeibaScraper(browser, rate_limit_sec=0)
         result = await scraper._check_session_valid()
         assert result is False
+        browser.new_page.assert_not_awaited()
 
     @pytest.mark.anyio
     async def test_login_with_saved_session(self) -> None:
         """保存済みセッションが有効な場合のログインテスト."""
         browser = MagicMock()
         browser.config = MagicMock(storage_state_dir="/tmp/state")
+        mock_path = MagicMock()
+        mock_path.exists.return_value = True
+        browser._storage_state_path = mock_path
         page = AsyncMock()
-        page.url = "https://my.netkeiba.com/"
-        page.query_selector = AsyncMock(return_value=AsyncMock())
+
+        async def _query_selector(selector: str) -> AsyncMock | None:
+            # ログインリンクは無い、ログアウトリンクはある → ログイン済み
+            if "ログイン" in selector or "pid=login" in selector:
+                return None
+            if "ログアウト" in selector or "logout" in selector:
+                return AsyncMock()
+            return None
+
+        page.query_selector = AsyncMock(side_effect=_query_selector)
         browser.new_page = AsyncMock(return_value=page)
         creds = NetkeibaCredentials(username="u", password="p")
         scraper = NetkeibaScraper(browser, credentials=creds, rate_limit_sec=0)
@@ -360,30 +414,79 @@ class TestNetkeibaScraperAsync:
 
     @pytest.mark.anyio
     async def test_login_form_success(self) -> None:
-        """フォームログインが成功するケース."""
+        """フォームログインが成功するケース（ログインリンクなし）."""
         browser = MagicMock()
         browser.config = MagicMock(storage_state_dir=None)
         browser.save_storage_state = AsyncMock()
         page = AsyncMock()
-        # ログイン後のリダイレクト先
         page.url = "https://db.netkeiba.com/top/"
-        page.query_selector = AsyncMock(return_value=AsyncMock())  # logout_link
+
+        # フォーム要素の mock（login_id と pswd を分ける）
+        login_id_mock = AsyncMock()
+        pswd_mock = AsyncMock()
+        form_mock = AsyncMock()
+        form_mock.get_attribute = AsyncMock(return_value=None)
+
+        async def _query_selector(sel: str) -> AsyncMock | None:
+            # CAPTCHA 検出: なし
+            if "recaptcha" in sel or "hcaptcha" in sel or "sitekey" in sel:
+                return None
+            if sel == "form":
+                return form_mock
+            # フォームフィールド
+            if 'name="login_id"' in sel:
+                return login_id_mock
+            if 'name="pswd"' in sel:
+                return pswd_mock
+            # ログイン成功判定: ログインリンクなし、ログアウトリンクあり
+            if "ログイン" in sel or "pid=login" in sel:
+                return None
+            if "ログアウト" in sel or "logout" in sel:
+                return AsyncMock()
+            return None
+
+        page.query_selector = AsyncMock(side_effect=_query_selector)
+
+        # expect_navigation の async context manager mock
+        nav_cm = AsyncMock()
+        nav_cm.__aenter__ = AsyncMock(return_value=None)
+        nav_cm.__aexit__ = AsyncMock(return_value=False)
+        page.expect_navigation = MagicMock(return_value=nav_cm)
+
         browser.new_page = AsyncMock(return_value=page)
         creds = NetkeibaCredentials(username="u", password="p")
         scraper = NetkeibaScraper(browser, credentials=creds, rate_limit_sec=0)
         result = await scraper.login()
         assert result.success is True
         assert result.username == "u"
+        # Enter キーが pswd フィールドで押されたことを確認
+        pswd_mock.press.assert_called_once_with("Enter")
 
     @pytest.mark.anyio
-    async def test_login_form_failure_error_message(self) -> None:
-        """ログインフォーム送信後にエラーメッセージが表示されるケース."""
+    async def test_login_form_failure_login_link_remains(self) -> None:
+        """ログインフォーム送信後にログインリンクが残存するケース."""
         browser = MagicMock()
         browser.config = MagicMock(storage_state_dir=None)
         page = AsyncMock()
         page.url = "https://regist.netkeiba.com/account/?pid=login"
 
+        login_id_mock = AsyncMock()
+        pswd_mock = AsyncMock()
+        form_mock = AsyncMock()
+        form_mock.get_attribute = AsyncMock(return_value=None)
+
         async def _query_selector(sel: str) -> AsyncMock | None:
+            if "recaptcha" in sel or "hcaptcha" in sel or "sitekey" in sel:
+                return None
+            if sel == "form":
+                return form_mock
+            if 'name="login_id"' in sel:
+                return login_id_mock
+            if 'name="pswd"' in sel:
+                return pswd_mock
+            # ログインリンクあり → 失敗
+            if "ログイン" in sel or "pid=login" in sel:
+                return AsyncMock()
             if "error" in sel or "errMsg" in sel:
                 el = AsyncMock()
                 el.text_content = AsyncMock(return_value="パスワードが違います")
@@ -391,6 +494,11 @@ class TestNetkeibaScraperAsync:
             return None
 
         page.query_selector = AsyncMock(side_effect=_query_selector)
+        nav_cm = AsyncMock()
+        nav_cm.__aenter__ = AsyncMock(return_value=None)
+        nav_cm.__aexit__ = AsyncMock(return_value=False)
+        page.expect_navigation = MagicMock(return_value=nav_cm)
+
         browser.new_page = AsyncMock(return_value=page)
         creds = NetkeibaCredentials(username="u", password="p")
         scraper = NetkeibaScraper(browser, credentials=creds, rate_limit_sec=0)
@@ -399,18 +507,48 @@ class TestNetkeibaScraperAsync:
         assert "パスワードが違います" in result.message
 
     @pytest.mark.anyio
-    async def test_login_form_unknown_result(self) -> None:
-        """ログイン結果が不明なケース."""
+    async def test_login_form_success_no_logout_link(self) -> None:
+        """ログインリンクが消えればログアウトリンクがなくても成功と判定する.
+
+        netkeiba ではログイン後「アカウント」が表示され
+        「ログアウト」はドロップダウン内に隠れるため、
+        「ログイン」リンクの不在をもって成功と判定する。
+        """
         browser = MagicMock()
         browser.config = MagicMock(storage_state_dir=None)
+        browser.save_storage_state = AsyncMock()
         page = AsyncMock()
-        page.url = "https://regist.netkeiba.com/account/?pid=login"
-        page.query_selector = AsyncMock(return_value=None)
+        page.url = "https://www.netkeiba.com/"
+
+        login_id_mock = AsyncMock()
+        pswd_mock = AsyncMock()
+        form_mock = AsyncMock()
+        form_mock.get_attribute = AsyncMock(return_value=None)
+
+        async def _query_selector(sel: str) -> AsyncMock | None:
+            if "recaptcha" in sel or "hcaptcha" in sel or "sitekey" in sel:
+                return None
+            if sel == "form":
+                return form_mock
+            if 'name="login_id"' in sel:
+                return login_id_mock
+            if 'name="pswd"' in sel:
+                return pswd_mock
+            # ログインリンクもログアウトリンクもない（「アカウント」のみ）
+            return None
+
+        page.query_selector = AsyncMock(side_effect=_query_selector)
+        nav_cm = AsyncMock()
+        nav_cm.__aenter__ = AsyncMock(return_value=None)
+        nav_cm.__aexit__ = AsyncMock(return_value=False)
+        page.expect_navigation = MagicMock(return_value=nav_cm)
+
         browser.new_page = AsyncMock(return_value=page)
         creds = NetkeibaCredentials(username="u", password="p")
         scraper = NetkeibaScraper(browser, credentials=creds, rate_limit_sec=0)
         result = await scraper.login()
-        assert result.success is False
+        assert result.success is True
+        assert result.username == "u"
 
     @pytest.mark.anyio
     async def test_login_exception(self) -> None:
@@ -568,13 +706,29 @@ class TestNkCommentEntry:
             race_id="202602100511",
             horse_number=1,
             nk_stable_comment="Ｑ　見通しを〈安川〉\nA　好調です。〈萩原師〉",
+            nk_stable_comment_extracted="好調です。",
             nk_stable_evaluation="◎",
         )
         assert entry.race_id == "202602100511"
         assert entry.horse_number == 1
         assert entry.nk_stable_comment is not None
         assert "A　好調です" in entry.nk_stable_comment
+        assert entry.nk_stable_comment_extracted == "好調です。"
         assert entry.nk_stable_evaluation == "◎"
+
+    def test_extracted_independent_of_comment(self) -> None:
+        """nk_stable_comment_extracted は nk_stable_comment とは独立したフィールドである."""
+        entry = NkCommentEntry(
+            race_id="R001",
+            horse_number=1,
+            nk_stable_comment="Ｑ　質問\nA　回答テキスト。〈師〉",
+            nk_stable_comment_extracted="回答テキスト。",
+            nk_stable_evaluation="○",
+        )
+        # comment には話者名を含む
+        assert "〈師〉" in (entry.nk_stable_comment or "")
+        # extracted には話者名を含まない
+        assert "〈師〉" not in (entry.nk_stable_comment_extracted or "")
 
 
 # ------------------------------------------------------------------
@@ -613,7 +767,7 @@ class TestParseCommentHtml:
       <td class="txt_l">
         <dl class="Comment_Cell">
           <dt>Ｑ　見通しを〈安川〉</dt>
-          <dd>距離はもう少しあってもいい。〈萩原師〉</dd>
+          <dd>距離はもう少しあってもいい。<span>〈萩原師〉</span></dd>
         </dl>
       </td>
       <td class="Hyoka">
@@ -627,7 +781,7 @@ class TestParseCommentHtml:
       <td class="txt_l">
         <dl class="Comment_Cell">
           <dt>Ｑ　前走は〈文元〉</dt>
-          <dd>いい勝ち方ができた。〈林師〉</dd>
+          <dd>いい勝ち方ができた。<span>〈林師〉</span></dd>
         </dl>
       </td>
       <td class="Hyoka">
@@ -641,7 +795,7 @@ class TestParseCommentHtml:
       <td class="txt_l">
         <dl class="Comment_Cell">
           <dt>Ｑ　期待の程を〈矢野〉</dt>
-          <dd>楽しみにしている。〈北村助手〉</dd>
+          <dd>楽しみにしている。<span>〈北村助手〉</span></dd>
         </dl>
       </td>
       <td class="Hyoka">
@@ -685,6 +839,46 @@ class TestParseCommentHtml:
         assert len(lines) == 2
         assert lines[0] == "Ｑ　見通しを〈安川〉"
         assert lines[1].startswith("A　")
+
+    def test_comment_extracted_excludes_span(self) -> None:
+        """nk_stable_comment_extracted が dd 要素から span を除外したテキストである."""
+        entries = NetkeibaScraper._parse_comment_html("R001", self._VALID_HTML)
+        # nk_stable_comment には span テキストを含む（従来通り）
+        assert "〈萩原師〉" in (entries[0].nk_stable_comment or "")
+        # nk_stable_comment_extracted には span テキストを含まない
+        extracted = entries[0].nk_stable_comment_extracted
+        assert extracted is not None
+        assert "〈萩原師〉" not in extracted
+        assert extracted == "距離はもう少しあってもいい。"
+
+    def test_comment_extracted_all_entries(self) -> None:
+        """全エントリーで nk_stable_comment_extracted が正しく抽出される."""
+        entries = NetkeibaScraper._parse_comment_html("R001", self._VALID_HTML)
+        assert entries[0].nk_stable_comment_extracted == "距離はもう少しあってもいい。"
+        assert entries[1].nk_stable_comment_extracted == "いい勝ち方ができた。"
+        assert entries[2].nk_stable_comment_extracted == "楽しみにしている。"
+
+    def test_comment_extracted_no_span(self) -> None:
+        """dd に span がない場合は dd 全体のテキストが extracted になる."""
+        html = """
+        <table id="All_Comment_Table">
+        <tr>
+          <td class="Waku1">1</td>
+          <td class="Waku">1</td>
+          <td class="Horse_Name">テスト</td>
+          <td class="txt_l">
+            <dl class="Comment_Cell">
+              <dt>Ｑ　質問</dt><dd>回答テキスト。</dd>
+            </dl>
+          </td>
+          <td class="Hyoka">
+            <span class="Icon_RaceInfo Icon_Mark_01"></span>
+          </td>
+        </tr>
+        </table>
+        """
+        entries = NetkeibaScraper._parse_comment_html("R001", html)
+        assert entries[0].nk_stable_comment_extracted == "回答テキスト。"
 
     def test_no_table(self) -> None:
         """テーブルが見つからない場合は空リストを返す."""

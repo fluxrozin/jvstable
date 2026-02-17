@@ -8,26 +8,26 @@ JVStable の起動方式と、Windows サービス + タスクスケジューラ
 
 ### 1.1 構成
 
-| アプリ | 方式 | 実行時刻 | 内容 |
-|--------|------|---------|------|
-| admin-ui | NSSM（Windows サービス） | 常駐 | 管理 UI の常駐実行。OS 起動時に自動開始 |
-| JVStable-Realtime | タスクスケジューラ | 毎日 8:00 | リアルタイム速報取得（プロセス内ポーリング） |
-| JVStable-Morning | タスクスケジューラ | 毎日 9:00 | 蓄積系データ取得（DM/TM・出走表等） |
-| JVStable-RealtimeOnce | タスクスケジューラ | 毎日 20:00 | 速報データ一括取得（取得漏れ補完） |
-| JVStable-Night | タスクスケジューラ | 毎日 20:25 | 確定データ取得 |
-| JVStable-Audit | タスクスケジューラ | 毎日 21:00 | 整合性チェック + 残留ゴースト検知 |
-| scraper（日次） | NAS タスクスケジューラ | 毎日 21:00 | ±3 日の全レースを強制上書きで補完 |
+| アプリ                | 方式                     | 実行時刻   | 内容                                         |
+| --------------------- | ------------------------ | ---------- | -------------------------------------------- |
+| admin-ui              | NSSM（Windows サービス） | 常駐       | 管理 UI の常駐実行。OS 起動時に自動開始      |
+| JVStable-Realtime     | タスクスケジューラ       | 毎日 8:00  | リアルタイム速報取得（プロセス内ポーリング） |
+| JVStable-Morning      | タスクスケジューラ       | 毎日 9:00  | 蓄積系データ取得（DM/TM・出走表等）          |
+| JVStable-RealtimeOnce | タスクスケジューラ       | 毎日 20:00 | 速報データ一括取得（取得漏れ補完）           |
+| JVStable-Night        | タスクスケジューラ       | 毎日 20:25 | 確定データ取得                               |
+| JVStable-Audit        | タスクスケジューラ       | 毎日 21:00 | 整合性チェック + 残留ゴースト検知            |
+| scraper（日次）       | NAS タスクスケジューラ   | 毎日 21:00 | ±3 日の全レースを強制上書きで補完            |
 
 **注意**: scraper は Synology NAS 上の Docker コンテナで動作するため、Windows タスクスケジューラではなく DSM のタスクスケジューラで管理する。
 
 ### 1.2 特徴
 
-| 項目 | 内容 |
-|------|------|
-| **依存関係** | なし（Windows ネイティブ機能を使用） |
-| **ターミナル非表示** | サービス・タスクともにバックグラウンド実行 |
-| **PC 再起動後** | サービスは自動開始、タスクは次回スケジュールで実行 |
-| **ログ** | 各アプリのログファイルに出力 |
+| 項目                 | 内容                                               |
+| -------------------- | -------------------------------------------------- |
+| **依存関係**         | なし（Windows ネイティブ機能を使用）               |
+| **ターミナル非表示** | サービス・タスクともにバックグラウンド実行         |
+| **PC 再起動後**      | サービスは自動開始、タスクは次回スケジュールで実行 |
+| **ログ**             | 各アプリのログファイルに出力                       |
 
 ### 1.3 インストーラースクリプト
 
@@ -100,13 +100,13 @@ nssm remove jvstable-admin-ui confirm
 
 `installer/install.ps1` で以下のタスクが一括登録される。
 
-| タスク名 | 実行時刻 | 制限時間 | 再試行 | コマンド |
-|---------|---------|---------|--------|---------|
-| JVStable-Realtime | 毎日 8:00 | 12 時間 | 5 分間隔×3 回 | `uv run jvstable realtime` |
-| JVStable-Morning | 毎日 9:00 | 1 時間 | — | `uv run jvstable load-data --log-file logs/morning.log` |
-| JVStable-RealtimeOnce | 毎日 20:00 | 20 分 | — | `uv run jvstable realtime --once --log-file logs/real-time-once.log` |
-| JVStable-Night | 毎日 20:25 | 1 時間 | — | `uv run jvstable load-data --log-file logs/night.log` |
-| JVStable-Audit | 毎日 21:00 | 10 分 | — | `uv run jvstable check-integrity && uv run jvstable check-stubs`（cmd.exe 経由） |
+| タスク名              | 実行時刻   | 制限時間 | 再試行        | コマンド                                                                         |
+| --------------------- | ---------- | -------- | ------------- | -------------------------------------------------------------------------------- |
+| JVStable-Realtime     | 毎日 8:00  | 12 時間  | 5 分間隔×3 回 | `uv run jvstable realtime`                                                       |
+| JVStable-Morning      | 毎日 9:00  | 1 時間   | —             | `uv run jvstable load-data --log-file logs/morning.log`                          |
+| JVStable-RealtimeOnce | 毎日 20:00 | 20 分    | —             | `uv run jvstable realtime --once --log-file logs/real-time-once.log`             |
+| JVStable-Night        | 毎日 20:25 | 1 時間   | —             | `uv run jvstable load-data --log-file logs/night.log`                            |
+| JVStable-Audit        | 毎日 21:00 | 10 分    | —             | `uv run jvstable check-integrity && uv run jvstable check-stubs`（cmd.exe 経由） |
 
 ### 3.2 各タスクの役割
 
@@ -130,13 +130,13 @@ nssm remove jvstable-admin-ui confirm
 
 すべてのタスクに以下の共通設定が適用される。
 
-| 項目 | 設定 |
-|------|------|
-| ログオンタイプ | S4U（パスワード保存不要・ウィンドウ非表示） |
-| 実行レベル | Highest（最上位の特権） |
-| バッテリー動作 | 許可 |
-| プログラム | `uv.exe`（`$env:USERPROFILE\.local\bin\uv.exe`） |
-| 作業ディレクトリ | プロジェクトルート |
+| 項目             | 設定                                             |
+| ---------------- | ------------------------------------------------ |
+| ログオンタイプ   | S4U（パスワード保存不要・ウィンドウ非表示）      |
+| 実行レベル       | Highest（最上位の特権）                          |
+| バッテリー動作   | 許可                                             |
+| プログラム       | `uv.exe`（`$env:USERPROFILE\.local\bin\uv.exe`） |
+| 作業ディレクトリ | プロジェクトルート                               |
 
 ---
 
@@ -163,14 +163,14 @@ schtasks /delete /tn "JVStable-Realtime" /f
 
 ### 5.1 ログファイル
 
-| アプリ | ログファイル |
-|--------|-------------|
-| admin-ui | `logs/admin-ui-out.log`, `logs/admin-ui-error.log` |
-| realtime | 標準出力はタスク履歴 |
-| morning | `logs/morning.log` |
-| realtime-once | `logs/real-time-once.log` |
-| night | `logs/night.log` |
-| audit | `logs/audit.log` |
+| アプリ        | ログファイル                                       |
+| ------------- | -------------------------------------------------- |
+| admin-ui      | `logs/admin-ui-out.log`, `logs/admin-ui-error.log` |
+| realtime      | 標準出力はタスク履歴                               |
+| morning       | `logs/morning.log`                                 |
+| realtime-once | `logs/real-time-once.log`                          |
+| night         | `logs/night.log`                                   |
+| audit         | `logs/audit.log`                                   |
 
 ### 5.2 タスク履歴の確認
 
@@ -243,14 +243,14 @@ schtasks /delete /tn "JVStable-Audit" /f
 
 ### 7.3 削除されるもの・残るもの
 
-| 項目 | 削除される | 残る |
-|------|-----------|------|
-| Windows サービス（jvstable-admin-ui） | ○ | — |
-| タスクスケジューラ登録（JVStable-*） | ○ | — |
-| NSSM 本体 | △（オプション） | — |
-| ログファイル（`logs/` 配下） | — | ○ |
-| アプリケーション本体 | — | ○ |
-| データベース（PostgreSQL） | — | ○ |
+| 項目                                  | 削除される      | 残る |
+| ------------------------------------- | --------------- | ---- |
+| Windows サービス（jvstable-admin-ui） | ○               | —    |
+| タスクスケジューラ登録（JVStable-\*） | ○               | —    |
+| NSSM 本体                             | △（オプション） | —    |
+| ログファイル（`logs/` 配下）          | —               | ○    |
+| アプリケーション本体                  | —               | ○    |
+| データベース（PostgreSQL）            | —               | ○    |
 
 ---
 

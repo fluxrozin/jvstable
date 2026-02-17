@@ -6,6 +6,7 @@ from datetime import date
 from unittest.mock import MagicMock
 
 import numpy as np
+import pytest
 from pytest_mock import MockerFixture
 
 from jvstable.ml.embedder import CommentEmbedder
@@ -64,16 +65,24 @@ class TestEncodeTexts:
         assert isinstance(result[0], list)
 
 
-class TestFetchUnprocessedRaces:
-    """fetch_unprocessed_races のテスト."""
+class TestFetchTargetRaces:
+    """fetch_target_races のテスト."""
 
     def test_specific_race_id_returns_as_is(self) -> None:
         """race_id を指定した場合はそのまま返す."""
         embedder = CommentEmbedder()
-        result = embedder.fetch_unprocessed_races(
-            "kb_stable_comment", race_id="202601010101"
+        result = embedder.fetch_target_races(
+            "kb_stable_comment_extracted", race_id="202601010101"
         )
         assert result == ["202601010101"]
+
+    def test_invalid_target_column_raises(self) -> None:
+        """許可リスト外の target_column は ValueError を送出する."""
+        import pytest
+
+        embedder = CommentEmbedder()
+        with pytest.raises(ValueError, match="不正な target_column"):
+            embedder.fetch_target_races("invalid_column")
 
 
 class TestProcessRace:
@@ -83,7 +92,7 @@ class TestProcessRace:
         """コメントがない場合は 0 を返す."""
         embedder = CommentEmbedder()
         mocker.patch.object(embedder, "fetch_comments_for_race", return_value=[])
-        result = embedder.process_race("202601010101", "kb_stable_comment")
+        result = embedder.process_race("202601010101", "kb_stable_comment_extracted")
         assert result == 0
 
     def test_process_race_encodes_and_saves(self, mocker: MockerFixture) -> None:
@@ -101,11 +110,11 @@ class TestProcessRace:
         )
         mock_save = mocker.patch.object(embedder, "save_results", return_value=2)
 
-        result = embedder.process_race("202601010101", "kb_stable_comment")
+        result = embedder.process_race("202601010101", "kb_stable_comment_extracted")
         assert result == 2
         mock_encode.assert_called_once_with(["テスト1", "テスト2"])
         mock_save.assert_called_once_with(
-            "202601010101", "kb_stable_comment", comments, vectors
+            "202601010101", "kb_stable_comment_extracted", comments, vectors
         )
 
 
@@ -130,7 +139,72 @@ class TestSaveResults:
         vectors = [[0.1, 0.2, 0.3]]
 
         saved = embedder.save_results(
-            "202601010101", "kb_stable_comment", comments, vectors
+            "202601010101", "kb_stable_comment_extracted", comments, vectors
         )
         assert saved == 1
         assert mock_conn.execute.call_count == 1
+
+
+class TestGetModelOfflineFallback:
+    """_get_model のオフラインフォールバックのテスト."""
+
+    def test_offline_fallback_downloads_on_cache_miss(
+        self, mocker: MockerFixture
+    ) -> None:
+        """HF_HUB_OFFLINE=1 でキャッシュ未取得時はオンラインに切り替えてダウンロードする."""
+        mocker.patch.dict("os.environ", {"HF_HUB_OFFLINE": "1"})
+
+        call_count = 0
+
+        def _side_effect(model_name: str) -> MagicMock:
+            nonlocal call_count
+            call_count += 1
+            if call_count == 1:
+                raise OSError("Connection error")
+            return MagicMock()
+
+        mock_st = mocker.patch(
+            "sentence_transformers.SentenceTransformer",
+            side_effect=_side_effect,
+        )
+
+        embedder = CommentEmbedder()
+        import os
+
+        model = embedder._get_model()
+
+        assert model is not None
+        assert mock_st.call_count == 2
+        assert os.environ["HF_HUB_OFFLINE"] == "1"
+
+    def test_offline_fallback_restores_env_on_retry_failure(
+        self, mocker: MockerFixture
+    ) -> None:
+        """リトライも失敗した場合でも HF_HUB_OFFLINE を復元する."""
+        mocker.patch.dict("os.environ", {"HF_HUB_OFFLINE": "1"})
+        mock_st = mocker.patch(
+            "sentence_transformers.SentenceTransformer",
+            side_effect=OSError("Connection error"),
+        )
+
+        embedder = CommentEmbedder()
+        import os
+
+        with pytest.raises(OSError, match="Connection error"):
+            embedder._get_model()
+
+        assert os.environ["HF_HUB_OFFLINE"] == "1"
+        assert mock_st.call_count == 2
+
+    def test_oserror_without_offline_mode_raises(self, mocker: MockerFixture) -> None:
+        """HF_HUB_OFFLINE 未設定時の OSError はそのまま送出する."""
+        mocker.patch.dict("os.environ", {}, clear=False)
+        mocker.patch(
+            "sentence_transformers.SentenceTransformer",
+            side_effect=OSError("Model not found"),
+        )
+
+        embedder = CommentEmbedder()
+
+        with pytest.raises(OSError, match="Model not found"):
+            embedder._get_model()

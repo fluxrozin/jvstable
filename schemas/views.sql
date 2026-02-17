@@ -855,10 +855,12 @@ SELECT
     -- ===== テキスト特徴量（競馬ブック）=====
     ex.kb_discourse_evaluation,
     ex.kb_stable_comment,
+    ex.kb_stable_comment_extracted,
     ex.kb_training_brief,
     ex.kb_training_analysis,
     -- ===== テキスト特徴量（netkeiba）=====
     ex.nk_stable_comment,
+    ex.nk_stable_comment_extracted,
     ex.nk_stable_evaluation,
     ex.nk_training_brief,
     ex.nk_training_evaluation,

@@ -663,12 +663,14 @@ CREATE TABLE IF NOT EXISTS race_entries_extra (
     race_date DATE NOT NULL,                 -- パーティションキー（races.race_date から冗長化。race_entries と同一）
     -- 競馬ブック スクレイピング情報
     kb_stable_comment TEXT,
+    kb_stable_comment_extracted TEXT,     -- 抽出厩舎コメント（kb_stable_comment からノイズを除去した抽出コメント）
     kb_stable_comment_source VARCHAR(20),
     kb_discourse_evaluation VARCHAR(20),
     kb_training_brief TEXT,
     kb_training_analysis TEXT,
     -- netkeiba スクレイピング情報
     nk_stable_comment TEXT,
+    nk_stable_comment_extracted TEXT,     -- 抽出厩舎コメント（nk_stable_comment からノイズを除去した抽出コメント）
     nk_stable_evaluation VARCHAR(20),
     nk_training_brief TEXT,
     nk_training_evaluation VARCHAR(20),
@@ -1187,7 +1189,7 @@ CREATE TABLE IF NOT EXISTS race_comments_features (
     race_date DATE NOT NULL,
     target_column VARCHAR(50) NOT NULL,
     llm_model VARCHAR(50) NOT NULL,
-    prompt_version VARCHAR(20) NOT NULL DEFAULT 'v1.0',
+    prompt_version VARCHAR(20) NOT NULL DEFAULT 'v1.1',
     analysis_result JSONB NOT NULL,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,

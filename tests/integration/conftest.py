@@ -4,7 +4,23 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from sqlalchemy import text
+
+# ---------------------------------------------------------------------------
+# xdist グルーピング — 統合テストを 1 ワーカーに集約
+# ---------------------------------------------------------------------------
+# --dist loadgroup では同一 xdist_group のテストが同一ワーカーに割り当てられる。
+# 統合テストは全て同一の PostgreSQL テスト DB を使用するため、
+# 1 ワーカーに集約することで CREATE DATABASE ... TEMPLATE の同時実行競合を防ぐ。
+_INTEGRATION_GROUP = pytest.mark.xdist_group("integration")
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """統合テスト（tests/integration/ 配下）に xdist_group マーカーを自動付与する."""
+    for item in items:
+        if "/integration/" in item.nodeid or "\\integration\\" in item.nodeid:
+            item.add_marker(_INTEGRATION_GROUP)
 
 
 # ---------------------------------------------------------------------------

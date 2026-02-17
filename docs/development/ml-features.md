@@ -12,19 +12,19 @@ JV-Data の文字列型データを数値型に変換して保持する。
 
 ### 走破タイム（post_time → post_time_sec）
 
-| フィールド | 型 | 説明 | 例 |
-|-----------|---|------|-----|
-| `post_time` | VARCHAR(4) | JV-Data 元データ（分秒、「1375」= 1分37秒5） | `'1375'` |
-| `post_time_sec` | DECIMAL(5, 1) | 秒単位に変換（機械学習用） | `97.5` |
+| フィールド      | 型            | 説明                                         | 例       |
+| --------------- | ------------- | -------------------------------------------- | -------- |
+| `post_time`     | VARCHAR(4)    | JV-Data 元データ（分秒、「1375」= 1分37秒5） | `'1375'` |
+| `post_time_sec` | DECIMAL(5, 1) | 秒単位に変換（機械学習用）                   | `97.5`   |
 
 **実装**: ETL 時に `loaders/races/entries.py` の `_post_time_to_sec` で変換して投入する。
 
 ### タイム差（post_time_diff → post_time_diff_sec）
 
-| フィールド | 型 | 説明 | 例 |
-|-----------|---|------|-----|
-| `post_time_diff` | VARCHAR(4) | JV-Data 元データ | `'0003'` |
-| `post_time_diff_sec` | DECIMAL(4, 1) | 秒単位に変換 | `0.3` |
+| フィールド           | 型            | 説明             | 例       |
+| -------------------- | ------------- | ---------------- | -------- |
+| `post_time_diff`     | VARCHAR(4)    | JV-Data 元データ | `'0003'` |
+| `post_time_diff_sec` | DECIMAL(4, 1) | 秒単位に変換     | `0.3`    |
 
 **実装**: `parsers/races.py` でパース時に `float(raw) / 10.0` で変換し、ローダー経由で投入する。
 
@@ -32,15 +32,15 @@ JV-Data の文字列型データを数値型に変換して保持する。
 
 JV-Data の着差コードを馬身単位に変換する。実装は `loaders/races/entries.py` の `_POST_MARGIN_CD_TO_LENGTH` マッピングを参照すること。
 
-| 着差コード | 表記 | 馬身 |
-|-----------|------|------|
-| `'D__'` | 同着 | `0.00` |
-| `'H__'` | ハナ | `0.05` |
-| `'A__'` | アタマ | `0.10` |
-| `'K__'` | クビ | `0.25` |
-| `'1__'` | 1 | `1.00` |
-| `'2__'` | 2 | `2.00` |
-| `'T__'` | 大差 | `20.00` |
+| 着差コード | 表記   | 馬身    |
+| ---------- | ------ | ------- |
+| `'D__'`    | 同着   | `0.00`  |
+| `'H__'`    | ハナ   | `0.05`  |
+| `'A__'`    | アタマ | `0.10`  |
+| `'K__'`    | クビ   | `0.25`  |
+| `'1__'`    | 1      | `1.00`  |
+| `'2__'`    | 2      | `2.00`  |
+| `'T__'`    | 大差   | `20.00` |
 
 （全 24 パターン。詳細は実装コードを参照）
 
@@ -89,16 +89,16 @@ JV-Data の着差コードを馬身単位に変換する。実装は `loaders/ra
 
 ## 3. 派生フィールド更新スケジュール
 
-| フィールド | テーブル | 更新タイミング | 実装 |
-|-----------|---------|--------------|------|
-| `post_time_sec` | race_entries | ETL 投入時 | `loaders/races/entries.py` |
-| `post_time_diff_sec` | race_entries | ETL 投入時 | `parsers/races.py` → ローダー |
-| `post_margin_length` | race_entries | ETL 投入時 | `loaders/races/entries.py` |
-| `interval_days` | race_entries | データロード後 | `derived_columns.py` → CLI: `refresh-derived` |
-| `post_pace_position_4c_ratio` | race_entries | データロード後 | `derived_columns.py` → CLI: `refresh-derived` |
-| `post_speed_figure` | race_entries | データロード後 | `derived_columns.py` → CLI: `refresh-derived` |
-| `post_speed_figure_nishida` | race_entries | スクレイピング時 | 外部取得 → CLI: `scrape` |
-| 統計 MV | `mv_*` | 手動/定期 | `refresh_all_statistics()` → CLI: `refresh-statistics` |
+| フィールド                    | テーブル     | 更新タイミング   | 実装                                                   |
+| ----------------------------- | ------------ | ---------------- | ------------------------------------------------------ |
+| `post_time_sec`               | race_entries | ETL 投入時       | `loaders/races/entries.py`                             |
+| `post_time_diff_sec`          | race_entries | ETL 投入時       | `parsers/races.py` → ローダー                          |
+| `post_margin_length`          | race_entries | ETL 投入時       | `loaders/races/entries.py`                             |
+| `interval_days`               | race_entries | データロード後   | `derived_columns.py` → CLI: `refresh-derived`          |
+| `post_pace_position_4c_ratio` | race_entries | データロード後   | `derived_columns.py` → CLI: `refresh-derived`          |
+| `post_speed_figure`           | race_entries | データロード後   | `derived_columns.py` → CLI: `refresh-derived`          |
+| `post_speed_figure_nishida`   | race_entries | スクレイピング時 | 外部取得 → CLI: `scrape`                               |
+| 統計 MV                       | `mv_*`       | 手動/定期        | `refresh_all_statistics()` → CLI: `refresh-statistics` |
 
 ---
 
@@ -108,25 +108,25 @@ JV-Data の着差コードを馬身単位に変換する。実装は `loaders/ra
 
 ### MV 一覧
 
-| MV 名 | 用途 |
-|------|------|
-| `mv_ml_features` | JSONB/配列 → 数値展開（レースレベル） |
-| `mv_horse_statistics` | 馬のキャリア通算成績 |
-| `mv_jockey_statistics` | 騎手のキャリア通算成績 |
-| `mv_trainer_statistics` | 調教師のキャリア通算成績 |
-| `mv_jockey_trainer_statistics` | 騎手×調教師コンビ成績 |
-| `mv_jockey_course_statistics` | 騎手別コース成績（JRA 10場） |
-| `mv_horse_course_statistics` | 馬別コース成績（JRA 10場） |
-| `mv_trainer_course_statistics` | 調教師別コース成績（JRA 10場） |
-| `mv_sire_statistics` | 種牡馬の産駒成績 |
-| `mv_sire_course_statistics` | 種牡馬コース適性（JRA 10場） |
-| `mv_broodmare_sire_statistics` | 母父（BMS）成績 |
+| MV 名                          | 用途                                  |
+| ------------------------------ | ------------------------------------- |
+| `mv_ml_features`               | JSONB/配列 → 数値展開（レースレベル） |
+| `mv_horse_statistics`          | 馬のキャリア通算成績                  |
+| `mv_jockey_statistics`         | 騎手のキャリア通算成績                |
+| `mv_trainer_statistics`        | 調教師のキャリア通算成績              |
+| `mv_jockey_trainer_statistics` | 騎手×調教師コンビ成績                 |
+| `mv_jockey_course_statistics`  | 騎手別コース成績（JRA 10場）          |
+| `mv_horse_course_statistics`   | 馬別コース成績（JRA 10場）            |
+| `mv_trainer_course_statistics` | 調教師別コース成績（JRA 10場）        |
+| `mv_sire_statistics`           | 種牡馬の産駒成績                      |
+| `mv_sire_course_statistics`    | 種牡馬コース適性（JRA 10場）          |
+| `mv_broodmare_sire_statistics` | 母父（BMS）成績                       |
 
 ### SQL 関数
 
-| 関数名 | 用途 |
-|-------|------|
-| `fn_horse_recent_stats(horse_cd, base_date, days)` | 馬の指定日基準直近統計 |
+| 関数名                                               | 用途                     |
+| ---------------------------------------------------- | ------------------------ |
+| `fn_horse_recent_stats(horse_cd, base_date, days)`   | 馬の指定日基準直近統計   |
 | `fn_jockey_recent_stats(jockey_cd, base_date, days)` | 騎手の指定日基準直近統計 |
 
 ---
@@ -135,41 +135,41 @@ JV-Data の着差コードを馬身単位に変換する。実装は `loaders/ra
 
 ### テーブル形式 VIEW
 
-| VIEW 名 | 目的 |
-|---------|------|
-| `v_race_entries_valid` | JRA 正常出走のみフィルタ |
-| `v_horse_previous_races` | 前走データフィルタ |
-| `v_race_entries_with_pedigree` | 出馬表＋3代血統データ |
-| `v_horse_race_sequence` | 馬の全レース履歴を JSON 配列で集約（Transformer/RNN 用） |
+| VIEW 名                        | 目的                                                     |
+| ------------------------------ | -------------------------------------------------------- |
+| `v_race_entries_valid`         | JRA 正常出走のみフィルタ                                 |
+| `v_horse_previous_races`       | 前走データフィルタ                                       |
+| `v_race_entries_with_pedigree` | 出馬表＋3代血統データ                                    |
+| `v_horse_race_sequence`        | 馬の全レース履歴を JSON 配列で集約（Transformer/RNN 用） |
 
 ### ML 用ビュー（3 層構造） **[未実装]**
 
 特徴量（レース前情報）とラベル（レース後情報）を分離した VIEW 構造の構想である。
 
-| VIEW 名 | 目的 |
-|---------|------|
-| `v_ml_features` | レース前情報のみ（特徴量） |
-| `v_ml_train_dataset` | 特徴量＋ラベル |
+| VIEW 名              | 目的                       |
+| -------------------- | -------------------------- |
+| `v_ml_features`      | レース前情報のみ（特徴量） |
+| `v_ml_train_dataset` | 特徴量＋ラベル             |
 
 ### グラフ構造 VIEW（GNN 準備）
 
-| VIEW 名 | エッジ種別 |
-|---------|----------|
-| `v_graph_pedigree_edges` | 血統エッジ（sire / dam） |
-| `v_graph_human_edges` | 人脈エッジ（騎手↔調教師の所属・共演） |
-| `v_graph_hetero_edges` | 異質グラフエッジ（ridden_by / trained_by / raced_at） |
-| `v_graph_competition_edges` | 競走エッジ（「誰が誰に勝ったか」の対戦関係） |
+| VIEW 名                     | エッジ種別                                            |
+| --------------------------- | ----------------------------------------------------- |
+| `v_graph_pedigree_edges`    | 血統エッジ（sire / dam）                              |
+| `v_graph_human_edges`       | 人脈エッジ（騎手↔調教師の所属・共演）                 |
+| `v_graph_hetero_edges`      | 異質グラフエッジ（ridden_by / trained_by / raced_at） |
+| `v_graph_competition_edges` | 競走エッジ（「誰が誰に勝ったか」の対戦関係）          |
 
 ---
 
 ## 6. CLI コマンド
 
-| コマンド | 説明 | 実装 |
-|---------|------|------|
-| `refresh-derived` | 派生カラムを一括更新 | `derived_columns.py` |
-| `refresh-derived --target <name>` | 個別指定（`interval_days`, `post_pace_position_4c_ratio`, `post_speed_figure`, `all`） | 同上 |
-| `refresh-derived --force` | 既に値がある行も再計算 | 同上 |
-| `refresh-statistics` | 統計 MV を一括更新 | `CALL refresh_all_statistics()` |
+| コマンド                          | 説明                                                                                   | 実装                            |
+| --------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------- |
+| `refresh-derived`                 | 派生カラムを一括更新                                                                   | `derived_columns.py`            |
+| `refresh-derived --target <name>` | 個別指定（`interval_days`, `post_pace_position_4c_ratio`, `post_speed_figure`, `all`） | 同上                            |
+| `refresh-derived --force`         | 既に値がある行も再計算                                                                 | 同上                            |
+| `refresh-statistics`              | 統計 MV を一括更新                                                                     | `CALL refresh_all_statistics()` |
 
 ---
 
@@ -177,15 +177,15 @@ JV-Data の着差コードを馬身単位に変換する。実装は `loaders/ra
 
 ### race_entries の ML 向けカラム
 
-| カラム | 型 | 説明 |
-|--------|-----|------|
-| `post_time_sec` | DECIMAL(5,1) | 走破タイムを秒単位で保持 |
-| `post_time_diff_sec` | DECIMAL(4,1) | タイム差を秒単位で保持 |
-| `post_margin_length` | DECIMAL(5,2) | 着差を馬身単位で保持 |
-| `post_speed_figure` | DECIMAL(6,2) | 簡易スピード指数 |
-| `post_speed_figure_nishida` | DECIMAL(6,2) | 西田式スピード指数（スクレイピング） |
-| `post_pace_position_4c_ratio` | DECIMAL(5,4) | 4コーナー順位率 |
-| `interval_days` | INTEGER | 前走からの日数 |
+| カラム                        | 型           | 説明                                 |
+| ----------------------------- | ------------ | ------------------------------------ |
+| `post_time_sec`               | DECIMAL(5,1) | 走破タイムを秒単位で保持             |
+| `post_time_diff_sec`          | DECIMAL(4,1) | タイム差を秒単位で保持               |
+| `post_margin_length`          | DECIMAL(5,2) | 着差を馬身単位で保持                 |
+| `post_speed_figure`           | DECIMAL(6,2) | 簡易スピード指数                     |
+| `post_speed_figure_nishida`   | DECIMAL(6,2) | 西田式スピード指数（スクレイピング） |
+| `post_pace_position_4c_ratio` | DECIMAL(5,4) | 4コーナー順位率                      |
+| `interval_days`               | INTEGER      | 前走からの日数                       |
 
 ---
 

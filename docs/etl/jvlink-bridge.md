@@ -16,10 +16,10 @@ JV-Link は **32bit 専用の COM コンポーネント**であり、Python か�
 
 ### 2つの動作モード
 
-| モード | 用途 | 通信方式 | Python API |
-|--------|------|---------|-----------|
-| **マルチダンプ**（推奨） | 蓄積系データ（load-data） | stdin/stdout JSON Lines | `JRAVanAPI.dump_data()` |
-| **ブリッジ** | リアルタイム取得 | stdin/stdout JSON Lines | `JRAVanAPI.jv_open()` / `jv_read()` 等 |
+| モード                   | 用途                      | 通信方式                | Python API                             |
+| ------------------------ | ------------------------- | ----------------------- | -------------------------------------- |
+| **マルチダンプ**（推奨） | 蓄積系データ（load-data） | stdin/stdout JSON Lines | `JRAVanAPI.dump_data()`                |
+| **ブリッジ**             | リアルタイム取得          | stdin/stdout JSON Lines | `JRAVanAPI.jv_open()` / `jv_read()` 等 |
 
 蓄積系データはすべてマルチダンプモードを使用する。ブリッジモードはリアルタイム取得用に残されている。
 
@@ -42,7 +42,14 @@ jvlink-bridge.exe multi-dump <app_id>
 Python が stdin に JSON Lines でリクエストを送信する。
 
 ```json
-{"cmd":"dump","dataspec":"RACE","fromtime":"20260101000000","option":1,"output_path":"data/dump/RACE.jsonl","buffer_size":110000}
+{
+  "cmd": "dump",
+  "dataspec": "RACE",
+  "fromtime": "20260101000000",
+  "option": 1,
+  "output_path": "data/dump/RACE.jsonl",
+  "buffer_size": 110000
+}
 ```
 
 C# が以下を順に実行する:
@@ -55,7 +62,13 @@ C# が以下を順に実行する:
 6. 完了レスポンスを stdout に返す
 
 ```json
-{"ok":true,"return_code":0,"read_count":12345,"download_count":3,"timestamp":"20260215120000"}
+{
+  "ok": true,
+  "return_code": 0,
+  "read_count": 12345,
+  "download_count": 3,
+  "timestamp": "20260215120000"
+}
 ```
 
 ### 2.3 JSONL フォーマット
@@ -69,12 +82,12 @@ C# が以下を順に実行する:
 {"rc":0}
 ```
 
-| フィールド | 説明 |
-|-----------|------|
-| 1行目 `type:meta` | メタデータ。JVOpen の戻り値に相当する |
+| フィールド         | 説明                                                          |
+| ------------------ | ------------------------------------------------------------- |
+| 1行目 `type:meta`  | メタデータ。JVOpen の戻り値に相当する                         |
 | `rc:1` + `d` + `f` | データレコード。`d` は Shift-JIS バイト列の Base64 エンコード |
-| `rc:-1` + `f` | ファイル切替マーカー（JVRead の戻り値 -1 に対応） |
-| `rc:0` | EOF マーカー（全レコード読み取り完了） |
+| `rc:-1` + `f`      | ファイル切替マーカー（JVRead の戻り値 -1 に対応）             |
+| `rc:0`             | EOF マーカー（全レコード読み取り完了）                        |
 
 ### 2.4 Python 側の読み取り
 
@@ -136,7 +149,12 @@ stdin/stdout の JSON Lines プロトコルで対話的に操作するモード�
 ### 3.3 エラーハンドリング
 
 ```json
-{"ok":false,"error":"JVOpen failed","error_type":"COM_ERROR","return_code":-201}
+{
+  "ok": false,
+  "error": "JVOpen failed",
+  "error_type": "COM_ERROR",
+  "return_code": -201
+}
 ```
 
 `ok:false` のレスポンスには `error`（メッセージ）と `error_type`（分類）が含まれる。Python 側は `RuntimeError` をスローする。

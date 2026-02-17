@@ -17,12 +17,12 @@
 
 ### マテリアライズドビュー・SQL関数
 
-7. [共通ベースライン条件](#7-共通ベースライン条件)
-8. [ML用MV: mv_ml_features](#8-ml用mv-mv_ml_features)
-9. [統計MV（10 MV）](#9-統計mv10-mv)
-10. [SQL関数（指定日基準の期間統計）](#10-sql関数指定日基準の期間統計)
-11. [一括更新プロシージャ](#11-一括更新プロシージャ)
-12. [ビュー・MV一覧](#12-ビューmv一覧)
+1. [共通ベースライン条件](#7-共通ベースライン条件)
+2. [ML用MV: mv_ml_features](#8-ml用mv-mv_ml_features)
+3. [統計MV（10 MV）](#9-統計mv10-mv)
+4. [SQL関数（指定日基準の期間統計）](#10-sql関数指定日基準の期間統計)
+5. [一括更新プロシージャ](#11-一括更新プロシージャ)
+6. [ビュー・MV一覧](#12-ビューmv一覧)
 
 ---
 
@@ -34,11 +34,11 @@
 
 **フィルタ条件:**
 
-| 条件 | 目的 |
-|------|------|
+| 条件                          | 目的                                       |
+| ----------------------------- | ------------------------------------------ |
 | `data_division IN ('7', '6')` | JRA 確定＋速報データのみ（地方・海外除外） |
-| `is_cancelled = false` | 出走取消を除外 |
-| `exception_cd = '0'` | 異常なし（正常完走）のみ |
+| `is_cancelled = false`        | 出走取消を除外                             |
+| `exception_cd = '0'`          | 異常なし（正常完走）のみ                   |
 
 異常区分（exception_cd）の詳細な扱いは §2 を参照。
 
@@ -65,23 +65,23 @@ LIMIT 5;
 
 **ビジネスルール（前走の定義）**:
 
-| 異常区分 (exception_cd) | 状態 | 前走扱い | 理由 |
-|---|---|---|---|
-| `0` (なし) | 正常 | **対象** | 当然、前走となる |
-| `1` (出走取消) | レース前離脱 | 対象外 | 走っていないため |
-| `2` (発走除外) | レース前離脱 | 対象外 | 同上 |
-| `3` (競走除外) | レース前離脱 | 対象外 | 競走不成立 |
-| `4` (競走中止) | レース中離脱 | **対象** | スタートしており、馬体に負荷がかかっている |
-| `5` (失格) | レース後処分 | **対象** | 物理的には完走している |
-| `6` (落馬再騎乗) | 完走 | **対象** | 落馬後に再騎乗し完走している |
-| `7` (降着) | レース後の着順変更 | **対象** | 物理的には完走している |
+| 異常区分 (exception_cd) | 状態               | 前走扱い | 理由                                       |
+| ----------------------- | ------------------ | -------- | ------------------------------------------ |
+| `0` (なし)              | 正常               | **対象** | 当然、前走となる                           |
+| `1` (出走取消)          | レース前離脱       | 対象外   | 走っていないため                           |
+| `2` (発走除外)          | レース前離脱       | 対象外   | 同上                                       |
+| `3` (競走除外)          | レース前離脱       | 対象外   | 競走不成立                                 |
+| `4` (競走中止)          | レース中離脱       | **対象** | スタートしており、馬体に負荷がかかっている |
+| `5` (失格)              | レース後処分       | **対象** | 物理的には完走している                     |
+| `6` (落馬再騎乗)        | 完走               | **対象** | 落馬後に再騎乗し完走している               |
+| `7` (降着)              | レース後の着順変更 | **対象** | 物理的には完走している                     |
 
 **フィルタ条件:**
 
-| 条件 | 目的 |
-|------|------|
-| `data_division IN ('7', '6')` | JRA 確定＋速報データのみ |
-| `is_cancelled = false` | 出走取消を除外 |
+| 条件                                    | 目的                                                                       |
+| --------------------------------------- | -------------------------------------------------------------------------- |
+| `data_division IN ('7', '6')`           | JRA 確定＋速報データのみ                                                   |
+| `is_cancelled = false`                  | 出走取消を除外                                                             |
 | `exception_cd IN ('0','4','5','6','7')` | レース前離脱（取消・除外）を除き、完走・中止・失格・落馬再騎乗・降着は含む |
 
 ```sql
@@ -134,10 +134,10 @@ ORDER BY re.race_date DESC;
 
 **フィルタ条件:**
 
-| 条件 | 目的 |
-|------|------|
+| 条件                          | 目的                     |
+| ----------------------------- | ------------------------ |
 | `data_division IN ('7', '6')` | JRA 確定＋速報データのみ |
-| `horse_cd != '0000000000'` | プレースホルダ馬を除外 |
+| `horse_cd != '0000000000'`    | プレースホルダ馬を除外   |
 
 ```sql
 CREATE VIEW v_race_entries_with_pedigree AS
@@ -238,18 +238,18 @@ GROUP BY horse_cd;
 
 **構成要素:**
 
-| セクション | ソース | 説明 |
-|-----------|--------|------|
-| 出走馬基本情報 | `race_entries` | 馬番・枠番・斤量・馬体重・オッズ・人気・前走間隔等 |
-| レースレベル特徴量 | `mv_ml_features` | ラップタイム・天候・馬場状態・グレード等 |
-| 血統情報 | `horses` | 父・母・BMS・父父・品種 |
-| 馬統計 | `mv_horse_statistics` | 出走数・勝率・連対率・複勝率 |
-| 騎手統計 | `mv_jockey_statistics` | 出走数・勝率・連対率 |
-| 調教師統計 | `mv_trainer_statistics` | 出走数・勝率・複勝率 |
-| 騎手×調教師コンビ統計 | `mv_jockey_trainer_statistics` | 出走数・勝率 |
-| 騎手コース統計 | `mv_jockey_course_statistics` | 出走数・勝率 |
-| BMS統計 | `mv_broodmare_sire_statistics` | 出走数・勝率・複勝率・平均着順 |
-| 前走1〜5 | `race_entries` LATERAL | 着順・タイム・上3F・指数・着差・距離等 |
+| セクション            | ソース                         | 説明                                               |
+| --------------------- | ------------------------------ | -------------------------------------------------- |
+| 出走馬基本情報        | `race_entries`                 | 馬番・枠番・斤量・馬体重・オッズ・人気・前走間隔等 |
+| レースレベル特徴量    | `mv_ml_features`               | ラップタイム・天候・馬場状態・グレード等           |
+| 血統情報              | `horses`                       | 父・母・BMS・父父・品種                            |
+| 馬統計                | `mv_horse_statistics`          | 出走数・勝率・連対率・複勝率                       |
+| 騎手統計              | `mv_jockey_statistics`         | 出走数・勝率・連対率                               |
+| 調教師統計            | `mv_trainer_statistics`        | 出走数・勝率・複勝率                               |
+| 騎手×調教師コンビ統計 | `mv_jockey_trainer_statistics` | 出走数・勝率                                       |
+| 騎手コース統計        | `mv_jockey_course_statistics`  | 出走数・勝率                                       |
+| BMS統計               | `mv_broodmare_sire_statistics` | 出走数・勝率・複勝率・平均着順                     |
+| 前走1〜5              | `race_entries` LATERAL         | 着順・タイム・上3F・指数・着差・距離等             |
 
 ```sql
 -- 使用例: 特定レースの特徴量取得（推論時）
@@ -285,27 +285,27 @@ WHERE race_date BETWEEN '2020-01-01' AND '2025-12-31';
 
 **各サイトのID形式:**
 
-| サイト | 形式 | 桁数 | 構成 |
-|---|---|---|---|
-| JVStable (`race_id`) | YYYYMMDDJJRR | 12 | 年+月日+場コード+R番号 |
-| netkeiba | YYYYJJKKDDRR | 12 | 年+場コード+回次+日次+R番号 |
-| 競馬新聞&SI | YYJJKKDDRR | 10 | 年(下2桁)+場コード+回次+日次+R番号 |
-| 競馬ブック | YYYYKKPPDDRR | 12 | 年+回次+KB場コード+日次+R番号 |
+| サイト               | 形式         | 桁数 | 構成                               |
+| -------------------- | ------------ | ---- | ---------------------------------- |
+| JVStable (`race_id`) | YYYYMMDDJJRR | 12   | 年+月日+場コード+R番号             |
+| netkeiba             | YYYYJJKKDDRR | 12   | 年+場コード+回次+日次+R番号        |
+| 競馬新聞&SI          | YYJJKKDDRR   | 10   | 年(下2桁)+場コード+回次+日次+R番号 |
+| 競馬ブック           | YYYYKKPPDDRR | 12   | 年+回次+KB場コード+日次+R番号      |
 
 **競馬ブックの場コード対応表:**
 
 | JV-Data course_cd | 競馬場 | 競馬ブック場コード |
-|---|---|---|
-| 01 | 札幌 | 08 |
-| 02 | 函館 | 09 |
-| 03 | 福島 | 06 |
-| 04 | 新潟 | 07 |
-| 05 | 東京 | 04 |
-| 06 | 中山 | 05 |
-| 07 | 中京 | 02 |
-| 08 | 京都 | 00 |
-| 09 | 阪神 | 01 |
-| 10 | 小倉 | 03 |
+| ----------------- | ------ | ------------------ |
+| 01                | 札幌   | 08                 |
+| 02                | 函館   | 09                 |
+| 03                | 福島   | 06                 |
+| 04                | 新潟   | 07                 |
+| 05                | 東京   | 04                 |
+| 06                | 中山   | 05                 |
+| 07                | 中京   | 02                 |
+| 08                | 京都   | 00                 |
+| 09                | 阪神   | 01                 |
+| 10                | 小倉   | 03                 |
 
 ```sql
 DROP VIEW IF EXISTS v_race_external_ids;
@@ -345,12 +345,12 @@ WHERE course_cd IN ('01','02','03','04','05','06','07','08','09','10')
 
 **利用箇所:**
 
-| モジュール | 用途 | 使用カラム |
-|---|---|---|
-| `cli/scrape.py` | 談話対象レースの取得・競馬ブック URL 構築 | `keibabook_race_id` |
-| `cli/scrape.py` | netkeiba レース名の逆引き保存 | `netkeiba_race_id` |
-| `cli/realtime.py` | netkeiba 形式 → JVRTOpen key 変換 | `netkeiba_race_id` → `race_id` |
-| `api.py` | オンデマンドリアルタイム取得の ID 変換 | `netkeiba_race_id` → `race_id` |
+| モジュール        | 用途                                      | 使用カラム                     |
+| ----------------- | ----------------------------------------- | ------------------------------ |
+| `cli/scrape.py`   | 談話対象レースの取得・競馬ブック URL 構築 | `keibabook_race_id`            |
+| `cli/scrape.py`   | netkeiba レース名の逆引き保存             | `netkeiba_race_id`             |
+| `cli/realtime.py` | netkeiba 形式 → JVRTOpen key 変換         | `netkeiba_race_id` → `race_id` |
+| `api.py`          | オンデマンドリアルタイム取得の ID 変換    | `netkeiba_race_id` → `race_id` |
 
 ---
 
@@ -386,33 +386,33 @@ AND course_cd IN ('01','02','03','04','05','06','07','08','09','10')
 
 **スコープ**: レースレベル（`races` テーブル）のデータのみ。馬単位データは `v_ml_features` ビューで結合する。
 
-| カラム | 型 | 説明 |
-|-------|---|------|
-| `race_id` | VARCHAR(12) | レースID（UNIQUE） |
-| `race_date` | DATE | レース日 |
-| `course_cd` | VARCHAR(2) | 競馬場コード |
-| `distance` | INTEGER | 距離 |
-| `track_cd` | VARCHAR(2) | トラックコード |
-| `weather_cd` | VARCHAR(1) | 天候コード |
-| `track_condition_cd` | VARCHAR(1) | 馬場状態コード |
-| `grade_cd` | VARCHAR(1) | グレードコード |
-| `race_type` | VARCHAR(1) | 競走種別 |
-| `entry_count` | INTEGER | 登録頭数 |
-| `starter_count` | INTEGER | 出走頭数 |
-| `start_time_minutes` | NUMERIC | 発走時刻（0:00 からの分数） |
-| `post_first_3f_time` | NUMERIC | 前半3F タイム（秒、VARCHAR→NUMERIC変換） |
-| `race_last_3f_time` | NUMERIC | 後半3F タイム（秒、VARCHAR→NUMERIC変換） |
-| `lap_time_01` 〜 `lap_time_10` | NUMERIC | ラップタイム（10ハロン分） |
-| `prize_money_1st` 〜 `prize_money_3rd` | DECIMAL(12,0) | 賞金（1着〜3着） |
+| カラム                                 | 型            | 説明                                     |
+| -------------------------------------- | ------------- | ---------------------------------------- |
+| `race_id`                              | VARCHAR(12)   | レースID（UNIQUE）                       |
+| `race_date`                            | DATE          | レース日                                 |
+| `course_cd`                            | VARCHAR(2)    | 競馬場コード                             |
+| `distance`                             | INTEGER       | 距離                                     |
+| `track_cd`                             | VARCHAR(2)    | トラックコード                           |
+| `weather_cd`                           | VARCHAR(1)    | 天候コード                               |
+| `track_condition_cd`                   | VARCHAR(1)    | 馬場状態コード                           |
+| `grade_cd`                             | VARCHAR(1)    | グレードコード                           |
+| `race_type`                            | VARCHAR(1)    | 競走種別                                 |
+| `entry_count`                          | INTEGER       | 登録頭数                                 |
+| `starter_count`                        | INTEGER       | 出走頭数                                 |
+| `start_time_minutes`                   | NUMERIC       | 発走時刻（0:00 からの分数）              |
+| `post_first_3f_time`                   | NUMERIC       | 前半3F タイム（秒、VARCHAR→NUMERIC変換） |
+| `race_last_3f_time`                    | NUMERIC       | 後半3F タイム（秒、VARCHAR→NUMERIC変換） |
+| `lap_time_01` 〜 `lap_time_10`         | NUMERIC       | ラップタイム（10ハロン分）               |
+| `prize_money_1st` 〜 `prize_money_3rd` | DECIMAL(12,0) | 賞金（1着〜3着）                         |
 
 **フィルタ**: JRA 10 場限定 + `post_lap_time IS NOT NULL`
 
 **インデックス**:
 
-| インデックス名 | カラム |
-|--------------|--------|
-| `idx_mv_ml_features_race_id` | `race_id`（UNIQUE） |
-| `idx_mv_ml_features_date` | `race_date` |
+| インデックス名                   | カラム                      |
+| -------------------------------- | --------------------------- |
+| `idx_mv_ml_features_race_id`     | `race_id`（UNIQUE）         |
+| `idx_mv_ml_features_date`        | `race_date`                 |
 | `idx_mv_ml_features_course_date` | `course_cd, race_date DESC` |
 
 ---
@@ -423,17 +423,17 @@ AND course_cd IN ('01','02','03','04','05','06','07','08','09','10')
 
 馬ごとのキャリア通算成績を集計する。
 
-| カラム | 型 | 説明 |
-|-------|---|------|
-| `horse_cd` | VARCHAR | 馬コード（主キー） |
-| `total_starts` | BIGINT | 通算出走数 |
-| `total_wins` | BIGINT | 通算1着数 |
-| `total_seconds` | BIGINT | 通算2着数 |
-| `total_thirds` | BIGINT | 通算3着数 |
-| `win_rate` | DECIMAL | 勝率 |
-| `place_rate` | DECIMAL | 連対率 |
-| `show_rate` | DECIMAL | 複勝率 |
-| `last_race_date` | DATE | 最終出走日 |
+| カラム           | 型      | 説明               |
+| ---------------- | ------- | ------------------ |
+| `horse_cd`       | VARCHAR | 馬コード（主キー） |
+| `total_starts`   | BIGINT  | 通算出走数         |
+| `total_wins`     | BIGINT  | 通算1着数          |
+| `total_seconds`  | BIGINT  | 通算2着数          |
+| `total_thirds`   | BIGINT  | 通算3着数          |
+| `win_rate`       | DECIMAL | 勝率               |
+| `place_rate`     | DECIMAL | 連対率             |
+| `show_rate`      | DECIMAL | 複勝率             |
+| `last_race_date` | DATE    | 最終出走日         |
 
 ### 9-2. mv_jockey_statistics（騎手統計情報）
 
@@ -441,27 +441,27 @@ AND course_cd IN ('01','02','03','04','05','06','07','08','09','10')
 
 ### 9-3. mv_trainer_statistics（調教師統計情報）
 
-| カラム | 型 | 説明 |
-|-------|---|------|
-| `trainer_cd` | VARCHAR | 調教師コード（主キー） |
-| `total_starts` | BIGINT | 通算出走数 |
-| `total_wins` | BIGINT | 通算1着数 |
-| `total_top3` | BIGINT | 通算3着以内数 |
-| `win_rate` | DECIMAL | 勝率 |
-| `show_rate` | DECIMAL | 複勝率 |
-| `last_race_date` | DATE | 最終出走日 |
+| カラム           | 型      | 説明                   |
+| ---------------- | ------- | ---------------------- |
+| `trainer_cd`     | VARCHAR | 調教師コード（主キー） |
+| `total_starts`   | BIGINT  | 通算出走数             |
+| `total_wins`     | BIGINT  | 通算1着数              |
+| `total_top3`     | BIGINT  | 通算3着以内数          |
+| `win_rate`       | DECIMAL | 勝率                   |
+| `show_rate`      | DECIMAL | 複勝率                 |
+| `last_race_date` | DATE    | 最終出走日             |
 
 ### 9-4. mv_jockey_trainer_statistics（騎手×調教師コンビ統計）
 
-| カラム | 型 | 説明 |
-|-------|---|------|
-| `jockey_cd` | VARCHAR | 騎手コード |
-| `trainer_cd` | VARCHAR | 調教師コード |
-| `total_starts` | BIGINT | 通算出走数 |
-| `total_wins` | BIGINT | 通算1着数 |
-| `total_top3` | BIGINT | 通算3着以内数 |
-| `win_rate` | DECIMAL | 勝率 |
-| `last_race_date` | DATE | 最終出走日 |
+| カラム           | 型      | 説明          |
+| ---------------- | ------- | ------------- |
+| `jockey_cd`      | VARCHAR | 騎手コード    |
+| `trainer_cd`     | VARCHAR | 調教師コード  |
+| `total_starts`   | BIGINT  | 通算出走数    |
+| `total_wins`     | BIGINT  | 通算1着数     |
+| `total_top3`     | BIGINT  | 通算3着以内数 |
+| `win_rate`       | DECIMAL | 勝率          |
+| `last_race_date` | DATE    | 最終出走日    |
 
 **ユニークキー**: `(jockey_cd, trainer_cd)`
 
@@ -469,16 +469,16 @@ AND course_cd IN ('01','02','03','04','05','06','07','08','09','10')
 
 騎手のコース・トラック別成績を集計する。`race_entries` の冗長化カラム `course_cd`, `track_cd` を直接使用し、`races` テーブルとの JOIN は不要である。JRA 10 場限定。
 
-| カラム | 型 | 説明 |
-|-------|---|------|
-| `jockey_cd` | VARCHAR | 騎手コード |
-| `course_cd` | VARCHAR | 競馬場コード |
-| `track_cd` | VARCHAR | トラックコード |
-| `total_starts` | BIGINT | 通算出走数 |
-| `total_wins` | BIGINT | 通算1着数 |
-| `total_top3` | BIGINT | 通算3着以内数 |
-| `win_rate` | DECIMAL | 勝率 |
-| `last_race_date` | DATE | 最終出走日 |
+| カラム           | 型      | 説明           |
+| ---------------- | ------- | -------------- |
+| `jockey_cd`      | VARCHAR | 騎手コード     |
+| `course_cd`      | VARCHAR | 競馬場コード   |
+| `track_cd`       | VARCHAR | トラックコード |
+| `total_starts`   | BIGINT  | 通算出走数     |
+| `total_wins`     | BIGINT  | 通算1着数      |
+| `total_top3`     | BIGINT  | 通算3着以内数  |
+| `win_rate`       | DECIMAL | 勝率           |
+| `last_race_date` | DATE    | 最終出走日     |
 
 **ユニークキー**: `(jockey_cd, course_cd, track_cd)`
 
@@ -486,19 +486,19 @@ AND course_cd IN ('01','02','03','04','05','06','07','08','09','10')
 
 馬のコース・トラック・距離別成績を集計する。コース適性は予測精度に直結する特徴量である。JRA 10 場限定。
 
-| カラム | 型 | 説明 |
-|-------|---|------|
-| `horse_cd` | VARCHAR | 馬コード |
-| `course_cd` | VARCHAR | 競馬場コード |
-| `track_cd` | VARCHAR | トラックコード |
-| `distance` | INTEGER | 距離 |
-| `total_starts` | BIGINT | 通算出走数 |
-| `total_wins` | BIGINT | 通算1着数 |
-| `total_top3` | BIGINT | 通算3着以内数 |
-| `win_rate` | DECIMAL | 勝率 |
-| `show_rate` | DECIMAL | 複勝率 |
-| `avg_position` | DECIMAL | 平均着順 |
-| `last_race_date` | DATE | 最終出走日 |
+| カラム           | 型      | 説明           |
+| ---------------- | ------- | -------------- |
+| `horse_cd`       | VARCHAR | 馬コード       |
+| `course_cd`      | VARCHAR | 競馬場コード   |
+| `track_cd`       | VARCHAR | トラックコード |
+| `distance`       | INTEGER | 距離           |
+| `total_starts`   | BIGINT  | 通算出走数     |
+| `total_wins`     | BIGINT  | 通算1着数      |
+| `total_top3`     | BIGINT  | 通算3着以内数  |
+| `win_rate`       | DECIMAL | 勝率           |
+| `show_rate`      | DECIMAL | 複勝率         |
+| `avg_position`   | DECIMAL | 平均着順       |
+| `last_race_date` | DATE    | 最終出走日     |
 
 **ユニークキー**: `(horse_cd, course_cd, track_cd, distance)`
 
@@ -506,16 +506,16 @@ AND course_cd IN ('01','02','03','04','05','06','07','08','09','10')
 
 調教師のコース・トラック別成績を集計する。JRA 10 場限定。
 
-| カラム | 型 | 説明 |
-|-------|---|------|
-| `trainer_cd` | VARCHAR | 調教師コード |
-| `course_cd` | VARCHAR | 競馬場コード |
-| `track_cd` | VARCHAR | トラックコード |
-| `total_starts` | BIGINT | 通算出走数 |
-| `total_wins` | BIGINT | 通算1着数 |
-| `total_top3` | BIGINT | 通算3着以内数 |
-| `win_rate` | DECIMAL | 勝率 |
-| `last_race_date` | DATE | 最終出走日 |
+| カラム           | 型      | 説明           |
+| ---------------- | ------- | -------------- |
+| `trainer_cd`     | VARCHAR | 調教師コード   |
+| `course_cd`      | VARCHAR | 競馬場コード   |
+| `track_cd`       | VARCHAR | トラックコード |
+| `total_starts`   | BIGINT  | 通算出走数     |
+| `total_wins`     | BIGINT  | 通算1着数      |
+| `total_top3`     | BIGINT  | 通算3着以内数  |
+| `win_rate`       | DECIMAL | 勝率           |
+| `last_race_date` | DATE    | 最終出走日     |
 
 **ユニークキー**: `(trainer_cd, course_cd, track_cd)`
 
@@ -523,30 +523,30 @@ AND course_cd IN ('01','02','03','04','05','06','07','08','09','10')
 
 父馬（Sire）の産駒成績統計。`sire_cd = '0000000000'` は除外する。
 
-| カラム | 型 | 説明 |
-|-------|---|------|
-| `sire_cd` | VARCHAR | 種牡馬コード（主キー） |
-| `sire_name` | VARCHAR | 種牡馬名 |
-| `total_starts` | BIGINT | 通算出走数 |
-| `total_wins` | BIGINT | 通算1着数 |
-| `total_top3` | BIGINT | 通算3着以内数 |
-| `win_rate` | DECIMAL | 勝率 |
-| `show_rate` | DECIMAL | 複勝率 |
-| `avg_position` | DECIMAL | 平均着順 |
-| `total_offspring` | BIGINT | 産駒数（DISTINCT） |
-| `last_race_date` | DATE | 最終出走日 |
+| カラム            | 型      | 説明                   |
+| ----------------- | ------- | ---------------------- |
+| `sire_cd`         | VARCHAR | 種牡馬コード（主キー） |
+| `sire_name`       | VARCHAR | 種牡馬名               |
+| `total_starts`    | BIGINT  | 通算出走数             |
+| `total_wins`      | BIGINT  | 通算1着数              |
+| `total_top3`      | BIGINT  | 通算3着以内数          |
+| `win_rate`        | DECIMAL | 勝率                   |
+| `show_rate`       | DECIMAL | 複勝率                 |
+| `avg_position`    | DECIMAL | 平均着順               |
+| `total_offspring` | BIGINT  | 産駒数（DISTINCT）     |
+| `last_race_date`  | DATE    | 最終出走日             |
 
 ### 9-9. mv_sire_course_statistics（種牡馬コース適性統計）
 
 種牡馬のコース・トラック・距離別産駒成績。JRA 10 場限定。
 
-| カラム | 型 | 説明 |
-|-------|---|------|
-| `sire_cd` | VARCHAR | 種牡馬コード |
-| `course_cd` | VARCHAR | 競馬場コード |
-| `track_cd` | VARCHAR | トラックコード |
-| `distance` | INTEGER | 距離 |
-| `total_starts` 〜 `last_race_date` | | `mv_sire_statistics` と同構造 |
+| カラム                             | 型      | 説明                          |
+| ---------------------------------- | ------- | ----------------------------- |
+| `sire_cd`                          | VARCHAR | 種牡馬コード                  |
+| `course_cd`                        | VARCHAR | 競馬場コード                  |
+| `track_cd`                         | VARCHAR | トラックコード                |
+| `distance`                         | INTEGER | 距離                          |
+| `total_starts` 〜 `last_race_date` |         | `mv_sire_statistics` と同構造 |
 
 **ユニークキー**: `(sire_cd, course_cd, track_cd, distance)`
 
@@ -554,17 +554,17 @@ AND course_cd IN ('01','02','03','04','05','06','07','08','09','10')
 
 母父（Broodmare Sire）の産駒成績を集計する。`dam_sire_cd = '0000000000'` は除外する。
 
-| カラム | 型 | 説明 |
-|-------|---|------|
-| `broodmare_sire_cd` | VARCHAR | 母父コード（主キー） |
-| `broodmare_sire_name` | VARCHAR | 母父名 |
-| `total_starts` | BIGINT | 通算出走数 |
-| `total_wins` | BIGINT | 通算1着数 |
-| `total_top3` | BIGINT | 通算3着以内数 |
-| `win_rate` | DECIMAL | 勝率 |
-| `show_rate` | DECIMAL | 複勝率 |
-| `avg_position` | DECIMAL | 平均着順 |
-| `last_race_date` | DATE | 最終出走日 |
+| カラム                | 型      | 説明                 |
+| --------------------- | ------- | -------------------- |
+| `broodmare_sire_cd`   | VARCHAR | 母父コード（主キー） |
+| `broodmare_sire_name` | VARCHAR | 母父名               |
+| `total_starts`        | BIGINT  | 通算出走数           |
+| `total_wins`          | BIGINT  | 通算1着数            |
+| `total_top3`          | BIGINT  | 通算3着以内数        |
+| `win_rate`            | DECIMAL | 勝率                 |
+| `show_rate`           | DECIMAL | 複勝率               |
+| `avg_position`        | DECIMAL | 平均着順             |
+| `last_race_date`      | DATE    | 最終出走日           |
 
 ---
 
@@ -582,19 +582,19 @@ AND course_cd IN ('01','02','03','04','05','06','07','08','09','10')
 SELECT * FROM fn_horse_recent_stats('1234567890', '2026-02-15', 365);
 ```
 
-| パラメータ | 型 | 説明 |
-|-----------|---|------|
-| `p_horse_cd` | VARCHAR | 馬コード |
-| `p_base_date` | DATE | 基準日 |
-| `p_days` | INT | 遡る日数（30, 90, 365 等） |
+| パラメータ    | 型      | 説明                       |
+| ------------- | ------- | -------------------------- |
+| `p_horse_cd`  | VARCHAR | 馬コード                   |
+| `p_base_date` | DATE    | 基準日                     |
+| `p_days`      | INT     | 遡る日数（30, 90, 365 等） |
 
-| 戻り値カラム | 型 | 説明 |
-|-------------|---|------|
-| `total_starts` | BIGINT | 期間内出走数 |
-| `total_wins` | BIGINT | 期間内1着数 |
-| `win_rate` | NUMERIC | 勝率 |
-| `show_rate` | NUMERIC | 複勝率 |
-| `avg_position` | NUMERIC | 平均着順 |
+| 戻り値カラム   | 型      | 説明         |
+| -------------- | ------- | ------------ |
+| `total_starts` | BIGINT  | 期間内出走数 |
+| `total_wins`   | BIGINT  | 期間内1着数  |
+| `win_rate`     | NUMERIC | 勝率         |
+| `show_rate`    | NUMERIC | 複勝率       |
+| `avg_position` | NUMERIC | 平均着順     |
 
 ### fn_jockey_recent_stats
 
@@ -626,10 +626,10 @@ SELECT * FROM fn_jockey_recent_stats('01234', '2026-02-15', 90);
 
 **実行方法:**
 
-| 方法 | コマンド | 用途 |
-|------|---------|------|
-| CLI（推奨） | `jvstable refresh-statistics` | バッチスクリプトからの呼び出し |
-| SQL | `CALL refresh_all_statistics();` | psql / PgAdmin 等からの手動実行 |
+| 方法        | コマンド                         | 用途                            |
+| ----------- | -------------------------------- | ------------------------------- |
+| CLI（推奨） | `jvstable refresh-statistics`    | バッチスクリプトからの呼び出し  |
+| SQL         | `CALL refresh_all_statistics();` | psql / PgAdmin 等からの手動実行 |
 
 **更新タイミング**: `load-data` 完了後に自動実行される。日次バッチの最終ステップとして実行することを推奨する。
 
@@ -639,38 +639,38 @@ SELECT * FROM fn_jockey_recent_stats('01234', '2026-02-15', 90);
 
 ### ビュー
 
-| # | ビュー名 | 種別 | 概要 |
-|---|---------|------|------|
-| 1 | `v_race_entries_valid` | VIEW | JRA 正常出走のみ（`data_division` + `exception_cd = '0'`） |
-| 2 | `v_horse_previous_races` | VIEW | 前走データフィルタリング（JRA + 取消除外を除外） |
-| 3 | `v_race_entries_with_pedigree` | VIEW | 出馬表 + 3代血統データ（JRA + プレースホルダ除外） |
-| 4 | `v_horse_race_sequence` | VIEW | Deep Learning 用シーケンス |
-| 5 | `v_ml_features` | VIEW | ML 特徴量（レース前情報のみ、推論用） |
-| 6 | `v_ml_train_dataset` | VIEW | ML 学習データセット（特徴量 + ラベル） |
-| ~~7~~ | ~~`v_ml_entry_all_features_legacy`~~ | ~~VIEW~~ | 廃止済み（2026-02-17） |
-| 8 | `v_graph_pedigree_edges` | VIEW | 血統グラフエッジ（[views-graph.md](views-graph.md) §1） |
-| 9 | `v_graph_human_edges` | VIEW | 人脈グラフエッジ（[views-graph.md](views-graph.md) §2） |
-| 10 | `v_graph_hetero_edges` | VIEW | 異質グラフエッジ（[views-graph.md](views-graph.md) §3） |
-| 11 | `v_graph_competition_edges` | VIEW | 競走関係グラフエッジ（[views-graph.md](views-graph.md) §4） |
-| 12 | `v_race_external_ids` | VIEW | 外部サイト用レースID変換 |
+| #     | ビュー名                             | 種別     | 概要                                                        |
+| ----- | ------------------------------------ | -------- | ----------------------------------------------------------- |
+| 1     | `v_race_entries_valid`               | VIEW     | JRA 正常出走のみ（`data_division` + `exception_cd = '0'`）  |
+| 2     | `v_horse_previous_races`             | VIEW     | 前走データフィルタリング（JRA + 取消除外を除外）            |
+| 3     | `v_race_entries_with_pedigree`       | VIEW     | 出馬表 + 3代血統データ（JRA + プレースホルダ除外）          |
+| 4     | `v_horse_race_sequence`              | VIEW     | Deep Learning 用シーケンス                                  |
+| 5     | `v_ml_features`                      | VIEW     | ML 特徴量（レース前情報のみ、推論用）                       |
+| 6     | `v_ml_train_dataset`                 | VIEW     | ML 学習データセット（特徴量 + ラベル）                      |
+| ~~7~~ | ~~`v_ml_entry_all_features_legacy`~~ | ~~VIEW~~ | 廃止済み（2026-02-17）                                      |
+| 8     | `v_graph_pedigree_edges`             | VIEW     | 血統グラフエッジ（[views-graph.md](views-graph.md) §1）     |
+| 9     | `v_graph_human_edges`                | VIEW     | 人脈グラフエッジ（[views-graph.md](views-graph.md) §2）     |
+| 10    | `v_graph_hetero_edges`               | VIEW     | 異質グラフエッジ（[views-graph.md](views-graph.md) §3）     |
+| 11    | `v_graph_competition_edges`          | VIEW     | 競走関係グラフエッジ（[views-graph.md](views-graph.md) §4） |
+| 12    | `v_race_external_ids`                | VIEW     | 外部サイト用レースID変換                                    |
 
 ### マテリアライズドビュー・SQL関数
 
-| # | MV / 関数名 | 種別 | キー | 用途 |
-|---|------------|------|------|------|
-| 1 | `mv_ml_features` | MV | `race_id` | JSONB/配列→数値展開（レースレベル） |
-| 2 | `mv_horse_statistics` | MV | `horse_cd` | 馬の通算成績 |
-| 3 | `mv_jockey_statistics` | MV | `jockey_cd` | 騎手の通算成績 |
-| 4 | `mv_trainer_statistics` | MV | `trainer_cd` | 調教師の通算成績 |
-| 5 | `mv_jockey_trainer_statistics` | MV | `jockey_cd, trainer_cd` | 騎手×調教師コンビ成績 |
-| 6 | `mv_jockey_course_statistics` | MV | `jockey_cd, course_cd, track_cd` | 騎手別コース成績（JRA 10場） |
-| 7 | `mv_horse_course_statistics` | MV | `horse_cd, course_cd, track_cd, distance` | 馬別コース成績（JRA 10場） |
-| 8 | `mv_trainer_course_statistics` | MV | `trainer_cd, course_cd, track_cd` | 調教師別コース成績（JRA 10場） |
-| 9 | `mv_sire_statistics` | MV | `sire_cd` | 種牡馬の産駒成績 |
-| 10 | `mv_sire_course_statistics` | MV | `sire_cd, course_cd, track_cd, distance` | 種牡馬コース適性（JRA 10場） |
-| 11 | `mv_broodmare_sire_statistics` | MV | `broodmare_sire_cd` | 母父（BMS）成績 |
-| 12 | `fn_horse_recent_stats()` | 関数 | `horse_cd, base_date, days` | 馬の指定日基準直近統計 |
-| 13 | `fn_jockey_recent_stats()` | 関数 | `jockey_cd, base_date, days` | 騎手の指定日基準直近統計 |
+| #   | MV / 関数名                    | 種別 | キー                                      | 用途                                |
+| --- | ------------------------------ | ---- | ----------------------------------------- | ----------------------------------- |
+| 1   | `mv_ml_features`               | MV   | `race_id`                                 | JSONB/配列→数値展開（レースレベル） |
+| 2   | `mv_horse_statistics`          | MV   | `horse_cd`                                | 馬の通算成績                        |
+| 3   | `mv_jockey_statistics`         | MV   | `jockey_cd`                               | 騎手の通算成績                      |
+| 4   | `mv_trainer_statistics`        | MV   | `trainer_cd`                              | 調教師の通算成績                    |
+| 5   | `mv_jockey_trainer_statistics` | MV   | `jockey_cd, trainer_cd`                   | 騎手×調教師コンビ成績               |
+| 6   | `mv_jockey_course_statistics`  | MV   | `jockey_cd, course_cd, track_cd`          | 騎手別コース成績（JRA 10場）        |
+| 7   | `mv_horse_course_statistics`   | MV   | `horse_cd, course_cd, track_cd, distance` | 馬別コース成績（JRA 10場）          |
+| 8   | `mv_trainer_course_statistics` | MV   | `trainer_cd, course_cd, track_cd`         | 調教師別コース成績（JRA 10場）      |
+| 9   | `mv_sire_statistics`           | MV   | `sire_cd`                                 | 種牡馬の産駒成績                    |
+| 10  | `mv_sire_course_statistics`    | MV   | `sire_cd, course_cd, track_cd, distance`  | 種牡馬コース適性（JRA 10場）        |
+| 11  | `mv_broodmare_sire_statistics` | MV   | `broodmare_sire_cd`                       | 母父（BMS）成績                     |
+| 12  | `fn_horse_recent_stats()`      | 関数 | `horse_cd, base_date, days`               | 馬の指定日基準直近統計              |
+| 13  | `fn_jockey_recent_stats()`     | 関数 | `jockey_cd, base_date, days`              | 騎手の指定日基準直近統計            |
 
 ---
 
