@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text
 
-from jvstable.infra.database import init_database_schema
 from jvstable.loaders.speed_report import (
     apply_av_exception,
     apply_cc_course_change,
@@ -47,7 +46,6 @@ def _setup_race_with_entries(conn, num_entries: int = 2) -> None:
 @pytest.mark.integration
 def test_wh_body_weight_normal_update(db_engine) -> None:
     """WH: 正常な馬体重を race_entries に反映できること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         _setup_race_with_entries(conn)
 
@@ -82,7 +80,6 @@ def test_wh_body_weight_normal_update(db_engine) -> None:
 @pytest.mark.integration
 def test_wh_body_weight_multiple_horses(db_engine) -> None:
     """WH: 複数馬の体重を一括で反映できること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         _setup_race_with_entries(conn, num_entries=3)
 
@@ -122,7 +119,6 @@ def test_wh_body_weight_multiple_horses(db_engine) -> None:
 @pytest.mark.integration
 def test_wh_body_weight_999_becomes_null(db_engine) -> None:
     """WH: body_weight が 999 の場合は NULL に変換されること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         _setup_race_with_entries(conn)
 
@@ -160,7 +156,6 @@ def test_wh_body_weight_999_becomes_null(db_engine) -> None:
 @pytest.mark.integration
 def test_we_weather_normal_update(db_engine) -> None:
     """WE: 天候・馬場を races に反映できること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         _setup_race_with_entries(conn)
 
@@ -191,7 +186,6 @@ def test_we_weather_normal_update(db_engine) -> None:
 @pytest.mark.integration
 def test_we_weather_preserves_existing_with_coalesce(db_engine) -> None:
     """WE: NULL のフィールドは既存値を保持すること（COALESCE）."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         _setup_race_with_entries(conn)
 
@@ -228,7 +222,6 @@ def test_we_weather_preserves_existing_with_coalesce(db_engine) -> None:
 @pytest.mark.integration
 def test_av_exception_sets_cancelled(db_engine) -> None:
     """AV: 出走取消が race_entries に反映されること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         _setup_race_with_entries(conn)
 
@@ -258,7 +251,6 @@ def test_av_exception_sets_cancelled(db_engine) -> None:
 @pytest.mark.integration
 def test_av_exception_default_code(db_engine) -> None:
     """AV: exception_cd 未指定の場合デフォルト '1' が設定されること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         _setup_race_with_entries(conn)
 
@@ -291,7 +283,6 @@ def test_av_exception_default_code(db_engine) -> None:
 @pytest.mark.integration
 def test_jc_jockey_change_updates(db_engine) -> None:
     """JC: 騎手変更が race_entries に反映されること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         _setup_race_with_entries(conn)
 
@@ -326,7 +317,6 @@ def test_jc_jockey_change_updates(db_engine) -> None:
 @pytest.mark.integration
 def test_jc_jockey_change_preserves_before(db_engine) -> None:
     """JC: _before フィールドが COALESCE で既存値保持されること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         _setup_race_with_entries(conn)
 
@@ -375,7 +365,6 @@ def test_jc_jockey_change_preserves_before(db_engine) -> None:
 @pytest.mark.integration
 def test_tc_start_time_change(db_engine) -> None:
     """TC: 発走時刻変更が races に反映されること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         _setup_race_with_entries(conn)
 
@@ -403,7 +392,6 @@ def test_tc_start_time_change(db_engine) -> None:
 @pytest.mark.integration
 def test_tc_start_time_before_preserved(db_engine) -> None:
     """TC: start_time_before が COALESCE で既存値保持されること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         _setup_race_with_entries(conn)
 
@@ -447,7 +435,6 @@ def test_tc_start_time_before_preserved(db_engine) -> None:
 @pytest.mark.integration
 def test_cc_course_change(db_engine) -> None:
     """CC: コース変更が races に反映されること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         _setup_race_with_entries(conn)
 
@@ -480,7 +467,6 @@ def test_cc_course_change(db_engine) -> None:
 @pytest.mark.integration
 def test_cc_course_change_before_preserved(db_engine) -> None:
     """CC: _before フィールドが COALESCE で既存値保持されること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         _setup_race_with_entries(conn)
 

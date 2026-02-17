@@ -239,6 +239,8 @@ second フェーズ（発走 25〜35 分前）で 0B41（時系列オッズ）�
 
 そのため、毎日 20:00 に `realtime --once` を実行し、20:25 の `load-data` の前にこれらを回収する運用とする。once モードでは `fetch_all=True` で全 dataspec + 0B41 を取得し、§6 のオッズ異常検知（拡張検知 → フォールバック）も実行する。ポーリングモードで取得漏れしたレースの異常検知もここで補完される。
 
+> **過去レースの時系列オッズ**: `realtime --once` は当日分のみを取得する。過去レースの 0B41 を日付範囲指定で一括取得する場合は [`load-timeseries-odds`](commands.md#15-load-timeseries-odds) コマンドを使用する。データフロー（0B41 → パース → `odds_win_history` UPSERT）は同一である。
+
 ```powershell
 # タスクスケジューラ JVStable-RealtimeOnce（毎日 20:00）
 uv run jvstable realtime --once --log-file logs/real-time-once.log
@@ -298,6 +300,7 @@ uv run jvstable realtime --once --log-file logs/real-time-once.log
 ## 10. 関連ドキュメント
 
 - コマンド一覧: [commands.md](commands.md)
+- 時系列オッズ一括取得（過去分バックフィル）: [commands.md - load-timeseries-odds](commands.md#15-load-timeseries-odds)
 - 自動化: [automation.md](automation.md)
 - 運用シナリオ: [scenarios.md](scenarios.md)
 - オッズテーブル設計: [../database/tables-odds.md](../database/tables-odds.md)

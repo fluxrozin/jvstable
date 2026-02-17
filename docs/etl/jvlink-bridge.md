@@ -193,16 +193,31 @@ VC++ サンプルの `VTS_PBSTR VTS_PI4 VTS_PBSTR` に対応する。バッフ�
 
 ### 5.1 ビルド
 
-```powershell
-cd jvlink-bridge
-dotnet build -c Release
-```
-
-または publish（自己完結型）:
+プロジェクトルートから実行できる。`cd jvlink-bridge` は不要である。
 
 ```powershell
-dotnet publish -c Release -r win-x86 --self-contained -o publish
+# Debug + Release publish を一発で実行
+dotnet build jvlink-bridge -c Debug && dotnet publish jvlink-bridge -c Release -o jvlink-bridge/publish
 ```
+
+個別に実行する場合:
+
+```powershell
+# Debug ビルド
+dotnet build jvlink-bridge -c Debug
+
+# Release ビルド
+dotnet build jvlink-bridge -c Release
+
+# Publish（自己完結型）— 内部で Release ビルドも実行される
+dotnet publish jvlink-bridge -c Release -o jvlink-bridge/publish
+```
+
+| 成果物                | 出力先                                               |
+| --------------------- | ---------------------------------------------------- |
+| Debug ビルド          | `jvlink-bridge/bin/Debug/net10.0-windows/win-x86/`   |
+| Release ビルド        | `jvlink-bridge/bin/Release/net10.0-windows/win-x86/` |
+| Publish（自己完結型） | `jvlink-bridge/publish/`                             |
 
 ### 5.2 exe の探索順序
 

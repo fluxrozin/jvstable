@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta, timezone
 from unittest.mock import MagicMock
 
 from pytest_mock import MockerFixture
@@ -156,81 +156,89 @@ class TestDetectAnomaly:
 class TestShouldFetch:
     """should_fetch のテスト."""
 
+    _JST = timezone(timedelta(hours=9))
+
     def test_should_fetch_first(self) -> None:
         """60分前±5分の範囲でfirstを返す."""
-        now = datetime(2024, 5, 1, 10, 0, 0)
-        start_time = datetime(2024, 5, 1, 11, 0, 0)  # 60分後
+        now = datetime(2024, 5, 1, 10, 0, 0, tzinfo=self._JST)
+        start_time = datetime(2024, 5, 1, 11, 0, 0, tzinfo=self._JST)  # 60分後
 
         result = should_fetch(start_time, now)
         assert result == "first"
 
     def test_should_fetch_first_boundary_upper(self) -> None:
         """60分前+5分（65分前）の境界は範囲外なのでNoneを返す."""
-        now = datetime(2024, 5, 1, 10, 0, 0)
-        start_time = datetime(2024, 5, 1, 11, 5, 0)  # 65分後（範囲外）
+        now = datetime(2024, 5, 1, 10, 0, 0, tzinfo=self._JST)
+        start_time = datetime(
+            2024, 5, 1, 11, 5, 0, tzinfo=self._JST
+        )  # 65分後（範囲外）
 
         result = should_fetch(start_time, now)
         assert result is None
 
     def test_should_fetch_first_boundary_lower(self) -> None:
         """60分前-5分（55分前）の境界でfirstを返す."""
-        now = datetime(2024, 5, 1, 10, 0, 0)
-        start_time = datetime(2024, 5, 1, 10, 55, 0)  # 55分後
+        now = datetime(2024, 5, 1, 10, 0, 0, tzinfo=self._JST)
+        start_time = datetime(2024, 5, 1, 10, 55, 0, tzinfo=self._JST)  # 55分後
 
         result = should_fetch(start_time, now)
         assert result == "first"
 
     def test_should_fetch_second(self) -> None:
         """30分前±5分の範囲でsecondを返す."""
-        now = datetime(2024, 5, 1, 10, 0, 0)
-        start_time = datetime(2024, 5, 1, 10, 30, 0)  # 30分後
+        now = datetime(2024, 5, 1, 10, 0, 0, tzinfo=self._JST)
+        start_time = datetime(2024, 5, 1, 10, 30, 0, tzinfo=self._JST)  # 30分後
 
         result = should_fetch(start_time, now)
         assert result == "second"
 
     def test_should_fetch_second_boundary_upper(self) -> None:
         """30分前+5分（35分前）の境界は範囲外なのでNoneを返す."""
-        now = datetime(2024, 5, 1, 10, 0, 0)
-        start_time = datetime(2024, 5, 1, 10, 35, 0)  # 35分後（範囲外）
+        now = datetime(2024, 5, 1, 10, 0, 0, tzinfo=self._JST)
+        start_time = datetime(
+            2024, 5, 1, 10, 35, 0, tzinfo=self._JST
+        )  # 35分後（範囲外）
 
         result = should_fetch(start_time, now)
         assert result is None
 
     def test_should_fetch_second_boundary_lower(self) -> None:
         """30分前-5分（25分前）の境界でsecondを返す."""
-        now = datetime(2024, 5, 1, 10, 0, 0)
-        start_time = datetime(2024, 5, 1, 10, 25, 0)  # 25分後
+        now = datetime(2024, 5, 1, 10, 0, 0, tzinfo=self._JST)
+        start_time = datetime(2024, 5, 1, 10, 25, 0, tzinfo=self._JST)  # 25分後
 
         result = should_fetch(start_time, now)
         assert result == "second"
 
     def test_should_fetch_none_out_of_range(self) -> None:
         """範囲外の場合はNoneを返す."""
-        now = datetime(2024, 5, 1, 10, 0, 0)
-        start_time = datetime(2024, 5, 1, 10, 15, 0)  # 15分後（範囲外）
+        now = datetime(2024, 5, 1, 10, 0, 0, tzinfo=self._JST)
+        start_time = datetime(
+            2024, 5, 1, 10, 15, 0, tzinfo=self._JST
+        )  # 15分後（範囲外）
 
         result = should_fetch(start_time, now)
         assert result is None
 
     def test_should_fetch_none_too_early(self) -> None:
         """65分以上前の場合はNoneを返す."""
-        now = datetime(2024, 5, 1, 10, 0, 0)
-        start_time = datetime(2024, 5, 1, 11, 6, 0)  # 66分後
+        now = datetime(2024, 5, 1, 10, 0, 0, tzinfo=self._JST)
+        start_time = datetime(2024, 5, 1, 11, 6, 0, tzinfo=self._JST)  # 66分後
 
         result = should_fetch(start_time, now)
         assert result is None
 
     def test_should_fetch_none_too_late(self) -> None:
         """25分未満前の場合はNoneを返す."""
-        now = datetime(2024, 5, 1, 10, 0, 0)
-        start_time = datetime(2024, 5, 1, 10, 24, 0)  # 24分後
+        now = datetime(2024, 5, 1, 10, 0, 0, tzinfo=self._JST)
+        start_time = datetime(2024, 5, 1, 10, 24, 0, tzinfo=self._JST)  # 24分後
 
         result = should_fetch(start_time, now)
         assert result is None
 
     def test_should_fetch_time_type(self) -> None:
         """time型のstart_timeをdatetimeに変換して処理する."""
-        now = datetime(2024, 5, 1, 10, 0, 0)
+        now = datetime(2024, 5, 1, 10, 0, 0, tzinfo=self._JST)
         start_time = time(11, 0, 0)  # time型
 
         result = should_fetch(start_time, now)  # type: ignore[arg-type]
@@ -238,7 +246,7 @@ class TestShouldFetch:
 
     def test_should_fetch_none_start_time_none(self) -> None:
         """start_timeがNoneの場合はNoneを返す."""
-        now = datetime(2024, 5, 1, 10, 0, 0)
+        now = datetime(2024, 5, 1, 10, 0, 0, tzinfo=self._JST)
 
         result = should_fetch(None, now)  # type: ignore[arg-type]
         assert result is None

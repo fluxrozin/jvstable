@@ -120,6 +120,22 @@ def create_engine_from_env_for_test(suffix: str = "") -> Engine:
     return create_engine_from_env(database=get_test_database_name(suffix))
 
 
+def _terminate_db_connections(conn: Connection, db_name: str) -> None:
+    """指定 DB への既存接続を強制切断する.
+
+    ``DROP DATABASE`` はアクティブ接続があると失敗するため、
+    事前に ``pg_terminate_backend`` で切断する。
+    """
+    conn.execute(
+        text(
+            "SELECT pg_terminate_backend(pid) "
+            "FROM pg_stat_activity "
+            "WHERE datname = :db AND pid <> pg_backend_pid()"
+        ),
+        {"db": db_name},
+    )
+
+
 def create_test_database(suffix: str = "") -> None:
     """結合テスト用の DB を自動作成する.
 
@@ -139,6 +155,7 @@ def create_test_database(suffix: str = "") -> None:
         echo=False,
     )
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        _terminate_db_connections(conn, test_db)
         conn.execute(text(f"DROP DATABASE IF EXISTS {_quote_ident(test_db)}"))
         conn.execute(text(f"CREATE DATABASE {_quote_ident(test_db)}"))
     engine.dispose()
@@ -163,6 +180,7 @@ def drop_test_database(suffix: str = "") -> None:
         echo=False,
     )
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        _terminate_db_connections(conn, test_db)
         conn.execute(text(f"DROP DATABASE IF EXISTS {_quote_ident(test_db)}"))
     engine.dispose()
 
@@ -229,6 +247,7 @@ def create_test_database_from_template(suffix: str, template_name: str) -> None:
         with admin_engine.connect().execution_options(
             isolation_level="AUTOCOMMIT"
         ) as conn:
+            _terminate_db_connections(conn, test_db)
             conn.execute(text(f"DROP DATABASE IF EXISTS {_quote_ident(test_db)}"))
             conn.execute(
                 text(

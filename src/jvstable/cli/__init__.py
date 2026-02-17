@@ -41,6 +41,7 @@ if _IS_WINDOWS:
     from jvstable.data_loader import DataLoader
 
     from .load_data import load_data
+    from .load_timeseries_odds import load_timeseries_odds
     from .realtime import realtime
 
 __all__ = [
@@ -74,7 +75,7 @@ __all__ = [
 
 # Windows専用シンボルを__all__に追加
 if _IS_WINDOWS:
-    __all__ += ["load_data", "realtime", "DataLoader"]
+    __all__ += ["load_data", "load_timeseries_odds", "realtime", "DataLoader"]
 
 
 def main() -> None:
@@ -402,6 +403,54 @@ def main() -> None:
             log_file=getattr(args, "log_file", None),
         ),
     )
+
+    # load-timeseries-oddsコマンド（Windows専用: JV-Link COM依存）
+    if _IS_WINDOWS:
+        lto_parser = subparsers.add_parser(
+            "load-timeseries-odds",
+            help="過去の時系列オッズ（0B41）を日付範囲指定で一括取得し odds_win_history に保存する",
+        )
+        lto_parser.add_argument(
+            "--start-date",
+            default=None,
+            help="開始日（YYYY-MM-DD 形式）。省略時は実行日の3日前",
+        )
+        lto_parser.add_argument(
+            "--end-date",
+            default=None,
+            help="終了日（YYYY-MM-DD 形式）。省略時は実行日の3日後",
+        )
+        lto_parser.add_argument(
+            "--with-anomaly",
+            action="store_true",
+            help="取得後にオッズ異常検知（8特徴量）も算出する",
+        )
+        lto_parser.add_argument(
+            "--force",
+            action="store_true",
+            help="既に odds_win_history にデータがあるレースもスキップせず再取得する",
+        )
+        lto_parser.add_argument(
+            "--interval",
+            type=float,
+            default=1.0,
+            help="レース間のスリープ秒数（既定: 1.0）。JV-Link への負荷を抑制する",
+        )
+        lto_parser.add_argument(
+            "--log-file",
+            default="logs/load-timeseries-odds.log",
+            help="ログ出力先ファイルパス（既定: logs/load-timeseries-odds.log）",
+        )
+        lto_parser.set_defaults(
+            func=lambda args: load_timeseries_odds(  # ty: ignore[call-non-callable]
+                args.start_date,
+                args.end_date,
+                log_file=getattr(args, "log_file", None),
+                with_anomaly=getattr(args, "with_anomaly", False),
+                force=getattr(args, "force", False),
+                interval=getattr(args, "interval", 1.0),
+            )
+        )
 
     # realtimeコマンド（Windows専用: JV-Link COM依存）
     if _IS_WINDOWS:

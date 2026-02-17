@@ -75,25 +75,33 @@ def load_races_phase(
     # フェーズ開始時に騎手・調教師名キャッシュをクリア
     clear_name_caches()
 
-    if config.read_and_save_data:
-        config.read_and_save_data(
-            ReadAndSaveOptions(
-                readcount=readcount,
-                courses=config.courses,
-                phase="races",
-                current_dataspec="RACE",
-                start_date=config.start_date,
-                end_date=config.end_date,
-                resume_from_file_index=resume_from_file_index,
-                progress_key=progress_key,
-                progress_run_info={
-                    "start_date": str(config.start_date),
-                    "end_date": str(config.end_date),
-                    "phase": "races",
-                    "use_setup": config.use_setup,
-                },
-                dump_file=config.dump_file,
+    has_read_error = False
+    try:
+        if config.read_and_save_data:
+            config.read_and_save_data(
+                ReadAndSaveOptions(
+                    readcount=readcount,
+                    courses=config.courses,
+                    phase="races",
+                    current_dataspec="RACE",
+                    start_date=config.start_date,
+                    end_date=config.end_date,
+                    resume_from_file_index=resume_from_file_index,
+                    progress_key=progress_key,
+                    progress_run_info={
+                        "start_date": str(config.start_date),
+                        "end_date": str(config.end_date),
+                        "phase": "races",
+                        "use_setup": config.use_setup,
+                    },
+                    dump_file=config.dump_file,
+                )
             )
+    except Exception:
+        has_read_error = True
+        logger.error(
+            "データ読み込みエラーが発生しました(phase=races, データ種別=RACE)",
+            exc_info=True,
         )
 
     elapsed = time.monotonic() - started_at
@@ -137,10 +145,16 @@ def load_races_phase(
             _COURSES_MANUAL_CSV,
         )
 
-    # etl_watermarks を更新（最終取得日時の記録）
-    with config.engine.begin() as conn:
-        set_etl_watermark(conn, "races", datetime.now(timezone.utc))
-    logger.debug("etl_watermarks(phase=races)を更新しました")
+    # 読み込みエラーが発生した場合はウォーターマークを更新しない
+    if has_read_error:
+        logger.warning(
+            "読み込みエラーが発生したため etl_watermarks(phase=races) を更新しない"
+            "（次回実行時に再取得される）"
+        )
+    else:
+        with config.engine.begin() as conn:
+            set_etl_watermark(conn, "races", datetime.now(timezone.utc))
+        logger.debug("etl_watermarks(phase=races)を更新しました")
 
     # 処理完了後に progress から今回のレコード数を取得
     progress_runs = load_progress()

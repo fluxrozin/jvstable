@@ -8,9 +8,9 @@ JRA-VAN Data Lab. SDK（JV-Link）および Web スクレイピングで競馬�
 |------|------|
 | Python | 3.13 |
 | uv | パッケージ管理・実行 |
-| PostgreSQL | 18 推奨（Docker または直接インストール） |
+| PostgreSQL | 18（Docker 推奨） |
 | JV-Link | JV-Data 取得時のみ必要（Windows 専用・32bit COM）。C# ブリッジ経由で呼び出す |
-| Docker | PostgreSQL・スクレイピング実行時に使用 |
+| Docker | PostgreSQL・スクレイピング・ML パイプライン実行時に使用 |
 
 ## クイックスタート
 
@@ -32,13 +32,13 @@ uv sync
 uv run jvstable init-db
 
 # 6. データ取得（JV-Link 環境で実行）
-uv run jvstable load-data --start-date 2025-01-01 --end-date 2025-12-31
+uv run jvstable load-data --start-date 2026-01-01 --end-date 2026-12-31
 
 # 7. インデックス作成（大量ロード後に実行すると高速）
 uv run jvstable apply-indexes
 ```
 
-> **初回フルロード（5 年分以上）**: 5 年を超える期間は **5 年 x N 回** の分割実行を推奨する。`--setup` フラグでセットアップデータとして一括取得する。所要時間の目安は [docs/database/capacity.md](docs/database/capacity.md) を参照。
+> **初回フルロード**: 10 年を超える期間は **10 年ずつ** の分割実行を推奨する。`--setup` フラグでセットアップデータとして一括取得する。詳細は [docs/operations/scenarios.md](docs/operations/scenarios.md) を参照。
 
 ## 主なコマンド
 
@@ -49,7 +49,7 @@ CLI は `uv run jvstable <command>` で実行する（`uv run python -m jvstable
 | コマンド | 説明 |
 |----------|------|
 | `init-db` | スキーマ初期化 + code_masters シード投入。`--no-seed-code-masters` でシード省略、`--no-recreate-database` で DB 再作成を回避、`-y` で確認スキップ |
-| `load-data` | JV-Link 経由で指定期間のデータ取得（Windows 専用）。`--phase` で段階指定（masters / races / stats / odds / mining / pedigree）、`--setup` で初回構築用、`--force` で完了済みフェーズを再実行 |
+| `load-data` | JV-Link 経由で指定期間のデータ取得（Windows 専用）。`--phase` で段階指定（masters / pedigree / races / stats / odds / mining）、`--setup` で初回構築用、`--force` で完了済みフェーズを再実行 |
 | `realtime` | 開催当日の速報データ取得（Windows 専用）。`--once` でポーリングせず 1 回実行、`--race-id` で特定レースを指定 |
 | `scrape` | Web スクレイピング（Docker コンテナ内で実行推奨）。`--source` で対象指定（netkeiba / keibabook / nishida / all）、`--skip-vpn` / `--no-headless` でローカル開発用 |
 
@@ -84,6 +84,8 @@ CLI は `uv run jvstable <command>` で実行する（`uv run python -m jvstable
 | `check-integrity` | DB 整合性チェック（race_date 不一致・重複検知）。`--start-date` / `--end-date` で期間別サマリ出力 |
 
 すべてのコマンドで `--log-file` オプションが使用可能である。ログは既定で `logs/` 配下に出力される。`LOG_LEVEL` 環境変数でログレベルを変更できる。
+
+コマンドの詳細オプションは [docs/operations/commands.md](docs/operations/commands.md) を参照。
 
 ## 管理 UI
 
@@ -138,7 +140,7 @@ uv run jvstable embed-comments
 
 | サービス | 説明 |
 |----------|------|
-| `db` | PostgreSQL 18.2（pg_partman, pg_cron, pg_stat_statements）。メモリ 4GB、`./pgdata` にマウント |
+| `db` | PostgreSQL 18（pg_partman, pg_cron, pg_stat_statements）。`./pgdata` にマウント |
 | `backups` | 定期バックアップ（既定: 週次、60 日保持）。`./pgdumps` に保存 |
 | `pgadmin` | pgAdmin 4（既定ポート: 5050） |
 | `ml-pipeline` | ML パイプライン用コンテナ（OpenAI API + Ruri v3-70m ローカル推論）。コメント構造化・ベクトル化を実行 |
@@ -176,14 +178,25 @@ docker compose run --rm scraper bash
 | `installer/uninstall.ps1` | 一括削除 |
 | `installer/status.ps1` | 状態確認 |
 
+### Windows タスク
+
 | タスク | 方式 | スケジュール |
 |--------|------|-------------|
-| admin-ui | NSSM サービス | OS 起動時 |
-| realtime | タスクスケジューラ | 毎日 8:00 |
-| load-data（朝） | タスクスケジューラ | 毎日 9:00 |
-| realtime --once | タスクスケジューラ | 毎日 20:00 |
-| load-data（夜） | タスクスケジューラ | 毎日 20:25 |
-| audit | タスクスケジューラ | 毎日 21:00 |
+| admin-ui | NSSM サービス | OS 起動時（常駐） |
+| JVStable-Morning | タスクスケジューラ | 毎日 7:00 |
+| JVStable-Realtime | タスクスケジューラ | 毎日 8:00 |
+| JVStable-RealtimeOnce | タスクスケジューラ | 毎日 20:00 |
+| JVStable-Night | タスクスケジューラ | 毎日 20:30 |
+| JVStable-Audit | タスクスケジューラ | 毎日 21:30 |
+
+### NAS タスク（Synology DSM タスクスケジューラ）
+
+| タスク | スケジュール | コンテナ |
+|--------|-------------|----------|
+| scraper（日次） | 毎日 21:40 | scraper |
+| extract-comments | 毎日 22:10 | ml-pipeline |
+| analyze-comments | 毎日 22:20 | ml-pipeline |
+| embed-comments | 毎日 22:40 | ml-pipeline |
 
 詳細は [docs/operations/automation.md](docs/operations/automation.md) を参照。
 
@@ -218,30 +231,50 @@ jvstable/
 ├── schemas/           # SQL（init.sql / indexes.sql / views.sql / seeds/）
 ├── alembic/           # マイグレーションリビジョン
 ├── installer/         # Windows 自動化スクリプト（NSSM・タスクスケジューラ）
+├── references/        # JV-Data 仕様書（PDF・CSV・C# 構造体）
 ├── docs/              # 設計・運用ドキュメント
 ├── tests/             # ユニットテスト・結合テスト
 ├── docker/            # Docker 関連（entrypoint.sh）
-├── Dockerfile.ml-pipeline # ML パイプライン用イメージ（OpenAI API + Ruri v3-70m）
-├── Dockerfile.scraper     # スクレイピング用イメージ
 ├── Dockerfile.postgres    # PostgreSQL 拡張追加イメージ（pg_partman, pg_cron）
+├── Dockerfile.ml-pipeline # ML パイプライン用イメージ
+├── Dockerfile.scraper     # スクレイピング用イメージ
 └── docker-compose.yml     # サービス定義
 ```
 
 ## ドキュメント
 
+### 運用
+
 | ドキュメント | 内容 |
 |------------|------|
 | [docs/operations/setup.md](docs/operations/setup.md) | 初回セットアップ |
 | [docs/operations/commands.md](docs/operations/commands.md) | コマンド一覧・詳細オプション |
-| [docs/operations/scenarios.md](docs/operations/scenarios.md) | 運用シナリオ |
-| [docs/operations/automation.md](docs/operations/automation.md) | 起動方式・自動化 |
+| [docs/operations/scenarios.md](docs/operations/scenarios.md) | 運用シナリオ（初回構築・日次更新・障害対応） |
+| [docs/operations/automation.md](docs/operations/automation.md) | 起動方式・自動化（NSSM・タスクスケジューラ） |
 | [docs/operations/docker.md](docs/operations/docker.md) | Docker・PostgreSQL 構築 |
-| [docs/overview/](docs/overview/) | プロダクト概要・アーキテクチャ |
-| [docs/database/](docs/database/) | データベース設計・テーブル定義 |
+| [docs/operations/backup.md](docs/operations/backup.md) | バックアップ・リカバリ |
+| [docs/operations/migration.md](docs/operations/migration.md) | Alembic マイグレーション |
+| [docs/operations/realtime.md](docs/operations/realtime.md) | リアルタイムコマンド設計 |
+| [docs/operations/data-quality.md](docs/operations/data-quality.md) | データ品質監査 |
+
+### 設計
+
+| ドキュメント | 内容 |
+|------------|------|
+| [docs/overview/](docs/overview/) | プロダクト概要・アーキテクチャ・データソース |
+| [docs/database/](docs/database/) | データベース設計・テーブル定義・インデックス・ビュー |
 | [docs/etl/](docs/etl/) | ETL パイプライン・JV-Link ブリッジ |
 | [docs/scraping/](docs/scraping/) | スクレイピング設計・運用 |
-| [docs/development/comment-analysis.md](docs/development/comment-analysis.md) | コメント構造化・ベクトル化パイプライン |
 | [docs/admin-ui/](docs/admin-ui/) | 管理 UI 設計 |
+
+### 開発
+
+| ドキュメント | 内容 |
+|------------|------|
+| [docs/development/comment-analysis.md](docs/development/comment-analysis.md) | コメント構造化・ベクトル化パイプライン |
+| [docs/development/ml-features.md](docs/development/ml-features.md) | ML 特徴量設計 |
+| [docs/development/testing.md](docs/development/testing.md) | テスト方針・実行方法 |
+| [docs/reference/](docs/reference/) | コード表・用語集 |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | トラブルシューティング |
 
 ## ライセンス

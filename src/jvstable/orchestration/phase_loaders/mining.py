@@ -85,16 +85,17 @@ def load_mining_phase(
                 "mining", elapsed, config.start_date, config.end_date, {}
             )
 
-    try:
-        if dump_result.return_code == 0 and dump_result.read_count > 0:
-            logger.info(
-                "取得・処理開始: データ種別=MING, option=%s, ファイル数=%s",
-                config.option,
-                dump_result.read_count,
-            )
-            logger.info(
-                "  → レコード種別 DM/TM → dm_mining_predictions/tm_mining_predictions"
-            )
+    has_read_error = False
+    if dump_result.return_code == 0 and dump_result.read_count > 0:
+        logger.info(
+            "取得・処理開始: データ種別=MING, option=%s, ファイル数=%s",
+            config.option,
+            dump_result.read_count,
+        )
+        logger.info(
+            "  → レコード種別 DM/TM → dm_mining_predictions/tm_mining_predictions"
+        )
+        try:
             if config.read_and_save_data:
                 config.read_and_save_data(
                     ReadAndSaveOptions(
@@ -115,29 +116,37 @@ def load_mining_phase(
                         dump_file=dump_path,
                     )
                 )
-            progress_runs = load_progress()
-            record_count_by_spec = (
-                progress_runs.get(progress_key, {}).get("record_count_by_spec") or {}
+        except Exception:
+            has_read_error = True
+            logger.error(
+                "データ読み込みエラーが発生しました(phase=mining, データ種別=MING)",
+                exc_info=True,
             )
-            elapsed = time.monotonic() - started_at
-            logger.info(
-                "データ取得完了(phase=mining, データ種別=MING): 処理時間 %s",
-                format_elapsed(elapsed),
-            )
-        else:
-            logger.info("該当するデータがありません(phase=mining)")
-        # 成功 → ダンプファイルを削除
-        cleanup_dump(dump_path)
-    except Exception:
-        # エラー時はダンプファイルを保持（レジュームで再利用するため）
-        raise
+        progress_runs = load_progress()
+        record_count_by_spec = (
+            progress_runs.get(progress_key, {}).get("record_count_by_spec") or {}
+        )
+        elapsed = time.monotonic() - started_at
+        logger.info(
+            "データ取得完了(phase=mining, データ種別=MING): 処理時間 %s",
+            format_elapsed(elapsed),
+        )
+    else:
+        logger.info("該当するデータがありません(phase=mining)")
+    cleanup_dump(dump_path)
 
     flush_mining_missing()
 
-    # etl_watermarks を更新（最終取得日時の記録）
-    with config.engine.begin() as conn:
-        set_etl_watermark(conn, "mining", datetime.now(timezone.utc))
-    logger.debug("etl_watermarks(phase=mining)を更新しました")
+    # 読み込みエラーが発生した場合はウォーターマークを更新しない
+    if has_read_error:
+        logger.warning(
+            "読み込みエラーが発生したため etl_watermarks(phase=mining) を更新しない"
+            "（次回実行時に再取得される）"
+        )
+    else:
+        with config.engine.begin() as conn:
+            set_etl_watermark(conn, "mining", datetime.now(timezone.utc))
+        logger.debug("etl_watermarks(phase=mining)を更新しました")
 
     elapsed = time.monotonic() - started_at
     return emit_phase_metrics(

@@ -704,13 +704,13 @@ class NetkeibaScraper:
 
                 # nk_stable_comment_extracted: dd 要素から span を除外したテキスト
                 if dd is not None:
-                    from bs4 import NavigableString
+                    from bs4 import NavigableString, Tag
 
                     parts: list[str] = []
                     for child in dd.children:
                         if isinstance(child, NavigableString):
                             parts.append(str(child))
-                        elif child.name != "span":
+                        elif isinstance(child, Tag) and child.name != "span":
                             parts.append(child.get_text())
                     extracted = "".join(parts).strip()
                     if extracted:

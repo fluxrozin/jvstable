@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text
 
-from jvstable.infra.database import init_database_schema
 from jvstable.loaders.breeding import (
     upsert_breeding_horse,
     upsert_breeding_horses_batch,
@@ -43,7 +42,6 @@ def _setup_race_with_entries(conn, num_entries: int = 2) -> None:
 @pytest.mark.integration
 def test_ys_schedule_normal_weekday_update(db_engine) -> None:
     """YS: 通常スケジュール更新で weekday_cd が反映されること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         _setup_race_with_entries(conn)
 
@@ -68,7 +66,6 @@ def test_ys_schedule_normal_weekday_update(db_engine) -> None:
 @pytest.mark.integration
 def test_ys_schedule_cancellation(db_engine) -> None:
     """YS: data_division='9' で開催中止が races と race_entries に反映されること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         _setup_race_with_entries(conn)
 
@@ -98,7 +95,6 @@ def test_ys_schedule_cancellation(db_engine) -> None:
 @pytest.mark.integration
 def test_ys_schedule_graded_race_info(db_engine) -> None:
     """YS: 重賞案内（graded_races）が graded_race_info に反映されること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         truncate_core(conn)
         # graded_race_info を事前にセット（RA由来を模擬）
@@ -153,7 +149,6 @@ def test_ys_schedule_graded_race_info(db_engine) -> None:
 @pytest.mark.integration
 def test_upsert_breeding_horse_insert(db_engine) -> None:
     """HN: 新規 breeding_horse を INSERT できること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         conn.execute(text("TRUNCATE breeding_horses RESTART IDENTITY CASCADE"))
 
@@ -183,7 +178,6 @@ def test_upsert_breeding_horse_insert(db_engine) -> None:
 @pytest.mark.integration
 def test_upsert_breeding_horse_upsert_overwrites(db_engine) -> None:
     """HN: 同一 breeding_reg_no で再投入すると上書きされること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         conn.execute(text("TRUNCATE breeding_horses RESTART IDENTITY CASCADE"))
 
@@ -209,7 +203,6 @@ def test_upsert_breeding_horse_upsert_overwrites(db_engine) -> None:
 @pytest.mark.integration
 def test_upsert_breeding_horses_batch(db_engine) -> None:
     """HN: バッチで複数 breeding_horse を INSERT できること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         conn.execute(text("TRUNCATE breeding_horses RESTART IDENTITY CASCADE"))
 

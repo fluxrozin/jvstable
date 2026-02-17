@@ -70,6 +70,7 @@ SELECT
     re.post_last_3f_time,
     re.post_speed_figure,
     re.post_speed_figure_nishida,      -- 再設計書 §2.4.2 で追加
+    re.post_time_diff_sec,             -- db-views-proposal.md §3.4 で追加
     re.post_pace_position_4c_ratio,
     re.exception_cd
 FROM race_entries re
@@ -1302,6 +1303,7 @@ SELECT
     vhp.post_last_3f_time    AS prev_last_3f,
     vhp.post_speed_figure    AS prev_speed_figure,
     vhp.post_speed_figure_nishida AS prev_speed_nishida,
+    vhp.post_time_diff_sec   AS prev_time_diff,
     vhp.distance     AS prev_distance,
     vhp.track_cd     AS prev_track_cd,
     vhp.track_condition_cd   AS prev_condition,
@@ -1445,6 +1447,8 @@ SELECT
     -- コース物理特性
     c.straight_distance,
     c.elevation_diff,
+    c.rotation_direction,
+    c.full_gate,
     -- フィールド統計
     fs.field_strength,
     fs.pace_pressure
@@ -1688,12 +1692,17 @@ SELECT
     bb.kb_discourse_evaluation,
     bb.straight_distance,
     bb.elevation_diff,
+    bb.rotation_direction,
+    bb.full_gate,
     bb.field_strength,
     bb.pace_pressure,
     -- 前走（直近1走）
     pr.prev_position,
     pr.prev_last_3f,
     pr.prev_speed_nishida,
+    pr.prev_time_diff,
+    pr.prev_odds,
+    pr.prev_popularity,
     pr.prev_grade_cd,
     -- トレンド
     mt.speed_trend_3r,

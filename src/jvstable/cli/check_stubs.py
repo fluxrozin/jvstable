@@ -22,4 +22,6 @@ def check_stubs_cmd(log_file: str | None = None) -> None:
     add_log_file_handler(log_file)
     engine = create_engine_from_env()
     data = run_check_stubs(engine)
-    print(format_check_stubs_output(data))
+    output = format_check_stubs_output(data)
+    print(output)
+    logger.info("check-stubs 結果:\n%s", output)

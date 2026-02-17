@@ -25,9 +25,11 @@ JVStable の全 CLI コマンドとオプションを説明する。正本は `s
 | 12  | [check-integrity](#12-check-integrity)                         | DB 整合性チェック            | —       |
 | 13  | [link-postponed](#13-link-postponed)                           | 順延レースのリンク設定       | —       |
 | 14  | [realtime](#14-realtime)                                       | リアルタイム速報データ取得   | Windows |
-| 15  | [scrape](#15-scrape)                                           | Web スクレイピング           | —       |
-| 16  | [analyze-comments](#16-analyze-comments)                       | コメント構造化（LLM）        | —       |
-| 17  | [embed-comments](#17-embed-comments)                           | コメントベクトル化           | —       |
+| 15  | [load-timeseries-odds](#15-load-timeseries-odds)               | 時系列オッズ一括取得         | Windows |
+| 16  | [scrape](#16-scrape)                                           | Web スクレイピング           | —       |
+| 17  | [extract-comments](#17-extract-comments)                       | コメントプレフィックス除去   | —       |
+| 18  | [analyze-comments](#18-analyze-comments)                       | コメント構造化（LLM）        | —       |
+| 19  | [embed-comments](#19-embed-comments)                           | コメントベクトル化           | —       |
 
 **Windows 制限**: JV-Link COM が Windows 専用のため、C# ブリッジ経由でデータを取得するコマンドは Windows 環境でのみ使用可能である。
 
@@ -463,7 +465,76 @@ uv run jvstable realtime [オプション]
 
 ---
 
-## 15. scrape
+## 15. load-timeseries-odds
+
+過去の時系列オッズ（0B41）を日付範囲指定で一括取得し、`odds_win_history` テーブルに保存する。**Windows 専用**（JV-Link COM 依存）。
+
+データフローは `realtime` コマンドの 0B41 取得パス（`_fetch_and_save_timeseries_odds`）と同一であるが、`load-data` のように日付範囲を指定して過去レースをまとめて処理できる。
+
+```powershell
+uv run jvstable load-timeseries-odds [オプション]
+```
+
+| オプション                | 説明                                                                         |
+| ------------------------- | ---------------------------------------------------------------------------- |
+| `--start-date YYYY-MM-DD` | 取得開始日。省略時は実行日の 3 日前                                          |
+| `--end-date YYYY-MM-DD`   | 取得終了日。省略時は実行日の 3 日後                                          |
+| `--with-anomaly`          | 取得後にオッズ異常検知（8 特徴量）も算出する                                 |
+| `--force`                 | 既に `odds_win_history` にデータがあるレースもスキップせず再取得する          |
+| `--interval SECONDS`      | レース間のスリープ秒数（既定: `1.0`）。JV-Link への負荷を抑制する            |
+| `--log-file PATH`         | ログ出力先ファイル（既定: `logs/load-timeseries-odds.log`）                  |
+
+### 動作
+
+1. `races` テーブルから指定日付範囲内のレース一覧を取得する
+2. 各レースに対し JVRTOpen で 0B41（時系列オッズ）を取得し、`odds_win_history` に UPSERT する
+3. `--with-anomaly` 指定時は取得後にオッズ異常検知（8 特徴量）を算出し `race_entries.odds_anomaly` に保存する
+
+### レジューム
+
+既に `odds_win_history` にデータがあるレースは自動的にスキップする。`--force` を指定するとスキップせず再取得する。処理途中で中断しても、再実行すれば未処理のレースから再開される。
+
+### レート制限
+
+| 制御                   | 既定値 | 説明                                           |
+| ---------------------- | ------ | ---------------------------------------------- |
+| レース間スリープ       | 1.0 秒 | `--interval` で変更可。JV-Link への負荷を抑制  |
+| 日付切り替え時スリープ | 3.0 秒 | 日付が変わるタイミングで追加の休止を入れる      |
+
+### 前提条件
+
+- `races` テーブルにレースが投入済みであること（`load-data --phase races` を先に実行する）
+
+### 実行例
+
+```powershell
+# 直近3日分の時系列オッズを取得（日付省略）
+uv run jvstable load-timeseries-odds
+
+# 2024年1月の時系列オッズを一括取得
+uv run jvstable load-timeseries-odds --start-date 2024-01-01 --end-date 2024-01-31
+
+# 異常検知特徴量も同時に算出
+uv run jvstable load-timeseries-odds --start-date 2024-01-01 --end-date 2024-03-31 --with-anomaly
+
+# 既存データがあっても再取得する
+uv run jvstable load-timeseries-odds --start-date 2024-01-01 --end-date 2024-01-31 --force
+
+# レート制限を緩和（2秒間隔）
+uv run jvstable load-timeseries-odds --start-date 2024-01-01 --end-date 2024-12-31 --interval 2.0
+```
+
+### 所要時間の目安
+
+| 期間      | レース数（目安） | 所要時間（interval=1.0s） |
+| --------- | ---------------- | ------------------------- |
+| 1 か月    | 約 300 レース    | 約 10 分                  |
+| 1 年      | 約 3,500 レース  | 約 2 時間                 |
+| 全期間    | 約 140,000 レース | 約 3〜4 日               |
+
+---
+
+## 16. scrape
 
 Web サイトからデータをスクレイピングする。
 
@@ -515,7 +586,59 @@ uv run jvstable scrape --start-date 2020-01-01 --end-date 2024-12-31
 
 ---
 
-## 16. analyze-comments
+## 17. extract-comments
+
+`race_entries_extra` の `kb_stable_comment` から馬名・評価記号・出典等のプレフィックスを正規表現で除去し、ピュアなコメント本文を `kb_stable_comment_extracted` に格納する。
+
+```powershell
+uv run jvstable extract-comments [オプション]
+```
+
+| オプション                | 説明                                                               |
+| ------------------------- | ------------------------------------------------------------------ |
+| `--race-id ID`            | 特定レースのみ処理（YYYYMMDDJJRR 形式）                            |
+| `--start-date YYYY-MM-DD` | 開始日（省略時は実行日の3日前）                                    |
+| `--end-date YYYY-MM-DD`   | 終了日（省略時は実行日の3日後）                                    |
+| `--force`                 | 処理済みレースも含めて強制再処理する（既存結果を上書き）           |
+| `--log-file PATH`         | ログ出力先ファイル（既定: `logs/extract-comments.log`）            |
+
+### 動作
+
+`kb_stable_comment` に含まれる馬名・評価記号（◎○▲△×）・出典情報等のプレフィックスを正規表現で除去し、コメント本文のみを `kb_stable_comment_extracted` に保存する。`analyze-comments` / `embed-comments` の前処理ステップとして使用する。
+
+### 実行例
+
+```powershell
+# 日次更新（実行日 ± 3日の未処理分を抽出）
+uv run jvstable extract-comments
+
+# 特定レースのみ
+uv run jvstable extract-comments --race-id 202602151012
+
+# 期間指定で未処理分を抽出
+uv run jvstable extract-comments --start-date 2016-01-01 --end-date 2016-12-31
+
+# 処理済みも含めて強制再抽出
+uv run jvstable extract-comments --force --start-date 2024-01-01 --end-date 2024-12-31
+```
+
+### Docker 実行（ml-pipeline コンテナ）
+
+```bash
+docker compose run --rm ml-pipeline extract-comments
+docker compose run --rm ml-pipeline extract-comments --start-date 2016-01-01 --end-date 2026-02-17
+```
+
+### 前提条件
+
+- `race_entries_extra` に `kb_stable_comment` が格納済みであること（`scrape` コマンドで取得する）
+- `ml` 依存グループのインストール: `uv sync --group ml`
+
+詳細な設計は [../development/comment-analysis.md](../development/comment-analysis.md) を参照する。
+
+---
+
+## 18. analyze-comments
 
 `race_entries_extra` のコメントテキストを LLM（OpenAI gpt-5-nano API）で構造化し、`race_comments_features` に格納する。
 
@@ -584,7 +707,7 @@ docker compose run --rm ml-pipeline analyze-comments --batch --start-date 2016-0
 
 ---
 
-## 17. embed-comments
+## 19. embed-comments
 
 `race_entries_extra` のコメントテキストを Embedding モデル（Ruri v3-70m）でベクトル化し、`race_comments_embeddings` に格納する。
 

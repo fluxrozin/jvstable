@@ -13,7 +13,6 @@ import pytest
 from sqlalchemy import text
 
 from jvstable.data_loader import DataLoader
-from jvstable.infra.database import init_database_schema
 from tests.helpers import build_ra_fixture, build_se_fixture, make_mock_api
 
 
@@ -29,7 +28,6 @@ def _normalize_result(result: dict | None) -> dict | None:
 @pytest.mark.integration
 def test_load_race_data_output_snapshot(db_engine) -> None:
     """load_race_data(phase=races) の出力がスナップショットと一致する."""
-    init_database_schema(db_engine)
     with db_engine.connect() as conn:
         conn.execute(
             text(

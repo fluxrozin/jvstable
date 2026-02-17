@@ -42,7 +42,9 @@ def check_integrity_cmd(
 
     engine = create_engine_from_env()
     result = check_integrity(engine, start_date=parsed_start, end_date=parsed_end)
-    print(format_integrity_output(result))
+    output = format_integrity_output(result)
+    print(output)
+    logger.info("check-integrity 結果:\n%s", output)
 
     if not result["all_ok"]:
         raise SystemExit(1)

@@ -111,6 +111,7 @@ def load_masters_phase(
         フェーズ完了時のメトリクス辞書
     """
     record_count_by_spec: Dict[str, int] = {}
+    has_read_error = False
     progress_key_masters = get_progress_key(
         config.start_date, config.end_date, phase="masters", use_setup=config.use_setup
     )
@@ -148,26 +149,33 @@ def load_masters_phase(
         logger.info(
             "  → レコード種別 UM/KS/CH/BN/BR → horses/jockeys/trainers/owners/breeders"
         )
-        if config.read_and_save_data:
-            config.read_and_save_data(
-                ReadAndSaveOptions(
-                    readcount=diff_result.read_count,
-                    courses=config.courses,
-                    phase="masters",
-                    masters_format=None,
-                    current_dataspec="DIFF",
-                    resume_from_file_index=resume_diff,
-                    progress_key=progress_key_masters,
-                    progress_run_info={
-                        "start_date": str(config.start_date),
-                        "end_date": str(config.end_date),
-                        "phase": "masters",
-                        "use_setup": config.use_setup,
-                        "masters_stream": "DIFF",
-                    },
-                    progress_file_index_key="last_file_index_diff",
-                    dump_file=dump_diff,
+        try:
+            if config.read_and_save_data:
+                config.read_and_save_data(
+                    ReadAndSaveOptions(
+                        readcount=diff_result.read_count,
+                        courses=config.courses,
+                        phase="masters",
+                        masters_format=None,
+                        current_dataspec="DIFF",
+                        resume_from_file_index=resume_diff,
+                        progress_key=progress_key_masters,
+                        progress_run_info={
+                            "start_date": str(config.start_date),
+                            "end_date": str(config.end_date),
+                            "phase": "masters",
+                            "use_setup": config.use_setup,
+                            "masters_stream": "DIFF",
+                        },
+                        progress_file_index_key="last_file_index_diff",
+                        dump_file=dump_diff,
+                    )
                 )
+        except Exception:
+            has_read_error = True
+            logger.error(
+                "データ読み込みエラーが発生しました(phase=masters, データ種別=DIFF)",
+                exc_info=True,
             )
         progress_runs = load_progress()
         record_count_by_spec = (
@@ -213,26 +221,33 @@ def load_masters_phase(
         logger.info(
             "  → レコード種別 UM/KS/CH/BN/BR → horses/jockeys/trainers/owners/breeders"
         )
-        if config.read_and_save_data:
-            config.read_and_save_data(
-                ReadAndSaveOptions(
-                    readcount=difn_result.read_count,
-                    courses=config.courses,
-                    phase="masters",
-                    masters_format="new",
-                    current_dataspec="DIFN",
-                    resume_from_file_index=resume_difn,
-                    progress_key=progress_key_masters,
-                    progress_run_info={
-                        "start_date": str(config.start_date),
-                        "end_date": str(config.end_date),
-                        "phase": "masters",
-                        "use_setup": config.use_setup,
-                        "masters_stream": "DIFN",
-                    },
-                    progress_file_index_key="last_file_index_difn",
-                    dump_file=dump_difn,
+        try:
+            if config.read_and_save_data:
+                config.read_and_save_data(
+                    ReadAndSaveOptions(
+                        readcount=difn_result.read_count,
+                        courses=config.courses,
+                        phase="masters",
+                        masters_format="new",
+                        current_dataspec="DIFN",
+                        resume_from_file_index=resume_difn,
+                        progress_key=progress_key_masters,
+                        progress_run_info={
+                            "start_date": str(config.start_date),
+                            "end_date": str(config.end_date),
+                            "phase": "masters",
+                            "use_setup": config.use_setup,
+                            "masters_stream": "DIFN",
+                        },
+                        progress_file_index_key="last_file_index_difn",
+                        dump_file=dump_difn,
+                    )
                 )
+        except Exception:
+            has_read_error = True
+            logger.error(
+                "データ読み込みエラーが発生しました(phase=masters, データ種別=DIFN)",
+                exc_info=True,
             )
         progress_runs = load_progress()
         record_count_by_spec = (
@@ -246,10 +261,16 @@ def load_masters_phase(
         )
     cleanup_dump(dump_difn)
 
-    # masters は常に etl_watermarks を更新（次回以降の差分取得用）
-    with config.engine.begin() as conn:
-        set_etl_watermark(conn, "masters", datetime.now(timezone.utc))
-    logger.debug("etl_watermarks(phase=masters)を更新しました")
+    # 読み込みエラーが発生した場合はウォーターマークを更新しない
+    if has_read_error:
+        logger.warning(
+            "読み込みエラーが発生したため etl_watermarks(phase=masters) を更新しない"
+            "（次回実行時に再取得される）"
+        )
+    else:
+        with config.engine.begin() as conn:
+            set_etl_watermark(conn, "masters", datetime.now(timezone.utc))
+        logger.debug("etl_watermarks(phase=masters)を更新しました")
 
     elapsed = time.monotonic() - started_at
     return emit_phase_metrics(

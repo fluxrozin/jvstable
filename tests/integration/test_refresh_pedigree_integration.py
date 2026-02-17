@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text
 
-from jvstable.infra.database import init_database_schema, refresh_pedigree_closure
+from jvstable.infra.database import refresh_pedigree_closure
 
 
 @pytest.mark.integration
@@ -14,7 +14,8 @@ def test_refresh_pedigree_closure_populates_table(db_engine) -> None:
     horses に sire_cd / dam_cd を持つ馬を投入したあと refresh_pedigree_closure を実行すると、
     pedigree_closure に祖先-子孫の組が投入されること。
     """
-    init_database_schema(db_engine)
+    with db_engine.begin() as conn:
+        conn.execute(text("TRUNCATE pedigree_closure, horses RESTART IDENTITY CASCADE"))
 
     with db_engine.begin() as conn:
         conn.execute(

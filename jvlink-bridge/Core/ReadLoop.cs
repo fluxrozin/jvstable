@@ -118,7 +118,7 @@ internal sealed class ReadLoop
             else
             {
                 JVLinkWrapper.Log($"{_logPrefix}: JVRead エラー rc={rc}");
-                try { _writer.WriteEof(); }
+                try { _writer.WriteError(rc); }
                 catch { /* ignore */ }
                 onError();
             }
@@ -126,7 +126,7 @@ internal sealed class ReadLoop
         catch (Exception ex)
         {
             JVLinkWrapper.Log($"{_logPrefix}: Read エラー: {ex.Message}");
-            try { _writer.WriteEof(); }
+            try { _writer.WriteError(-999); }
             catch { /* ignore */ }
             onError();
         }

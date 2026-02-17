@@ -8,7 +8,6 @@ import pytest
 from sqlalchemy import text
 
 from jvstable.data_loader import DataLoader
-from jvstable.infra.database import init_database_schema
 from tests.helpers import build_ra_fixture, build_se_fixture, make_mock_api
 
 
@@ -19,8 +18,6 @@ def test_race_entries_race_date_matches_races_date(db_engine) -> None:
 
     acceptance-checklist 3.3: 冗長フィールドが同期されていること。
     """
-    init_database_schema(db_engine)
-
     with db_engine.connect() as conn:
         conn.execute(
             text(
@@ -65,8 +62,6 @@ def test_race_entries_has_jockey_and_trainer_name(db_engine) -> None:
 
     acceptance-checklist 3.4: マスタから取得した冗長フィールドが入っていること。
     """
-    init_database_schema(db_engine)
-
     with db_engine.begin() as conn:
         conn.execute(
             text(

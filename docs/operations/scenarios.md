@@ -115,31 +115,39 @@ uv run jvstable realtime --race-id 202501180511
 
 | 時刻  | コマンド                          | 目的                                |
 | ----- | --------------------------------- | ----------------------------------- |
+| 7:00  | `load-data`（morning）            | 蓄積系データ取得（DM/TM・出走表等） |
 | 8:00  | `realtime`                        | リアルタイム速報取得を開始          |
-| 9:00  | `load-data`（morning）            | 蓄積系データ取得（DM/TM・出走表等） |
 | 20:00 | `realtime --once`                 | 速報データ一括回収（取得漏れ補完）  |
-| 20:25 | `load-data`（night）              | 確定成績・払戻・マスタ更新          |
-| 21:00 | `check-integrity` + `check-stubs` | 整合性チェック                      |
+| 20:30 | `load-data`（night）              | 確定成績・払戻・マスタ更新          |
+| 21:30 | `check-integrity` + `check-stubs` | 整合性チェック                      |
+| 21:40 | `scrape`（NAS）                   | ±3 日の全レースを強制上書きで補完   |
+| 22:10 | `extract-comments`（NAS）         | コメント抽出                        |
+| 22:20 | `analyze-comments`（NAS）         | コメント構造化（LLM）               |
+| 22:40 | `embed-comments`（NAS）           | コメントベクトル化                  |
 
-morning（load-data）と realtime の同時実行時は UPSERT の `COALESCE` 保護により、realtime で取得済みのデータを上書きしない。
+morning（load-data）は realtime の前に完了するため、JV-Link COM の同時アクセスは発生しない。UPSERT の `COALESCE` 保護により、realtime で取得済みのデータを上書きしない。
 
 ### 2.4 JVOpen と JVRTOpen の違い
 
-| 項目     | JVOpen（蓄積系）         | JVRTOpen（リアルタイム系）     |
-| -------- | ------------------------ | ------------------------------ |
-| 用途     | 履歴・マスタ・確定データ | 速報データ（オッズ・馬体重等） |
-| 取得単位 | 日付範囲                 | レース単位                     |
-| コマンド | `load-data`              | `realtime`                     |
+| 項目     | JVOpen（蓄積系）         | JVRTOpen（リアルタイム系）              |
+| -------- | ------------------------ | --------------------------------------- |
+| 用途     | 履歴・マスタ・確定データ | 速報データ（オッズ・馬体重等）          |
+| 取得単位 | 日付範囲                 | レース単位                              |
+| コマンド | `load-data`              | `realtime` / `load-timeseries-odds`     |
 
 ### 2.5 自動化
 
 | タスク名              | コマンド                          | 実行時刻   |
 | --------------------- | --------------------------------- | ---------- |
+| JVStable-Morning      | `load-data`                       | 毎日 7:00  |
 | JVStable-Realtime     | `realtime`                        | 毎日 8:00  |
-| JVStable-Morning      | `load-data`                       | 毎日 9:00  |
 | JVStable-RealtimeOnce | `realtime --once`                 | 毎日 20:00 |
-| JVStable-Night        | `load-data`                       | 毎日 20:25 |
-| JVStable-Audit        | `check-integrity` + `check-stubs` | 毎日 21:00 |
+| JVStable-Night        | `load-data`                       | 毎日 20:30 |
+| JVStable-Audit        | `check-integrity` + `check-stubs` | 毎日 21:30 |
+| scraper（NAS）        | `scrape`                          | 毎日 21:40 |
+| extract-comments（NAS）| `extract-comments`               | 毎日 22:10 |
+| analyze-comments（NAS）| `analyze-comments`               | 毎日 22:20 |
+| embed-comments（NAS） | `embed-comments`                  | 毎日 22:40 |
 
 詳細な登録手順は [automation.md](automation.md) を参照する。
 
@@ -197,21 +205,56 @@ uv run jvstable seed-code-masters
 
 ---
 
-## 5. データ品質モニタリング
+## 5. 時系列オッズのバックフィル
 
-### 5.1 残留ゴースト検知
+`realtime --once` は当日分しか取得しないため、過去レースの時系列オッズ（0B41）を遡って取得したい場合は `load-timeseries-odds` を使用する。
+
+### 5.1 典型的な利用シーン
+
+| シーン                                  | コマンド例                                                                               |
+| --------------------------------------- | ---------------------------------------------------------------------------------------- |
+| 初回構築後に時系列オッズを埋める        | `load-timeseries-odds --start-date 2020-01-01 --end-date 2025-12-31`                     |
+| 異常検知特徴量も含めて埋める            | `load-timeseries-odds --start-date 2020-01-01 --end-date 2025-12-31 --with-anomaly`      |
+| 特定月だけ再取得（データ破損時）        | `load-timeseries-odds --start-date 2024-06-01 --end-date 2024-06-30 --force`             |
+| JV-Link への負荷を減らしてゆっくり取得 | `load-timeseries-odds --start-date 2024-01-01 --end-date 2024-12-31 --interval 2.0`      |
+
+### 5.2 前提条件
+
+- `load-data --phase races` が完了していること（`races` テーブルにレースが存在する必要がある）
+- 0B41 データは**レース確定後**に利用可能となる。未確定（発売前）のレースでは取得できない
+
+### 5.3 レジューム
+
+既に `odds_win_history` にデータがあるレースは自動的にスキップするため、処理途中で中断しても再実行すれば未処理のレースから再開される。`--force` で全レースを再取得することも可能である。
+
+### 5.4 大量取得時の注意
+
+全期間を一括で取得する場合は 3〜4 日かかる。年単位で分割実行することを推奨する。
+
+```powershell
+# 年単位で分割実行する例
+uv run jvstable load-timeseries-odds --start-date 2020-01-01 --end-date 2020-12-31
+uv run jvstable load-timeseries-odds --start-date 2021-01-01 --end-date 2021-12-31
+uv run jvstable load-timeseries-odds --start-date 2022-01-01 --end-date 2022-12-31
+```
+
+---
+
+## 6. データ品質モニタリング
+
+### 6.1 残留ゴースト検知
 
 ```powershell
 uv run jvstable check-stubs
 ```
 
-### 5.2 整合性チェック
+### 6.2 整合性チェック
 
 ```powershell
 uv run jvstable check-integrity
 ```
 
-### 5.3 メトリクス確認
+### 6.3 メトリクス確認
 
 ```powershell
 Select-String -Path logs\jvstable.log -Pattern "METRICS "
@@ -221,7 +264,7 @@ Select-String -Path logs\jvstable.log -Pattern "METRICS "
 
 ---
 
-## 6. 関連ドキュメント
+## 7. 関連ドキュメント
 
 - 初回セットアップ: [setup.md](setup.md)
 - コマンド一覧: [commands.md](commands.md)

@@ -71,6 +71,9 @@ CREATE INDEX IF NOT EXISTS idx_race_entries_race_position ON race_entries(race_i
 CREATE INDEX IF NOT EXISTS idx_race_entries_date_horse ON race_entries(race_date, horse_cd);
 CREATE INDEX IF NOT EXISTS idx_race_entries_horse_position ON race_entries(horse_cd, post_final_position);
 CREATE INDEX IF NOT EXISTS idx_race_entries_winner_info ON race_entries USING GIN (post_winner_info);
+-- race_entry_stats との JOIN 用（race_id, horse_cd, race_date の等値結合）
+-- v_entry_course_stats / v_condition_match_stats / v_race_field_summary / mv_backtest_feature_vector で使用
+CREATE INDEX IF NOT EXISTS idx_race_entries_race_horse_cd ON race_entries(race_id, horse_cd, race_date);
 -- 暫定登録（horse_number IS NULL）の一意制約。horse_cd='0000000000'（スタブ）は重複許容のため除外
 CREATE UNIQUE INDEX IF NOT EXISTS idx_race_entries_tentative ON race_entries (race_id, horse_cd, race_date)
     WHERE horse_number IS NULL AND horse_cd <> '0000000000';
@@ -112,6 +115,15 @@ CREATE INDEX IF NOT EXISTS idx_training_records_lap_times ON training_records US
 -- refresh_training_record_race_ids 用（race_id 未設定の行だけを高速に特定）
 CREATE INDEX IF NOT EXISTS idx_training_records_race_id_null ON training_records(horse_cd, training_date) WHERE race_id IS NULL;
 
+-- 3.6 race_entry_stats
+-- UK (race_id, horse_cd, race_date) が等値 JOIN を充足するため、
+-- 先頭列以外での単独検索用にインデックスを追加する
+CREATE INDEX IF NOT EXISTS idx_race_entry_stats_horse_cd ON race_entry_stats(horse_cd);
+CREATE INDEX IF NOT EXISTS idx_race_entry_stats_horse_date ON race_entry_stats(horse_cd, race_date DESC);
+
+-- 3.7 race_entries_extra
+CREATE INDEX IF NOT EXISTS idx_race_entries_extra_race_id ON race_entries_extra(race_id);
+
 -- 4. 追加マスタ・補助
 CREATE INDEX IF NOT EXISTS idx_breeding_horses_horse_cd ON breeding_horses(horse_cd) WHERE horse_cd IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_breeding_horses_sire_reg ON breeding_horses(sire_breeding_reg_no) WHERE sire_breeding_reg_no IS NOT NULL;
@@ -124,8 +136,6 @@ CREATE INDEX IF NOT EXISTS idx_code_masters_order ON code_masters(code_type, dis
 
 CREATE INDEX IF NOT EXISTS idx_pedigree_closure_ancestor ON pedigree_closure(ancestor_cd, generation);
 CREATE INDEX IF NOT EXISTS idx_pedigree_closure_descendant ON pedigree_closure(descendant_cd, generation);
-
-CREATE INDEX IF NOT EXISTS idx_race_entries_extra_race_id ON race_entries_extra(race_id);
 
 CREATE INDEX IF NOT EXISTS idx_race_events_search ON race_events(race_id, event_type, happened_at);
 

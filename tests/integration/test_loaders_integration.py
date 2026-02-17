@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text
 
-from jvstable.infra.database import init_database_schema
 from jvstable.loaders.courses import upsert_courses_batch
 from jvstable.loaders.mining import (
     upsert_dm_mining_predictions_batch,
@@ -23,8 +22,6 @@ def test_upsert_courses_batch_inserts_and_updates(db_engine) -> None:
     """
     upsert_courses_batch: courses に複数行を UPSERT できること.
     """
-    init_database_schema(db_engine)
-
     with db_engine.begin() as conn:
         conn.execute(text("TRUNCATE courses RESTART IDENTITY CASCADE"))
 
@@ -81,8 +78,6 @@ def test_upsert_odds_batch_requires_existing_race(db_engine) -> None:
     """
     upsert_odds_batch: races に存在しない race_id はスキップされること.
     """
-    init_database_schema(db_engine)
-
     with db_engine.begin() as conn:
         conn.execute(
             text(
@@ -133,8 +128,6 @@ def test_upsert_payout_batch_inserts_payouts(db_engine) -> None:
     """
     upsert_payout_batch: payouts に払戻データを UPSERT できること.
     """
-    init_database_schema(db_engine)
-
     with db_engine.begin() as conn:
         conn.execute(
             text(
@@ -185,8 +178,6 @@ def test_upsert_training_records_batch_creates_stub_horses(db_engine) -> None:
     """
     upsert_training_records_batch: 存在しない horse_cd はスタブで作成されること.
     """
-    init_database_schema(db_engine)
-
     with db_engine.begin() as conn:
         conn.execute(
             text(
@@ -224,8 +215,6 @@ def test_upsert_dm_mining_predictions_requires_existing_race(db_engine) -> None:
     """
     upsert_dm_mining_predictions_batch: races に存在しない race_id はスキップされること.
     """
-    init_database_schema(db_engine)
-
     with db_engine.begin() as conn:
         conn.execute(
             text(
@@ -272,8 +261,6 @@ def test_upsert_tm_mining_predictions_batch_inserts(db_engine) -> None:
     """
     upsert_tm_mining_predictions_batch: tm_mining_predictions に UPSERT できること.
     """
-    init_database_schema(db_engine)
-
     with db_engine.begin() as conn:
         conn.execute(
             text(

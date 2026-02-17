@@ -8,7 +8,6 @@ import pytest
 from sqlalchemy import text
 
 from jvstable.data_loader import DataLoader
-from jvstable.infra.database import init_database_schema
 from tests.helpers import build_ra_fixture, build_se_fixture, make_mock_api
 
 
@@ -20,8 +19,6 @@ def test_post_fields_are_null_before_race(db_engine) -> None:
     acceptance-checklist 4.2.1 / 04-quality-testing V07:
     事後情報フィールドがレース確定前は NULL である。
     """
-    init_database_schema(db_engine)
-
     with db_engine.connect() as conn:
         conn.execute(
             text(
@@ -73,8 +70,6 @@ def test_required_fields_not_null(db_engine) -> None:
     acceptance-checklist 4.2.2 / 04-quality-testing V08:
     必須フィールドに NOT NULL 制約があり、NULL が入らない。
     """
-    init_database_schema(db_engine)
-
     with db_engine.connect() as conn:
         conn.execute(
             text(
@@ -117,8 +112,6 @@ def test_races_required_fields_not_null(db_engine) -> None:
     """
     races テーブルの必須フィールドに NULL が入らないこと (V08).
     """
-    init_database_schema(db_engine)
-
     with db_engine.connect() as conn:
         conn.execute(
             text(

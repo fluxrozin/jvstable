@@ -132,6 +132,7 @@ def load_stats_phase(
         stats_fromtime = (stats_start - timedelta(days=1)).strftime("%Y%m%d") + "000000"
 
     record_count_by_spec: Dict[str, int] = {}
+    has_read_error = False
     progress_key = get_progress_key(
         config.start_date, config.end_date, phase="stats", use_setup=config.use_setup
     )
@@ -174,25 +175,32 @@ def load_stats_phase(
             snap_result.read_count,
         )
         logger.info("  → レコード種別 CK → race_entry_stats")
-        if config.read_and_save_data:
-            config.read_and_save_data(
-                ReadAndSaveOptions(
-                    readcount=snap_result.read_count,
-                    courses=config.courses,
-                    phase="stats",
-                    current_dataspec="SNAP",
-                    resume_from_file_index=resume_snap,
-                    progress_key=progress_key,
-                    progress_run_info={
-                        "start_date": str(config.start_date),
-                        "end_date": str(config.end_date),
-                        "phase": "stats",
-                        "use_setup": config.use_setup,
-                        "stats_stream": "SNAP",
-                    },
-                    progress_file_index_key="last_file_index_snap",
-                    dump_file=dump_snap,
+        try:
+            if config.read_and_save_data:
+                config.read_and_save_data(
+                    ReadAndSaveOptions(
+                        readcount=snap_result.read_count,
+                        courses=config.courses,
+                        phase="stats",
+                        current_dataspec="SNAP",
+                        resume_from_file_index=resume_snap,
+                        progress_key=progress_key,
+                        progress_run_info={
+                            "start_date": str(config.start_date),
+                            "end_date": str(config.end_date),
+                            "phase": "stats",
+                            "use_setup": config.use_setup,
+                            "stats_stream": "SNAP",
+                        },
+                        progress_file_index_key="last_file_index_snap",
+                        dump_file=dump_snap,
+                    )
                 )
+        except Exception:
+            has_read_error = True
+            logger.error(
+                "データ読み込みエラーが発生しました(phase=stats, データ種別=SNAP)",
+                exc_info=True,
             )
         progress_runs = load_progress()
         record_count_by_spec = (
@@ -236,25 +244,32 @@ def load_stats_phase(
             snpn_result.read_count,
         )
         logger.info("  → レコード種別 CK → race_entry_stats")
-        if config.read_and_save_data:
-            config.read_and_save_data(
-                ReadAndSaveOptions(
-                    readcount=snpn_result.read_count,
-                    courses=config.courses,
-                    phase="stats",
-                    current_dataspec="SNPN",
-                    resume_from_file_index=resume_snpn,
-                    progress_key=progress_key,
-                    progress_run_info={
-                        "start_date": str(config.start_date),
-                        "end_date": str(config.end_date),
-                        "phase": "stats",
-                        "use_setup": config.use_setup,
-                        "stats_stream": "SNPN",
-                    },
-                    progress_file_index_key="last_file_index_snpn",
-                    dump_file=dump_snpn,
+        try:
+            if config.read_and_save_data:
+                config.read_and_save_data(
+                    ReadAndSaveOptions(
+                        readcount=snpn_result.read_count,
+                        courses=config.courses,
+                        phase="stats",
+                        current_dataspec="SNPN",
+                        resume_from_file_index=resume_snpn,
+                        progress_key=progress_key,
+                        progress_run_info={
+                            "start_date": str(config.start_date),
+                            "end_date": str(config.end_date),
+                            "phase": "stats",
+                            "use_setup": config.use_setup,
+                            "stats_stream": "SNPN",
+                        },
+                        progress_file_index_key="last_file_index_snpn",
+                        dump_file=dump_snpn,
+                    )
                 )
+        except Exception:
+            has_read_error = True
+            logger.error(
+                "データ読み込みエラーが発生しました(phase=stats, データ種別=SNPN)",
+                exc_info=True,
             )
         progress_runs = load_progress()
         record_count_by_spec = (
@@ -268,9 +283,16 @@ def load_stats_phase(
     cleanup_dump(dump_snpn)
 
     # etl_watermarks を更新（次回以降の差分取得用）
-    with config.engine.begin() as conn:
-        set_etl_watermark(conn, "stats", datetime.now(timezone.utc))
-    logger.debug("etl_watermarks(phase=stats)を更新しました")
+    # 読み込みエラーが発生した場合はウォーターマークを更新しない
+    if has_read_error:
+        logger.warning(
+            "読み込みエラーが発生したため etl_watermarks(phase=stats) を更新しない"
+            "（次回実行時に再取得される）"
+        )
+    else:
+        with config.engine.begin() as conn:
+            set_etl_watermark(conn, "stats", datetime.now(timezone.utc))
+        logger.debug("etl_watermarks(phase=stats)を更新しました")
 
     elapsed = time.monotonic() - started_at
     return emit_phase_metrics(

@@ -152,10 +152,58 @@ if ($doInstallService) {
 }
 
 # ─────────────────────────────────────────────
-# Step 3: タスクスケジューラ - JVStable-Realtime
+# Step 3: タスクスケジューラ - JVStable-Morning
 # ─────────────────────────────────────────────
 
-Write-Step "3/7" "タスク登録: $TaskRealtime （毎日 8:00）..."
+Write-Step "3/7" "タスク登録: $TaskMorning （毎日 7:00）..."
+
+$doRegisterMorning = $true
+$existingTask = Get-ScheduledTask -TaskName $TaskMorning -ErrorAction SilentlyContinue
+if ($existingTask) {
+    Write-Warn "$TaskMorning は既に登録されている"
+    $answer = Read-Host "  再登録するか？ (y/N)"
+    if ($answer -eq "y") {
+        Unregister-ScheduledTask -TaskName $TaskMorning -Confirm:$false
+        Write-Host "  既存タスクを削除した"
+    } else {
+        Write-Skip "タスク登録をスキップした"
+        $doRegisterMorning = $false
+    }
+}
+
+if ($doRegisterMorning) {
+    $action = New-ScheduledTaskAction `
+        -Execute $UvExe `
+        -Argument "run jvstable load-data --log-file logs/morning.log" `
+        -WorkingDirectory $ProjectRoot
+
+    $trigger = New-ScheduledTaskTrigger -Daily -At 7:00AM
+
+    $settings = New-ScheduledTaskSettingsSet `
+        -ExecutionTimeLimit (New-TimeSpan -Hours 1) `
+        -AllowStartIfOnBatteries `
+        -DontStopIfGoingOnBatteries
+
+    $principal = New-ScheduledTaskPrincipal `
+        -UserId $env:USERNAME `
+        -LogonType S4U `
+        -RunLevel Highest
+
+    Register-ScheduledTask `
+        -TaskName $TaskMorning `
+        -Action $action `
+        -Trigger $trigger `
+        -Settings $settings `
+        -Principal $principal | Out-Null
+
+    Write-Ok "$TaskMorning を登録した（毎日 7:00、ウィンドウ非表示）"
+}
+
+# ─────────────────────────────────────────────
+# Step 4: タスクスケジューラ - JVStable-Realtime
+# ─────────────────────────────────────────────
+
+Write-Step "4/7" "タスク登録: $TaskRealtime （毎日 8:00）..."
 
 $doRegisterRealtime = $true
 $existingTask = Get-ScheduledTask -TaskName $TaskRealtime -ErrorAction SilentlyContinue
@@ -200,54 +248,6 @@ if ($doRegisterRealtime) {
         -Principal $principal | Out-Null
 
     Write-Ok "$TaskRealtime を登録した（毎日 8:00、ウィンドウ非表示、異常終了時は5分間隔で最大3回再試行）"
-}
-
-# ─────────────────────────────────────────────
-# Step 4: タスクスケジューラ - JVStable-Morning
-# ─────────────────────────────────────────────
-
-Write-Step "4/7" "タスク登録: $TaskMorning （毎日 9:00）..."
-
-$doRegisterMorning = $true
-$existingTask = Get-ScheduledTask -TaskName $TaskMorning -ErrorAction SilentlyContinue
-if ($existingTask) {
-    Write-Warn "$TaskMorning は既に登録されている"
-    $answer = Read-Host "  再登録するか？ (y/N)"
-    if ($answer -eq "y") {
-        Unregister-ScheduledTask -TaskName $TaskMorning -Confirm:$false
-        Write-Host "  既存タスクを削除した"
-    } else {
-        Write-Skip "タスク登録をスキップした"
-        $doRegisterMorning = $false
-    }
-}
-
-if ($doRegisterMorning) {
-    $action = New-ScheduledTaskAction `
-        -Execute $UvExe `
-        -Argument "run jvstable load-data --log-file logs/morning.log" `
-        -WorkingDirectory $ProjectRoot
-
-    $trigger = New-ScheduledTaskTrigger -Daily -At 9:00AM
-
-    $settings = New-ScheduledTaskSettingsSet `
-        -ExecutionTimeLimit (New-TimeSpan -Hours 1) `
-        -AllowStartIfOnBatteries `
-        -DontStopIfGoingOnBatteries
-
-    $principal = New-ScheduledTaskPrincipal `
-        -UserId $env:USERNAME `
-        -LogonType S4U `
-        -RunLevel Highest
-
-    Register-ScheduledTask `
-        -TaskName $TaskMorning `
-        -Action $action `
-        -Trigger $trigger `
-        -Settings $settings `
-        -Principal $principal | Out-Null
-
-    Write-Ok "$TaskMorning を登録した（毎日 9:00、ウィンドウ非表示）"
 }
 
 # ─────────────────────────────────────────────
@@ -302,7 +302,7 @@ if ($doRegisterRealtimeOnce) {
 # Step 6: タスクスケジューラ - JVStable-Night
 # ─────────────────────────────────────────────
 
-Write-Step "6/7" "タスク登録: $TaskNight （毎日 20:25）..."
+Write-Step "6/7" "タスク登録: $TaskNight （毎日 20:30）..."
 
 $doRegisterNight = $true
 $existingTask = Get-ScheduledTask -TaskName $TaskNight -ErrorAction SilentlyContinue
@@ -324,7 +324,7 @@ if ($doRegisterNight) {
         -Argument "run jvstable load-data --log-file logs/night.log" `
         -WorkingDirectory $ProjectRoot
 
-    $trigger = New-ScheduledTaskTrigger -Daily -At 8:25PM
+    $trigger = New-ScheduledTaskTrigger -Daily -At 8:30PM
 
     $settings = New-ScheduledTaskSettingsSet `
         -ExecutionTimeLimit (New-TimeSpan -Hours 1) `
@@ -343,14 +343,14 @@ if ($doRegisterNight) {
         -Settings $settings `
         -Principal $principal | Out-Null
 
-    Write-Ok "$TaskNight を登録した（毎日 20:25、ウィンドウ非表示）"
+    Write-Ok "$TaskNight を登録した（毎日 20:30、ウィンドウ非表示）"
 }
 
 # ─────────────────────────────────────────────
 # Step 7: タスクスケジューラ - JVStable-Audit
 # ─────────────────────────────────────────────
 
-Write-Step "7/7" "タスク登録: $TaskAudit （毎日 21:00）..."
+Write-Step "7/7" "タスク登録: $TaskAudit （毎日 21:30）..."
 
 $doRegisterAudit = $true
 $existingTask = Get-ScheduledTask -TaskName $TaskAudit -ErrorAction SilentlyContinue
@@ -373,7 +373,7 @@ if ($doRegisterAudit) {
         -Argument "/c `"$UvExe`" run jvstable check-integrity --log-file logs/audit.log && `"$UvExe`" run jvstable check-stubs --log-file logs/audit.log" `
         -WorkingDirectory $ProjectRoot
 
-    $trigger = New-ScheduledTaskTrigger -Daily -At 9:00PM
+    $trigger = New-ScheduledTaskTrigger -Daily -At 9:30PM
 
     $settings = New-ScheduledTaskSettingsSet `
         -ExecutionTimeLimit (New-TimeSpan -Minutes 10) `
@@ -392,7 +392,7 @@ if ($doRegisterAudit) {
         -Settings $settings `
         -Principal $principal | Out-Null
 
-    Write-Ok "$TaskAudit を登録した（毎日 21:00、ウィンドウ非表示）"
+    Write-Ok "$TaskAudit を登録した（毎日 21:30、ウィンドウ非表示）"
 }
 
 # ─────────────────────────────────────────────

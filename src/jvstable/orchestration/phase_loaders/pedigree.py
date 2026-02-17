@@ -131,6 +131,7 @@ def load_pedigree_phase(
     pedigree_fromtime = config.fromtime_pedigree or PEDIGREE_FROMTIME
 
     record_count_by_spec: Dict[str, int] = {}
+    has_read_error = False
     progress_key = get_progress_key(
         config.start_date, config.end_date, phase="pedigree", use_setup=config.use_setup
     )
@@ -166,25 +167,32 @@ def load_pedigree_phase(
             blod_result.read_count,
         )
         logger.info("  → レコード種別 HN → breeding_horses")
-        if config.read_and_save_data:
-            config.read_and_save_data(
-                ReadAndSaveOptions(
-                    readcount=blod_result.read_count,
-                    courses=config.courses,
-                    phase="pedigree",
-                    current_dataspec="BLOD",
-                    resume_from_file_index=resume_blod,
-                    progress_key=progress_key,
-                    progress_run_info={
-                        "start_date": str(config.start_date),
-                        "end_date": str(config.end_date),
-                        "phase": "pedigree",
-                        "use_setup": config.use_setup,
-                        "pedigree_stream": "BLOD",
-                    },
-                    progress_file_index_key="last_file_index_blod",
-                    dump_file=dump_blod,
+        try:
+            if config.read_and_save_data:
+                config.read_and_save_data(
+                    ReadAndSaveOptions(
+                        readcount=blod_result.read_count,
+                        courses=config.courses,
+                        phase="pedigree",
+                        current_dataspec="BLOD",
+                        resume_from_file_index=resume_blod,
+                        progress_key=progress_key,
+                        progress_run_info={
+                            "start_date": str(config.start_date),
+                            "end_date": str(config.end_date),
+                            "phase": "pedigree",
+                            "use_setup": config.use_setup,
+                            "pedigree_stream": "BLOD",
+                        },
+                        progress_file_index_key="last_file_index_blod",
+                        dump_file=dump_blod,
+                    )
                 )
+        except Exception:
+            has_read_error = True
+            logger.error(
+                "データ読み込みエラーが発生しました(phase=pedigree, データ種別=BLOD)",
+                exc_info=True,
             )
         progress_runs = load_progress()
         record_count_by_spec = (
@@ -228,25 +236,32 @@ def load_pedigree_phase(
             bldn_result.read_count,
         )
         logger.info("  → レコード種別 HN → breeding_horses")
-        if config.read_and_save_data:
-            config.read_and_save_data(
-                ReadAndSaveOptions(
-                    readcount=bldn_result.read_count,
-                    courses=config.courses,
-                    phase="pedigree",
-                    current_dataspec="BLDN",
-                    resume_from_file_index=resume_bldn,
-                    progress_key=progress_key,
-                    progress_run_info={
-                        "start_date": str(config.start_date),
-                        "end_date": str(config.end_date),
-                        "phase": "pedigree",
-                        "use_setup": config.use_setup,
-                        "pedigree_stream": "BLDN",
-                    },
-                    progress_file_index_key="last_file_index_bldn",
-                    dump_file=dump_bldn,
+        try:
+            if config.read_and_save_data:
+                config.read_and_save_data(
+                    ReadAndSaveOptions(
+                        readcount=bldn_result.read_count,
+                        courses=config.courses,
+                        phase="pedigree",
+                        current_dataspec="BLDN",
+                        resume_from_file_index=resume_bldn,
+                        progress_key=progress_key,
+                        progress_run_info={
+                            "start_date": str(config.start_date),
+                            "end_date": str(config.end_date),
+                            "phase": "pedigree",
+                            "use_setup": config.use_setup,
+                            "pedigree_stream": "BLDN",
+                        },
+                        progress_file_index_key="last_file_index_bldn",
+                        dump_file=dump_bldn,
+                    )
                 )
+        except Exception:
+            has_read_error = True
+            logger.error(
+                "データ読み込みエラーが発生しました(phase=pedigree, データ種別=BLDN)",
+                exc_info=True,
             )
         progress_runs = load_progress()
         record_count_by_spec = (
@@ -259,10 +274,16 @@ def load_pedigree_phase(
         )
     cleanup_dump(dump_bldn)
 
-    # pedigree は常に etl_watermarks を更新（次回以降の差分取得用）
-    with config.engine.begin() as conn:
-        set_etl_watermark(conn, "pedigree", datetime.now(timezone.utc))
-    logger.debug("etl_watermarks(phase=pedigree)を更新しました")
+    # 読み込みエラーが発生した場合はウォーターマークを更新しない
+    if has_read_error:
+        logger.warning(
+            "読み込みエラーが発生したため etl_watermarks(phase=pedigree) を更新しない"
+            "（次回実行時に再取得される）"
+        )
+    else:
+        with config.engine.begin() as conn:
+            set_etl_watermark(conn, "pedigree", datetime.now(timezone.utc))
+        logger.debug("etl_watermarks(phase=pedigree)を更新しました")
 
     elapsed = time.monotonic() - started_at
     return emit_phase_metrics(

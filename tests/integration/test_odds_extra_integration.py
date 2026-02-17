@@ -7,7 +7,6 @@ import json
 import pytest
 from sqlalchemy import text
 
-from jvstable.infra.database import init_database_schema
 from jvstable.loaders.courses import upsert_course_records_batch
 
 from .conftest import seed_race, seed_race_entry, truncate_core
@@ -56,7 +55,6 @@ def _setup_race_with_entries(conn, num_entries: int = 3) -> None:
 @pytest.mark.integration
 def test_o5_trio_odds_insert(db_engine, odds_mod) -> None:
     """O5: 3連複オッズを odds に INSERT できること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         _setup_race_with_entries(conn)
 
@@ -93,7 +91,6 @@ def test_o5_trio_odds_insert(db_engine, odds_mod) -> None:
 @pytest.mark.integration
 def test_o5_trio_odds_upsert(db_engine, odds_mod) -> None:
     """O5: 同一組合せの3連複オッズが UPSERT で上書きされること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         _setup_race_with_entries(conn)
 
@@ -158,7 +155,6 @@ def test_o5_trio_odds_upsert(db_engine, odds_mod) -> None:
 @pytest.mark.integration
 def test_o6_trifecta_odds_insert(db_engine, odds_mod) -> None:
     """O6: 3連単オッズを odds に INSERT できること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         _setup_race_with_entries(conn)
 
@@ -194,7 +190,6 @@ def test_o6_trifecta_odds_insert(db_engine, odds_mod) -> None:
 @pytest.mark.integration
 def test_o6_trifecta_odds_upsert(db_engine, odds_mod) -> None:
     """O6: 同一組合せの3連単オッズが UPSERT で上書きされること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         _setup_race_with_entries(conn)
 
@@ -257,7 +252,6 @@ def test_o6_trifecta_odds_upsert(db_engine, odds_mod) -> None:
 @pytest.mark.integration
 def test_h1_ticket_pools_update(db_engine, odds_mod) -> None:
     """H1: 券種別プール合計が races.post_ticket_pools に JSONB マージで保存されること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         _setup_race_with_entries(conn)
 
@@ -282,7 +276,6 @@ def test_h1_ticket_pools_update(db_engine, odds_mod) -> None:
 @pytest.mark.integration
 def test_h1_ticket_pools_merge(db_engine, odds_mod) -> None:
     """H1: 2回呼び出すと JSONB マージで合算されること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         _setup_race_with_entries(conn)
 
@@ -321,7 +314,6 @@ def test_h1_ticket_pools_merge(db_engine, odds_mod) -> None:
 @pytest.mark.integration
 def test_h6_trifecta_pool_update(db_engine, odds_mod) -> None:
     """H6: trifecta プール合計が post_ticket_pools に保存されること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         _setup_race_with_entries(conn)
 
@@ -344,7 +336,6 @@ def test_h6_trifecta_pool_update(db_engine, odds_mod) -> None:
 @pytest.mark.integration
 def test_h6_trifecta_pool_merge_with_h1(db_engine, odds_mod) -> None:
     """H6: H1 で設定済みのプールに trifecta が追加マージされること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         _setup_race_with_entries(conn)
 
@@ -383,7 +374,6 @@ def test_h6_trifecta_pool_merge_with_h1(db_engine, odds_mod) -> None:
 @pytest.mark.integration
 def test_rc_course_record_insert(db_engine) -> None:
     """RC: コースレコードを course_records に INSERT できること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         conn.execute(text("TRUNCATE course_records RESTART IDENTITY CASCADE"))
 
@@ -418,7 +408,6 @@ def test_rc_course_record_insert(db_engine) -> None:
 @pytest.mark.integration
 def test_rc_course_record_upsert(db_engine) -> None:
     """RC: 同一キーのコースレコードが UPSERT で上書きされること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         conn.execute(text("TRUNCATE course_records RESTART IDENTITY CASCADE"))
 
@@ -472,7 +461,6 @@ def test_rc_course_record_upsert(db_engine) -> None:
 @pytest.mark.integration
 def test_rc_course_record_multiple(db_engine) -> None:
     """RC: 複数コースレコードをバッチで INSERT できること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         conn.execute(text("TRUNCATE course_records RESTART IDENTITY CASCADE"))
 
@@ -517,7 +505,6 @@ def test_rc_course_record_multiple(db_engine) -> None:
 @pytest.mark.integration
 def test_jg_exclusion_updates_race_entry(db_engine) -> None:
     """JG: 除外情報が race_entries に反映されること（直接SQL）."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         _setup_race_with_entries(conn)
 
@@ -552,7 +539,6 @@ def test_jg_exclusion_updates_race_entry(db_engine) -> None:
 @pytest.mark.integration
 def test_jg_exclusion_only_target_horse(db_engine) -> None:
     """JG: 除外は対象馬のみに適用され、他の馬には影響しないこと."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         _setup_race_with_entries(conn, num_entries=3)
 
@@ -591,7 +577,6 @@ def test_jg_exclusion_only_target_horse(db_engine) -> None:
 @pytest.mark.integration
 def test_jg_exclusion_multiple_entries(db_engine) -> None:
     """JG: 複数馬を順番に除外できること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         _setup_race_with_entries(conn, num_entries=3)
 

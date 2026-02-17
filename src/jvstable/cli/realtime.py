@@ -1228,7 +1228,9 @@ def should_fetch(start_time: datetime, now: datetime) -> str | None:
 
     # start_time が time型の場合は datetime に変換
     if not isinstance(start_time, datetime):
-        start_time = datetime.combine(now.date(), start_time)
+        start_time = datetime.combine(now.date(), start_time, tzinfo=_JST)
+    elif start_time.tzinfo is None:
+        start_time = start_time.replace(tzinfo=_JST)
 
     diff = (start_time - now).total_seconds() / 60
 
@@ -1554,9 +1556,13 @@ def run_polling_loop(
                     if start_time is None:
                         continue
 
-                    # datetime型に変換
+                    # datetime型に変換（JST aware にする）
                     if not isinstance(start_time, datetime):
-                        start_time = datetime.combine(target_date, start_time)
+                        start_time = datetime.combine(
+                            target_date, start_time, tzinfo=_JST
+                        )
+                    elif start_time.tzinfo is None:
+                        start_time = start_time.replace(tzinfo=_JST)
 
                     fetch_type = should_fetch(start_time, now)
 

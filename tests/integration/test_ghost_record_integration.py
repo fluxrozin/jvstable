@@ -8,7 +8,6 @@ import pytest
 from sqlalchemy import text
 
 from jvstable.data_loader import DataLoader
-from jvstable.infra.database import init_database_schema
 from tests.helpers import build_ra_fixture, build_se_fixture, make_mock_api
 
 
@@ -20,8 +19,6 @@ def test_ghost_record_created_when_master_not_exists(db_engine) -> None:
     acceptance-checklist 4.3: SE の horse_cd が horses にないとき、
     ゴーストレコードが作成され、FK エラーで停止しないこと。
     """
-    init_database_schema(db_engine)
-
     # 結合テスト用にクリーンな状態にする
     with db_engine.connect() as conn:
         conn.execute(
@@ -88,8 +85,6 @@ def test_stub_overwritten_by_real_master_data(db_engine) -> None:
     acceptance-checklist 7.3: UPSERT により is_stub=FALSE に更新され、
     正規データで上書きされること。
     """
-    init_database_schema(db_engine)
-
     with db_engine.begin() as conn:
         conn.execute(
             text(

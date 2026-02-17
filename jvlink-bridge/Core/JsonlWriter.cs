@@ -100,6 +100,14 @@ internal sealed class JsonlWriter : IDisposable
         _output.Flush();
     }
 
+    /// <summary>エラー行を書き出す（JVRead エラー時に EOF の代わりに使用）.</summary>
+    /// <param name="rc">JVRead が返したエラーコード（負の値）.</param>
+    public void WriteError(int rc)
+    {
+        _output.WriteLine($"{{\"rc\":{rc}}}");
+        _output.Flush();
+    }
+
     /// <summary>バッファをフラッシュしてファイルを閉じる.</summary>
     public void FlushAndClose()
     {

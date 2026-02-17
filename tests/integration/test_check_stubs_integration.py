@@ -7,7 +7,6 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import text
 
-from jvstable.infra.database import init_database_schema
 from jvstable.orchestration.check_stubs import run_check_stubs
 
 
@@ -19,8 +18,6 @@ def test_check_stubs_detects_old_stub_records(db_engine) -> None:
     acceptance-checklist 9.3: check-stubs を実行すると、7 日以上
     is_stub=TRUE のレコードがテーブル別・件数付きで表示されること。
     """
-    init_database_schema(db_engine)
-
     with db_engine.begin() as conn:
         conn.execute(
             text(
@@ -81,8 +78,6 @@ def test_check_stubs_ignores_recent_stubs(db_engine) -> None:
 
     新しく作成されたゴーストレコードは残留ゴーストとして扱わない。
     """
-    init_database_schema(db_engine)
-
     with db_engine.begin() as conn:
         conn.execute(
             text(
@@ -108,8 +103,6 @@ def test_check_stubs_ignores_non_stub_records(db_engine) -> None:
     """
     is_stub=FALSE のレコードは検出されないこと.
     """
-    init_database_schema(db_engine)
-
     with db_engine.begin() as conn:
         conn.execute(
             text(

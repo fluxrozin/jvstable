@@ -8,7 +8,6 @@ import pytest
 from sqlalchemy import text
 
 from jvstable.data_loader import DataLoader
-from jvstable.infra.database import init_database_schema
 from tests.helpers import build_ra_fixture, build_se_fixture, make_mock_api
 
 
@@ -18,9 +17,8 @@ def test_load_race_data_ra_se_saves_races_and_race_entries(db_engine) -> None:
     モックで RA+SE を返したとき、races に 1 件・race_entries に 2 件保存されること.
 
     DB は conftest の db_engine（init-db 済みを想定）を使用する。
-    テスト開始前に init_database_schema でクリーンな状態にする。
+    テスト開始前に TRUNCATE でクリーンな状態にする。
     """
-    init_database_schema(db_engine)
     # 結合テスト用にクリーンな状態にする（FK のため race_entries → races → マスタの順）
     with db_engine.connect() as conn:
         conn.execute(

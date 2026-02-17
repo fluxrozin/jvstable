@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text
 
-from jvstable.infra.database import init_database_schema
 from jvstable.loaders.masters import (
     upsert_breeder,
     upsert_horse,
@@ -23,7 +22,6 @@ from jvstable.loaders.masters import (
 @pytest.mark.integration
 def test_upsert_horse_insert_new(db_engine) -> None:
     """UM: 新規 horse を INSERT できること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         conn.execute(
             text(
@@ -60,7 +58,6 @@ def test_upsert_horse_insert_new(db_engine) -> None:
 @pytest.mark.integration
 def test_upsert_horse_upsert_overwrites(db_engine) -> None:
     """UM: 同一 horse_cd で再投入すると上書きされること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         conn.execute(
             text(
@@ -81,7 +78,6 @@ def test_upsert_horse_upsert_overwrites(db_engine) -> None:
 @pytest.mark.integration
 def test_upsert_horse_overwrites_ghost(db_engine) -> None:
     """UM: ゴーストレコード（is_stub=TRUE）を正式データで上書きできること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         conn.execute(
             text(
@@ -117,7 +113,6 @@ def test_upsert_horse_overwrites_ghost(db_engine) -> None:
 @pytest.mark.integration
 def test_upsert_horse_bloodline_denormalized(db_engine) -> None:
     """UM: 3代血統が非正規化カラムに保存されること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         conn.execute(
             text(
@@ -165,7 +160,6 @@ def test_upsert_horse_bloodline_denormalized(db_engine) -> None:
 @pytest.mark.integration
 def test_upsert_jockey_insert_new(db_engine) -> None:
     """KS: 新規 jockey を INSERT できること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         conn.execute(
             text(
@@ -190,7 +184,6 @@ def test_upsert_jockey_insert_new(db_engine) -> None:
 @pytest.mark.integration
 def test_upsert_jockey_upsert_overwrites(db_engine) -> None:
     """KS: 同一 jockey_cd で再投入すると上書きされること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         conn.execute(
             text(
@@ -211,7 +204,6 @@ def test_upsert_jockey_upsert_overwrites(db_engine) -> None:
 @pytest.mark.integration
 def test_upsert_jockey_overwrites_ghost(db_engine) -> None:
     """KS: ゴーストレコードを正式データで上書きできること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         conn.execute(
             text(
@@ -245,7 +237,6 @@ def test_upsert_jockey_overwrites_ghost(db_engine) -> None:
 @pytest.mark.integration
 def test_upsert_trainer_insert_new(db_engine) -> None:
     """CH: 新規 trainer を INSERT できること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         conn.execute(
             text(
@@ -272,7 +263,6 @@ def test_upsert_trainer_insert_new(db_engine) -> None:
 @pytest.mark.integration
 def test_upsert_trainer_upsert_overwrites(db_engine) -> None:
     """CH: 同一 trainer_cd で再投入すると上書きされること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         conn.execute(
             text(
@@ -293,7 +283,6 @@ def test_upsert_trainer_upsert_overwrites(db_engine) -> None:
 @pytest.mark.integration
 def test_upsert_trainer_overwrites_ghost(db_engine) -> None:
     """CH: ゴーストレコードを正式データで上書きできること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         conn.execute(
             text(
@@ -329,7 +318,6 @@ def test_upsert_trainer_overwrites_ghost(db_engine) -> None:
 @pytest.mark.integration
 def test_upsert_breeder_insert_new(db_engine) -> None:
     """BN: 新規 breeder を INSERT できること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         conn.execute(
             text(
@@ -356,7 +344,6 @@ def test_upsert_breeder_insert_new(db_engine) -> None:
 @pytest.mark.integration
 def test_upsert_breeder_upsert_overwrites(db_engine) -> None:
     """BN: 同一 breeder_cd で再投入すると上書きされること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         conn.execute(
             text(
@@ -382,7 +369,6 @@ def test_upsert_breeder_upsert_overwrites(db_engine) -> None:
 @pytest.mark.integration
 def test_upsert_owner_insert_new(db_engine) -> None:
     """BR: 新規 owner を INSERT できること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         conn.execute(
             text(
@@ -407,7 +393,6 @@ def test_upsert_owner_insert_new(db_engine) -> None:
 @pytest.mark.integration
 def test_upsert_owner_upsert_overwrites(db_engine) -> None:
     """BR: 同一 owner_cd で再投入すると上書きされること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         conn.execute(
             text(

@@ -8,7 +8,6 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text
 
-from jvstable.infra.database import init_database_schema
 from jvstable.loaders.courses import upsert_course
 from jvstable.loaders.masters import upsert_horse
 from jvstable.loaders.races.core import flush_race_and_entries
@@ -119,7 +118,6 @@ def _build_cs_bytes(
 @pytest.mark.integration
 def test_e2e_ra_se_to_races_and_entries(db_engine) -> None:
     """RA + SE バイト列をパースし、flush_race_and_entries で DB に保存できること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         truncate_core(conn)
 
@@ -162,7 +160,6 @@ def test_e2e_ra_se_to_races_and_entries(db_engine) -> None:
 @pytest.mark.integration
 def test_e2e_ra_se_upsert_idempotent(db_engine) -> None:
     """RA + SE を2回投入しても重複しないこと（UPSERT 冪等性）."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         truncate_core(conn)
 
@@ -208,7 +205,6 @@ def test_e2e_ra_se_upsert_idempotent(db_engine) -> None:
 @pytest.mark.integration
 def test_e2e_um_horse_parsed_to_db(db_engine) -> None:
     """UM のパース結果を upsert_horse で DB に保存できること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         truncate_core(conn)
 
@@ -248,7 +244,6 @@ def test_e2e_um_horse_parsed_to_db(db_engine) -> None:
 @pytest.mark.integration
 def test_e2e_um_ghost_then_real(db_engine) -> None:
     """UM: ゴースト→正式データの上書きフローを E2E で検証."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         truncate_core(conn)
 
@@ -291,7 +286,6 @@ def test_e2e_um_ghost_then_real(db_engine) -> None:
 @pytest.mark.integration
 def test_e2e_cs_to_courses(db_engine) -> None:
     """CS バイト列をパースし、upsert_course で DB に保存できること."""
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         conn.execute(text("TRUNCATE courses RESTART IDENTITY CASCADE"))
 
@@ -326,7 +320,6 @@ def test_e2e_dm_mining_to_db(db_engine) -> None:
     """DM: パース結果 dict を upsert_dm_mining_predictions_batch で DB に保存できること."""
     from jvstable.loaders.mining import upsert_dm_mining_predictions_batch
 
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         truncate_core(conn)
         conn.execute(text("TRUNCATE dm_mining_predictions RESTART IDENTITY CASCADE"))
@@ -376,7 +369,6 @@ def test_e2e_tm_mining_to_db(db_engine) -> None:
     """TM: パース結果 dict を upsert_tm_mining_predictions_batch で DB に保存できること."""
     from jvstable.loaders.mining import upsert_tm_mining_predictions_batch
 
-    init_database_schema(db_engine)
     with db_engine.begin() as conn:
         truncate_core(conn)
         conn.execute(text("TRUNCATE tm_mining_predictions RESTART IDENTITY CASCADE"))

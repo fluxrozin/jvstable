@@ -8,7 +8,6 @@ import pytest
 from sqlalchemy import text
 
 from jvstable.data_loader import DataLoader
-from jvstable.infra.database import init_database_schema
 from tests.helpers import build_ra_fixture, build_se_fixture, make_mock_api
 
 
@@ -20,8 +19,6 @@ def test_upsert_same_race_does_not_duplicate(db_engine) -> None:
     acceptance-checklist 2.3: 同一レースを再実行する → 重複なく UPSERT され、
     データが二重にならないこと。
     """
-    init_database_schema(db_engine)
-
     with db_engine.connect() as conn:
         conn.execute(
             text(
@@ -82,8 +79,6 @@ def test_race_id_format_is_12_chars(db_engine) -> None:
 
     acceptance-checklist 2.2: 正しい形式で保存されていること。
     """
-    init_database_schema(db_engine)
-
     with db_engine.connect() as conn:
         conn.execute(
             text(
@@ -118,8 +113,6 @@ def test_horse_number_unique_within_race(db_engine) -> None:
 
     acceptance-checklist 3.2: 重複なく保存されていること。
     """
-    init_database_schema(db_engine)
-
     with db_engine.connect() as conn:
         conn.execute(
             text(
