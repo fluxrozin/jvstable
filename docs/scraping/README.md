@@ -191,7 +191,7 @@ https://jiro8.sakura.ne.jp/index.php?code={nishida_race_id}
 - **CI では実サイトに接続しない** — モックと fixture を使用する
 - 実サイトへのテストは手動または専用環境で実施する
 - テスト fixture は `tests/fixtures/scraping/` に HTML ファイルを配置する
-- スクレイピング関連のテストは `@pytest.mark.scraping` を付与する
+- スクレイピング関連のテストには `@pytest.mark.integration` を付与する（`pyproject.toml` の `markers` に登録されているマーカーを使用する）
 
 ---
 

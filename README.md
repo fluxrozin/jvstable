@@ -50,6 +50,8 @@ CLI は `uv run jvstable <command>` で実行する（`uv run python -m jvstable
 |----------|------|
 | `init-db` | スキーマ初期化 + code_masters シード投入。`--no-seed-code-masters` でシード省略、`--no-recreate-database` で DB 再作成を回避、`-y` で確認スキップ |
 | `load-data` | JV-Link 経由で指定期間のデータ取得（Windows 専用）。`--phase` で段階指定（masters / pedigree / races / stats / odds / mining）、`--setup` で初回構築用、`--force` で完了済みフェーズを再実行 |
+| `load-timeseries-odds` | 過去の時系列オッズ（0B41）を日付範囲で一括取得し odds_win_history に保存（Windows 専用）。`--with-anomaly` で異常検知も同時算出、`--force` で再取得、`--interval` で取得間隔指定 |
+| `compute-anomaly` | DB 上の odds_win_history から異常検知特徴量（8 特徴量）を再算出（JV-Link 不要）。`--race-id` で特定レース指定 |
 | `realtime` | 開催当日の速報データ取得（Windows 専用）。`--once` でポーリングせず 1 回実行、`--race-id` で特定レースを指定 |
 | `scrape` | Web スクレイピング（Docker コンテナ内で実行推奨）。`--source` で対象指定（netkeiba / keibabook / nishida / all）、`--skip-vpn` / `--no-headless` でローカル開発用 |
 

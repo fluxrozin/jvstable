@@ -475,7 +475,9 @@ SELECT partman.create_parent(
 );
 ```
 
-### 結合VIEW
+### 結合VIEW（未実装）
+
+以下のビューは設計案であり、`schemas/views.sql` には未定義である。必要に応じて実装する。
 
 ```sql
 CREATE VIEW v_race_entries_full AS

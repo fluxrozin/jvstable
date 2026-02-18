@@ -6,12 +6,13 @@ JVStable の Docker サービス構成を説明する。正本は `docker-compos
 
 ## 1. サービス一覧
 
-| サービス  | イメージ                                   | コンテナ名          | 用途                           |
-| --------- | ------------------------------------------ | ------------------- | ------------------------------ |
-| `db`      | `jvstable-postgres:18.2`（カスタムビルド） | `jvstable-postgres` | PostgreSQL 18 データベース     |
-| `backups` | `prodrigestivill/postgres-backup-local:18` | `jvstable-backups`  | pg_dump による定期バックアップ |
-| `pgadmin` | `dpage/pgadmin4:latest`                    | `jvstable-pgadmin`  | pgAdmin 管理 UI                |
-| `scraper` | カスタムビルド（`Dockerfile.scraper`）     | `jvstable-scraper`  | NordVPN 経由のスクレイピング   |
+| サービス      | イメージ                                     | コンテナ名              | 用途                                         |
+| ------------- | -------------------------------------------- | ----------------------- | -------------------------------------------- |
+| `db`          | `jvstable-postgres:18.2`（カスタムビルド）   | `jvstable-postgres`     | PostgreSQL 18 データベース                   |
+| `backups`     | `prodrigestivill/postgres-backup-local:18`   | `jvstable-backups`      | pg_dump による定期バックアップ               |
+| `pgadmin`     | `dpage/pgadmin4:latest`                      | `jvstable-pgadmin`      | pgAdmin 管理 UI                              |
+| `ml-pipeline` | カスタムビルド（`Dockerfile.ml-pipeline`）   | `jvstable-ml-pipeline`  | ML パイプライン（コメント抽出・構造化・埋込）|
+| `scraper`     | カスタムビルド（`Dockerfile.scraper`）       | `jvstable-scraper`      | NordVPN 経由のスクレイピング                 |
 
 ---
 
@@ -138,7 +139,33 @@ pgadmin_data:/var/lib/pgadmin  # Docker named volume
 
 ---
 
-## 5. scraper サービス
+## 5. ml-pipeline サービス
+
+コメントの抽出・LLM 構造化・ベクトル化を実行するコンテナである。`db` サービスに依存する。
+
+### 5.1 構成
+
+- **ビルド**: `Dockerfile.ml-pipeline`
+- **再起動**: `no`（手動実行または NAS タスクスケジューラで起動）
+
+### 5.2 実行
+
+```powershell
+# コメント抽出
+docker compose run --rm ml-pipeline extract-comments
+
+# LLM 構造化
+docker compose run --rm ml-pipeline analyze-comments
+
+# ベクトル化
+docker compose run --rm ml-pipeline embed-comments
+```
+
+詳細は [commands.md](commands.md) の各コマンド説明を参照する。
+
+---
+
+## 6. scraper サービス
 
 NordVPN 経由でスクレイピングを行う Docker コンテナである。
 
@@ -179,7 +206,7 @@ docker-compose run --rm scraper bash
 
 ---
 
-## 6. docker-compose.override.yml（開発用）
+## 7. docker-compose.override.yml（開発用）
 
 `docker-compose.override.yml` は開発時に自動マージされ、以下を追加する。
 
@@ -194,7 +221,7 @@ docker-compose run --rm scraper bash
 
 ---
 
-## 7. 起動コマンド
+## 8. 起動コマンド
 
 ```powershell
 # 全サービス起動
@@ -215,7 +242,7 @@ docker-compose down
 
 ---
 
-## 8. NAS 上で運用する場合
+## 9. NAS 上で運用する場合
 
 Synology NAS 等で PostgreSQL を動かし、Windows の JVStable からネットワーク経由で接続する構成。
 
@@ -229,7 +256,7 @@ docker-compose up -d
 
 ---
 
-## 9. 接続確認
+## 10. 接続確認
 
 ```powershell
 # psql で接続
@@ -241,7 +268,7 @@ docker-compose config
 
 ---
 
-## 10. 関連ドキュメント
+## 11. 関連ドキュメント
 
 - 初回セットアップ: [setup.md](setup.md)
 - バックアップ・リカバリ: [backup.md](backup.md)

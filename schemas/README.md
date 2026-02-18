@@ -7,9 +7,9 @@ jvstable のデータベーススキーマ定義・インデックス・ビュ�
 | ファイル | 内容 | 正本 |
 |----------|------|------|
 | `init.sql` | テーブル・制約・トリガー・ストアドプロシージャの DDL | [docs/database](../docs/database/) 設計書 |
-| `indexes.sql` | 検索用インデックス定義（`init.sql` には含めない） | [21-indexes.md](../docs/database/21-indexes.md) |
-| `views.sql` | 分析用 VIEW・マテリアライズドビュー・統計プロシージャ | [30-views-analysis.md](../docs/database/30-views-analysis.md), [31-views-graph.md](../docs/database/31-views-graph.md) |
-| `seeds/code_masters.sql` | コードマスター初期データ（ON CONFLICT で冪等） | [90-code-reference.md](../docs/database/90-code-reference.md) |
+| `indexes.sql` | 検索用インデックス定義（`init.sql` には含めない） | [indexes.md](../docs/database/indexes.md) |
+| `views.sql` | 分析用 VIEW・マテリアライズドビュー・統計プロシージャ | [views.md](../docs/database/views.md), [views-graph.md](../docs/database/views-graph.md) |
+| `seeds/code_masters.sql` | コードマスター初期データ（ON CONFLICT で冪等） | [codes.md](../docs/reference/codes.md) |
 | `jsonb/*.schema.json` | JSONB フィールドの構造定義（JSON Schema） | JV-Data 仕様 |
 
 ---
@@ -22,11 +22,11 @@ jvstable のデータベーススキーマ定義・インデックス・ビュ�
 
 | 設計書 | 対象テーブル |
 |--------|------------|
-| [10-tables-master.md](../docs/database/10-tables-master.md) | horses, jockeys, trainers, breeders, owners, courses, course_records, code_masters |
-| [11-tables-races.md](../docs/database/11-tables-races.md) | races, race_entries, race_entries_extra, race_events, race_entry_snapshots |
-| [12-tables-odds.md](../docs/database/12-tables-odds.md) | odds, odds_win_history, payouts |
-| [13-tables-auxiliary.md](../docs/database/13-tables-auxiliary.md) | training_records, pedigree_closure, breeding_horses, error_logs, audit_logs, dm_mining_predictions, tm_mining_predictions, etl_watermarks |
-| [14-partitions.md](../docs/database/14-partitions.md) | パーティション設計（race_entries, odds, odds_win_history, training_records, race_events, race_entry_snapshots） |
+| [tables-master.md](../docs/database/tables-master.md) | horses, jockeys, trainers, breeders, owners, courses, course_records, code_masters |
+| [tables-races.md](../docs/database/tables-races.md) | races, race_entries, race_entries_extra, race_events, race_entry_snapshots |
+| [tables-odds.md](../docs/database/tables-odds.md) | odds, odds_win_history, payouts |
+| [tables-auxiliary.md](../docs/database/tables-auxiliary.md) | training_records, pedigree_closure, breeding_horses, error_logs, audit_logs, dm_mining_predictions, tm_mining_predictions, etl_watermarks, race_entry_stats, race_comments_features, race_comments_embeddings |
+| [partitions.md](../docs/database/partitions.md) | パーティション設計（race_entries, race_entries_extra, odds, odds_win_history, payouts, training_records, race_events, race_entry_snapshots, race_entry_stats, race_comments_features） |
 
 ### 含まれるもの
 
@@ -84,29 +84,91 @@ psql -f schemas/views.sql
 
 ### 含まれるビュー・MV
 
-| 種別 | 名前 | 用途 |
-|------|------|------|
-| VIEW | `v_race_entries_valid` | 正常出走のみ（exception_cd='0'）をフィルタ |
-| VIEW | `v_horse_previous_races` | 前走データ取得用（ML 学習データ作成向け） |
-| VIEW | `v_race_entries_with_pedigree` | 出馬表＋3 代血統データ統合 |
-| VIEW | `v_horse_race_sequence` | Deep Learning 用時系列 JSON 配列 |
-| VIEW | `v_graph_pedigree_edges` | GNN 用血統グラフエッジリスト |
-| VIEW | `v_graph_human_edges` | GNN 用人脈グラフエッジリスト |
-| VIEW | `v_graph_hetero_edges` | GNN 用異質グラフエッジリスト |
-| VIEW | `v_graph_competition_edges` | GNN 用対戦関係グラフエッジリスト |
-| MV | `mv_ml_features` | ML 用フラットビュー（JSONB・配列を数値展開） |
-| MV | `mv_horse_statistics` | 馬別統計（勝率・連対率・複勝率） |
-| MV | `mv_jockey_statistics` | 騎手別統計 |
-| MV | `mv_trainer_statistics` | 調教師別統計 |
-| MV | `mv_jockey_trainer_statistics` | 騎手×調教師コンビ統計 |
-| MV | `mv_jockey_course_statistics` | 騎手別コース成績 |
-| MV | `mv_jockey_statistics_period` | 騎手期間別統計（30/90/365日） |
-| MV | `mv_broodmare_sire_statistics` | 母父（BMS）成績統計 |
-| PROC | `refresh_all_statistics()` | 上記 MV を一括 CONCURRENTLY 更新 |
+#### 分析用 VIEW
+
+| 名前 | 用途 |
+|------|------|
+| `v_race_entries_valid` | 正常出走のみ（exception_cd='0'）をフィルタ |
+| `v_horse_previous_races` | 前走データ取得用（ML 学習データ作成向け） |
+| `v_race_entries_with_pedigree` | 出馬表＋3 代血統データ統合 |
+| `v_horse_race_sequence` | Deep Learning 用時系列 JSON 配列 |
+| `v_race_external_ids` | 外部サイト用レースID変換 |
+
+#### GNN 用 VIEW
+
+| 名前 | 用途 |
+|------|------|
+| `v_graph_pedigree_edges` | 血統グラフエッジリスト |
+| `v_graph_human_edges` | 人脈グラフエッジリスト |
+| `v_graph_hetero_edges` | 異質グラフエッジリスト |
+| `v_graph_competition_edges` | 対戦関係グラフエッジリスト |
+
+#### ML 用 VIEW
+
+| 名前 | 用途 |
+|------|------|
+| `v_ml_features` | ML 特徴量ビュー（中間層） |
+| `v_ml_train_dataset` | ML 学習用データセット（最終層） |
+
+#### バックテスト用 VIEW
+
+| 名前 | 用途 |
+|------|------|
+| `v_entry_stats_decoded` | 出走時点統計のデコード |
+| `v_entry_course_stats` | 出走時点コース別統計 |
+| `v_condition_match_stats` | 条件適性統計 |
+| `v_previous_race_ranked` | 前走ランキング |
+| `v_odds_with_zone` | オッズ帯域付与 |
+| `v_race_field_summary` | 出走頭数サマリ |
+| `v_backtest_base` | バックテストベース |
+
+#### 統計 MV
+
+| 名前 | 用途 |
+|------|------|
+| `mv_ml_features` | ML 用フラットビュー（JSONB・配列を数値展開） |
+| `mv_horse_statistics` | 馬別統計（勝率・連対率・複勝率） |
+| `mv_jockey_statistics` | 騎手別統計 |
+| `mv_trainer_statistics` | 調教師別統計 |
+| `mv_jockey_trainer_statistics` | 騎手×調教師コンビ統計 |
+| `mv_jockey_course_statistics` | 騎手別コース成績 |
+| `mv_broodmare_sire_statistics` | 母父（BMS）成績統計 |
+| `mv_sire_statistics` | 種牡馬別統計 |
+| `mv_horse_course_statistics` | 馬別コース成績統計 |
+| `mv_trainer_course_statistics` | 調教師別コース成績統計 |
+| `mv_sire_course_statistics` | 種牡馬別コース成績統計 |
+
+#### バックテスト用 MV
+
+| 名前 | 用途 |
+|------|------|
+| `mv_payout_normalized` | 正規化払戻 |
+| `mv_multi_race_trends` | 複数レーストレンド |
+| `mv_price_drift` | オッズドリフト |
+| `mv_backtest_feature_vector` | バックテスト特徴量ベクトル |
+
+#### ヘルパー関数
+
+| 名前 | 用途 |
+|------|------|
+| `fn_horse_recent_stats` | 馬の直近N走統計 |
+| `fn_jockey_recent_stats` | 騎手の直近N走統計 |
+| `safe_rate` | ゼロ除算安全な比率計算 |
+| `jsonb_finish_total_starts` | JSONB 着回数から総出走数を算出 |
+| `jsonb_finish_wins` | JSONB 着回数から勝利数を算出 |
+| `jsonb_finish_show` | JSONB 着回数から複勝数を算出 |
+
+#### ストアドプロシージャ
+
+| 名前 | 用途 |
+|------|------|
+| `refresh_all_statistics()` | 統計 MV を一括 CONCURRENTLY 更新 |
+| `refresh_backtest_statistics()` | バックテスト用 MV を一括 CONCURRENTLY 更新 |
 
 - ビューはテーブル構造に依存するため、`init-db` 実行後に作成する。
 - データロードのパフォーマンスには影響しないため、データ投入前後どちらでも実行可能。
-- MV の更新: `uv run jvstable refresh-statistics` または `CALL refresh_all_statistics()`。
+- 統計 MV の更新: `uv run jvstable refresh-statistics` または `CALL refresh_all_statistics()`。
+- バックテスト MV の更新: `uv run jvstable refresh-backtest-statistics` または `CALL refresh_backtest_statistics()`。
 
 ---
 
@@ -114,7 +176,7 @@ psql -f schemas/views.sql
 
 | ファイル | 内容 | 正本 |
 |----------|------|------|
-| `seeds/code_masters.sql` | コードマスター初期データ（code_type / code_value / code_name 等） | [90-code-reference.md](../docs/database/90-code-reference.md), [JVData_Specifications_code.csv](../references/JVData_Specifications_code.csv) |
+| `seeds/code_masters.sql` | コードマスター初期データ（code_type / code_value / code_name 等） | [codes.md](../docs/reference/codes.md), [JVData_Specifications_code.csv](../references/JVData_Specifications_code.csv) |
 
 - `init-db` はデフォルトで code_masters シードを投入する（`--no-seed-code-masters` で抑止可能）。
 - 単体で投入・更新する場合: `uv run jvstable seed-code-masters` または `psql -f schemas/seeds/code_masters.sql`（ON CONFLICT で冪等）。
@@ -127,7 +189,7 @@ psql -f schemas/views.sql
 
 - 新規環境: `init-db`（`init.sql`）でスキーマを作成し、`alembic stamp head` で Alembic と同期する。
 - 既存 DB: `alembic upgrade head` で ALTER TABLE 等を適用する。
-- 手順の詳細: [04-migration.md](../docs/app/operations/04-migration.md)
+- 手順の詳細: [migration.md](../docs/operations/migration.md)
 
 ---
 
@@ -247,10 +309,13 @@ psql -f schemas/views.sql
 | `apply-indexes` | `indexes.sql` を実行しインデックスを作成する |
 | `apply-views` | `views.sql` を実行しビュー・MV を作成する |
 | `seed-code-masters` | code_masters にシードデータを投入する |
+| `seed-courses` | CSV から courses テーブルに手入力データ（直線距離・高低差等）を投入する |
 | `refresh-statistics` | 統計 MV を一括更新する |
+| `refresh-backtest-statistics` | バックテスト用 MV を一括更新する |
 | `refresh-pedigree [N]` | pedigree_closure を再構築する（N=3,4,5 世代） |
 | `refresh-training-race-ids` | training_records.race_id を推定更新する |
 | `refresh-derived` | 派生カラム（interval_days, post_speed_figure 等）を更新する |
+| `link-postponed` | 順延レースの postponed_to_date / original_date を一括設定する |
 | `check-stubs` | 残留ゴースト（7 日以上 is_stub=TRUE）を検知する |
 | `check-integrity` | DB 内部の整合性チェックを実行する |
 
@@ -259,6 +324,6 @@ psql -f schemas/views.sql
 ## 参考
 
 - [docs/database/](../docs/database/): データベース設計書（正本）
-- [docs/app/operations/04-migration.md](../docs/app/operations/04-migration.md): Alembic マイグレーション手順
+- [docs/operations/migration.md](../docs/operations/migration.md): Alembic マイグレーション手順
 - [JSON Schema Specification](https://json-schema.org/)
 - [JV-Data 構造体仕様書](../references/JVData_IF_Specifications.pdf)

@@ -93,14 +93,14 @@ uv run jvstable load-data --start-date YYYY-MM-DD --end-date YYYY-MM-DD
 
 - **PostgreSQL 18+の変更**: PostgreSQL 18以降では、データディレクトリのマウント方法が変更されました。`/var/lib/postgresql/data`ではなく、`/var/lib/postgresql`をマウントする必要があります（PostgreSQLが自動的にサブディレクトリにデータを配置します）
 - Synology NASでは、Btrfsファイルシステムとの互換性の問題により、bind mount（`./pgdata`のような相対パス）が正常に動作しない場合があります
-- **Alpine Linuxベースのイメージ**（`postgres:18.1-alpine`）は、Synology NASのDocker実装と相性が悪く、ボリュームマウントやファイルシステム操作でエラーが発生することがあります
+- **Alpine Linux ベースのイメージ**は Synology NAS の Docker 実装と相性が悪く、ボリュームマウントやファイルシステム操作でエラーが発生することがある。現在は通常版（`postgres:18.2`）ベースのカスタムイメージ（`Dockerfile.postgres`）を使用している
 
 **解決方法**:
 
 `docker-compose.yml`では以下の対策を実施しています：
 
 1. **Named volume**を使用（bind mountの問題を回避）
-2. **Alpine版ではなく通常版**（`postgres:18.1`）を使用（Synology NASとの互換性向上）
+2. **Alpine 版ではなく通常版**（`postgres:18.2` ベースのカスタムイメージ）を使用（Synology NAS との互換性向上）
 3. **PostgreSQL 18+対応**: `/var/lib/postgresql`をマウント（PostgreSQL 18+の新しいデータディレクトリ構造に対応）
 
 Synology NASでは追加の対処が必要な場合があります。
@@ -153,7 +153,7 @@ docker ps -a | grep jvstable-postgres
 Synology NASのDocker実装に問題がある可能性があります。以下の代替方法を試してください：
 
 1. **Synology DSMのDockerアプリケーションから直接作成**:
-   - Dockerアプリケーションの「イメージ」から`postgres:18.1-alpine`を選択
+   - Docker アプリケーションの「イメージ」からカスタムビルドした `jvstable-postgres:18.2` を選択
    - 「コンテナを作成」をクリック
    - 環境変数とポート設定を手動で設定
    - ボリュームは「ボリューム」タブで作成したNamed volumeを使用
@@ -186,82 +186,74 @@ Synology NASのDocker実装に問題がある可能性があります。以下�
 - エラーメッセージ: `initdb: error: invalid locale settings; check LANG and LC_* environment variables`
 - 解決方法: ロケール設定を削除するか、`LC_ALL: C.UTF-8`を設定してください（現在の設定では既に削除されています）
 
-## JRA-VAN APIエラー
+## JRA-VAN API エラー
 
 ### 基本的な確認事項
 
-- **JV-Linkがインストールされているか確認**（JRA-VAN Data Lab. SDKに含まれます）
-- Windows環境で実行しているか確認
-- `pywin32`が正しくインストールされているか確認
+- **JV-Link がインストールされているか確認**（JRA-VAN Data Lab. SDK に含まれる）
+- Windows 環境で実行しているか確認
+- **C# ブリッジ（`jvlink-bridge.exe`）が正しくビルド・配置されているか確認**
 
-### JV-Linkのインストール方法
+> **注意**: Python から COM を直接呼ぶことはない。COM の操作はすべて C# ブリッジ（`jvlink-bridge.exe`）が担当する。`pywin32` は不要である。
 
-JV-LinkはJRA-VAN Data Lab. SDKに含まれるActiveX COMサービスです。
+### JV-Link のインストール方法
 
-1. **JRA-VAN Data Lab. SDKのダウンロード**:
-   - JRA-VANサイトのソフトウェア開発キット(ＳＤＫ)提供コーナーからSDKをダウンロード
+JV-Link は JRA-VAN Data Lab. SDK に含まれる ActiveX COM サービスである。
+
+1. **JRA-VAN Data Lab. SDK のダウンロード**:
+   - JRA-VAN サイトのソフトウェア開発キット(SDK)提供コーナーからダウンロード
    - URL: <https://jra-van.jp/dlb/sdv/sdk.html>
 
-2. **JV-Linkのインストール**:
-   - SDKに含まれる `ＪＶ－Ｌｉｎｋ.exe` をダブルクリック
+2. **JV-Link のインストール**:
+   - SDK に含まれる `ＪＶ－Ｌｉｎｋ.exe` をダブルクリック
    - 使用許諾契約に同意し、インストール先を指定
-   - インストールを実行（管理者権限での実行を推奨）
+   - 管理者権限での実行を推奨
 
 3. **インストールの確認**:
    - レジストリエディタで `HKEY_CLASSES_ROOT\JRAVAN.JRAVAN` が存在するか確認
 
-### エラー: `クラス文字列が無効です` (-2147221005)
+### エラー: C# ブリッジが起動しない / COM エラー
 
-**エラーメッセージ**:
+**エラーメッセージの例**:
 
 ```
-pywintypes.com_error: (-2147221005, 'クラス文字列が無効です', None, None)
-RuntimeError: JRA-VAN APIの初期化に失敗しました
+FileNotFoundError: jvlink-bridge.exe not found
+RuntimeError: jvlink-bridge dump exited with code 1
 ```
 
-**原因**:
-JRA-VAN APIのCOMオブジェクトが正しく登録されていない、またはJRA-VAN APIがインストールされていません。
+**原因**: C# ブリッジ（`jvlink-bridge.exe`）が見つからない、またはビルドされていない。
 
 **解決方法**:
 
-1. **JV-Linkのインストール確認**:
-   - JV-Linkが正しくインストールされているか確認してください
-   - JRA-VAN Data Lab. SDKから `ＪＶ－Ｌｉｎｋ.exe` を実行してインストールしてください
-   - SDKは <https://jra-van.jp/dlb/sdv/sdk.html> からダウンロードできます
+1. **C# ブリッジのビルド確認**:
+   - `jvlink-bridge/` ディレクトリで `dotnet build -r win-x86` を実行する
+   - 出力先に `jvlink-bridge.exe` が生成されていることを確認する
 
-2. **管理者権限での再インストール**:
-   - JV-Linkをアンインストールしてから、管理者権限で再インストールしてください
-   - これによりCOMオブジェクトが正しく登録されます
+2. **JV-Link のインストール確認**:
+   - JV-Link が正しくインストールされているか確認する
+   - JRA-VAN Data Lab. SDK から `ＪＶ－Ｌｉｎｋ.exe` を実行してインストールする
 
-3. **COMオブジェクトの登録確認**:
-   - Windowsのレジストリエディタで `HKEY_CLASSES_ROOT\JRAVAN.JRAVAN` が存在するか確認してください
-   - 存在しない場合、JRA-VAN APIの再インストールが必要です
+3. **管理者権限での再インストール**:
+   - JV-Link をアンインストールしてから、管理者権限で再インストールする
+   - COM オブジェクトが正しく登録される
 
-4. **pywin32の再インストール**:
+4. **COM オブジェクトの登録確認**:
+   - レジストリエディタで `HKEY_CLASSES_ROOT\JRAVAN.JRAVAN` が存在するか確認する
+   - 存在しない場合、JV-Link の再インストールが必要である
 
-   ```bash
-   uv run pip uninstall pywin32
-   uv run pip install pywin32
-   ```
+## JV-Link と Python のアーキテクチャ
 
-5. **JV-Linkのバージョン確認**:
-   - 使用しているJV-Linkのバージョンと、コード内のProgID（`JRAVAN.JRAVAN`）が正しいか確認してください
-   - バージョンによってProgIDが異なる場合があります
-   - JV-Linkインターフェース仕様書を参照して、正しいProgIDを確認してください
+JV-Link は 32bit 専用の COM オブジェクトであるが、**Python から直接 COM を呼ぶことはない**。COM 呼び出しは **C# ブリッジ（`jvlink-bridge.exe`、win-x86 ビルド）** が担当し、Python とは JSONL ファイルまたは stdin/stdout の JSON Lines プロトコルで通信する。
 
-## 32bit Python（JV-Link 利用時）
+- **Python**: 64bit 3.13 で問題ない（COM に触らないため）
+- **jvlink-bridge.exe**: 32bit（win-x86）でビルドすること
+- DB のみ利用する処理（例: init-db をリモート DB に対して実行）は OS 非依存であり、Windows 以外でも実行可能である
 
-**エラー**: `JV-Linkは32bit専用のCOMオブジェクトです` または `64bit Pythonからは32bit COMオブジェクトにアクセスできません`
+**C# ブリッジのビルドエラーが出る場合**:
 
-**原因**: JV-Link は 32bit 専用のため、64bit Python からは利用できない。
-
-**対処**:
-
-1. **32bit Python をインストール**: <https://www.python.org/downloads/> から 32bit 版をダウンロード
-2. **仮想環境を 32bit で作成**: `py -3.12-32 -m venv .venv32` のうえ、その環境で `uv sync` を実行
-3. **アーキテクチャ確認**: `python -c "import platform; print(platform.architecture()[0])"` で `32bit` と出ること
-
-DB のみ利用する処理（例: init-db をリモート DB に対して実行）は OS 非依存であり、64bit Python でも可能。
+1. .NET SDK がインストールされているか確認する
+2. `jvlink-bridge/` ディレクトリで `dotnet build -r win-x86` を実行する
+3. 出力先の `jvlink-bridge.exe` がプロジェクトルート直下の `jvlink-bridge/bin/` に配置されていることを確認する
 
 ## load-data 実行時にダイアログが出る（DIFN 取得時）
 
@@ -304,7 +296,7 @@ uv run jvstable load-data --start-date 2025-01-01 --end-date 2025-12-31 --log-fi
 
 **対象**: `races` の `weather_cd_before`, `track_condition_cd_before`, `track_moisture_before` は、JV-Data の **WE（天候馬場状態変更）** レコードで取得可能である。
 
-**現状**: セットアップ取得（DIFN）では WE が含まれず、速報時（RACE ストリーム）のみ取得される。そのため ETL では現状これらの項目は未投入としており、NULL のままである。必要に応じて WE 取得フローを追加し、取得時に `_upsert_race` で `*_before` を投入する拡張が可能である。詳細は [docs/database/43-etl-column-gap.md](docs/database/43-etl-column-gap.md) を参照。
+**現状**: セットアップ取得（DIFN）では WE が含まれず、速報時（RACE ストリーム）のみ取得される。そのため ETL では現状これらの項目は未投入としており、NULL のままである。必要に応じて WE 取得フローを追加し、取得時に `_upsert_race` で `*_before` を投入する拡張が可能である。詳細は [docs/etl/column-gap.md](docs/etl/column-gap.md) を参照。
 
 ## 初回フルロード（5 年分以上）
 
@@ -319,9 +311,9 @@ uv run jvstable load-data --start-date 2025-01-01 --end-date 2025-12-31 --log-fi
 
 ### 所要時間の目安
 
-5 年分の初回フルロードは環境（CPU・ディスク・JV-Link 応答）により異なる。**1 年あたり数時間〜十数時間程度**を想定する。実測値が得られた場合は本項・README または [docs/database/60-capacity-operations.md](docs/database/60-capacity-operations.md) §2.5 に追記する。
+5 年分の初回フルロードは環境（CPU・ディスク・JV-Link 応答）により異なる。**1 年あたり数時間〜十数時間程度**を想定する。実測値が得られた場合は本項・README または [docs/database/capacity.md](docs/database/capacity.md) に追記する。
 
-**計測手順・phase 別の目安**: load-data の所要時間・メモリを手動で計測する手順と、phase 別の目安は [docs/database/60-capacity-operations.md](docs/database/60-capacity-operations.md) §2.5（load-data のパフォーマンス計測）を参照。
+**計測手順・phase 別の目安**: load-data の所要時間・メモリを手動で計測する手順と、phase 別の目安は [docs/database/capacity.md](docs/database/capacity.md)（パフォーマンス計測）を参照。
 
 大量ロード時の高速化（ロード完了後にインデックスを一括作成する手順）は、下記「[初回フルロードが遅い場合（インデックスタイミング）](#初回フルロードが遅い場合インデックスタイミング)」を参照。
 
@@ -335,13 +327,13 @@ uv run jvstable load-data --start-date 2025-01-01 --end-date 2025-12-31 --log-fi
 
 1. `uv run jvstable init-db` … テーブルのみ作成（インデックスは作成しない）
 2. `uv run jvstable load-data --start-date ... --end-date ...` … データ投入
-3. ロード完了後、`psql` で `schemas/indexes.sql` を実行してインデックスを一括作成
+3. ロード完了後、`apply-indexes` でインデックスを一括作成
 
-   ```bash
-   psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -f schemas/indexes.sql
+   ```powershell
+   uv run jvstable apply-indexes
    ```
 
-これだけで数倍速くなる場合がある。詳細は [schemas/README.md](schemas/README.md) を参照。
+これだけで数倍速くなる場合がある。`--setup` フラグで `load-data` を実行した場合は、全フェーズ完了後に `apply-indexes` → `apply-views` が自動実行される。詳細は [schemas/README.md](schemas/README.md) を参照。
 
 ## 処理の中断・ネットワークエラー時の挙動
 
@@ -349,17 +341,17 @@ uv run jvstable load-data --start-date 2025-01-01 --end-date 2025-12-31 --log-fi
 
 **挙動**:
 
-1. **例外の伝播**: レコード読み込み中・DB 保存中の例外（ネットワークエラー、DB エラー、パースエラー等）は捕捉されログ出力されたあと **再スロー** され、プロセスは終了する。
+1. **例外の伝播**: JSONL ファイル読み取り中・DB 保存中の例外（I/O エラー、DB エラー、パースエラー等）は捕捉されログ出力されたあと **再スロー** され、プロセスは終了する。
 2. **部分的なデータが残る**: トランザクションは **1 レース単位**（レース＋出走馬）および **1 件単位**（マスタ・オッズ・払戻・票数）でコミットしているため、**中断時点までにコミット済みのデータは DB に残る**。全体をロールバックする仕様にはなっていない。
-3. **JV-Link のクローズ**: `finally` で `jv_close()` が呼ばれるため、異常終了時でも JV-Link のリソースは解放される。
+3. **C# ブリッジのクリーンアップ**: ダンプモードでは C# プロセスが JVOpen → JVRead → JVClose を一括で完了するため、Python 側の異常終了が JV-Link のリソースリークを起こすことはない。
 
 **例**: 100 レース分処理中に 50 レース目で PostgreSQL が切断された場合 → 49 レース分は登録済み、50 レース目以降は未登録。
 
 ### ネットワークエラーが発生した場合
 
-- **JV-Link（jv_open）**: `jv_open` の戻り値が「一時エラー」とみなされる場合のみ、1s / 2s / 4s 待機後に **最大 3 回まで再試行** する。**例外**（COM エラー・タイムアウト等）が発生した場合は再試行せず、そのまま終了する。
-- **JV-Link（jv_gets）**: ストリーム読み込み中にネットワークエラー等で例外が出た場合、再試行は行わず例外が伝播し、プロセス終了。その時点までにコミット済みのデータは残る。
-- **PostgreSQL**: 接続エラー・タイムアウト等で `conn.execute` が失敗した場合、再試行は行わず例外が伝播。部分的なデータは残る。
+- **ダンプ取得（C# ブリッジ）**: `dump_data()` の戻り値の `return_code` が一時エラー（`< -2`）の場合のみ、1s / 2s / 4s 待機後に **最大 3 回まで再試行** する（`dump_with_retry()`）。COM 例外やタイムアウトが発生した場合は再試行せず、そのまま終了する。
+- **JSONL ファイル読み取り**: ダンプが完了した JSONL ファイルを Python が読み取る方式のため、ストリーム中のネットワークエラーは原則発生しない。ファイル I/O エラー等で例外が出た場合は再試行せず例外が伝播し、プロセス終了する。その時点までにコミット済みのデータは残る。
+- **PostgreSQL**: 接続エラー・タイムアウト等で `conn.execute` が失敗した場合、再試行は行わず例外が伝播する。部分的なデータは残る。
 
 ### 復旧方法
 

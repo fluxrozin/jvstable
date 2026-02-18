@@ -67,14 +67,14 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 | **masters**  | UM, KS, CH, BN, BR, RC                                          | `handle_master_record()`   | `MasterBuffer`                                |
 |  **races**   | RA, SE, CS, HC(skip), WC(skip), DM, TM, YS                      | `handle_race_record()` 等  | `RaceBuffer`, `CoursesBuffer`, `MiningBuffer` |
 |  **stats**   | CK                                                              | `handle_stats_record()`    | `StatsBuffer`                                 |
-|   **odds**   | O1-O4, HR, H1, H6, WH/WE/AV/JC/TC/CC(option=2), DM/TM(option=2) | `handle_odds_record()` 等  | `OddsBuffer`                                  |
+|   **odds**   | O1-O4, HR, H1, DM/TM(option=2)                                   | `handle_odds_record()` 等  | `OddsBuffer`                                  |
 |  **mining**  | DM, TM                                                          | `handle_mining_record()`   | `MiningBuffer`                                |
 | **pedigree** | HN                                                              | `handle_breeding_record()` | `BreedingBuffer`                              |
 
 ### スキップリスト（read_loop.py）
 
 - **phase=races**: O1-O6, HR, H1, H6, WF をスキップ。RACE ストリーム内の CS/HC/WC もスキップ（COMM/SLOP/WOOD/YSCH で取り込むため）
-- **phase=odds**: BR, BN, KS, CH, UM, CS, HC, WC, RA, SE, WF, JG をスキップ
+- **phase=odds**: BR, BN, KS, CH, UM, CS, HC, WC, RA, SE, WF, JG, O5, O6, H6 をスキップ
 - **phase=masters**: UM, KS, CH, BN, BR, RC 以外をスキップ
 - **phase=stats**: CK のみ処理、他はすべてスキップ
 - **phase=pedigree**: HN のみ処理、他はすべてスキップ
@@ -83,19 +83,18 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 | 定数名                       | 値     | 用途                                                        |
 | :--------------------------- | :----- | :---------------------------------------------------------- |
-| `MASTER_BATCH_UPSERT_SIZE`   | 500    | マスタ系バッチ UPSERT の1回あたり件数                       |
-| `MASTER_BATCH_COMMIT_SIZE`   | 1000   | マスタ系コミット間隔                                        |
+| `MASTER_BATCH_UPSERT_SIZE`   | 1000   | マスタ系バッチ UPSERT の1回あたり件数                       |
+| `MASTER_BATCH_COMMIT_SIZE`   | 3000   | マスタ系コミット間隔                                        |
 | `RACES_BATCH_COMMIT_SIZE`    | 20     | レースフェーズのコミット間隔（レース数）                    |
 | `ODDS_BATCH_SIZE`            | 10000  | オッズ一括投入のバッチサイズ                                |
 | `ODDS_COMMIT_EVERY_BATCHES`  | 10     | オッズコミット間隔（バッチ回数）                            |
-| `ODDS_PARALLEL_THRESHOLD`    | 5000   | オッズ並列処理の閾値（行数）                                |
-| `ODDS_PARALLEL_MAX_WORKERS`  | 1      | オッズ並列ワーカー数上限（デッドロック回避のため 1 に設定） |
-| `ODDS_USE_COPY_STRATEGY`     | True   | COPY 戦略の有効化フラグ                                     |
-| `MINING_BATCH_UPSERT_SIZE`   | 200    | マイニングバッチ UPSERT の1回あたり件数                     |
-| `BREEDING_BATCH_UPSERT_SIZE` | 200    | 血統バッチ UPSERT の1回あたり件数                           |
-| `BREEDING_BATCH_COMMIT_SIZE` | 1000   | 血統コミット間隔                                            |
-| `STATS_BATCH_UPSERT_SIZE`    | 2000   | 出走別着度数バッチ UPSERT の1回あたり件数（COPY 戦略）      |
-| `STATS_BATCH_COMMIT_SIZE`    | 5000   | 出走別着度数コミット間隔                                    |
+| `ODDS_USE_COPY_STRATEGY`     | True   | COPY 戦略の有効化フラグ（`loaders/odds.py` で定義）         |
+| `MINING_BATCH_UPSERT_SIZE`   | 2000   | マイニングバッチ UPSERT の1回あたり件数                     |
+| `MINING_BATCH_COMMIT_SIZE`   | 5000   | マイニングコミット間隔                                      |
+| `BREEDING_BATCH_UPSERT_SIZE` | 1000   | 血統バッチ UPSERT の1回あたり件数                           |
+| `BREEDING_BATCH_COMMIT_SIZE` | 5000   | 血統コミット間隔                                            |
+| `STATS_BATCH_UPSERT_SIZE`    | 10000  | 出走別着度数バッチ UPSERT の1回あたり件数（COPY 戦略）      |
+| `STATS_BATCH_COMMIT_SIZE`    | 50000  | 出走別着度数コミット間隔                                    |
 | `JV_READ_BUFFER_SIZE`        | 110000 | JVRead バッファサイズ（H6対応）                             |
 
 ---
@@ -301,7 +300,7 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 - **O1**: 単勝・複勝・枠連の確定値を `odds` に、単勝の時系列を `odds_win_history` に投入
 - **O2-O4**: 馬連・ワイド・馬単の確定値を `odds` に投入
-- **O5/O6**: パーサーは実装済みだが、ハンドラで処理対象外（`handle_odds_record()` は O1-O4, HR, H1, H6 のみ処理）。DB に投入しない
+- **O5/O6/H6**: パーサーは実装済みだが、ハンドラで処理対象外（`_ODDS_SKIP` に含まれる）。DB に投入しない
 
 **ETL設計**:
 
@@ -311,7 +310,6 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 2. **処理フロー**:
    - `OddsBuffer` にレコードを蓄積し、`ODDS_BATCH_SIZE`（10000行）ごとにバッチ UPSERT
-   - `ODDS_PARALLEL_THRESHOLD`（5000行）以上で並列処理（最大 `ODDS_PARALLEL_MAX_WORKERS`=1 ワーカー。デッドロック回避のため 1 に設定）
    - `ODDS_COMMIT_EVERY_BATCHES`（10バッチ）ごとにコミット
    - キー: `(race_id, odds_type, horse_numbers, race_date)`
 
@@ -367,18 +365,18 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 **レコードID**: `H1`（全賭式票数）、`H6`（3連単票数）
 **提供タイミング**: 確定後
-**ハンドラ**: `handle_odds_record()`
+**ハンドラ**: `handle_odds_record()`（H1 のみ。H6 は `_ODDS_SKIP` に含まれるため蓄積系 ETL では処理されない）
 **ローダー**: `loaders/odds.py`（即時 UPDATE、バッファリングなし）
 
 **ETL設計**:
 
 1. **対象テーブル**:
-   - `races.post_ticket_pools`（H1: 7券種合計、H6: 3連単合計を JSONB マージで投入）
+   - `races.post_ticket_pools`（H1: 7券種合計を JSONB で投入。H6 は蓄積系 ETL では未投入）
 
 2. **処理フロー**:
    - H1: HyoTotal（7券種合計・返還）を `races.post_ticket_pools` に UPDATE
-   - H6: HyoTotal（3連単合計・返還）を `races.post_ticket_pools` に JSONB `||` でマージ UPDATE
-   - `post_ticket_pools` は H1 と H6 が別レコードで届くため、`COALESCE(post_ticket_pools, '{}'::jsonb) || :pools` でマージする
+   - H6: パーサーは実装済みだが、`_ODDS_SKIP` に含まれるため蓄積系 ETL では DB に投入されない。リアルタイム取得時にのみ使用される可能性がある
+   - `post_ticket_pools` は `COALESCE(post_ticket_pools, '{}'::jsonb) || :pools` でマージする
    - JV-Data の票数単位（百円）を **円** に変換して格納する
    - 馬番別の個別票数は `odds` テーブルのオッズ値と `post_ticket_pools` のプール合計から導出可能なため、別テーブルには保存しない
    - **バッファリングせず即時 UPDATE** する（OddsBuffer 内で直接処理）
@@ -445,7 +443,7 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 1. **入力**: `JV_CS_COURSE` (レコードID: CS)
 2. **処理**:
-   - phase=races 時は `CoursesBuffer` でバッチ処理（`MASTER_BATCH_UPSERT_SIZE`=500件ごと）
+   - phase=races 時は `CoursesBuffer` でバッチ処理（`MASTER_BATCH_UPSERT_SIZE`=1000件ごと）
    - phase=races 以外は即時 `upsert_course()` で個別処理
    - `courses` テーブルに対して `UPSERT` (INSERT ON CONFLICT) を実行
    - `course_cd`, `track_cd`, `distance` をキーとする
@@ -488,7 +486,7 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 1. **対象テーブル**: `course_records`
 2. **処理フロー**:
    - phase=masters で DIFF/DIFN を開いた際に RC レコードをパースし、`MasterBuffer` に蓄積
-   - `MASTER_BATCH_UPSERT_SIZE`（500件）ごとにバッチ UPSERT、`MASTER_BATCH_COMMIT_SIZE`（1000件）ごとにコミット
+   - `MASTER_BATCH_UPSERT_SIZE`（1000件）ごとにバッチ UPSERT、`MASTER_BATCH_COMMIT_SIZE`（3000件）ごとにコミット
    - キー: `(course_cd, track_cd, distance, record_category)`
    - 重複行は `dedupe_rows_by_key()` で最後の出現が優先
 3. **マッピング**:
@@ -516,7 +514,7 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 1. **対象テーブル**: `breeding_horses`
 2. **処理フロー**:
    - phase=pedigree で BLDN ストリームを取得した際に HN レコードをパースし、`BreedingBuffer` に蓄積
-   - `BREEDING_BATCH_UPSERT_SIZE`（200件）ごとにバッチ UPSERT、`BREEDING_BATCH_COMMIT_SIZE`（1000件）ごとにコミット
+   - `BREEDING_BATCH_UPSERT_SIZE`（1000件）ごとにバッチ UPSERT、`BREEDING_BATCH_COMMIT_SIZE`（5000件）ごとにコミット
    - キー: `breeding_reg_no`（繁殖登録番号）
 3. **マッピング**:
    - 繁殖登録番号（項番4）→ `breeding_reg_no`
@@ -551,8 +549,8 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 2. **処理フロー**:
    - `MasterBuffer` にレコード種別ごとに蓄積
-   - `MASTER_BATCH_UPSERT_SIZE`（500件）ごとにバッチ UPSERT（`insertmanyvalues` 最適化）
-   - `MASTER_BATCH_COMMIT_SIZE`（1000件）ごとにコミット
+   - `MASTER_BATCH_UPSERT_SIZE`（1000件）ごとにバッチ UPSERT（`insertmanyvalues` 最適化）
+   - `MASTER_BATCH_COMMIT_SIZE`（3000件）ごとにコミット
    - 重複行は `dedupe_rows_by_key()` で最後の出現が優先（Last Write Wins）
    - 全レコード種別で単一コネクション・トランザクションを共有
 
@@ -592,7 +590,7 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 2. **処理フロー**:
    - phase=races, mining, または odds（option=2）で処理
    - `MiningBuffer` に DM/TM 別に蓄積
-   - `MASTER_BATCH_UPSERT_SIZE`（500件）ごとにバッチ UPSERT、`MASTER_BATCH_COMMIT_SIZE`（1000件）ごとにコミット
+   - `MINING_BATCH_UPSERT_SIZE`（2000件）ごとにバッチ UPSERT、`MINING_BATCH_COMMIT_SIZE`（5000件）ごとにコミット
    - 単一コネクションを DM/TM で共有
 
 ---
@@ -617,10 +615,10 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 ## 13. 速報系レコード（WH, WE, AV, JC, TC, CC）
 
-**ハンドラ**: `handle_speed_report_record()`
+**ハンドラ**: 未実装（`route_record` にルーティングされない。`loaders/speed_report.py` の `apply_*` 関数は存在するが、蓄積系 ETL のレコードルーターからは呼び出されない。リアルタイムコマンド（`cli/realtime.py`）から直接呼び出される）
 **バッファ**: なし（即時 UPDATE）
 **ローダー**: `loaders/speed_report.py`
-**処理条件**: phase=odds かつ option=2（RACE ストリーム / リアルタイムモード）の場合のみ
+**処理条件**: リアルタイム取得時のみ使用
 
 ### WH（馬体重）→ `race_entries`
 

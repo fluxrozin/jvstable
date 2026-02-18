@@ -77,7 +77,7 @@ def extract_string(data: bytes, offset: int, length: int) -> str:
 - `parsers/courses.py` — コースレコード（CS）
 - `parsers/mining.py` — マイニングレコード（DM, TM）
 - `parsers/breeding.py` — 繁殖レコード（HN）
-- `parsers/speed_report.py` — スピード指数レコード
+- `parsers/speed_report.py` — 速報系レコード（WH: 馬体重、WE: 天候、AV: 取消/出走取消、JC: 騎手変更、TC: 発走時刻、CC: コース変更）
 
 ---
 

@@ -487,9 +487,8 @@ CHECK (record_category IN ('1', '2'));
 **実装箇所**: `schemas/init.sql`
 
 ```sql
--- レースの一意性
-ALTER TABLE races ADD CONSTRAINT uk_races_unique
-UNIQUE (year, month_day, course_cd, round_number, day_number, race_number);
+-- レースの一意性（race_id が YYYYMMDDJJRR 形式で一意性を保証するため、
+-- 複合ユニーク制約は init.sql には未定義である。race_id の PRIMARY KEY で十分）
 
 -- 出走馬の一意性
 ALTER TABLE race_entries ADD CONSTRAINT uk_race_entries_unique

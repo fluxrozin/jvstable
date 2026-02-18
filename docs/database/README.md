@@ -22,7 +22,7 @@
 | [tables-master.md](tables-master.md)       | 8          | マスタテーブル（courses, course_records, horses, jockeys, trainers, breeders, owners, code_masters）                                                    |
 | [tables-races.md](tables-races.md)         | 5          | レース系テーブル（races, race_entries, race_entries_extra, race_events, race_entry_snapshots）                                                          |
 | [tables-odds.md](tables-odds.md)           | 3          | オッズ・払戻テーブル（odds, odds_win_history, payouts）                                                                                                 |
-| [tables-auxiliary.md](tables-auxiliary.md) | 9          | 補助テーブル（race_entry_stats, training_records, breeding_horses, pedigree_closure, dm/tm_mining_predictions, error_logs, audit_logs, etl_watermarks） |
+| [tables-auxiliary.md](tables-auxiliary.md) | 11         | 補助テーブル（race_entry_stats, training_records, breeding_horses, pedigree_closure, dm/tm_mining_predictions, error_logs, audit_logs, etl_watermarks, race_comments_features, race_comments_embeddings） |
 
 ### リレーション・インデックス・パーティション
 
@@ -30,7 +30,7 @@
 | ------------------------------------ | --------------------------------------------------------------------------- |
 | [relationships.md](relationships.md) | テーブル間リレーション・外部キー制約・ゴーストレコードパターン              |
 | [indexes.md](indexes.md)             | インデックス戦略・パーティションテーブル対応（正本: `schemas/indexes.sql`） |
-| [partitions.md](partitions.md)       | パーティション設定・容量計画（pg_partman、9テーブル）                       |
+| [partitions.md](partitions.md)       | パーティション設定・容量計画（pg_partman、10テーブル）                      |
 
 ### ビュー・クエリ
 
@@ -46,35 +46,37 @@
 | -------------------------- | ------------------------------------------------------------ |
 | [capacity.md](capacity.md) | 運用監視・レコード数見積もり・ディスク使用量・パフォーマンス |
 
-## テーブル一覧（全25テーブル）
+## テーブル一覧（全27テーブル）
 
-| #   | テーブル名            | カテゴリ | パーティション          | 定義ファイル                               |
-| --- | --------------------- | -------- | ----------------------- | ------------------------------------------ |
-| 1   | breeders              | マスタ   | —                       | [tables-master.md](tables-master.md)       |
-| 2   | owners                | マスタ   | —                       | [tables-master.md](tables-master.md)       |
-| 3   | trainers              | マスタ   | —                       | [tables-master.md](tables-master.md)       |
-| 4   | jockeys               | マスタ   | —                       | [tables-master.md](tables-master.md)       |
-| 5   | horses                | マスタ   | —                       | [tables-master.md](tables-master.md)       |
-| 6   | courses               | マスタ   | —                       | [tables-master.md](tables-master.md)       |
-| 7   | course_records        | マスタ   | —                       | [tables-master.md](tables-master.md)       |
-| 8   | code_masters          | マスタ   | —                       | [tables-master.md](tables-master.md)       |
-| 9   | races                 | レース   | —                       | [tables-races.md](tables-races.md)         |
-| 10  | race_entries          | レース   | 年単位（race_date）     | [tables-races.md](tables-races.md)         |
-| 11  | race_entries_extra    | レース   | 年単位（race_date）     | [tables-races.md](tables-races.md)         |
-| 12  | race_events           | レース   | 年単位（happened_at）   | [tables-races.md](tables-races.md)         |
-| 13  | race_entry_snapshots  | レース   | 年単位（snapshot_time） | [tables-races.md](tables-races.md)         |
-| 14  | odds                  | オッズ   | 年単位（race_date）     | [tables-odds.md](tables-odds.md)           |
-| 15  | odds_win_history      | オッズ   | 年単位（race_date）     | [tables-odds.md](tables-odds.md)           |
-| 16  | payouts               | オッズ   | 年単位（race_date）     | [tables-odds.md](tables-odds.md)           |
-| 17  | race_entry_stats      | 補助     | 年単位（race_date）     | [tables-auxiliary.md](tables-auxiliary.md) |
-| 18  | training_records      | 補助     | 年単位（training_date） | [tables-auxiliary.md](tables-auxiliary.md) |
-| 19  | breeding_horses       | 補助     | —                       | [tables-auxiliary.md](tables-auxiliary.md) |
-| 20  | pedigree_closure      | 補助     | —                       | [tables-auxiliary.md](tables-auxiliary.md) |
-| 21  | dm_mining_predictions | 補助     | —                       | [tables-auxiliary.md](tables-auxiliary.md) |
-| 22  | tm_mining_predictions | 補助     | —                       | [tables-auxiliary.md](tables-auxiliary.md) |
-| 23  | error_logs            | 補助     | —                       | [tables-auxiliary.md](tables-auxiliary.md) |
-| 24  | audit_logs            | 補助     | —                       | [tables-auxiliary.md](tables-auxiliary.md) |
-| 25  | etl_watermarks        | 補助     | —                       | [tables-auxiliary.md](tables-auxiliary.md) |
+| #   | テーブル名               | カテゴリ | パーティション          | 定義ファイル                               |
+| --- | ------------------------ | -------- | ----------------------- | ------------------------------------------ |
+| 1   | breeders                 | マスタ   | —                       | [tables-master.md](tables-master.md)       |
+| 2   | owners                   | マスタ   | —                       | [tables-master.md](tables-master.md)       |
+| 3   | trainers                 | マスタ   | —                       | [tables-master.md](tables-master.md)       |
+| 4   | jockeys                  | マスタ   | —                       | [tables-master.md](tables-master.md)       |
+| 5   | horses                   | マスタ   | —                       | [tables-master.md](tables-master.md)       |
+| 6   | courses                  | マスタ   | —                       | [tables-master.md](tables-master.md)       |
+| 7   | course_records           | マスタ   | —                       | [tables-master.md](tables-master.md)       |
+| 8   | code_masters             | マスタ   | —                       | [tables-master.md](tables-master.md)       |
+| 9   | races                    | レース   | —                       | [tables-races.md](tables-races.md)         |
+| 10  | race_entries             | レース   | 年単位（race_date）     | [tables-races.md](tables-races.md)         |
+| 11  | race_entries_extra       | レース   | 年単位（race_date）     | [tables-races.md](tables-races.md)         |
+| 12  | race_events              | レース   | 年単位（happened_at）   | [tables-races.md](tables-races.md)         |
+| 13  | race_entry_snapshots     | レース   | 年単位（snapshot_time） | [tables-races.md](tables-races.md)         |
+| 14  | odds                     | オッズ   | 年単位（race_date）     | [tables-odds.md](tables-odds.md)           |
+| 15  | odds_win_history         | オッズ   | 年単位（race_date）     | [tables-odds.md](tables-odds.md)           |
+| 16  | payouts                  | オッズ   | 年単位（race_date）     | [tables-odds.md](tables-odds.md)           |
+| 17  | race_entry_stats         | 補助     | 年単位（race_date）     | [tables-auxiliary.md](tables-auxiliary.md) |
+| 18  | training_records         | 補助     | 年単位（training_date） | [tables-auxiliary.md](tables-auxiliary.md) |
+| 19  | breeding_horses          | 補助     | —                       | [tables-auxiliary.md](tables-auxiliary.md) |
+| 20  | pedigree_closure         | 補助     | —                       | [tables-auxiliary.md](tables-auxiliary.md) |
+| 21  | dm_mining_predictions    | 補助     | —                       | [tables-auxiliary.md](tables-auxiliary.md) |
+| 22  | tm_mining_predictions    | 補助     | —                       | [tables-auxiliary.md](tables-auxiliary.md) |
+| 23  | error_logs               | 補助     | —                       | [tables-auxiliary.md](tables-auxiliary.md) |
+| 24  | audit_logs               | 補助     | —                       | [tables-auxiliary.md](tables-auxiliary.md) |
+| 25  | etl_watermarks           | 補助     | —                       | [tables-auxiliary.md](tables-auxiliary.md) |
+| 26  | race_comments_features   | 補助     | 年単位（race_date）     | [tables-auxiliary.md](tables-auxiliary.md) |
+| 27  | race_comments_embeddings | 補助     | —                       | [tables-auxiliary.md](tables-auxiliary.md) |
 
 ## 設計の基本方針
 

@@ -190,12 +190,13 @@ _DESIGN_RECORD_SPEC_TO_SAVE_TARGET = {
 
 ```toml
 [tool.pytest.ini_options]
-markers = ["integration"]
-addopts = "-n auto --dist worksteal"
+markers = ["integration", "anyio"]
+addopts = "-n auto --dist loadgroup"
 ```
 
 - xdist による並列実行（`-n auto`）がデフォルトである
-- `WorkStealingScheduling` を使用し、テスト実行時間のばらつきを吸収する
+- `--dist loadgroup` を使用し、`@pytest.mark.xdist_group` でグループ化されたテストを同一ワーカーで実行する
+- `anyio` マーカーは非同期テスト（FastAPI テストクライアント等）に使用する
 
 ### 5.2 conftest.py の共通 fixture
 
@@ -226,7 +227,7 @@ addopts = "-n auto --dist worksteal"
 | 種別         | ツール       | コマンド例                                                   |
 | ------------ | ------------ | ------------------------------------------------------------ |
 | 単体・結合   | pytest       | `uv run pytest` / `uv run pytest -m integration`             |
-| 並列実行     | pytest-xdist | `uv run pytest -n auto --dist worksteal`                     |
+| 並列実行     | pytest-xdist | `uv run pytest -n auto --dist loadgroup`                     |
 | カバレッジ   | pytest-cov   | `uv run pytest --cov=src/jvstable --cov-report=term-missing` |
 | Lint         | ruff         | `uv run ruff check .`                                        |
 | フォーマット | ruff         | `uv run ruff format .`                                       |

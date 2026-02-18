@@ -100,7 +100,7 @@ CREATE TABLE odds (
 -- パーティション定義は [partitions.md](partitions.md) を参照。DDL は schemas/init.sql を正本とする。
 ```
 
-**インデックス定義**: `schemas/indexes.sql` を参照。なお、`idx_odds_horse_numbers`（GINインデックス）は更新頻度が高いため、`indexes.sql`には含まれていない。必要に応じて追加すること（[indexes.md](indexes.md) を参照）。
+**インデックス定義**: `schemas/indexes.sql` を参照。`idx_odds_horse_numbers`（GINインデックス）も `indexes.sql` に定義されている。
 
 ### 馬番・枠番フィールドの設計
 

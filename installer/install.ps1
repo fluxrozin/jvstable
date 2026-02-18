@@ -10,7 +10,7 @@
     すべてバックグラウンド実行（ウィンドウ非表示）となる。
 .NOTES
     管理者権限の PowerShell で実行すること。
-    詳細: docs/app/operations/07-startup-automation.md
+    詳細: docs/operations/automation.md
 #>
 
 Set-StrictMode -Version Latest

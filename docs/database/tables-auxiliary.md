@@ -570,7 +570,7 @@ CREATE TABLE race_comments_features (
     -- 分析メタデータ
     target_column VARCHAR(50) NOT NULL,       -- 分析対象カラム名（例: 'kb_stable_comment', 'nk_training_brief'）
     llm_model VARCHAR(50) NOT NULL,           -- LLM モデル名（例: 'gpt-5-nano-2025-08-07'）
-    prompt_version VARCHAR(20) NOT NULL DEFAULT 'v1.0', -- プロンプトバージョン
+    prompt_version VARCHAR(20) NOT NULL DEFAULT 'v1.1', -- プロンプトバージョン
 
     -- LLM 出力（JSONB で柔軟性を確保）
     -- 例: {"confidence": 8, "is_fat": false, "tone": "positive", "concerns": ["gate"]}

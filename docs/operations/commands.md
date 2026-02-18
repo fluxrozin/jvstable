@@ -777,7 +777,7 @@ uv run jvstable embed-comments [オプション]
 | オプション                | 説明                                                                                                                                                      |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--race-id ID`            | 特定レースのみ処理（YYYYMMDDJJRR 形式）                                                                                                                   |
-| `--target-column COL`     | 特定カラムのみ処理（`kb_stable_comment` / `nk_stable_comment` / `kb_training_analysis` / `kb_training_brief` / `nk_training_brief`）。省略時は全 5 カラム |
+| `--target-column COL`     | 特定カラムのみ処理（`kb_stable_comment_extracted` / `nk_stable_comment_extracted` / `kb_training_analysis` / `kb_training_brief` / `nk_training_brief`）。省略時は全 5 カラム |
 | `--start-date YYYY-MM-DD` | 開始日（省略時は実行日の3日前）                                                                                                                           |
 | `--end-date YYYY-MM-DD`   | 終了日（省略時は実行日の3日後）                                                                                                                           |
 | `--force`                 | 処理済みレースも含めて強制再処理する（既存結果を上書き）                                                                                                  |
@@ -797,7 +797,7 @@ uv run jvstable embed-comments
 uv run jvstable embed-comments --start-date 2016-01-01
 
 # 特定カラムのみ
-uv run jvstable embed-comments --target-column kb_stable_comment
+uv run jvstable embed-comments --target-column kb_stable_comment_extracted
 ```
 
 ### Docker 実行（ml-pipeline コンテナ）

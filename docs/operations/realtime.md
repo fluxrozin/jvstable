@@ -253,7 +253,7 @@ second フェーズ（発走 25〜35 分前）で 0B41（時系列オッズ）�
 | スナップショット     | `race_entry_snapshots`               | リアルタイム専用     |
 | 変更前の値           | `_before` カラム各種                 | 0B14（JC/WE 等）由来 |
 
-そのため、毎日 20:00 に `realtime --once` を実行し、20:25 の `load-data` の前にこれらを回収する運用とする。once モードでは `fetch_all=True` で全 dataspec + 0B41 を取得し、§6 のオッズ異常検知（拡張検知 → フォールバック）も実行する。ポーリングモードで取得漏れしたレースの異常検知もここで補完される。
+そのため、毎日 20:00 に `realtime --once` を実行し、20:30 の `load-data` の前にこれらを回収する運用とする。once モードでは `fetch_all=True` で全 dataspec + 0B41 を取得し、§6 のオッズ異常検知（拡張検知 → フォールバック）も実行する。ポーリングモードで取得漏れしたレースの異常検知もここで補完される。
 
 > **過去レースの時系列オッズ**: `realtime --once` は当日分のみを取得する。過去レースの 0B41 を日付範囲指定で一括取得する場合は [`load-timeseries-odds`](commands.md#15-load-timeseries-odds) コマンドを使用する。データフロー（0B41 → パース → `odds_win_history` UPSERT）は同一である。
 

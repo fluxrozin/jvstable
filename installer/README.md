@@ -33,11 +33,11 @@ cd C:\Users\aoki\Dropbox\Projects\jvstable
 
 1. **NSSM** のインストール（未インストールの場合）
 2. **admin-ui** の Windows サービス登録（OS 起動時に自動開始）
-3. **JVStable-Realtime** タスク登録（毎日 8:00、ウィンドウ非表示）
-4. **JVStable-Morning** タスク登録（毎日 9:00、ウィンドウ非表示）
+3. **JVStable-Morning** タスク登録（毎日 7:00、ウィンドウ非表示）
+4. **JVStable-Realtime** タスク登録（毎日 8:00、ウィンドウ非表示）
 5. **JVStable-RealtimeOnce** タスク登録（毎日 20:00、ウィンドウ非表示）
-6. **JVStable-Night** タスク登録（毎日 20:25、ウィンドウ非表示）
-7. **JVStable-Audit** タスク登録（毎日 21:00、ウィンドウ非表示）
+6. **JVStable-Night** タスク登録（毎日 20:30、ウィンドウ非表示）
+7. **JVStable-Audit** タスク登録（毎日 21:30、ウィンドウ非表示）
 
 既に登録済みの項目がある場合は、再登録するかどうかを対話的に確認する。上書きインストールが可能であり、設定変更後に再実行すれば反映できる（事前のアンインストールは不要）。変更不要な項目は `N` でスキップできる。
 
@@ -84,15 +84,15 @@ cd C:\Users\aoki\Dropbox\Projects\jvstable
 | タイミング | 動作 |
 |-----------|------|
 | PC 起動時 | admin-ui が自動開始 |
+| 毎日 7:00 | morning が起動。蓄積系データ（DM/TM・調教等）を取得 |
 | 毎日 8:00 | realtime が起動。開催日なら速報取得、非開催日なら即終了。異常終了時は5分間隔で最大3回再試行 |
-| 毎日 9:00 | morning が起動。蓄積系データ（DM/TM・調教等）を取得 |
 | 毎日 20:00 | realtime-once が起動。時系列オッズ・異常検知等の取得漏れを一括回収 |
-| 毎日 20:25 | night が起動。確定データを取得 |
-| 毎日 21:00 | audit が起動。整合性チェックと残留ゴースト検知を実行 |
+| 毎日 20:30 | night が起動。確定データを取得 |
+| 毎日 21:30 | audit が起動。整合性チェックと残留ゴースト検知を実行 |
 | admin-ui クラッシュ時 | NSSM が自動再起動 |
 
 ## 関連ドキュメント
 
-- [起動方式と自動化](../docs/app/operations/07-startup-automation.md)
+- [起動方式と自動化](../docs/operations/automation.md)
 - [リアルタイム速報コマンド設計](../docs/operations/realtime.md)
-- [運用シナリオ](../docs/app/operations/03-scenarios.md)
+- [運用シナリオ](../docs/operations/scenarios.md)
