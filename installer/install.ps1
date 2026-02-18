@@ -31,6 +31,7 @@ $TaskNight         = "JVStable-Night"
 $TaskAudit         = "JVStable-Audit"
 
 $VenvPython    = Join-Path $ProjectRoot ".venv\Scripts\python.exe"
+$VenvJvstable  = Join-Path $ProjectRoot ".venv\Scripts\jvstable.exe"
 $UvExe         = Join-Path $env:USERPROFILE ".local\bin\uv.exe"
 $LogDir        = Join-Path $ProjectRoot "logs"
 
@@ -138,8 +139,8 @@ if (Test-NssmServiceExists $ServiceName) {
 }
 
 if ($doInstallService) {
-    nssm install $ServiceName $VenvPython 2>&1 | Out-Null
-    nssm set $ServiceName AppParameters "-m jvstable.admin_ui.app" 2>&1 | Out-Null
+    nssm install $ServiceName $VenvJvstable 2>&1 | Out-Null
+    nssm set $ServiceName AppParameters "admin-ui" 2>&1 | Out-Null
     nssm set $ServiceName AppDirectory $ProjectRoot 2>&1 | Out-Null
     nssm set $ServiceName AppStdout (Join-Path $LogDir "admin-ui-out.log") 2>&1 | Out-Null
     nssm set $ServiceName AppStderr (Join-Path $LogDir "admin-ui-error.log") 2>&1 | Out-Null

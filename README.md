@@ -92,7 +92,7 @@ CLI は `uv run jvstable <command>` で実行する（`uv run python -m jvstable
 FastAPI + Jinja2 + HTMX で構築された Web 管理画面を提供する。
 
 ```powershell
-uv run python -m jvstable.admin_ui.app   # 既定ポート: 8080（ADMIN_UI_PORT で変更可）
+uv run jvstable admin-ui   # 既定ポート: 8080（ADMIN_UI_PORT で変更可）
 ```
 
 | 画面 | 機能 |

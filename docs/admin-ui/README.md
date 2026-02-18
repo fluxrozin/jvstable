@@ -21,17 +21,22 @@ JVStable の運用状態をブラウザから確認・操作するための管�
 ## 2. 起動方法
 
 ```powershell
-# 直接起動（開発用）
-uv run python -m jvstable.admin_ui.app
+# 起動（既定ポート 8080）
+uv run jvstable admin-ui
+
+# ポート指定 + ホットリロード（開発用）
+uv run jvstable admin-ui --port 3000 --reload
 
 # NSSM サービスとして起動（本番）
 # → operations/automation.md 参照
 ```
 
-| 環境変数          | 説明                            | 既定値  |
-| ----------------- | ------------------------------- | ------- |
-| `ADMIN_UI_PORT`   | ポート番号                      | `8080`  |
-| `ADMIN_UI_RELOAD` | ホットリロード（`true` で有効） | `false` |
+| オプション | 説明                   | 既定値                                |
+| ---------- | ---------------------- | ------------------------------------- |
+| `--port`   | ポート番号             | 環境変数 `ADMIN_UI_PORT` or `8080`    |
+| `--reload` | ホットリロード（開発用） | `false`                               |
+
+環境変数 `ADMIN_UI_PORT`, `ADMIN_UI_RELOAD`, `ADMIN_UI_LOG_LEVEL` でも制御可能である。
 
 ---
 
@@ -214,5 +219,5 @@ CLI コマンドのバックグラウンド実行を管理する。
 ## 8. 関連ドキュメント
 
 - 自動化（NSSM サービス）: [../operations/automation.md](../operations/automation.md)
-- CLI コマンド一覧: [../operations/commands.md](../operations/commands.md)
+- CLI コマンド（admin-ui）: [../operations/commands.md#20-admin-ui](../operations/commands.md#20-admin-ui)
 - データ品質チェック: [../operations/data-quality.md](../operations/data-quality.md)

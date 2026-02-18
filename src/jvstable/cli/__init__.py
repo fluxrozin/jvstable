@@ -78,6 +78,13 @@ if _IS_WINDOWS:
     __all__ += ["load_data", "load_timeseries_odds", "realtime", "DataLoader"]
 
 
+def _run_admin_ui(*, port: int | None, reload: bool) -> None:
+    """管理 UI サーバーを起動する（遅延インポート）."""
+    from jvstable.admin_ui.app import run_server
+
+    run_server(port=port, reload=reload or None)
+
+
 def main() -> None:
     """メイン関数."""
     parser = argparse.ArgumentParser(description="JRA-VAN APIデータローダー")
@@ -641,6 +648,30 @@ def main() -> None:
             end_date=getattr(args, "end_date", None),
             force=getattr(args, "force", False),
             log_file=getattr(args, "log_file", None),
+        ),
+    )
+
+    # admin-uiコマンド
+    admin_ui_parser = subparsers.add_parser(
+        "admin-ui",
+        help="管理 UI サーバーを起動する（FastAPI + HTMX）",
+    )
+    admin_ui_parser.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        help="ポート番号（既定: 環境変数 ADMIN_UI_PORT or 8080）",
+    )
+    admin_ui_parser.add_argument(
+        "--reload",
+        action="store_true",
+        default=False,
+        help="ホットリロードを有効にする（開発用）",
+    )
+    admin_ui_parser.set_defaults(
+        func=lambda args: _run_admin_ui(
+            port=getattr(args, "port", None),
+            reload=getattr(args, "reload", False),
         ),
     )
 

@@ -178,7 +178,7 @@ Write-Host " アンインストール完了" -ForegroundColor Cyan
 Write-Host "============================================" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "手動実行に戻す場合:" -ForegroundColor White
-Write-Host "  admin-ui : uv run python -m jvstable.admin_ui.app" -ForegroundColor White
+Write-Host "  admin-ui : uv run jvstable admin-ui" -ForegroundColor White
 Write-Host "  realtime : uv run jvstable realtime" -ForegroundColor White
 Write-Host "  morning  : uv run jvstable load-data" -ForegroundColor White
 Write-Host "  night    : uv run jvstable load-data" -ForegroundColor White

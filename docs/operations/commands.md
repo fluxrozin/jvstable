@@ -30,6 +30,7 @@ JVStable の全 CLI コマンドとオプションを説明する。正本は `s
 | 17  | [extract-comments](#17-extract-comments)                       | コメントプレフィックス除去   | —       |
 | 18  | [analyze-comments](#18-analyze-comments)                       | コメント構造化（LLM）        | —       |
 | 19  | [embed-comments](#19-embed-comments)                           | コメントベクトル化           | —       |
+| 20  | [admin-ui](#20-admin-ui)                                       | 管理 UI サーバー起動         | —       |
 
 **Windows 制限**: JV-Link COM が Windows 専用のため、C# ブリッジ経由でデータを取得するコマンドは Windows 環境でのみ使用可能である。
 
@@ -757,6 +758,33 @@ docker compose run --rm ml-pipeline embed-comments --start-date 2016-01-01
 
 ---
 
+## 20. admin-ui
+
+管理 UI サーバー（FastAPI + HTMX + DaisyUI）を起動する。
+
+```powershell
+# 既定ポート 8080 で起動
+uv run jvstable admin-ui
+
+# ポート指定 + ホットリロード（開発用）
+uv run jvstable admin-ui --port 3000 --reload
+```
+
+### オプション
+
+| オプション | 既定値                             | 説明                     |
+| ---------- | ---------------------------------- | ------------------------ |
+| `--port`   | 環境変数 `ADMIN_UI_PORT` or `8080` | ポート番号               |
+| `--reload` | `false`                            | ホットリロード（開発用） |
+
+環境変数 `ADMIN_UI_PORT`, `ADMIN_UI_RELOAD`, `ADMIN_UI_LOG_LEVEL` でも制御可能である。
+
+本番環境では NSSM サービスとして常駐させる。詳細は [automation.md](automation.md) §2 を参照する。
+
+管理 UI の画面構成・API エンドポイントは [../admin-ui/README.md](../admin-ui/README.md) を参照する。
+
+---
+
 ## 関連ドキュメント
 
 - 初回セットアップ: [setup.md](setup.md)
@@ -764,4 +792,5 @@ docker compose run --rm ml-pipeline embed-comments --start-date 2016-01-01
 - 自動化: [automation.md](automation.md)
 - リアルタイムコマンド設計: [realtime.md](realtime.md)
 - データ品質チェック: [data-quality.md](data-quality.md)
+- 管理 UI: [../admin-ui/README.md](../admin-ui/README.md)
 - コメント構造化・ベクトル化: [../development/comment-analysis.md](../development/comment-analysis.md)

@@ -66,20 +66,23 @@ async def inject_global_vars(request: Request, call_next):
     return response
 
 
-if __name__ == "__main__":
+def run_server(*, port: int | None = None, reload: bool | None = None) -> None:
+    """管理 UI サーバーを起動する."""
     import uvicorn
 
-    port = int(os.getenv("ADMIN_UI_PORT", "8080"))
+    _port = port if port is not None else int(os.getenv("ADMIN_UI_PORT", "8080"))
     log_level = os.getenv("ADMIN_UI_LOG_LEVEL", "info").lower()
-    # 開発時のみ reload を有効化（環境変数で制御）
-    reload = os.getenv("ADMIN_UI_RELOAD", "false").lower() == "true"
+    _reload = (
+        reload
+        if reload is not None
+        else os.getenv("ADMIN_UI_RELOAD", "false").lower() == "true"
+    )
 
-    if reload:
-        # reload 使用時はアプリを文字列で渡す必要がある
+    if _reload:
         uvicorn.run(
             "jvstable.admin_ui.app:app",
             host="127.0.0.1",
-            port=port,
+            port=_port,
             reload=True,
             log_level=log_level,
             access_log=True,
@@ -87,16 +90,13 @@ if __name__ == "__main__":
             timeout_graceful_shutdown=10,
         )
     else:
-        # 本番環境（NSSM サービス起動時）は reload なし
         uvicorn.run(
             app,
             host="127.0.0.1",
-            port=port,
+            port=_port,
             reload=False,
             log_level=log_level,
             access_log=True,
-            # DB クエリが遅い場合でも接続を維持する（既定 5秒 → 30秒）
             timeout_keep_alive=30,
-            # NSSM サービス停止時にリクエスト処理中の接続を待つ猶予（秒）
             timeout_graceful_shutdown=10,
         )

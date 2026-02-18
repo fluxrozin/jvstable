@@ -65,8 +65,8 @@ scoop install nssm
 `installer/install.ps1` で自動登録される。手動で登録する場合は管理者権限の PowerShell で以下を実行する。
 
 ```powershell
-nssm install jvstable-admin-ui "<ProjectRoot>\.venv\Scripts\python.exe"
-nssm set jvstable-admin-ui AppParameters "-m jvstable.admin_ui.app"
+nssm install jvstable-admin-ui "<ProjectRoot>\.venv\Scripts\jvstable.exe"
+nssm set jvstable-admin-ui AppParameters "admin-ui"
 nssm set jvstable-admin-ui AppDirectory "<ProjectRoot>"
 nssm set jvstable-admin-ui AppStdout "<ProjectRoot>\logs\admin-ui-out.log"
 nssm set jvstable-admin-ui AppStderr "<ProjectRoot>\logs\admin-ui-error.log"
@@ -76,7 +76,7 @@ nssm set jvstable-admin-ui AppThrottle 5000
 nssm start jvstable-admin-ui
 ```
 
-**注意**: `uv run` ではなく `.venv\Scripts\python.exe` を直接使用する。NSSM サービスは `LocalSystem` アカウントで実行されるため、`uv` がユーザー環境にアクセスできず失敗する。
+**注意**: `uv run` ではなく `.venv\Scripts\jvstable.exe` を直接使用する。NSSM サービスは `LocalSystem` アカウントで実行されるため、`uv` がユーザー環境にアクセスできず失敗する。
 
 ### 2.3 サービス管理コマンド
 
@@ -210,7 +210,7 @@ schtasks /run /tn "JVStable-Realtime"
 ### 6.2 サービスが起動しない / SERVICE_PAUSED
 
 1. エラーログを確認する: `Get-Content logs\admin-ui-error.log -Tail 20`
-2. 手動実行で動作確認する: `uv run python -m jvstable.admin_ui.app`
+2. 手動実行で動作確認する: `uv run jvstable admin-ui`
 3. SERVICE_PAUSED の場合はサービスを削除して再登録する（§2.4 → §2.2 参照）
 
 ### 6.3 `.venv` が壊れている場合
