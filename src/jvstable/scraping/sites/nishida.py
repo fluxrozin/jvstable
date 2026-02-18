@@ -30,9 +30,6 @@ NISHIDA_RACE_URL = "https://jiro8.sakura.ne.jp/index.php?code={nishida_race_id}"
 # 馬番セルの CSS クラス（c22 または c32）
 _RE_HORSE_NUMBER_CLASS = re.compile(r"c22|c32")
 
-# レース識別情報の正規表現（<nobr> 内の「X回YZ日 NR」を抽出）
-_RE_RACE_IDENTITY = re.compile(r"(\d+)回(.+?)(\d+)日\s*(\d+)R")
-
 # JRA 中央10場の競馬場コード → 会場名マッピング
 COURSE_NAME_MAP: dict[str, str] = {
     "01": "札幌",
@@ -46,6 +43,11 @@ COURSE_NAME_MAP: dict[str, str] = {
     "09": "阪神",
     "10": "小倉",
 }
+
+# レース識別情報の正規表現（<nobr> 内の「X回{会場名}Z日 NR」を抽出）
+# 会場名を明示指定し「第N回ジャパンカップ」等のレース名との誤マッチを防ぐ
+_VENUES = "|".join(COURSE_NAME_MAP.values())
+_RE_RACE_IDENTITY = re.compile(rf"(\d+)回({_VENUES})(\d+)日\s*(\d+)R")
 
 # 行検索用ラベルテキスト
 _LABEL_HORSE_NUMBER = "馬番"
@@ -99,7 +101,11 @@ class NishidaScraper:
             await asyncio.sleep(jitter)
 
     async def scrape_speed_figure(
-        self, race_id: str, nishida_race_id: str
+        self,
+        race_id: str,
+        nishida_race_id: str,
+        *,
+        page: Page | None = None,
     ) -> list[SpeedFigureEntry]:
         """指定レースのスピード指数を取得する.
 
@@ -107,23 +113,27 @@ class NishidaScraper:
             race_id: JV-Data 形式のレースID（12桁、DB 保存用）
             nishida_race_id: 競馬新聞＆スピード指数形式のレースID（10桁、URL 構築用）。
                 v_race_external_ids ビューから取得すること。
+            page: 使用する Playwright ページ。省略時は ``self._page`` を使用する。
 
         Returns:
             スピード指数エントリーのリスト
         """
         url = NISHIDA_RACE_URL.format(nishida_race_id=nishida_race_id)
 
-        if self._page is None:
-            self._page = await self.browser.new_page(stealth=True)
+        _page = page
+        if _page is None:
+            if self._page is None:
+                self._page = await self.browser.new_page(stealth=True)
+            _page = self._page
 
-        logger.info(
+        logger.debug(
             "スピード指数を取得: %s (race_id=%s → nishida=%s)",
             url,
             race_id,
             nishida_race_id,
         )
         response = await goto_with_retry(
-            self._page,
+            _page,
             url,
             wait_until="domcontentloaded",
             referer=self._internal_referrer,
@@ -139,7 +149,7 @@ class NishidaScraper:
             )
             return []
 
-        html = await self._page.content()
+        html = await _page.content()
 
         if not self._verify_race_identity(html, nishida_race_id):
             logger.warning(
@@ -378,7 +388,7 @@ class NishidaScraper:
             )
             return []
 
-        logger.info("スピード指数を %d 件取得: race_id=%s", len(entries), race_id)
+        logger.debug("スピード指数を %d 件取得: race_id=%s", len(entries), race_id)
         return entries
 
     async def close(self) -> None:

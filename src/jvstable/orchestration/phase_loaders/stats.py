@@ -123,6 +123,19 @@ def load_stats_phase(
     """
     option_stats = 4 if config.use_setup else 1
 
+    # CK データは 2004 年以降のみ提供。end_date が 2004-01-01 より前なら
+    # 対応するレースが存在せず全件 FK 違反でスキップされるため、フェーズ自体を省略する
+    if config.end_date < date(2004, 1, 1):
+        logger.info(
+            "stats フェーズをスキップ: end_date=%s が 2004-01-01 より前のため、"
+            "CK データの対象レースが存在しない",
+            config.end_date,
+        )
+        elapsed = time.monotonic() - started_at
+        return emit_phase_metrics(
+            "stats", elapsed, config.start_date, config.end_date, {}
+        )
+
     # fromtime 決定: watermark があれば差分取得、なければユーザ指定日ベース（最低 2004 年）
     if config.fromtime_stats:
         stats_fromtime = config.fromtime_stats
@@ -137,81 +150,90 @@ def load_stats_phase(
         config.start_date, config.end_date, phase="stats", use_setup=config.use_setup
     )
 
-    # 2004 年以前の期間を指定した場合のみ警告を出す
+    # 2004 年以前の期間を指定した場合のみ情報を出す
     if config.start_date < date(2004, 1, 1):
         logger.info(
             "CK データは 2004 年以降のデータのみ提供されるため、"
             "races フェーズ（1986年〜）より対象期間が狭くなる"
         )
 
-    # 第 1 段階: SNAP で取得（ダンプファイル再利用対応）
-    dump_snap: Optional[str] = None
-    snap_result = _dump_stats_stream(
-        config,
-        "SNAP",
-        stats_fromtime,
-        "SNAP_stats",
-        option=option_stats,
-        progress_key=progress_key,
-        dump_file_key="dump_file_snap",
-    )
+    # setup モード（option=4）では SNPN が全期間をカバーするため SNAP は冗長。
+    # 通常モード（option=1）では SNPN は 2023-08-08 以降に提供されたデータのみを
+    # 返すため、それ以前の差分を SNAP でカバーする必要がある。
+    skip_snap = config.use_setup
 
-    if snap_result is not None:
-        dump_snap = snap_result.output_path
-        progress_runs = load_progress()
-        resume_snap: Optional[int] = None
-        if progress_key in progress_runs:
-            last = progress_runs[progress_key].get("last_file_index_snap")
-            if isinstance(last, int) and last > 0:
-                resume_snap = last
-                logger.info(
-                    "レジューム(phase=stats): ファイル %s から再開（前回 %s ファイルまで処理済み）",
-                    last,
-                    last,
-                )
-        logger.info(
-            "取得・処理開始: データ種別=SNAP, option=%s, ファイル数=%s",
-            option_stats,
-            snap_result.read_count,
+    # 第 1 段階: SNAP で取得（setup モードではスキップ）
+    dump_snap: Optional[str] = None
+    if skip_snap:
+        logger.info("setup モードのため SNAP をスキップ（SNPN が全期間をカバーする）")
+    else:
+        snap_result = _dump_stats_stream(
+            config,
+            "SNAP",
+            stats_fromtime,
+            "SNAP_stats",
+            option=option_stats,
+            progress_key=progress_key,
+            dump_file_key="dump_file_snap",
         )
-        logger.info("  → レコード種別 CK → race_entry_stats")
-        try:
-            if config.read_and_save_data:
-                config.read_and_save_data(
-                    ReadAndSaveOptions(
-                        readcount=snap_result.read_count,
-                        courses=config.courses,
-                        phase="stats",
-                        current_dataspec="SNAP",
-                        resume_from_file_index=resume_snap,
-                        progress_key=progress_key,
-                        progress_run_info={
-                            "start_date": str(config.start_date),
-                            "end_date": str(config.end_date),
-                            "phase": "stats",
-                            "use_setup": config.use_setup,
-                            "stats_stream": "SNAP",
-                        },
-                        progress_file_index_key="last_file_index_snap",
-                        dump_file=dump_snap,
+
+        if snap_result is not None:
+            dump_snap = snap_result.output_path
+            progress_runs = load_progress()
+            resume_snap: Optional[int] = None
+            if progress_key in progress_runs:
+                last = progress_runs[progress_key].get("last_file_index_snap")
+                if isinstance(last, int) and last > 0:
+                    resume_snap = last
+                    logger.info(
+                        "レジューム(phase=stats): ファイル %s から再開（前回 %s ファイルまで処理済み）",
+                        last,
+                        last,
                     )
-                )
-        except Exception:
-            has_read_error = True
-            logger.error(
-                "データ読み込みエラーが発生しました(phase=stats, データ種別=SNAP)",
-                exc_info=True,
+            logger.info(
+                "取得・処理開始: データ種別=SNAP, option=%s, ファイル数=%s",
+                option_stats,
+                snap_result.read_count,
             )
-        progress_runs = load_progress()
-        record_count_by_spec = (
-            progress_runs.get(progress_key, {}).get("record_count_by_spec") or {}
-        )
-        elapsed = time.monotonic() - started_at
-        logger.info(
-            "データ取得完了(phase=stats, データ種別=SNAP): 処理時間 %s",
-            format_elapsed(elapsed),
-        )
-    cleanup_dump(dump_snap)
+            logger.info("  → レコード種別 CK → race_entry_stats")
+            try:
+                if config.read_and_save_data:
+                    config.read_and_save_data(
+                        ReadAndSaveOptions(
+                            readcount=snap_result.read_count,
+                            courses=config.courses,
+                            phase="stats",
+                            current_dataspec="SNAP",
+                            resume_from_file_index=resume_snap,
+                            progress_key=progress_key,
+                            progress_run_info={
+                                "start_date": str(config.start_date),
+                                "end_date": str(config.end_date),
+                                "phase": "stats",
+                                "use_setup": config.use_setup,
+                                "stats_stream": "SNAP",
+                            },
+                            progress_file_index_key="last_file_index_snap",
+                            option=option_stats,
+                            dump_file=dump_snap,
+                        )
+                    )
+            except Exception:
+                has_read_error = True
+                logger.error(
+                    "データ読み込みエラーが発生しました(phase=stats, データ種別=SNAP)",
+                    exc_info=True,
+                )
+            progress_runs = load_progress()
+            record_count_by_spec = (
+                progress_runs.get(progress_key, {}).get("record_count_by_spec") or {}
+            )
+            elapsed = time.monotonic() - started_at
+            logger.info(
+                "データ取得完了(phase=stats, データ種別=SNAP): 処理時間 %s",
+                format_elapsed(elapsed),
+            )
+        cleanup_dump(dump_snap)
 
     # 第 2 段階: SNPN（新フォーマット）で取得（ダンプファイル再利用対応）
     dump_snpn: Optional[str] = None
@@ -262,6 +284,7 @@ def load_stats_phase(
                             "stats_stream": "SNPN",
                         },
                         progress_file_index_key="last_file_index_snpn",
+                        option=option_stats,
                         dump_file=dump_snpn,
                     )
                 )

@@ -184,7 +184,7 @@ class TestJsonb:
     def test_list_returns_json_string(self) -> None:
         """リストは JSON 文字列を返す."""
         result = _jsonb([10, 5, 3, 2])
-        assert result == "[10, 5, 3, 2]"
+        assert result == "[10,5,3,2]"
 
     def test_empty_list(self) -> None:
         """空リストは "[]" を返す."""
@@ -295,7 +295,7 @@ class TestNormalizeRow:
         parsed["horse_finish_total"] = [10, 5, 3, 2]
         row = _normalize_row(parsed)
         assert row is not None
-        assert row["horse_finish_total"] == "[10, 5, 3, 2]"
+        assert row["horse_finish_total"] == "[10,5,3,2]"
 
     def test_jsonb_columns_none_stays_none(self) -> None:
         """JSONB カラムが未設定の場合は None のまま."""

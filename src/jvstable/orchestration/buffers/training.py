@@ -46,6 +46,7 @@ class TrainingBuffer:
         self._conn: Any | None = None
         self._trans: Any | None = None
         self._total_count = 0
+        self._uncommitted_count = 0
         self._conn_failed = False
 
     def add(self, record: dict[str, Any]) -> None:
@@ -82,10 +83,15 @@ class TrainingBuffer:
             return
         self._ensure_conn()
         loaders_training.upsert_training_records_batch(self._conn, self._buffer)
-        self._total_count += len(self._buffer)
+        count = len(self._buffer)
+        self._total_count += count
+        self._uncommitted_count += count
         self._buffer.clear()
-        # コミット閾値に達したらコミット
-        if self._total_count % self.batch_commit_size == 0:
+        self._maybe_commit()
+
+    def _maybe_commit(self) -> None:
+        """未コミット件数が閾値に達したらコミットする."""
+        if self._uncommitted_count >= self.batch_commit_size:
             self._commit()
 
     def _commit(self) -> None:
@@ -93,6 +99,7 @@ class TrainingBuffer:
         if self._trans is not None and self._conn is not None:
             self._trans.commit()
             self._trans = self._conn.begin()
+        self._uncommitted_count = 0
 
     def close(self) -> None:
         """残りのバッファを flush し、接続をクローズする."""

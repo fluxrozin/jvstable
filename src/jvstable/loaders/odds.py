@@ -470,17 +470,11 @@ def _prepare_odds_win_history_rows(
     return list(dedup.values())
 
 
-def _upsert_odds_win_history_impl(
+def _upsert_odds_win_history_insertmanyvalues(
     conn: Any,
-    rows: List[Dict[str, Any]],
-    race_exists_cb: Optional[RaceExistsCb] = None,
+    valid_rows: List[Dict[str, Any]],
 ) -> None:
-    """odds_win_history への投入実装。"""
-    if not rows:
-        return
-    existing = _get_existing_race_ids(conn, rows, race_exists_cb)
-    _missing_tracker.track(rows, existing, "odds_win_history")
-    valid_rows = _prepare_odds_win_history_rows(rows, existing)
+    """insertmanyvalues を使用した odds_win_history UPSERT。"""
     if not valid_rows:
         return
     stmt = pg_insert(_odds_win_history_table).values(valid_rows)
@@ -501,6 +495,103 @@ def _upsert_odds_win_history_impl(
     conn.execute(stmt)
 
 
+def _upsert_odds_win_history_copy(
+    conn: Any,
+    valid_rows: List[Dict[str, Any]],
+) -> None:
+    """COPY + UPSERT 戦略での odds_win_history 投入。"""
+    if not valid_rows:
+        return
+    conn.execute(
+        text("""
+        CREATE TEMP TABLE IF NOT EXISTS _owh_staging (
+            race_id VARCHAR(12),
+            horse_number INTEGER,
+            odds_value DECIMAL(12, 2),
+            popularity INTEGER,
+            data_kbn VARCHAR(1),
+            announcement_timestamp TIMESTAMPTZ,
+            race_date DATE,
+            jv_created_date DATE
+        ) ON COMMIT DROP
+    """)
+    )
+    conn.execute(text("TRUNCATE _owh_staging"))
+
+    buf = io.StringIO()
+    for r in valid_rows:
+        ts = r["announcement_timestamp"]
+        ts_str = ts.isoformat() if hasattr(ts, "isoformat") else str(ts)
+        rd = r["race_date"]
+        rd_str = rd.isoformat() if isinstance(rd, date_type) else str(rd)
+        line = "\t".join(
+            [
+                r["race_id"],
+                str(r["horse_number"]),
+                str(r["odds_value"]),
+                str(r["popularity"]) if r["popularity"] is not None else "\\N",
+                r["data_kbn"] if r.get("data_kbn") else "\\N",
+                ts_str,
+                rd_str,
+                r["jv_created_date"] if r.get("jv_created_date") else "\\N",
+            ]
+        )
+        buf.write(line + "\n")
+    buf.seek(0)
+
+    raw_conn = conn.connection.dbapi_connection
+    if hasattr(raw_conn, "cursor") and hasattr(
+        getattr(raw_conn, "cursor", lambda: None)(), "copy_expert"
+    ):
+        with raw_conn.cursor() as cur:
+            cur.copy_expert(
+                "COPY _owh_staging FROM STDIN WITH (FORMAT text, NULL '\\N')",
+                buf,
+            )
+    else:
+        logger.warning("COPY 非対応ドライバのため insertmanyvalues にフォールバック")
+        _upsert_odds_win_history_insertmanyvalues(conn, valid_rows)
+        return
+
+    conn.execute(
+        text("""
+        INSERT INTO odds_win_history (
+            race_id, horse_number, odds_value, popularity, data_kbn,
+            announcement_timestamp, race_date, jv_created_date
+        )
+        SELECT race_id, horse_number, odds_value, popularity, data_kbn,
+               announcement_timestamp, race_date, jv_created_date
+        FROM _owh_staging
+        ON CONFLICT (race_id, horse_number, announcement_timestamp, race_date)
+        DO UPDATE SET
+            odds_value = EXCLUDED.odds_value,
+            popularity = EXCLUDED.popularity,
+            data_kbn = EXCLUDED.data_kbn,
+            jv_created_date = EXCLUDED.jv_created_date
+    """)
+    )
+
+
+def _upsert_odds_win_history_impl(
+    conn: Any,
+    rows: List[Dict[str, Any]],
+    race_exists_cb: Optional[RaceExistsCb] = None,
+    use_copy: bool = False,
+) -> None:
+    """odds_win_history への投入実装。"""
+    if not rows:
+        return
+    existing = _get_existing_race_ids(conn, rows, race_exists_cb)
+    _missing_tracker.track(rows, existing, "odds_win_history")
+    valid_rows = _prepare_odds_win_history_rows(rows, existing)
+    if not valid_rows:
+        return
+    if use_copy:
+        _upsert_odds_win_history_copy(conn, valid_rows)
+    else:
+        _upsert_odds_win_history_insertmanyvalues(conn, valid_rows)
+
+
 def upsert_odds_win_history_batch(
     engine: Engine,
     rows: List[Dict[str, Any]],
@@ -510,11 +601,16 @@ def upsert_odds_win_history_batch(
     """odds_win_history にバッチ UPSERT。"""
     if not rows:
         return
+    use_copy = ODDS_USE_COPY_STRATEGY
     if conn is not None:
-        _upsert_odds_win_history_impl(conn, rows, race_exists_cb=race_exists_cb)
+        _upsert_odds_win_history_impl(
+            conn, rows, race_exists_cb=race_exists_cb, use_copy=use_copy
+        )
         return
     with engine.begin() as c:
-        _upsert_odds_win_history_impl(c, rows, race_exists_cb=race_exists_cb)
+        _upsert_odds_win_history_impl(
+            c, rows, race_exists_cb=race_exists_cb, use_copy=use_copy
+        )
 
 
 # ------------------------------------------------------------------
@@ -569,17 +665,11 @@ def _prepare_payout_rows(
     return list(dedup.values())
 
 
-def _upsert_payout_impl(
+def _upsert_payout_insertmanyvalues(
     conn: Any,
-    rows: List[Dict[str, Any]],
-    race_exists_cb: Optional[RaceExistsCb] = None,
+    valid_rows: List[Dict[str, Any]],
 ) -> None:
-    """payouts への投入実装。"""
-    if not rows:
-        return
-    existing = _get_existing_race_ids(conn, rows, race_exists_cb)
-    _missing_tracker.track(rows, existing, "payouts")
-    valid_rows = _prepare_payout_rows(rows, existing)
+    """insertmanyvalues を使用した payouts UPSERT。"""
     if not valid_rows:
         return
     stmt = pg_insert(_payouts_table).values(valid_rows)
@@ -594,6 +684,99 @@ def _upsert_payout_impl(
     conn.execute(stmt)
 
 
+def _upsert_payout_copy(
+    conn: Any,
+    valid_rows: List[Dict[str, Any]],
+) -> None:
+    """COPY + UPSERT 戦略での payouts 投入。"""
+    if not valid_rows:
+        return
+    conn.execute(
+        text("""
+        CREATE TEMP TABLE IF NOT EXISTS _payouts_staging (
+            race_id VARCHAR(12),
+            race_date DATE,
+            payout_type VARCHAR(20),
+            horse_numbers JSONB,
+            payout_amount INTEGER,
+            popularity INTEGER,
+            jv_created_date DATE
+        ) ON COMMIT DROP
+    """)
+    )
+    conn.execute(text("TRUNCATE _payouts_staging"))
+
+    buf = io.StringIO()
+    for r in valid_rows:
+        hn_json = json.dumps(r["horse_numbers"])
+        rd = r["race_date"]
+        rd_str = rd.isoformat() if isinstance(rd, date_type) else str(rd)
+        line = "\t".join(
+            [
+                r["race_id"],
+                rd_str,
+                r["payout_type"],
+                hn_json,
+                str(r["payout_amount"]) if r["payout_amount"] is not None else "\\N",
+                str(r["popularity"]) if r["popularity"] is not None else "\\N",
+                r["jv_created_date"] if r.get("jv_created_date") else "\\N",
+            ]
+        )
+        buf.write(line + "\n")
+    buf.seek(0)
+
+    raw_conn = conn.connection.dbapi_connection
+    if hasattr(raw_conn, "cursor") and hasattr(
+        getattr(raw_conn, "cursor", lambda: None)(), "copy_expert"
+    ):
+        with raw_conn.cursor() as cur:
+            cur.copy_expert(
+                "COPY _payouts_staging FROM STDIN WITH (FORMAT text, NULL '\\N')",
+                buf,
+            )
+    else:
+        logger.warning("COPY 非対応ドライバのため insertmanyvalues にフォールバック")
+        _upsert_payout_insertmanyvalues(conn, valid_rows)
+        return
+
+    conn.execute(
+        text("""
+        INSERT INTO payouts (
+            race_id, race_date, payout_type, horse_numbers,
+            payout_amount, popularity, jv_created_date
+        )
+        SELECT race_id, race_date, payout_type, horse_numbers,
+               payout_amount, popularity, jv_created_date
+        FROM _payouts_staging
+        ON CONFLICT (race_id, payout_type, horse_numbers, race_date)
+        DO UPDATE SET
+            payout_amount = EXCLUDED.payout_amount,
+            popularity = EXCLUDED.popularity,
+            jv_created_date = EXCLUDED.jv_created_date
+    """)
+    )
+
+
+def _upsert_payout_impl(
+    conn: Any,
+    rows: List[Dict[str, Any]],
+    race_exists_cb: Optional[RaceExistsCb] = None,
+    use_copy: bool = False,
+) -> None:
+    """payouts への投入実装。"""
+    if not rows:
+        return
+    existing = _get_existing_race_ids(conn, rows, race_exists_cb)
+    _missing_tracker.track(rows, existing, "payouts")
+    valid_rows = _prepare_payout_rows(rows, existing)
+    if not valid_rows:
+        return
+    if use_copy:
+        _upsert_payout_copy(conn, valid_rows)
+    else:
+        _upsert_payout_insertmanyvalues(conn, valid_rows)
+
+
 def upsert_payout_batch(
     engine: Engine,
     rows: List[Dict[str, Any]],
@@ -603,11 +786,14 @@ def upsert_payout_batch(
     """payouts にバッチ UPSERT。"""
     if not rows:
         return
+    use_copy = ODDS_USE_COPY_STRATEGY
     if conn is not None:
-        _upsert_payout_impl(conn, rows, race_exists_cb=race_exists_cb)
+        _upsert_payout_impl(
+            conn, rows, race_exists_cb=race_exists_cb, use_copy=use_copy
+        )
         return
     with engine.begin() as c:
-        _upsert_payout_impl(c, rows, race_exists_cb=race_exists_cb)
+        _upsert_payout_impl(c, rows, race_exists_cb=race_exists_cb, use_copy=use_copy)
 
 
 # ---------------------------------------------------------------------------

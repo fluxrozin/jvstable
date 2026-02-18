@@ -1,6 +1,6 @@
 """loaders/training.py のユニットテスト.
 
-_training_row_params, _dedupe_rows_by_key, ensure_stub_horses_for_training_batch,
+_prepare_row, _dedupe_rows_by_key, ensure_stub_horses_for_training_batch,
 upsert_training_records_batch をテストする。
 """
 
@@ -11,27 +11,27 @@ from unittest.mock import MagicMock
 
 from jvstable.loaders.training import (
     _dedupe_rows_by_key,
-    _training_row_params,
+    _prepare_row,
     ensure_stub_horses_for_training_batch,
     upsert_training_records_batch,
 )
 
 
 # =============================================================================
-# _training_row_params
+# _prepare_row
 # =============================================================================
-class TestTrainingRowParams:
+class TestPrepareRow:
     def test_missing_horse_cd(self) -> None:
         data = {"training_date": "2025-06-15", "course_type": "HC"}
-        assert _training_row_params(data, 0) is None
+        assert _prepare_row(data) is None
 
     def test_missing_training_date(self) -> None:
         data = {"horse_cd": "H001", "course_type": "HC"}
-        assert _training_row_params(data, 0) is None
+        assert _prepare_row(data) is None
 
     def test_missing_course_type(self) -> None:
         data = {"horse_cd": "H001", "training_date": "2025-06-15"}
-        assert _training_row_params(data, 0) is None
+        assert _prepare_row(data) is None
 
     def test_valid_minimal(self) -> None:
         data = {
@@ -39,13 +39,13 @@ class TestTrainingRowParams:
             "training_date": "2025-06-15",
             "course_type": "HC",
         }
-        result = _training_row_params(data, 0)
+        result = _prepare_row(data)
         assert result is not None
-        assert result["horse_cd_0"] == "H001"
-        assert result["training_date_0"] == "2025-06-15"
-        assert result["course_type_0"] == "HC"
-        assert result["training_timestamp_0"] is None
-        assert result["lap_times_0"] is None
+        assert result["horse_cd"] == "H001"
+        assert result["training_date"] == "2025-06-15"
+        assert result["course_type"] == "HC"
+        assert result["training_timestamp"] is None
+        assert result["lap_times"] is None
 
     def test_with_lap_times(self) -> None:
         data = {
@@ -54,9 +54,9 @@ class TestTrainingRowParams:
             "course_type": "HC",
             "lap_times": [12.5, 13.0, 12.8],
         }
-        result = _training_row_params(data, 0)
+        result = _prepare_row(data)
         assert result is not None
-        assert result["lap_times_0"] == "[12.5, 13.0, 12.8]"
+        assert result["lap_times"] == [12.5, 13.0, 12.8]
 
     def test_with_training_time(self) -> None:
         data = {
@@ -65,9 +65,9 @@ class TestTrainingRowParams:
             "training_time": "0630",
             "course_type": "HC",
         }
-        result = _training_row_params(data, 0)
+        result = _prepare_row(data)
         assert result is not None
-        assert result["training_timestamp_0"] == datetime(2025, 6, 15, 6, 30, 0)
+        assert result["training_timestamp"] == datetime(2025, 6, 15, 6, 30, 0)
 
     def test_with_invalid_training_time(self) -> None:
         data = {
@@ -76,9 +76,9 @@ class TestTrainingRowParams:
             "training_time": "2560",
             "course_type": "HC",
         }
-        result = _training_row_params(data, 0)
+        result = _prepare_row(data)
         assert result is not None
-        assert result["training_timestamp_0"] is None
+        assert result["training_timestamp"] is None
 
     def test_with_short_training_time(self) -> None:
         data = {
@@ -87,19 +87,9 @@ class TestTrainingRowParams:
             "training_time": "06",
             "course_type": "HC",
         }
-        result = _training_row_params(data, 0)
+        result = _prepare_row(data)
         assert result is not None
-        assert result["training_timestamp_0"] is None
-
-    def test_index_param(self) -> None:
-        data = {
-            "horse_cd": "H001",
-            "training_date": "2025-06-15",
-            "course_type": "HC",
-        }
-        result = _training_row_params(data, 5)
-        assert result is not None
-        assert "horse_cd_5" in result
+        assert result["training_timestamp"] is None
 
 
 # =============================================================================
@@ -146,21 +136,18 @@ class TestEnsureStubHorsesForTrainingBatch:
         conn = MagicMock()
         conn.execute.return_value.fetchall.return_value = [("H001",), ("H002",)]
         ensure_stub_horses_for_training_batch(conn, ["H001", "H002"])
-        # SELECT のみ
         assert conn.execute.call_count == 1
 
     def test_missing_horse(self) -> None:
         conn = MagicMock()
         conn.execute.return_value.fetchall.return_value = [("H001",)]
         ensure_stub_horses_for_training_batch(conn, ["H001", "H002"])
-        # SELECT + INSERT for H002
         assert conn.execute.call_count == 2
 
     def test_dedup(self) -> None:
         conn = MagicMock()
         conn.execute.return_value.fetchall.return_value = []
         ensure_stub_horses_for_training_batch(conn, ["H001", "H001", "H001"])
-        # SELECT + INSERT (1 unique)
         assert conn.execute.call_count == 2
 
 
@@ -177,10 +164,8 @@ class TestUpsertTrainingRecordsBatch:
         """必須フィールド不足 → 全スキップ."""
         conn = MagicMock()
         conn.execute.return_value.fetchall.return_value = []
-        rows = [{"horse_cd": "H001"}]  # training_date, course_type 不足
+        rows = [{"horse_cd": "H001"}]
         upsert_training_records_batch(conn, rows)
-        # ensure_stub は呼ばれるが、INSERT は呼ばれない
-        # (params_list が空で return)
 
     def test_single_valid(self) -> None:
         conn = MagicMock()
@@ -195,7 +180,6 @@ class TestUpsertTrainingRecordsBatch:
             }
         ]
         upsert_training_records_batch(conn, rows)
-        # SELECT (ensure_stub) + INSERT
         assert conn.execute.call_count >= 2
 
     def test_dedup_within_batch(self) -> None:
@@ -220,5 +204,4 @@ class TestUpsertTrainingRecordsBatch:
             },
         ]
         upsert_training_records_batch(conn, rows)
-        # 重複除外後 1 件
         assert conn.execute.call_count >= 2

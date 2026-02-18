@@ -81,7 +81,12 @@ def _is_phase_stale(engine: Engine, start: date, end: date, phase: str) -> bool:
     return (count or 0) == 0
 
 
-def _run_post_mining_tasks(engine: Engine, *, use_setup: bool) -> None:
+def _run_post_mining_tasks(
+    engine: Engine,
+    *,
+    use_setup: bool,
+    since_date: date | None = None,
+) -> None:
     """mining フェーズ完了後の後処理を順に実行する.
 
     --setup 時（初回構築）:
@@ -102,6 +107,7 @@ def _run_post_mining_tasks(engine: Engine, *, use_setup: bool) -> None:
         engine: SQLAlchemy エンジン
         use_setup: --setup フラグ。True の場合はインデックス・ビュー定義の
                    作成を含むフルセットアップを実行する。
+        since_date: 派生カラム更新の対象を限定する開始日
     """
     if use_setup:
         # apply-indexes: bulk insert 完了後にインデックスを作成する。
@@ -113,7 +119,7 @@ def _run_post_mining_tasks(engine: Engine, *, use_setup: bool) -> None:
                 "インデックスの適用が完了した (%d テーブル, %d インデックス, %s)",
                 result["tables"],
                 result["indexes"],
-                result["elapsed"],
+                result["elapsed_formatted"],
             )
         except Exception:
             logger.warning(
@@ -158,7 +164,7 @@ def _run_post_mining_tasks(engine: Engine, *, use_setup: bool) -> None:
     # refresh-derived: 派生カラムを未計算分のみ更新（force=False）
     logger.info("派生カラム（未計算分）を更新しています...")
     try:
-        results = update_all_derived_columns(engine, force=False)
+        results = update_all_derived_columns(engine, force=False, since_date=since_date)
         total = sum(results.values())
         logger.info(
             "派生カラムの更新が完了した（合計 %s 件: %s）",
@@ -318,7 +324,7 @@ def load_data(
         # mining フェーズ完了後の自動後処理
         executed_phases = {p["phase"] for p in phase_results}
         if "mining" in executed_phases:
-            _run_post_mining_tasks(loader.engine, use_setup=setup)
+            _run_post_mining_tasks(loader.engine, use_setup=setup, since_date=start)
     except DatabaseConnectionError as e:
         logger.error("%s", e)
         raise SystemExit(1) from e

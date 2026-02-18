@@ -507,6 +507,8 @@ class NetkeibaScraper:
     async def scrape_race_names(
         self,
         target_date: date,
+        *,
+        page: Page | None = None,
     ) -> list[RaceNameEntry]:
         """指定日のレース一覧ページからレース名を取得する.
 
@@ -517,6 +519,7 @@ class NetkeibaScraper:
 
         Args:
             target_date: 取得対象の開催日
+            page: 使用する Playwright ページ。省略時は ``self._page`` を使用する。
 
         Returns:
             レース名エントリーのリスト（netkeiba 形式の race_id を含む）
@@ -524,12 +527,15 @@ class NetkeibaScraper:
         date_str = target_date.strftime("%Y%m%d")
         url = NETKEIBA_RACE_LIST_URL.format(date=date_str)
 
-        if self._page is None:
-            self._page = await self.browser.new_page(stealth=True)
+        _page = page
+        if _page is None:
+            if self._page is None:
+                self._page = await self.browser.new_page(stealth=True)
+            _page = self._page
 
-        logger.info("レース一覧を取得: %s", url)
+        logger.debug("レース一覧を取得: %s", url)
         response = await goto_with_retry(
-            self._page, url, wait_until="load", referer=self._internal_referrer
+            _page, url, wait_until="load", referer=self._internal_referrer
         )
         await self._wait_rate_limit()
 
@@ -546,7 +552,7 @@ class NetkeibaScraper:
         # #RaceTopRace 内のレースリンクのみを対象にする
         # <a href="...race_id=XXXXXXXXXXXX..."> 内の
         #   <span class="ItemTitle">レース名</span>
-        links = await self._page.query_selector_all('#RaceTopRace a[href*="race_id="]')
+        links = await _page.query_selector_all('#RaceTopRace a[href*="race_id="]')
 
         entries: list[RaceNameEntry] = []
         seen_ids: set[str] = set()
@@ -587,7 +593,7 @@ class NetkeibaScraper:
         if not entries:
             logger.warning("レース名が 0 件: date=%s, url=%s", date_str, url)
         else:
-            logger.info("レース名を %d 件取得: date=%s", len(entries), date_str)
+            logger.debug("レース名を %d 件取得: date=%s", len(entries), date_str)
 
         return entries
 
@@ -599,6 +605,8 @@ class NetkeibaScraper:
         self,
         race_id: str,
         netkeiba_race_id: str,
+        *,
+        page: Page | None = None,
     ) -> list[NkCommentEntry]:
         """厩舎コメントページから各馬のコメントと評価を取得する.
 
@@ -608,18 +616,22 @@ class NetkeibaScraper:
         Args:
             race_id: JV-Link 形式の race_id（DB 保存キー）
             netkeiba_race_id: netkeiba 形式の race_id（URL パラメータ）
+            page: 使用する Playwright ページ。省略時は ``self._page`` を使用する。
 
         Returns:
             NkCommentEntry のリスト
         """
         url = NETKEIBA_COMMENT_URL.format(race_id=netkeiba_race_id)
 
-        if self._page is None:
-            self._page = await self.browser.new_page(stealth=True)
+        _page = page
+        if _page is None:
+            if self._page is None:
+                self._page = await self.browser.new_page(stealth=True)
+            _page = self._page
 
-        logger.info("厩舎コメントを取得: race_id=%s, url=%s", race_id, url)
+        logger.debug("厩舎コメントを取得: race_id=%s, url=%s", race_id, url)
         response = await goto_with_retry(
-            self._page, url, wait_until="load", referer=self._internal_referrer
+            _page, url, wait_until="load", referer=self._internal_referrer
         )
         await self._wait_rate_limit()
 
@@ -631,16 +643,22 @@ class NetkeibaScraper:
             )
             return []
 
+        # コンテンツ未提供ページの早期検出（ローディング GIF のみのページ）
+        html = await _page.content()
+        if 'class="FileLoader"' in html:
+            logger.info("厩舎コメント未提供（ローディング表示）: race_id=%s", race_id)
+            return []
+
         # テーブルの表示を待機（最大 5 秒）
         try:
-            await self._page.wait_for_selector("#All_Comment_Table", timeout=5000)
+            await _page.wait_for_selector("#All_Comment_Table", timeout=5000)
         except Exception:
             logger.warning(
                 "コメントテーブルの待機がタイムアウト: race_id=%s（未掲載の可能性）",
                 race_id,
             )
 
-        html = await self._page.content()
+        html = await _page.content()
         return self._parse_comment_html(race_id, html)
 
     @staticmethod
@@ -756,7 +774,7 @@ class NetkeibaScraper:
         else:
             comment_count = sum(1 for e in entries if e.nk_stable_comment)
             eval_count = sum(1 for e in entries if e.nk_stable_evaluation)
-            logger.info(
+            logger.debug(
                 "厩舎コメントを取得: race_id=%s (コメント=%d/%d件, 評価=%d/%d件)",
                 race_id,
                 comment_count,
@@ -771,6 +789,8 @@ class NetkeibaScraper:
         self,
         race_id: str,
         netkeiba_race_id: str,
+        *,
+        page: Page | None = None,
     ) -> list[NkTrainingEntry]:
         """調教評価ページをスクレイピングして NkTrainingEntry のリストを返す.
 
@@ -780,18 +800,22 @@ class NetkeibaScraper:
         Args:
             race_id: JV-Link 形式の race_id（DB 保存キー）
             netkeiba_race_id: netkeiba 形式の race_id（URL パラメータ）
+            page: 使用する Playwright ページ。省略時は ``self._page`` を使用する。
 
         Returns:
             NkTrainingEntry のリスト。取得失敗時は空リスト。
         """
         url = NETKEIBA_OIKIRI_URL.format(race_id=netkeiba_race_id)
 
-        if self._page is None:
-            self._page = await self.browser.new_page(stealth=True)
+        _page = page
+        if _page is None:
+            if self._page is None:
+                self._page = await self.browser.new_page(stealth=True)
+            _page = self._page
 
-        logger.info("調教評価を取得: race_id=%s, url=%s", race_id, url)
+        logger.debug("調教評価を取得: race_id=%s, url=%s", race_id, url)
         response = await goto_with_retry(
-            self._page, url, wait_until="load", referer=self._internal_referrer
+            _page, url, wait_until="load", referer=self._internal_referrer
         )
         await self._wait_rate_limit()
 
@@ -803,16 +827,22 @@ class NetkeibaScraper:
             )
             return []
 
+        # コンテンツ未提供ページの早期検出（ローディング GIF のみのページ）
+        html = await _page.content()
+        if 'class="FileLoader"' in html:
+            logger.info("調教評価未提供（ローディング表示）: race_id=%s", race_id)
+            return []
+
         # テーブルの表示を待機（最大 5 秒）
         try:
-            await self._page.wait_for_selector("#All_Oikiri_Table", timeout=5000)
+            await _page.wait_for_selector("#All_Oikiri_Table", timeout=5000)
         except Exception:
             logger.warning(
                 "調教評価テーブルの待機がタイムアウト: race_id=%s（未掲載の可能性）",
                 race_id,
             )
 
-        html = await self._page.content()
+        html = await _page.content()
         return self._parse_oikiri_html(race_id, html)
 
     @staticmethod
@@ -893,7 +923,7 @@ class NetkeibaScraper:
         else:
             brief_count = sum(1 for e in entries if e.nk_training_brief)
             eval_count = sum(1 for e in entries if e.nk_training_evaluation)
-            logger.info(
+            logger.debug(
                 "調教評価を取得: race_id=%s (短評=%d/%d件, 評価=%d/%d件)",
                 race_id,
                 brief_count,

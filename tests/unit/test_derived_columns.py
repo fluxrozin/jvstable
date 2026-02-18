@@ -113,9 +113,9 @@ class TestUpdateAllDerivedColumns:
         engine = MagicMock()
         result = update_all_derived_columns(engine, force=True)
 
-        mock_interval.assert_called_once_with(engine, force=True)
-        mock_4c.assert_called_once_with(engine, force=True)
-        mock_speed.assert_called_once_with(engine, force=True)
+        mock_interval.assert_called_once_with(engine, force=True, since_date=None)
+        mock_4c.assert_called_once_with(engine, force=True, since_date=None)
+        mock_speed.assert_called_once_with(engine, force=True, since_date=None)
         assert result == {
             "interval_days": 10,
             "post_pace_position_4c_ratio": 20,
@@ -134,7 +134,7 @@ class TestUpdateDerivedColumn:
         mock_all.return_value = {"a": 1, "b": 2, "c": 3}
         engine = MagicMock()
         result = update_derived_column(engine, "all", force=False)
-        mock_all.assert_called_once_with(engine, force=False)
+        mock_all.assert_called_once_with(engine, force=False, since_date=None)
         assert result == {"a": 1, "b": 2, "c": 3}
 
     def test_target_interval_days(self, mocker: MockerFixture) -> None:
@@ -145,7 +145,7 @@ class TestUpdateDerivedColumn:
         mock_fn.return_value = 50
         engine = MagicMock()
         result = update_derived_column(engine, "interval_days", force=True)
-        mock_fn.assert_called_once_with(engine, force=True)
+        mock_fn.assert_called_once_with(engine, force=True, since_date=None)
         assert result == {"interval_days": 50}
 
     def test_target_post_pace_position_4c_ratio(self, mocker: MockerFixture) -> None:
@@ -158,7 +158,7 @@ class TestUpdateDerivedColumn:
         result = update_derived_column(
             engine, "post_pace_position_4c_ratio", force=False
         )
-        mock_fn.assert_called_once_with(engine, force=False)
+        mock_fn.assert_called_once_with(engine, force=False, since_date=None)
         assert result == {"post_pace_position_4c_ratio": 60}
 
     def test_target_post_speed_figure(self, mocker: MockerFixture) -> None:
@@ -169,7 +169,7 @@ class TestUpdateDerivedColumn:
         mock_fn.return_value = 70
         engine = MagicMock()
         result = update_derived_column(engine, "post_speed_figure", force=True)
-        mock_fn.assert_called_once_with(engine, force=True)
+        mock_fn.assert_called_once_with(engine, force=True, since_date=None)
         assert result == {"post_speed_figure": 70}
 
     def test_invalid_target_raises_error(self) -> None:

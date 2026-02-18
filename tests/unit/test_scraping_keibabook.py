@@ -694,6 +694,88 @@ class TestKeibabookScraperAsync:
         assert result is False
 
     @pytest.mark.anyio
+    async def test_scrape_danwa_with_explicit_page(self) -> None:
+        """page 引数を渡した場合、self._page を使用せず提供されたページを使う."""
+        browser = MagicMock()
+        page = AsyncMock()
+        response = AsyncMock()
+        response.status = 200
+        page.goto = AsyncMock(return_value=response)
+        page.content = AsyncMock(
+            return_value="<html><body><p>指定されたページは存在しません。</p></body></html>"
+        )
+        scraper = KeibabookScraper(browser, rate_limit_sec=0)
+        entries = await scraper.scrape_danwa("202602100511", "202603010211", page=page)
+        assert entries == []
+        assert scraper._page is None
+        browser.new_page.assert_not_called()
+
+    @pytest.mark.anyio
+    async def test_scrape_training_with_explicit_page(self) -> None:
+        """page 引数を渡した場合、self._page を使用せず提供されたページを使う."""
+        browser = MagicMock()
+        page = AsyncMock()
+        response = AsyncMock()
+        response.status = 200
+        page.goto = AsyncMock(return_value=response)
+        page.content = AsyncMock(
+            return_value="<html><body><p>指定されたページは存在しません。</p></body></html>"
+        )
+        scraper = KeibabookScraper(browser, rate_limit_sec=0)
+        entries = await scraper.scrape_training(
+            "202602100511", "202603010211", page=page
+        )
+        assert entries == []
+        assert scraper._page is None
+        browser.new_page.assert_not_called()
+
+    @pytest.mark.anyio
+    async def test_scrape_danwa_not_found_skips(self) -> None:
+        """「指定されたページは存在しません」が検出された場合は早期リターンする."""
+        browser = MagicMock()
+        page = AsyncMock()
+        response = AsyncMock()
+        response.status = 200
+        page.goto = AsyncMock(return_value=response)
+        page.content = AsyncMock(
+            return_value=(
+                "<html><body>"
+                '<div class="section">'
+                "<p>指定されたページは存在しません。</p>"
+                "<p>まだ提供を開始していないか、提供外の可能性があります。</p>"
+                "</div></body></html>"
+            )
+        )
+        browser.new_page = AsyncMock(return_value=page)
+        scraper = KeibabookScraper(browser, rate_limit_sec=0)
+        entries = await scraper.scrape_danwa("202602100511", "202603010211")
+        assert entries == []
+        page.wait_for_selector.assert_not_awaited()
+
+    @pytest.mark.anyio
+    async def test_scrape_training_not_found_skips(self) -> None:
+        """「指定されたページは存在しません」が検出された場合は早期リターンする."""
+        browser = MagicMock()
+        page = AsyncMock()
+        response = AsyncMock()
+        response.status = 200
+        page.goto = AsyncMock(return_value=response)
+        page.content = AsyncMock(
+            return_value=(
+                "<html><body>"
+                '<div class="section">'
+                "<p>指定されたページは存在しません。</p>"
+                "<p>まだ提供を開始していないか、提供外の可能性があります。</p>"
+                "</div></body></html>"
+            )
+        )
+        browser.new_page = AsyncMock(return_value=page)
+        scraper = KeibabookScraper(browser, rate_limit_sec=0)
+        entries = await scraper.scrape_training("202602100511", "202603010211")
+        assert entries == []
+        page.wait_for_selector.assert_not_awaited()
+
+    @pytest.mark.anyio
     async def test_context_manager_exit_without_storage(self) -> None:
         browser = MagicMock()
         browser.config = MagicMock(storage_state_dir=None)

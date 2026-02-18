@@ -8,11 +8,10 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 from jvstable.loaders.courses import (
-    _course_record_row_params,
-    _course_row_params,
-    _dedupe_course_records_rows,
-    _dedupe_rows_by_key,
+    _dedupe_rows_by_composite_key,
     _parse_manual_row,
+    _prepare_course_record_row,
+    _prepare_course_row,
     _record_time_to_seconds,
     update_courses_manual_columns,
     upsert_course,
@@ -20,11 +19,11 @@ from jvstable.loaders.courses import (
     upsert_courses_batch,
 )
 
-# --- _course_row_params ---
+# --- _prepare_course_row ---
 
 
 def test_course_row_params_valid() -> None:
-    """_course_row_params: 必須フィールドがあるときパラメータ辞書を返す."""
+    """_prepare_course_row: 必須フィールドがあるときパラメータ辞書を返す."""
     data = {
         "course_cd": "05",
         "track_cd": "22",
@@ -32,74 +31,74 @@ def test_course_row_params_valid() -> None:
         "modification_date": "2025-01-01",
         "course_description": "中山芝2000m",
     }
-    result = _course_row_params(data, 0)
+    result = _prepare_course_row(data)
     assert result is not None
-    assert result["course_cd_0"] == "05"
-    assert result["track_cd_0"] == "22"
-    assert result["distance_0"] == 2000
-    assert result["modification_date_0"] == "2025-01-01"
-    assert result["course_description_0"] == "中山芝2000m"
+    assert result["course_cd"] == "05"
+    assert result["track_cd"] == "22"
+    assert result["distance"] == 2000
+    assert result["modification_date"] == "2025-01-01"
+    assert result["course_description"] == "中山芝2000m"
 
 
 def test_course_row_params_missing_course_cd() -> None:
-    """_course_row_params: course_cd がないと None を返す."""
+    """_prepare_course_row: course_cd がないと None を返す."""
     data = {"track_cd": "22", "distance": 2000}
-    assert _course_row_params(data, 0) is None
+    assert _prepare_course_row(data) is None
 
 
 def test_course_row_params_missing_track_cd() -> None:
-    """_course_row_params: track_cd がないと None を返す."""
+    """_prepare_course_row: track_cd がないと None を返す."""
     data = {"course_cd": "05", "distance": 2000}
-    assert _course_row_params(data, 0) is None
+    assert _prepare_course_row(data) is None
 
 
 def test_course_row_params_missing_distance() -> None:
-    """_course_row_params: distance がないと None を返す."""
+    """_prepare_course_row: distance がないと None を返す."""
     data = {"course_cd": "05", "track_cd": "22"}
-    assert _course_row_params(data, 0) is None
+    assert _prepare_course_row(data) is None
 
 
 def test_course_row_params_invalid_distance() -> None:
-    """_course_row_params: distance が数値変換できないと None を返す."""
+    """_prepare_course_row: distance が数値変換できないと None を返す."""
     data = {"course_cd": "05", "track_cd": "22", "distance": "invalid"}
-    assert _course_row_params(data, 0) is None
+    assert _prepare_course_row(data) is None
 
 
 def test_course_row_params_string_distance() -> None:
-    """_course_row_params: distance が文字列でも整数変換できればOK."""
+    """_prepare_course_row: distance が文字列でも整数変換できればOK."""
     data = {"course_cd": "05", "track_cd": "22", "distance": "2000"}
-    result = _course_row_params(data, 0)
+    result = _prepare_course_row(data)
     assert result is not None
-    assert result["distance_0"] == 2000
+    assert result["distance"] == 2000
 
 
-# --- _dedupe_rows_by_key ---
+# --- _dedupe_rows_by_composite_key ---
 
 
-def test_dedupe_rows_by_key_unique() -> None:
-    """_dedupe_rows_by_key: 一意なキーのときはそのまま返す."""
+def test_dedupe_rows_by_composite_key_unique() -> None:
+    """_dedupe_rows_by_composite_key: 一意なキーのときはそのまま返す."""
     rows = [
         {"course_cd": "05", "track_cd": "22", "distance": 2000},
         {"course_cd": "06", "track_cd": "22", "distance": 1600},
     ]
-    result = _dedupe_rows_by_key(rows, ["course_cd", "track_cd", "distance"])
+    result = _dedupe_rows_by_composite_key(rows, ["course_cd", "track_cd", "distance"])
     assert len(result) == 2
 
 
-def test_dedupe_rows_by_key_duplicate() -> None:
-    """_dedupe_rows_by_key: 重複があるとき最後の行を採用する."""
+def test_dedupe_rows_by_composite_key_duplicate() -> None:
+    """_dedupe_rows_by_composite_key: 重複があるとき最後の行を採用する."""
     rows = [
         {"course_cd": "05", "track_cd": "22", "distance": 2000, "desc": "first"},
         {"course_cd": "05", "track_cd": "22", "distance": 2000, "desc": "second"},
     ]
-    result = _dedupe_rows_by_key(rows, ["course_cd", "track_cd", "distance"])
+    result = _dedupe_rows_by_composite_key(rows, ["course_cd", "track_cd", "distance"])
     assert len(result) == 1
     assert result[0]["desc"] == "second"
 
 
-def test_dedupe_rows_by_key_empty() -> None:
-    """_dedupe_rows_by_key: 空リストは空リストを返す."""
-    assert _dedupe_rows_by_key([], ["course_cd"]) == []
+def test_dedupe_rows_by_composite_key_empty() -> None:
+    """_dedupe_rows_by_composite_key: 空リストは空リストを返す."""
+    assert _dedupe_rows_by_composite_key([], ["course_cd"]) == []
 
 
 # --- _record_time_to_seconds ---
@@ -128,56 +127,11 @@ def test_record_time_to_seconds_none() -> None:
     assert _record_time_to_seconds(None) is None
 
 
-# --- _dedupe_course_records_rows ---
-
-
-def test_dedupe_course_records_rows_unique() -> None:
-    """_dedupe_course_records_rows: キーが一意なときはそのまま返す."""
-    rows = [
-        {"course_cd": "05", "track_cd": "22", "distance": 2000, "record_category": "1"},
-        {"course_cd": "06", "track_cd": "22", "distance": 1600, "record_category": "1"},
-    ]
-    result = _dedupe_course_records_rows(rows)
-    assert len(result) == 2
-
-
-def test_dedupe_course_records_rows_duplicate() -> None:
-    """_dedupe_course_records_rows: 重複時は最後の行を採用する."""
-    rows = [
-        {
-            "course_cd": "05",
-            "track_cd": "22",
-            "distance": 2000,
-            "record_category": "1",
-            "x": 1,
-        },
-        {
-            "course_cd": "05",
-            "track_cd": "22",
-            "distance": 2000,
-            "record_category": "1",
-            "x": 2,
-        },
-    ]
-    result = _dedupe_course_records_rows(rows)
-    assert len(result) == 1
-    assert result[0]["x"] == 2
-
-
-def test_dedupe_course_records_rows_incomplete_ignored() -> None:
-    """_dedupe_course_records_rows: キーが揃わない行は除外される."""
-    rows = [
-        {"course_cd": "05", "track_cd": "22", "distance": 2000},
-    ]
-    result = _dedupe_course_records_rows(rows)
-    assert len(result) == 0
-
-
-# --- _course_record_row_params ---
+# --- _prepare_course_record_row ---
 
 
 def test_course_record_row_params_valid() -> None:
-    """_course_record_row_params: 必須フィールドがあるときパラメータを返す."""
+    """_prepare_course_record_row: 必須フィールドがあるときパラメータを返す."""
     data = {
         "course_cd": "05",
         "track_cd": "22",
@@ -187,19 +141,19 @@ def test_course_record_row_params_valid() -> None:
         "set_race_id": "202406010101",
         "set_date": "2024-01-01",
     }
-    result = _course_record_row_params(data, 0)
+    result = _prepare_course_record_row(data)
     assert result is not None
-    assert result["course_cd_0"] == "05"
-    assert result["record_category_0"] == "1"
-    assert result["record_time_sec_0"] == 60 + 12 + 0.3
+    assert result["course_cd"] == "05"
+    assert result["record_category"] == "1"
+    assert result["record_time_sec"] == 60 + 12 + 0.3
 
 
 def test_course_record_row_params_missing_field() -> None:
-    """_course_record_row_params: 必須が欠けていると None."""
-    assert _course_record_row_params({"course_cd": "05"}, 0) is None
+    """_prepare_course_record_row: 必須が欠けていると None."""
+    assert _prepare_course_record_row({"course_cd": "05"}) is None
     assert (
-        _course_record_row_params(
-            {"course_cd": "05", "track_cd": "22", "distance": 2000}, 0
+        _prepare_course_record_row(
+            {"course_cd": "05", "track_cd": "22", "distance": 2000}
         )
         is None
     )
@@ -261,7 +215,7 @@ def test_upsert_courses_batch_empty() -> None:
 
 
 def test_upsert_courses_batch_all_invalid_rows() -> None:
-    """upsert_courses_batch: 全行が _course_row_params で None のとき何もしない."""
+    """upsert_courses_batch: 全行が _prepare_course_row で None のとき何もしない."""
     conn = MagicMock()
     upsert_courses_batch(
         conn,
@@ -475,7 +429,6 @@ class TestUpdateCoursesManualColumns:
         ctx.__exit__ = MagicMock(return_value=None)
         engine.begin.return_value = ctx
 
-        # rowcount を 1 として返す
         mock_result = MagicMock()
         mock_result.rowcount = 1
         conn.execute.return_value = mock_result
@@ -509,7 +462,6 @@ class TestUpdateCoursesManualColumns:
         result = update_courses_manual_columns(engine, csv_file)
         assert result == 1
         assert conn.execute.call_count == 1
-        # 最後の行（Left, 16）のデータが使われていることを確認
         call_args = conn.execute.call_args
         params = call_args[0][1]
         assert params["rotation_direction"] == "Left"

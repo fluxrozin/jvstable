@@ -598,8 +598,9 @@ async def _collect_keibabook_danwa(
 
     async def _scrape_one(race_id: str, kb_race_id: str) -> list[DanwaEntry]:
         async with sem:
+            page = await scraper.browser.new_page(stealth=True)
             try:
-                entries = await scraper.scrape_danwa(race_id, kb_race_id)
+                entries = await scraper.scrape_danwa(race_id, kb_race_id, page=page)
                 return entries or []
             except Exception:
                 logger.exception(
@@ -608,11 +609,13 @@ async def _collect_keibabook_danwa(
                     kb_race_id,
                 )
                 return []
+            finally:
+                await page.close()
 
     results = await asyncio.gather(*[_scrape_one(r, k) for r, k in targets])
     all_entries = [e for entries in results for e in entries]
 
-    logger.info("談話スクレイピング完了: %d 件収集", len(all_entries))
+    logger.debug("談話スクレイピング完了: %d 件収集", len(all_entries))
     return all_entries
 
 
@@ -638,8 +641,9 @@ async def _collect_keibabook_training(
 
     async def _scrape_one(race_id: str, kb_race_id: str) -> list[TrainingEntry]:
         async with sem:
+            page = await scraper.browser.new_page(stealth=True)
             try:
-                entries = await scraper.scrape_training(race_id, kb_race_id)
+                entries = await scraper.scrape_training(race_id, kb_race_id, page=page)
                 return entries or []
             except Exception:
                 logger.exception(
@@ -648,11 +652,13 @@ async def _collect_keibabook_training(
                     kb_race_id,
                 )
                 return []
+            finally:
+                await page.close()
 
     results = await asyncio.gather(*[_scrape_one(r, k) for r, k in targets])
     all_entries = [e for entries in results for e in entries]
 
-    logger.info("調教スクレイピング完了: %d 件収集", len(all_entries))
+    logger.debug("調教スクレイピング完了: %d 件収集", len(all_entries))
     return all_entries
 
 
@@ -734,8 +740,11 @@ async def _collect_nishida_speed_figure(
 
     async def _scrape_one(race_id: str, nishida_id: str) -> list[SpeedFigureEntry]:
         async with sem:
+            page = await scraper.browser.new_page(stealth=True)
             try:
-                entries = await scraper.scrape_speed_figure(race_id, nishida_id)
+                entries = await scraper.scrape_speed_figure(
+                    race_id, nishida_id, page=page
+                )
                 return entries or []
             except Exception:
                 logger.exception(
@@ -744,11 +753,13 @@ async def _collect_nishida_speed_figure(
                     nishida_id,
                 )
                 return []
+            finally:
+                await page.close()
 
     results = await asyncio.gather(*[_scrape_one(r, n) for r, n in targets])
     all_entries = [e for entries in results for e in entries]
 
-    logger.info("スピード指数スクレイピング完了: %d 件収集", len(all_entries))
+    logger.debug("スピード指数スクレイピング完了: %d 件収集", len(all_entries))
     return all_entries
 
 
@@ -774,8 +785,9 @@ async def _collect_netkeiba_comments(
 
     async def _scrape_one(race_id: str, nk_race_id: str) -> list[NkCommentEntry]:
         async with sem:
+            page = await scraper.browser.new_page(stealth=True)
             try:
-                entries = await scraper.scrape_comments(race_id, nk_race_id)
+                entries = await scraper.scrape_comments(race_id, nk_race_id, page=page)
                 return entries or []
             except Exception:
                 logger.exception(
@@ -784,11 +796,13 @@ async def _collect_netkeiba_comments(
                     nk_race_id,
                 )
                 return []
+            finally:
+                await page.close()
 
     results = await asyncio.gather(*[_scrape_one(r, n) for r, n in targets])
     all_entries = [e for entries in results for e in entries]
 
-    logger.info("netkeiba 厩舎コメントスクレイピング完了: %d 件収集", len(all_entries))
+    logger.debug("netkeiba 厩舎コメントスクレイピング完了: %d 件収集", len(all_entries))
     return all_entries
 
 
@@ -814,8 +828,9 @@ async def _collect_netkeiba_training(
 
     async def _scrape_one(race_id: str, nk_race_id: str) -> list[NkTrainingEntry]:
         async with sem:
+            page = await scraper.browser.new_page(stealth=True)
             try:
-                entries = await scraper.scrape_training(race_id, nk_race_id)
+                entries = await scraper.scrape_training(race_id, nk_race_id, page=page)
                 return entries or []
             except Exception:
                 logger.exception(
@@ -824,11 +839,13 @@ async def _collect_netkeiba_training(
                     nk_race_id,
                 )
                 return []
+            finally:
+                await page.close()
 
     results = await asyncio.gather(*[_scrape_one(r, n) for r, n in targets])
     all_entries = [e for entries in results for e in entries]
 
-    logger.info("netkeiba 調教評価スクレイピング完了: %d 件収集", len(all_entries))
+    logger.debug("netkeiba 調教評価スクレイピング完了: %d 件収集", len(all_entries))
     return all_entries
 
 
@@ -855,8 +872,9 @@ async def _collect_netkeiba_race_names(
 
     async def _scrape_one(target_date: date) -> list[RaceNameEntry]:
         async with sem:
+            page = await scraper.browser.new_page(stealth=True)
             try:
-                entries = await scraper.scrape_race_names(target_date)
+                entries = await scraper.scrape_race_names(target_date, page=page)
                 return entries or []
             except Exception:
                 logger.exception(
@@ -864,11 +882,13 @@ async def _collect_netkeiba_race_names(
                     target_date.isoformat(),
                 )
                 return []
+            finally:
+                await page.close()
 
     results = await asyncio.gather(*[_scrape_one(d) for d in dates])
     all_entries = [e for entries in results for e in entries]
 
-    logger.info("レース名スクレイピング完了: %d 件収集", len(all_entries))
+    logger.debug("レース名スクレイピング完了: %d 件収集", len(all_entries))
     return all_entries
 
 
@@ -1058,6 +1078,8 @@ async def _worker_netkeiba(
             logger.exception("netkeiba レース名処理でエラー（チャンク %d）", i)
         finally:
             active.decrement()
+        done = min(i + max_concurrent, len(dates))
+        logger.info("[netkeiba] レース名: %d/%d 日処理済", done, len(dates))
 
     for i in range(0, len(targets), max_concurrent):
         await resume.wait()
@@ -1076,6 +1098,8 @@ async def _worker_netkeiba(
             logger.exception("netkeiba コメント・調教処理でエラー（チャンク %d）", i)
         finally:
             active.decrement()
+        done = min(i + max_concurrent, len(targets))
+        logger.info("[netkeiba] コメント・調教: %d/%d レース処理済", done, len(targets))
 
 
 async def _worker_keibabook(
@@ -1113,6 +1137,8 @@ async def _worker_keibabook(
             logger.exception("keibabook 処理でエラー（チャンク %d）", i)
         finally:
             active.decrement()
+        done = min(i + max_concurrent, len(targets))
+        logger.info("[keibabook] %d/%d レース処理済", done, len(targets))
 
 
 async def _worker_nishida(
@@ -1146,6 +1172,8 @@ async def _worker_nishida(
             logger.exception("nishida 処理でエラー（チャンク %d）", i)
         finally:
             active.decrement()
+        done = min(i + max_concurrent, len(targets))
+        logger.info("[nishida] %d/%d レース処理済", done, len(targets))
 
 
 async def _run_scraping(

@@ -3,10 +3,7 @@
 生産者・馬主・騎手・調教師・競走馬のバッチ UPSERT とスタブ挿入を提供する。
 """
 
-from jvstable.loaders.masters._common import (
-    MASTER_BATCH_UPSERT_SIZE,
-    dedupe_rows_by_key,
-)
+from jvstable.loaders.masters._common import dedupe_rows_by_key
 from jvstable.loaders.masters.breeders import (
     upsert_breeder,
     upsert_breeders_batch,
@@ -33,8 +30,6 @@ from jvstable.loaders.masters.trainers import (
 )
 
 __all__ = [
-    # Constants
-    "MASTER_BATCH_UPSERT_SIZE",
     # Utilities
     "dedupe_rows_by_key",
     # Breeders

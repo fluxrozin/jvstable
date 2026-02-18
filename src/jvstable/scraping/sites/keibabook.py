@@ -717,7 +717,11 @@ class KeibabookScraper:
     # -----------------------------------------------------------------
 
     async def scrape_danwa(
-        self, race_id: str, keibabook_race_id: str
+        self,
+        race_id: str,
+        keibabook_race_id: str,
+        *,
+        page: Page | None = None,
     ) -> list[DanwaEntry]:
         """指定レースの「厩舎の話」ページから談話を取得する.
 
@@ -730,6 +734,7 @@ class KeibabookScraper:
             race_id: JV-Data 形式のレースID（12桁、DB 保存用）
             keibabook_race_id: 競馬ブック形式のレースID（12桁、URL 構築用）。
                 v_race_external_ids ビューから取得すること。
+            page: 使用する Playwright ページ。省略時は ``self._page`` を使用する。
 
         Returns:
             談話エントリーのリスト
@@ -737,12 +742,17 @@ class KeibabookScraper:
         kb_race_id = keibabook_race_id
         url = KEIBABOOK_DANWA_URL.format(kb_race_id=kb_race_id)
 
-        if self._page is None:
-            self._page = await self.browser.new_page(stealth=True)
+        _page = page
+        if _page is None:
+            if self._page is None:
+                self._page = await self.browser.new_page(stealth=True)
+            _page = self._page
 
-        logger.info("厩舎の話を取得: %s (race_id=%s → kb=%s)", url, race_id, kb_race_id)
+        logger.debug(
+            "厩舎の話を取得: %s (race_id=%s → kb=%s)", url, race_id, kb_race_id
+        )
         response = await goto_with_retry(
-            self._page, url, wait_until="load", referer=self._internal_referrer
+            _page, url, wait_until="load", referer=self._internal_referrer
         )
         await self._wait_rate_limit()
 
@@ -756,9 +766,15 @@ class KeibabookScraper:
             )
             return []
 
+        # コンテンツ未提供ページの早期検出
+        html = await _page.content()
+        if "指定されたページは存在しません" in html:
+            logger.info("談話データ未提供: race_id=%s", race_id)
+            return []
+
         # JS による動的レンダリングを待機（タイムアウトしても処理を続行）
         try:
-            await self._page.wait_for_selector(
+            await _page.wait_for_selector(
                 "td.danwa, table.danwa",
                 timeout=5000,
             )
@@ -768,8 +784,7 @@ class KeibabookScraper:
                 race_id,
             )
 
-        html = await self._page.content()
-        # DanwaEntry には JV-Data の race_id を格納する（DB 保存時のキー）
+        html = await _page.content()
         return self._parse_danwa_html(race_id, html)
 
     # -----------------------------------------------------------------
@@ -777,7 +792,11 @@ class KeibabookScraper:
     # -----------------------------------------------------------------
 
     async def scrape_training(
-        self, race_id: str, keibabook_race_id: str
+        self,
+        race_id: str,
+        keibabook_race_id: str,
+        *,
+        page: Page | None = None,
     ) -> list[TrainingEntry]:
         """指定レースの調教ページから短評・攻め解説を取得する.
 
@@ -785,23 +804,27 @@ class KeibabookScraper:
             race_id: JV-Data 形式のレースID（12桁、DB 保存用）
             keibabook_race_id: 競馬ブック形式のレースID（12桁、URL 構築用）。
                 v_race_external_ids ビューから取得すること。
+            page: 使用する Playwright ページ。省略時は ``self._page`` を使用する。
 
         Returns:
             調教エントリーのリスト
         """
         url = KEIBABOOK_CYOKYO_URL.format(kb_race_id=keibabook_race_id)
 
-        if self._page is None:
-            self._page = await self.browser.new_page(stealth=True)
+        _page = page
+        if _page is None:
+            if self._page is None:
+                self._page = await self.browser.new_page(stealth=True)
+            _page = self._page
 
-        logger.info(
+        logger.debug(
             "調教データを取得: %s (race_id=%s → kb=%s)",
             url,
             race_id,
             keibabook_race_id,
         )
         response = await goto_with_retry(
-            self._page, url, wait_until="load", referer=self._internal_referrer
+            _page, url, wait_until="load", referer=self._internal_referrer
         )
         await self._wait_rate_limit()
 
@@ -814,9 +837,15 @@ class KeibabookScraper:
             )
             return []
 
+        # コンテンツ未提供ページの早期検出
+        html = await _page.content()
+        if "指定されたページは存在しません" in html:
+            logger.info("調教データ未提供: race_id=%s", race_id)
+            return []
+
         # JS による動的レンダリングを待機（タイムアウトしても処理を続行）
         try:
-            await self._page.wait_for_selector(
+            await _page.wait_for_selector(
                 "td.tanpyo, table.cyokyo",
                 timeout=5000,
             )
@@ -826,7 +855,7 @@ class KeibabookScraper:
                 race_id,
             )
 
-        html = await self._page.content()
+        html = await _page.content()
         return self._parse_training_html(race_id, html)
 
     @staticmethod
@@ -918,7 +947,7 @@ class KeibabookScraper:
         else:
             brief_count = sum(1 for e in entries if e.kb_training_brief)
             analysis_count = sum(1 for e in entries if e.kb_training_analysis)
-            logger.info(
+            logger.debug(
                 "調教データを取得: race_id=%s (短評=%d/%d件, 攻め解説=%d/%d件)",
                 race_id,
                 brief_count,
@@ -1040,7 +1069,7 @@ class KeibabookScraper:
             comment_count = sum(1 for e in entries if e.kb_stable_comment)
             source_count = sum(1 for e in entries if e.kb_stable_comment_source)
             eval_count = sum(1 for e in entries if e.kb_discourse_evaluation)
-            logger.info(
+            logger.debug(
                 "談話を取得: race_id=%s (コメント=%d/%d件, 出典=%d/%d件, 評価=%d/%d件)",
                 race_id,
                 comment_count,

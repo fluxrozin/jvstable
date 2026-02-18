@@ -92,7 +92,8 @@ class StatsBuffer:
         try:
             try:
                 flushed, fk_skipped = upsert_race_entry_stats_batch(
-                    self._conn, self._buffer
+                    self._conn,
+                    self._buffer,
                 )
             except IntegrityError:
                 # 安全弁: WHERE EXISTS で防げなかった予期しない FK 違反

@@ -94,11 +94,8 @@ class TestApplyYsSchedule:
         )
         assert result == 0
 
-    def test_normal_update_weekday(self, mocker: MockerFixture) -> None:
+    def test_normal_update_weekday(self) -> None:
         """通常更新: weekday_cd を反映."""
-        mock_sync = mocker.patch(
-            "jvstable.loaders.schedule.sync_race_entries_redundant_by_prefix"
-        )
         conn = MagicMock()
         mock_result = MagicMock()
         mock_result.rowcount = 12
@@ -112,13 +109,10 @@ class TestApplyYsSchedule:
             },
         )
         assert result == 12
-        mock_sync.assert_called_once_with(conn, "2025060308")
+        conn.execute.assert_called_once()
 
-    def test_normal_update_no_weekday(self, mocker: MockerFixture) -> None:
+    def test_normal_update_no_weekday(self) -> None:
         """weekday_cd なしの場合は weekday 更新はスキップ."""
-        mock_sync = mocker.patch(
-            "jvstable.loaders.schedule.sync_race_entries_redundant_by_prefix"
-        )
         conn = MagicMock()
         mock_result = MagicMock()
         mock_result.rowcount = 0
@@ -131,11 +125,10 @@ class TestApplyYsSchedule:
             },
         )
         assert result == 0
-        mock_sync.assert_called_once()
+        conn.execute.assert_not_called()
 
     def test_with_graded_races(self, mocker: MockerFixture) -> None:
         """重賞案内がある場合."""
-        mocker.patch("jvstable.loaders.schedule.sync_race_entries_redundant_by_prefix")
         mock_graded = mocker.patch("jvstable.loaders.schedule._apply_graded_races")
         mock_graded.return_value = 2
         conn = MagicMock()

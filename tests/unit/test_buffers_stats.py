@@ -127,7 +127,9 @@ class TestStatsBufferFlush:
         call_count = 0
 
         def side_effect(
-            conn: MagicMock, records: list, use_copy: bool = True
+            conn: MagicMock,
+            records: list,
+            use_copy: bool = True,
         ) -> tuple[int, int]:
             nonlocal call_count
             call_count += 1

@@ -21,12 +21,25 @@ _RACES_SKIP: frozenset[str] = frozenset(
 )
 
 # phase=odds でスキップする（先頭2バイト / record_spec 両方で使用）
-_ODDS_SKIP_BASE: frozenset[str] = frozenset(
-    ("O5", "O6", "BR", "BN", "KS", "CH", "UM", "CS", "HC", "WC", "RA", "SE", "WF", "JG")
+_ODDS_SKIP: frozenset[str] = frozenset(
+    (
+        "O5",
+        "O6",
+        "H6",
+        "BR",
+        "BN",
+        "KS",
+        "CH",
+        "UM",
+        "CS",
+        "HC",
+        "WC",
+        "RA",
+        "SE",
+        "WF",
+        "JG",
+    )
 )
-
-# option != 2 の場合は H6 も追加
-_ODDS_SKIP_WITH_H6: frozenset[str] = _ODDS_SKIP_BASE | frozenset(("H6",))
 
 # phase=masters で処理するレコード種別
 _MASTERS_ACCEPT: frozenset[str] = frozenset(("UM", "KS", "CH", "BN", "BR", "RC"))
@@ -35,7 +48,6 @@ _MASTERS_ACCEPT: frozenset[str] = frozenset(("UM", "KS", "CH", "BN", "BR", "RC")
 def should_skip_raw(
     head: str,
     phase: str,
-    option: Optional[int],
     current_dataspec: Optional[str],
 ) -> bool:
     """パース前の先頭2バイトでスキップ判定する.
@@ -46,15 +58,12 @@ def should_skip_raw(
     Args:
         head: レコード先頭2バイト（例: "RA", "SE", "O1"）
         phase: 処理フェーズ
-        option: JVOpen option パラメータ
         current_dataspec: 現在のデータ種別
     """
     if phase == "races" and head in _RACES_SKIP:
         return True
-    if phase == "odds":
-        skip_set = _ODDS_SKIP_BASE if option == 2 else _ODDS_SKIP_WITH_H6
-        if head in skip_set:
-            return True
+    if phase == "odds" and head in _ODDS_SKIP:
+        return True
     if phase == "masters" and current_dataspec == "DIFF" and head in ("BR", "UM"):
         # DIFF の BR/UM は旧フォーマットで互換性がないため JVSkip でスキップ。
         # DIFN で新フォーマット版を処理する。
@@ -65,7 +74,6 @@ def should_skip_raw(
 def should_skip_parsed(
     record_spec: str,
     phase: str,
-    option: Optional[int],
     current_dataspec: Optional[str],
 ) -> bool:
     """パース後の record_spec でスキップ判定する.
@@ -75,12 +83,11 @@ def should_skip_parsed(
     Args:
         record_spec: パース済みレコード種別
         phase: 処理フェーズ
-        option: JVOpen option パラメータ
         current_dataspec: 現在のデータ種別
     """
     if phase == "races" and record_spec in _RACES_SKIP:
         return True
-    if phase == "odds" and record_spec in _ODDS_SKIP_BASE:
+    if phase == "odds" and record_spec in _ODDS_SKIP:
         return True
     # phase=races かつ RACE ストリーム: CS/HC/WC は COMM/SLOP/WOOD で取り込む
     if (

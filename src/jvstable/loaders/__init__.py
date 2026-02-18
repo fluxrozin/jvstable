@@ -13,7 +13,6 @@ from jvstable.loaders.courses import (
     upsert_courses_batch,
 )
 from jvstable.loaders.masters import (
-    MASTER_BATCH_UPSERT_SIZE,
     dedupe_rows_by_key,
     ensure_stub_masters_for_race_entries,
     ensure_stub_masters_for_race_entries_batch,
@@ -34,7 +33,6 @@ __all__ = [
     "upsert_breeding_horse",
     "upsert_breeding_horses_batch",
     # Masters
-    "MASTER_BATCH_UPSERT_SIZE",
     "dedupe_rows_by_key",
     "ensure_stub_masters_for_race_entries",
     "ensure_stub_masters_for_race_entries_batch",

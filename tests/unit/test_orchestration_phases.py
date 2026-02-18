@@ -291,41 +291,26 @@ def test_handle_master_record_phase_masters(ctx_masters, mocker: MockerFixture) 
     assert ctx_masters.record_count_by_spec.get("BR") == 1
 
 
-def test_handle_master_record_phase_races_calls_upsert(
+def test_handle_master_record_phase_races_uses_master_buffer(
     ctx_races, mocker: MockerFixture
 ) -> None:
-    """phase=races のとき個別 upsert が呼ばれる（BR）."""
-    m = mocker.patch(
-        "jvstable.orchestration.phases._handlers.loaders_masters.upsert_breeder"
-    )
+    """phase=races でも MasterBuffer 経由でバッチ処理される."""
+    mock_buf = MagicMock()
+    mocker.patch.object(ctx_races, "ensure_master_buffer", return_value=mock_buf)
     assert handle_master_record(ctx_races, "BR", {"x": 1}) is True
-    m.assert_called_once_with(ctx_races.engine, {"x": 1})
+    mock_buf.add.assert_called_once_with("BR", {"x": 1})
+    assert ctx_races.record_count_by_spec.get("BR") == 1
 
 
-def test_handle_master_record_phase_races_bn_ks_ch_um(
+def test_handle_master_record_phase_races_all_specs(
     ctx_races, mocker: MockerFixture
 ) -> None:
-    """phase=races で BN/KS/CH/UM はそれぞれの upsert を呼ぶ."""
-    m = mocker.patch(
-        "jvstable.orchestration.phases._handlers.loaders_masters.upsert_owner"
-    )
-    handle_master_record(ctx_races, "BN", {})
-    m.assert_called_once()
-    m = mocker.patch(
-        "jvstable.orchestration.phases._handlers.loaders_masters.upsert_jockey"
-    )
-    handle_master_record(ctx_races, "KS", {})
-    m.assert_called_once()
-    m = mocker.patch(
-        "jvstable.orchestration.phases._handlers.loaders_masters.upsert_trainer"
-    )
-    handle_master_record(ctx_races, "CH", {})
-    m.assert_called_once()
-    m = mocker.patch(
-        "jvstable.orchestration.phases._handlers.loaders_masters.upsert_horse"
-    )
-    handle_master_record(ctx_races, "UM", {})
-    m.assert_called_once()
+    """phase=races で BN/KS/CH/UM もすべて MasterBuffer 経由で処理される."""
+    mock_buf = MagicMock()
+    mocker.patch.object(ctx_races, "ensure_master_buffer", return_value=mock_buf)
+    for spec in ("BN", "KS", "CH", "UM"):
+        handle_master_record(ctx_races, spec, {"spec": spec})
+    assert mock_buf.add.call_count == 4
 
 
 # --- handle_race_record ---

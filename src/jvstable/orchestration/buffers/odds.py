@@ -7,7 +7,6 @@ O1〜O4（オッズ）、HR/H1（単勝時系列）、払戻、票数をバッ�
 from __future__ import annotations
 
 import logging
-from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
 from sqlalchemy.engine import Engine
@@ -20,8 +19,6 @@ from jvstable.orchestration.buffers._base import tune_etl_session
 from jvstable.orchestration.constants import (
     ODDS_BATCH_SIZE,
     ODDS_COMMIT_EVERY_BATCHES,
-    ODDS_PARALLEL_MAX_WORKERS,
-    ODDS_PARALLEL_THRESHOLD,
 )
 
 logger = logging.getLogger(__name__)
@@ -41,8 +38,6 @@ class OddsBuffer:
         *,
         batch_size: int = ODDS_BATCH_SIZE,
         commit_every_batches: int = ODDS_COMMIT_EVERY_BATCHES,
-        parallel_threshold: int = ODDS_PARALLEL_THRESHOLD,
-        parallel_max_workers: int = ODDS_PARALLEL_MAX_WORKERS,
     ) -> None:
         """初期化.
 
@@ -51,35 +46,33 @@ class OddsBuffer:
             race_exists_fn: race_id が存在するか確認する関数
             batch_size: フラッシュするバッチサイズ
             commit_every_batches: コミットするバッチ回数
-            parallel_threshold: 並列分割する行数閾値
-            parallel_max_workers: 最大並列ワーカー数
         """
         self.engine = engine
         self.race_exists_fn = race_exists_fn
         self.batch_size = batch_size
         self.commit_every_batches = commit_every_batches
-        self.parallel_threshold = parallel_threshold
-        self.parallel_max_workers = parallel_max_workers
         self._odds_buffer: list[dict[str, Any]] = []
         self._timeseries_buffer: list[dict[str, Any]] = []
         self._payout_buffer: list[dict[str, Any]] = []
-        self._connections: list[tuple[Any, Any]] = []
+        self._ticket_pool_buffer: list[tuple[str, dict[str, int], dict[str, int]]] = []
+        self._conn: Any | None = None
+        self._trans: Any | None = None
         self._batches_since_commit = 0
         self._conn_failed = False
 
-    def _get_conn(self, i: int) -> Any:
-        """i 番目の接続を返す。未作成なら遅延作成する。
+    def _ensure_conn(self) -> Any:
+        """接続を返す。未作成なら遅延作成する。
 
         Raises:
             DatabaseConnectionError: DB に接続できない場合
         """
         if self._conn_failed:
             raise DatabaseConnectionError("DB 接続は既に失敗しているため再試行しない")
-        while len(self._connections) <= i:
+        if self._conn is None:
             try:
-                c = self.engine.connect()
-                t = c.begin()
-                tune_etl_session(c)
+                self._conn = self.engine.connect()
+                self._trans = self._conn.begin()
+                tune_etl_session(self._conn)
             except SQLAlchemyError as e:
                 self._conn_failed = True
                 host = getattr(self.engine.url, "host", "?")
@@ -88,86 +81,51 @@ class OddsBuffer:
                     f"データベースに接続できません（{host}:{port}）。"
                     "PostgreSQL が起動しているか、接続設定を確認してください。"
                 ) from e
-            self._connections.append((c, t))
-            if len(self._connections) == 1:
-                self._batches_since_commit = 0
-        return self._connections[i][0]
+            self._batches_since_commit = 0
+        return self._conn
 
     def _after_batch(self) -> None:
-        """バッチ投入後に呼び、N回ごとに全接続をコミットする。"""
-        if not self._connections:
+        """バッチ投入後に呼び、N回ごとにコミットする。"""
+        if self._conn is None:
             return
         self._batches_since_commit += 1
         if self._batches_since_commit >= self.commit_every_batches:
-            for idx in range(len(self._connections)):
-                c, t = self._connections[idx]
-                t.commit()
-                self._connections[idx] = (c, c.begin())
+            if self._trans is not None:
+                self._trans.commit()
+                self._trans = self._conn.begin()
             self._batches_since_commit = 0
 
     def _rollback_and_rebegin(self) -> None:
-        """全接続のトランザクションをロールバックし、新しいトランザクションを開始する。
-
-        フラッシュ中の SQL エラーでトランザクションが中断状態（25P02）になった場合、
-        接続を復旧して後続の操作を可能にする。
-        ロールバックにより、前回コミット以降の未コミットデータは失われる。
-        """
-        for idx in range(len(self._connections)):
-            c, t = self._connections[idx]
+        """トランザクションをロールバックし、新しいトランザクションを開始する。"""
+        if self._trans is not None:
             try:
-                t.rollback()
+                self._trans.rollback()
             except Exception:
-                logger.debug("接続 %d のロールバックに失敗", idx, exc_info=True)
+                logger.debug("ロールバックに失敗", exc_info=True)
+        if self._conn is not None:
             try:
-                self._connections[idx] = (c, c.begin())
+                self._trans = self._conn.begin()
             except Exception:
-                logger.warning("接続 %d の再開に失敗。接続を失敗済みとしてマーク", idx)
+                logger.warning("トランザクション再開に失敗。接続を失敗済みとしてマーク")
                 self._conn_failed = True
                 return
         self._batches_since_commit = 0
 
-    def _flush_parallel(
+    def _flush_buffer(
         self,
         buf: list[dict[str, Any]],
         upsert_fn: Callable[..., None],
     ) -> None:
-        """行数に応じて1本または複数本で並列フラッシュする。"""
+        """バッファを DB にフラッシュする。"""
         n = len(buf)
-        if n < self.parallel_threshold:
-            n_workers = 1
-        else:
-            n_workers = min(
-                max(2, n // self.parallel_threshold),
-                self.parallel_max_workers,
-            )
         try:
-            if n_workers == 1:
-                upsert_fn(
-                    self.engine,
-                    buf,
-                    self.race_exists_fn,
-                    conn=self._get_conn(0),
-                )
-            else:
-                chunk_size = n // n_workers
-                chunks = [
-                    buf[i * chunk_size : (i + 1) * chunk_size]
-                    for i in range(n_workers - 1)
-                ]
-                chunks.append(buf[(n_workers - 1) * chunk_size :])
-                with ThreadPoolExecutor(max_workers=n_workers) as executor:
-                    futures = [
-                        executor.submit(
-                            upsert_fn,
-                            self.engine,
-                            ch,
-                            self.race_exists_fn,
-                            self._get_conn(i),
-                        )
-                        for i, ch in enumerate(chunks)
-                    ]
-                    for f in futures:
-                        f.result()
+            conn = self._ensure_conn()
+            upsert_fn(
+                self.engine,
+                buf,
+                self.race_exists_fn,
+                conn=conn,
+            )
         except DatabaseConnectionError:
             raise
         except Exception:
@@ -186,13 +144,13 @@ class OddsBuffer:
         """オッズレコードをバッファに追加する。"""
         self._odds_buffer.append(row)
         if len(self._odds_buffer) >= self.batch_size:
-            self._flush_parallel(self._odds_buffer, loaders_odds.upsert_odds_batch)
+            self._flush_buffer(self._odds_buffer, loaders_odds.upsert_odds_batch)
 
     def add_timeseries(self, row: dict[str, Any]) -> None:
         """単勝時系列レコードをバッファに追加する。"""
         self._timeseries_buffer.append(row)
         if len(self._timeseries_buffer) >= self.batch_size:
-            self._flush_parallel(
+            self._flush_buffer(
                 self._timeseries_buffer, loaders_odds.upsert_odds_win_history_batch
             )
 
@@ -200,7 +158,9 @@ class OddsBuffer:
         """払戻レコードをバッファに追加する。"""
         self._payout_buffer.append(row)
         if len(self._payout_buffer) >= self.batch_size:
-            self._flush_parallel(self._payout_buffer, loaders_odds.upsert_payout_batch)
+            self._flush_buffer(self._payout_buffer, loaders_odds.upsert_payout_batch)
+
+    _TICKET_POOL_FLUSH_SIZE = 200
 
     def update_ticket_pools(
         self,
@@ -208,30 +168,44 @@ class OddsBuffer:
         totals: dict[str, int],
         refunds: dict[str, int],
     ) -> None:
-        """races.post_ticket_pools を JSONB マージで更新する。
-
-        H1/H6 1レコードごとに即座に UPDATE する（バッチ化不要）。
-        """
+        """races.post_ticket_pools をバッファに追加し、閾値で一括更新する."""
         if not totals:
             return
+        self._ticket_pool_buffer.append((race_id, totals, refunds))
+        if len(self._ticket_pool_buffer) >= self._TICKET_POOL_FLUSH_SIZE:
+            self._flush_ticket_pools()
+
+    def _flush_ticket_pools(self) -> None:
+        """バッファ済み ticket pool 更新を一括実行する."""
+        if not self._ticket_pool_buffer:
+            return
         try:
-            conn = self._get_conn(0)
-            loaders_odds.update_race_ticket_pools(conn, race_id, totals, refunds)
+            conn = self._ensure_conn()
+            for race_id, totals, refunds in self._ticket_pool_buffer:
+                loaders_odds.update_race_ticket_pools(conn, race_id, totals, refunds)
         except DatabaseConnectionError:
             raise
         except Exception:
-            logger.exception("post_ticket_pools の更新に失敗（race_id=%s）", race_id)
+            logger.exception(
+                "post_ticket_pools の一括更新に失敗（%d 件）",
+                len(self._ticket_pool_buffer),
+            )
+            self._rollback_and_rebegin()
+        self._ticket_pool_buffer.clear()
+        self._after_batch()
 
     def flush_all(self) -> None:
         """全バッファを flush する。"""
         if self._odds_buffer:
-            self._flush_parallel(self._odds_buffer, loaders_odds.upsert_odds_batch)
+            self._flush_buffer(self._odds_buffer, loaders_odds.upsert_odds_batch)
         if self._timeseries_buffer:
-            self._flush_parallel(
+            self._flush_buffer(
                 self._timeseries_buffer, loaders_odds.upsert_odds_win_history_batch
             )
         if self._payout_buffer:
-            self._flush_parallel(self._payout_buffer, loaders_odds.upsert_payout_batch)
+            self._flush_buffer(self._payout_buffer, loaders_odds.upsert_payout_batch)
+        if self._ticket_pool_buffer:
+            self._flush_ticket_pools()
 
     def close(self) -> None:
         """残りのバッファを flush し、接続をクローズする。"""
@@ -245,36 +219,38 @@ class OddsBuffer:
                 severity_level="ERROR",
                 source_table="odds",
             )
-            for c, _t in self._connections:
+            if self._conn is not None:
                 try:
-                    c.close()
+                    self._conn.close()
                 except Exception:
                     pass
-            self._connections.clear()
+            self._conn = None
+            self._trans = None
             return
         first_error: Exception | None = None
         try:
             self.flush_all()
         except Exception as e:
             first_error = e
-        for c, t in self._connections:
+        if self._trans is not None:
             try:
                 if first_error is None:
-                    t.commit()
+                    self._trans.commit()
                 else:
-                    t.rollback()
+                    self._trans.rollback()
             except Exception as e:
                 if first_error is None:
                     first_error = e
                 logger.exception("オッズ接続のコミット/ロールバックに失敗しました")
-            finally:
-                try:
-                    c.close()
-                except Exception as e:
-                    if first_error is None:
-                        first_error = e
-                    logger.exception("オッズ接続のクローズに失敗しました")
-        self._connections.clear()
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except Exception as e:
+                if first_error is None:
+                    first_error = e
+                logger.exception("オッズ接続のクローズに失敗しました")
+        self._conn = None
+        self._trans = None
         if first_error is not None:
             raise first_error
 

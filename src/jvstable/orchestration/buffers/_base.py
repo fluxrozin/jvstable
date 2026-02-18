@@ -24,6 +24,9 @@ def tune_etl_session(conn: Any) -> None:
       ETL はウォーターマークで再実行可能なため許容する。
     - work_mem=128MB: ソート・ハッシュ操作のメモリを増やす。
       バッチ INSERT ON CONFLICT のハッシュ結合やインデックス検索に効果がある。
+    - jit=off: 短い UPSERT クエリでは JIT コンパイルのオーバーヘッドの方が
+      大きいため無効化する。
     """
     conn.execute(text("SET synchronous_commit = off"))
     conn.execute(text("SET work_mem = '128MB'"))
+    conn.execute(text("SET jit = off"))

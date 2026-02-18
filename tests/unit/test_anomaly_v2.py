@@ -22,6 +22,7 @@ class TestFindNearestOdds:
         assert result is not None
         assert result[0] == 9.0
         assert result[1] == 2
+        assert result[2] == t
 
     def test_nearest_selection(self) -> None:
         """最も近い時点が選択される."""
@@ -35,6 +36,7 @@ class TestFindNearestOdds:
         result = _find_nearest_odds(series, target)
         assert result is not None
         assert result[0] == 9.0  # 30分の時点が最近傍
+        assert result[2] == base + timedelta(minutes=30)
 
     def test_empty_series_returns_none(self) -> None:
         """空の系列は None を返す."""
@@ -97,6 +99,7 @@ class TestFindNearestOdds:
         assert result is not None
         assert result[0] == 10.0
         assert result[1] is None
+        assert result[2] == t
 
 
 class TestComputeOddsFeatures:
@@ -362,6 +365,15 @@ class TestComputeOddsFeatures:
         assert snaps["t5"] == 4.2
         assert snaps["t6"] == 2.0
 
+        assert "snapshot_minutes_before" in features
+        mb = features["snapshot_minutes_before"]
+        assert mb["t1"] == 300
+        assert mb["t2"] == 240
+        assert mb["t3"] == 120
+        assert mb["t4"] == 90
+        assert mb["t5"] == 60
+        assert mb["t6"] == 30
+
     def test_snapshots_sparse_data(self) -> None:
         """snapshots: 2点のみの場合は max_delta 範囲内の時点のみ格納される."""
         start = datetime(2024, 5, 1, 15, 40)
@@ -377,3 +389,31 @@ class TestComputeOddsFeatures:
         assert "t2" not in snaps
         assert "t3" not in snaps
         assert "t4" not in snaps
+
+        assert "snapshot_minutes_before" in features
+        mb = features["snapshot_minutes_before"]
+        assert mb["t1"] == 60
+        assert mb["t5"] == 60
+        assert mb["t6"] == 30
+        assert "t2" not in mb
+        assert "t3" not in mb
+        assert "t4" not in mb
+
+    def test_snapshot_minutes_before_inexact_match(self) -> None:
+        """snapshot_minutes_before: 目標時刻からずれた実測値が記録される."""
+        start = datetime(2024, 5, 1, 15, 40)
+        # T2 の目標は 240 分前だが、最近傍が 238 分前のデータ
+        series = self._make_series(
+            start,
+            [-300, -238, -118, -88, -59, -31],
+            [12.5, 10.8, 7.3, 5.9, 4.2, 2.0],
+        )
+        features = _compute_odds_features(series, start)
+        assert "snapshot_minutes_before" in features
+        mb = features["snapshot_minutes_before"]
+        assert mb["t1"] == 300
+        assert mb["t2"] == 238
+        assert mb["t3"] == 118
+        assert mb["t4"] == 88
+        assert mb["t5"] == 59
+        assert mb["t6"] == 31

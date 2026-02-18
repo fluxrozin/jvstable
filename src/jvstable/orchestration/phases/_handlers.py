@@ -18,11 +18,8 @@ from datetime import datetime
 from typing import Any, Dict, Optional, Union
 
 from jvstable.loaders import _common as loaders_common
-from jvstable.loaders import masters as loaders_masters
 from jvstable.loaders import races as loaders_races
-from jvstable.loaders import schedule as loaders_schedule
 from jvstable.loaders.courses import upsert_course
-from jvstable.loaders.races.entries import update_exception_status
 from jvstable.orchestration.phases._context import PhaseContext
 
 logger = logging.getLogger(__name__)
@@ -67,24 +64,10 @@ def handle_master_record(
     if record_spec not in ("BR", "BN", "KS", "CH", "UM", "RC"):
         return False
 
-    if ctx.phase == "masters":
-        master_buf = ctx.ensure_master_buffer()
-        t_db_start = time.monotonic()
-        master_buf.add(record_spec, parsed)
-        ctx.add_db_elapsed(time.monotonic() - t_db_start)
-    else:
-        # phase != masters の場合は個別 upsert（通常は使われない）
-        if record_spec == "BR":
-            loaders_masters.upsert_breeder(ctx.engine, parsed)
-        elif record_spec == "BN":
-            loaders_masters.upsert_owner(ctx.engine, parsed)
-        elif record_spec == "KS":
-            loaders_masters.upsert_jockey(ctx.engine, parsed)
-        elif record_spec == "CH":
-            loaders_masters.upsert_trainer(ctx.engine, parsed)
-        elif record_spec == "UM":
-            loaders_masters.upsert_horse(ctx.engine, parsed)
-        # RC は phase=masters のときのみ処理
+    master_buf = ctx.ensure_master_buffer()
+    t_db_start = time.monotonic()
+    master_buf.add(record_spec, parsed)
+    ctx.add_db_elapsed(time.monotonic() - t_db_start)
 
     ctx.increment_record_count(record_spec)
     return True
@@ -286,20 +269,7 @@ def handle_jg_record(
         ctx.increment_record_count("JG")
         return True
 
-    # race_entries を更新（ローダーに委譲）
-    t_db_start = time.monotonic()
-    try:
-        with ctx.engine.begin() as conn:
-            update_exception_status(conn, race_id, horse_cd, exception_cd)
-    except Exception as e:
-        logger.warning(
-            "JG: 除外情報の更新に失敗 race_id=%s, horse_cd=%s: %s",
-            race_id,
-            horse_cd,
-            e,
-        )
-
-    ctx.add_db_elapsed(time.monotonic() - t_db_start)
+    ctx.buffer_jg_update(race_id, horse_cd, exception_cd)
     ctx.increment_record_count("JG")
     return True
 
@@ -447,11 +417,7 @@ def handle_schedule_record(
     if record_spec != "YS":
         return False
 
-    t_db_start = time.monotonic()
-    with ctx.engine.begin() as conn:
-        loaders_schedule.apply_ys_schedule(conn, parsed)
-    ctx.add_db_elapsed(time.monotonic() - t_db_start)
-
+    ctx.buffer_ys_record(parsed)
     ctx.increment_record_count(record_spec)
     return True
 

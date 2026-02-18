@@ -46,6 +46,34 @@ def update_exception_status(
     )
 
 
+def update_exception_status_batch(
+    conn: Conn,
+    updates: List[Tuple[str, str, str]],
+) -> None:
+    """競走馬除外情報（JG）をバッチで更新する.
+
+    単一トランザクション内で executemany を使い一括更新する。
+
+    Args:
+        conn: SQLAlchemy 接続（トランザクション内）
+        updates: (race_id, horse_cd, exception_cd) のリスト
+    """
+    if not updates:
+        return
+    conn.execute(
+        text("""
+            UPDATE race_entries
+            SET exception_cd = :exception_cd,
+                is_cancelled = TRUE
+            WHERE race_id = :race_id AND horse_cd = :horse_cd
+        """),
+        [
+            {"race_id": rid, "horse_cd": hcd, "exception_cd": ecd}
+            for rid, hcd, ecd in updates
+        ],
+    )
+
+
 def clear_name_caches() -> None:
     """騎手・調教師名キャッシュをクリアする。フェーズ開始時に呼ぶ。"""
     global _jockey_name_cache, _trainer_name_cache

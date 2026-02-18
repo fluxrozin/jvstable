@@ -676,6 +676,91 @@ class TestNetkeibaScraperAsync:
         assert entries == []
 
     @pytest.mark.anyio
+    async def test_scrape_comments_with_explicit_page(self) -> None:
+        """page 引数を渡した場合、self._page を使用せず提供されたページを使う."""
+        browser = MagicMock()
+        page = AsyncMock()
+        response = AsyncMock()
+        response.status = 200
+        page.goto = AsyncMock(return_value=response)
+        page.content = AsyncMock(
+            return_value='<html><body><div class="FileLoader"></div></body></html>'
+        )
+        scraper = NetkeibaScraper(browser, rate_limit_sec=0)
+        entries = await scraper.scrape_comments(
+            "202602100511", "202605010511", page=page
+        )
+        assert entries == []
+        assert scraper._page is None
+        browser.new_page.assert_not_called()
+
+    @pytest.mark.anyio
+    async def test_scrape_training_with_explicit_page(self) -> None:
+        """page 引数を渡した場合、self._page を使用せず提供されたページを使う."""
+        browser = MagicMock()
+        page = AsyncMock()
+        response = AsyncMock()
+        response.status = 200
+        page.goto = AsyncMock(return_value=response)
+        page.content = AsyncMock(
+            return_value='<html><body><div class="FileLoader"></div></body></html>'
+        )
+        scraper = NetkeibaScraper(browser, rate_limit_sec=0)
+        entries = await scraper.scrape_training(
+            "202602100511", "202605010511", page=page
+        )
+        assert entries == []
+        assert scraper._page is None
+        browser.new_page.assert_not_called()
+
+    @pytest.mark.anyio
+    async def test_scrape_comments_fileloader_skips(self) -> None:
+        """FileLoader が検出された場合はリトライなしで空リストを返す."""
+        browser = MagicMock()
+        page = AsyncMock()
+        response = AsyncMock()
+        response.status = 200
+        page.goto = AsyncMock(return_value=response)
+        page.content = AsyncMock(
+            return_value=(
+                "<html><body>"
+                '<div class="FileLoader">'
+                '<img src="https://cdn.netkeiba.com/img.race/common/img/common/'
+                'gif-load.gif?2019080101" alt="">'
+                "</div></body></html>"
+            )
+        )
+        browser.new_page = AsyncMock(return_value=page)
+        scraper = NetkeibaScraper(browser, rate_limit_sec=0)
+        entries = await scraper.scrape_comments("202602100511", "202605010511")
+        assert entries == []
+        # wait_for_selector は呼ばれない（早期リターン）
+        page.wait_for_selector.assert_not_awaited()
+
+    @pytest.mark.anyio
+    async def test_scrape_training_fileloader_skips(self) -> None:
+        """FileLoader が検出された場合はリトライなしで空リストを返す."""
+        browser = MagicMock()
+        page = AsyncMock()
+        response = AsyncMock()
+        response.status = 200
+        page.goto = AsyncMock(return_value=response)
+        page.content = AsyncMock(
+            return_value=(
+                "<html><body>"
+                '<div class="FileLoader">'
+                '<img src="https://cdn.netkeiba.com/img.race/common/img/common/'
+                'gif-load.gif?2019080101" alt="">'
+                "</div></body></html>"
+            )
+        )
+        browser.new_page = AsyncMock(return_value=page)
+        scraper = NetkeibaScraper(browser, rate_limit_sec=0)
+        entries = await scraper.scrape_training("202602100511", "202605010511")
+        assert entries == []
+        page.wait_for_selector.assert_not_awaited()
+
+    @pytest.mark.anyio
     async def test_context_manager_enter(self) -> None:
         """__aenter__ のテスト."""
         browser = MagicMock()

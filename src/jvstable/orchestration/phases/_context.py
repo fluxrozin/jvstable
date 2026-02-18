@@ -6,9 +6,10 @@ ETL 処理の各フェーズで使用するバッファと状態を管理する�
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Any, Callable, Dict, List, Literal, Optional
+from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
 
 from sqlalchemy.engine import Engine
 
@@ -78,6 +79,12 @@ class PhaseContext:
         default=None, init=False
     )
 
+    # JG（除外情報）バッチバッファ: (race_id, horse_cd, exception_cd)
+    _jg_updates: List[Tuple[str, str, str]] = field(default_factory=list, init=False)
+
+    # YS（開催スケジュール）バッチバッファ
+    _ys_records: List[Dict[str, Any]] = field(default_factory=list, init=False)
+
     # 診断用: 対象期間外スキップの DEBUG ログ回数（先頭 N 件のみ）
     _out_of_range_skip_log_count: int = field(default=0, init=False)
 
@@ -105,7 +112,9 @@ class PhaseContext:
     def ensure_mining_buffer(self) -> MiningBuffer:
         """MiningBuffer を遅延初期化して返す."""
         if self.mining_buf is None:
-            self.mining_buf = MiningBuffer(self.engine)
+            self.mining_buf = MiningBuffer(
+                self.engine, race_exists_fn=self.race_exists_cached
+            )
         return self.mining_buf
 
     def ensure_master_buffer(self) -> MasterBuffer:
@@ -233,6 +242,77 @@ class PhaseContext:
             )
             self.stats_buf = None
 
+    def buffer_jg_update(self, race_id: str, horse_cd: str, exception_cd: str) -> None:
+        """JG 除外情報をバッファに追加する."""
+        self._jg_updates.append((race_id, horse_cd, exception_cd))
+
+    def flush_jg_updates(self) -> None:
+        """バッファ済み JG 除外情報を一括でDBに反映する."""
+        if not self._jg_updates:
+            return
+
+        from jvstable.loaders.races.entries import update_exception_status_batch
+        from jvstable.orchestration.buffers._base import tune_etl_session
+
+        t0 = time.monotonic()
+        with self.engine.begin() as conn:
+            tune_etl_session(conn)
+            update_exception_status_batch(conn, self._jg_updates)
+        elapsed = time.monotonic() - t0
+        logger.info(
+            "JG 除外情報を一括更新: %d 件 (%.2fs)", len(self._jg_updates), elapsed
+        )
+        self.db_elapsed_total += elapsed
+        self._jg_updates.clear()
+
+    def close_jg_stream(self) -> None:
+        """JG バッファをフラッシュする."""
+        try:
+            self.flush_jg_updates()
+        except Exception:
+            logger.exception("JG バッファのフラッシュに失敗しました")
+            raise
+
+    # ── YS（開催スケジュール）バッチ処理 ──
+
+    _YS_FLUSH_INTERVAL = 500
+
+    def buffer_ys_record(self, parsed: Dict[str, Any]) -> None:
+        """YS レコードをバッファに追加し、閾値に達したらフラッシュする."""
+        self._ys_records.append(parsed)
+        if len(self._ys_records) >= self._YS_FLUSH_INTERVAL:
+            self.flush_ys_records()
+
+    def flush_ys_records(self) -> None:
+        """バッファ済み YS レコードを一括で DB に反映する."""
+        if not self._ys_records:
+            return
+
+        from jvstable.loaders.schedule import apply_ys_schedule
+        from jvstable.orchestration.buffers._base import tune_etl_session
+
+        t0 = time.monotonic()
+        with self.engine.begin() as conn:
+            tune_etl_session(conn)
+            for rec in self._ys_records:
+                apply_ys_schedule(conn, rec)
+        elapsed = time.monotonic() - t0
+        logger.info(
+            "YS スケジュール情報を一括更新: %d 件 (%.2fs)",
+            len(self._ys_records),
+            elapsed,
+        )
+        self.db_elapsed_total += elapsed
+        self._ys_records.clear()
+
+    def close_ys_stream(self) -> None:
+        """YS バッファをフラッシュする."""
+        try:
+            self.flush_ys_records()
+        except Exception:
+            logger.exception("YS バッファのフラッシュに失敗しました")
+            raise
+
     def close_race_stream(self) -> None:
         """レースバッファをコミット・クローズする."""
         if self.race_buf is None:
@@ -268,6 +348,8 @@ class PhaseContext:
         """
         first_error: Optional[Exception] = None
         for close_fn in (
+            self.close_jg_stream,
+            self.close_ys_stream,
             self.close_training_stream,
             self.close_courses_stream,
             self.close_mining_stream,
@@ -306,8 +388,10 @@ class PhaseContext:
         # odds フェーズ: 残りバッファをフラッシュし、接続をコミット・クローズ
         self.close_odds_stream()
 
-        # phase=races 時: 調教・コース・マイニングをフラッシュ
+        # phase=races 時: JG・YS・調教・コース・マイニングをフラッシュ
         if self.phase == "races":
+            self.close_jg_stream()
+            self.close_ys_stream()
             self.close_training_stream()
             self.close_courses_stream()
             self.close_mining_stream()

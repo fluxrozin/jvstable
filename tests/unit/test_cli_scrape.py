@@ -424,6 +424,8 @@ class TestCollectNetkeibaRaceNames:
     def test_collect_race_names_success(self) -> None:
         """スクレイピング結果を収集して返す（DB 保存なし）."""
         scraper = MagicMock()
+        mock_page = AsyncMock()
+        scraper.browser.new_page = AsyncMock(return_value=mock_page)
         entry1 = MagicMock(netkeiba_race_id="202405010511", race_name="レース1")
         entry2 = MagicMock(netkeiba_race_id="202405010512", race_name="レース2")
         entry3 = MagicMock(netkeiba_race_id="202405020101", race_name="レース3")
@@ -440,6 +442,8 @@ class TestCollectNetkeibaRaceNames:
     def test_collect_race_names_partial_failure(self) -> None:
         """1 日分の失敗で全体が止まらず、成功分のみ収集される."""
         scraper = MagicMock()
+        mock_page = AsyncMock()
+        scraper.browser.new_page = AsyncMock(return_value=mock_page)
         entry = MagicMock(netkeiba_race_id="202405020101", race_name="レース")
 
         scraper.scrape_race_names = AsyncMock(
@@ -455,6 +459,8 @@ class TestCollectNetkeibaRaceNames:
     def test_collect_race_names_empty(self) -> None:
         """スクレイピング結果が空の場合は空リストを返す."""
         scraper = MagicMock()
+        mock_page = AsyncMock()
+        scraper.browser.new_page = AsyncMock(return_value=mock_page)
         scraper.scrape_race_names = AsyncMock(return_value=[])
 
         dates = [date(2024, 5, 1)]
@@ -469,6 +475,8 @@ class TestCollectKeibabookDanwa:
     def test_collect_danwa_success(self) -> None:
         """スクレイピング結果を収集して返す（DB 保存なし）."""
         scraper = MagicMock()
+        mock_page = AsyncMock()
+        scraper.browser.new_page = AsyncMock(return_value=mock_page)
         entry1 = MagicMock(race_id="202405010511", horse_number=1)
         entry2 = MagicMock(race_id="202405010511", horse_number=2)
 
@@ -479,12 +487,15 @@ class TestCollectKeibabookDanwa:
 
         assert len(result) == 2
         assert result[0] is entry1
-        # scrape_danwa に race_id と keibabook_race_id の両方が渡される
-        scraper.scrape_danwa.assert_called_once_with("202405010511", "202401010111")
+        scraper.scrape_danwa.assert_called_once_with(
+            "202405010511", "202401010111", page=mock_page
+        )
 
     def test_collect_danwa_partial_failure(self) -> None:
         """1 レース分の失敗で全体が止まらず、成功分のみ収集される."""
         scraper = MagicMock()
+        mock_page = AsyncMock()
+        scraper.browser.new_page = AsyncMock(return_value=mock_page)
         entry = MagicMock(race_id="202405010512", horse_number=1)
 
         scraper.scrape_danwa = AsyncMock(side_effect=[Exception("timeout"), [entry]])
@@ -653,6 +664,8 @@ class TestCollectKeibabookTraining:
     def test_collect_training_success(self) -> None:
         """調教データを収集して返す."""
         scraper = MagicMock()
+        mock_page = AsyncMock()
+        scraper.browser.new_page = AsyncMock(return_value=mock_page)
         entry = MagicMock(
             race_id="202405010511",
             horse_number=1,
@@ -664,11 +677,15 @@ class TestCollectKeibabookTraining:
         result = asyncio.run(_collect_keibabook_training(scraper, targets))
 
         assert len(result) == 1
-        scraper.scrape_training.assert_called_once_with("202405010511", "202401010111")
+        scraper.scrape_training.assert_called_once_with(
+            "202405010511", "202401010111", page=mock_page
+        )
 
     def test_collect_training_partial_failure(self) -> None:
         """1 レース分の失敗で全体が止まらない."""
         scraper = MagicMock()
+        mock_page = AsyncMock()
+        scraper.browser.new_page = AsyncMock(return_value=mock_page)
         entry = MagicMock(race_id="202405010512", horse_number=1)
         scraper.scrape_training = AsyncMock(side_effect=[Exception("timeout"), [entry]])
 
@@ -687,6 +704,8 @@ class TestCollectNishidaSpeedFigure:
     def test_collect_speed_figure_success(self) -> None:
         """スピード指数を収集して返す."""
         scraper = MagicMock()
+        mock_page = AsyncMock()
+        scraper.browser.new_page = AsyncMock(return_value=mock_page)
         entry = MagicMock(race_id="202405010511", horse_number=1, speed_figure=78.38)
         scraper.scrape_speed_figure = AsyncMock(return_value=[entry])
 
@@ -695,12 +714,14 @@ class TestCollectNishidaSpeedFigure:
 
         assert len(result) == 1
         scraper.scrape_speed_figure.assert_called_once_with(
-            "202405010511", "2401010111"
+            "202405010511", "2401010111", page=mock_page
         )
 
     def test_collect_speed_figure_partial_failure(self) -> None:
         """1 レース分の失敗で全体が止まらない."""
         scraper = MagicMock()
+        mock_page = AsyncMock()
+        scraper.browser.new_page = AsyncMock(return_value=mock_page)
         entry = MagicMock(race_id="202405010512", horse_number=1, speed_figure=65.0)
         scraper.scrape_speed_figure = AsyncMock(
             side_effect=[Exception("timeout"), [entry]]

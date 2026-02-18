@@ -876,7 +876,7 @@ def _find_nearest_odds(
     odds_series: list[tuple[float, datetime, int | None]],
     target_time: datetime,
     max_delta: timedelta | None = None,
-) -> tuple[float, int | None] | None:
+) -> tuple[float, int | None, datetime] | None:
     """時系列オッズから target_time に最も近い時点のオッズを返す.
 
     Args:
@@ -885,7 +885,7 @@ def _find_nearest_odds(
         max_delta: 許容する最大乖離。超過時は None を返す
 
     Returns:
-        (odds_value, popularity) または該当なし時 None
+        (odds_value, popularity, actual_timestamp) または該当なし時 None
     """
     if not odds_series:
         return None
@@ -893,7 +893,7 @@ def _find_nearest_odds(
     if max_delta is not None:
         if abs((best[1] - target_time).total_seconds()) > max_delta.total_seconds():
             return None
-    return (best[0], best[2])
+    return (best[0], best[2], best[1])
 
 
 def _compute_odds_features(
@@ -931,8 +931,8 @@ def _compute_odds_features(
     }
 
     # T1 は最古の時点を直接使用
-    t_values: dict[str, tuple[float, int | None] | None] = {
-        "T1": (odds_series[0][0], odds_series[0][2]),
+    t_values: dict[str, tuple[float, int | None, datetime] | None] = {
+        "T1": (odds_series[0][0], odds_series[0][2], odds_series[0][1]),
     }
 
     # T2-T6 は最近傍選択（許容乖離を超えたら None）
@@ -1032,6 +1032,18 @@ def _compute_odds_features(
             snapshots[label] = val
     if snapshots:
         features["snapshots"] = snapshots
+
+    # -- snapshot_minutes_before: 各スナップショットの実際の発走前分数 --
+    labels = ["t1", "t2", "t3", "t4", "t5", "t6"]
+    upper_labels = ["T1", "T2", "T3", "T4", "T5", "T6"]
+    minutes_before: dict[str, int] = {}
+    for lower, upper in zip(labels, upper_labels):
+        tv = t_values.get(upper)
+        if tv is not None:
+            diff_seconds = (race_start - tv[2]).total_seconds()
+            minutes_before[lower] = int(diff_seconds / 60)
+    if minutes_before:
+        features["snapshot_minutes_before"] = minutes_before
 
     return features
 

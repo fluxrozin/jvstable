@@ -598,6 +598,8 @@ class DataLoader:
     ) -> int:
         """YSCH（YS＝開催スケジュール）を開き、races に反映する（ダンプモード）.
 
+        単一コネクションで全レコードを処理し、500件ごとにコミットする。
+
         Args:
             fromtime_aux: fromtime 文字列
             option: JV-Link オプション
@@ -606,7 +608,9 @@ class DataLoader:
             処理件数。エラー時やデータなし時は 0。
         """
         from jvstable.loaders.schedule import apply_ys_schedule
+        from jvstable.orchestration.buffers._base import tune_etl_session
 
+        _YS_COMMIT_INTERVAL = 500
         count = 0
         dump_path: Optional[str] = None
         try:
@@ -634,19 +638,31 @@ class DataLoader:
                 dump_result.read_count,
             )
 
-            with DumpFileIterator(dump_path) as dump_iter:
-                for ret, data, _ in dump_iter:
-                    if ret == 0:
-                        break
-                    if ret <= 0 or not data:
-                        continue
-                    parsed = parse_record(data)
-                    del data
-                    if parsed and parsed.get("record_spec") == "YS":
-                        with self.engine.begin() as conn:
+            conn = self.engine.connect()
+            trans = conn.begin()
+            tune_etl_session(conn)
+            try:
+                with DumpFileIterator(dump_path) as dump_iter:
+                    for ret, data, _ in dump_iter:
+                        if ret == 0:
+                            break
+                        if ret <= 0 or not data:
+                            continue
+                        parsed = parse_record(data)
+                        del data
+                        if parsed and parsed.get("record_spec") == "YS":
                             apply_ys_schedule(conn, parsed)
-                        count += 1
-                    del parsed
+                            count += 1
+                            if count % _YS_COMMIT_INTERVAL == 0:
+                                trans.commit()
+                                trans = conn.begin()
+                        del parsed
+                trans.commit()
+            except Exception:
+                trans.rollback()
+                raise
+            finally:
+                conn.close()
 
             logger.info(
                 "(phase=races) 保存完了: データ種別=YSCH, レコード種別=YS → races, %s件",

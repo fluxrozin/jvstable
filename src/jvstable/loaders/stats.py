@@ -11,11 +11,11 @@ CK レコード（出走別着度数）を race_entry_stats テーブルに投�
 from __future__ import annotations
 
 import io
-import json
 import logging
 from datetime import date
 from typing import Any, Dict, List, Optional
 
+import orjson
 from sqlalchemy import text
 
 from jvstable.loaders._common import race_id_string_from_dict
@@ -41,10 +41,15 @@ def _race_date_from_parsed(parsed: Dict[str, Any]) -> Optional[date]:
 
 
 def _jsonb(val: Any) -> Optional[str]:
-    """リストを JSON 文字列に変換する（JSONB カラム用）."""
+    """リストを JSON 文字列に変換する（JSONB カラム用）.
+
+    orjson は bytes を返すため decode する。
+    CK の JSONB 値は単純な整数リスト（例: [0,0,0,0,0,0]）なので
+    orjson の C 実装が stdlib json.dumps の 5〜10 倍高速に処理する。
+    """
     if val is None:
         return None
-    return json.dumps(val)
+    return orjson.dumps(val).decode("utf-8")
 
 
 # CK → race_entry_stats に直接マッピングされるスカラーカラム
@@ -349,7 +354,10 @@ def _escape_copy_val(val: str) -> str:
     )
 
 
-def _upsert_copy(conn: Conn, rows: List[Dict[str, Any]]) -> tuple[int, int]:
+def _upsert_copy(
+    conn: Conn,
+    rows: List[Dict[str, Any]],
+) -> tuple[int, int]:
     """COPY FROM STDIN → ステージング → DELETE（FK フィルタ） → INSERT ON CONFLICT.
 
     最適化ポイント:
@@ -357,6 +365,10 @@ def _upsert_copy(conn: Conn, rows: List[Dict[str, Any]]) -> tuple[int, int]:
     - FK フィルタ分離: ステージング上の DELETE で races 非存在行を除去（temp WAL 不要）
     - ORDER BY 不要: Python 側でソート済み
     - psycopg2 の copy_expert を使用。COPY 非対応ドライバは text() にフォールバック
+
+    Args:
+        conn: SQLAlchemy 接続
+        rows: 正規化済みの行データリスト
 
     Returns:
         (inserted_count, fk_skipped_count) のタプル
@@ -481,7 +493,8 @@ def upsert_race_entry_stats_batch(
     """CK パース結果をバッチで race_entry_stats に UPSERT する.
 
     COPY 戦略（デフォルト）を使用して高速にバッチ処理する。
-    WHERE EXISTS により races テーブルに存在しない race_id は SQL レベルで除外される。
+    ステージング上の FK フィルタにより races テーブルに存在しない race_id は
+    SQL レベルで除外される。
     単件リトライ時は use_copy=False で text() ベースにフォールバックする。
 
     Args:

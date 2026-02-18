@@ -79,6 +79,28 @@ class TestVerifyRaceIdentity:
         nishida_id = "2505030211"
         assert NishidaScraper._verify_race_identity(html, nishida_id) is False
 
+    def test_race_name_with_round_prefix(self) -> None:
+        """「第N回」がレース名に含まれていても正しく識別できる."""
+        html = (
+            '<html><body><nobr><b><font size="+2">第20回ジャパンカップ（GI）'
+            "</font></b>　2000年11月26日（日） 15:20　6回東京8日 10R　"
+            '<font style="background-color:#ccff99">芝・左 2400m</font>'
+            "　晴　良　サラ系4歳以上　オープン （国際）（指定） 定量</nobr>"
+            "</body></html>"
+        )
+        nishida_id = "0005060810"
+        assert NishidaScraper._verify_race_identity(html, nishida_id) is True
+
+    def test_race_name_with_round_prefix_mismatch(self) -> None:
+        """「第N回」がレース名に含まれるが、実際のレース情報と不一致の場合."""
+        html = (
+            '<html><body><nobr><b><font size="+2">第20回ジャパンカップ（GI）'
+            "</font></b>　2000年11月26日（日） 15:20　6回東京8日 10R　"
+            "</nobr></body></html>"
+        )
+        nishida_id = "0005030211"
+        assert NishidaScraper._verify_race_identity(html, nishida_id) is False
+
 
 # ------------------------------------------------------------------
 # NishidaScraper._find_row_by_label (static method)
@@ -276,6 +298,25 @@ class TestNishidaScraperInit:
 
 class TestNishidaScraperAsync:
     """NishidaScraper の非同期メソッドテスト."""
+
+    @pytest.mark.anyio
+    async def test_scrape_speed_figure_with_explicit_page(self) -> None:
+        """page 引数を渡した場合、self._page を使用せず提供されたページを使う."""
+        browser = MagicMock()
+        page = AsyncMock()
+        response = AsyncMock()
+        response.status = 200
+        page.goto = AsyncMock(return_value=response)
+        page.content = AsyncMock(
+            return_value="<html><body><nobr>3回東京2日 11R</nobr></body></html>"
+        )
+        scraper = NishidaScraper(browser, rate_limit_sec=0)
+        entries = await scraper.scrape_speed_figure(
+            "202506050511", "2505030211", page=page
+        )
+        assert entries == []
+        assert scraper._page is None
+        browser.new_page.assert_not_called()
 
     @pytest.mark.anyio
     async def test_close(self) -> None:

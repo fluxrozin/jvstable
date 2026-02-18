@@ -354,10 +354,15 @@ async def goto_with_retry(
                 )
         except Exception as e:
             # ネットワークエラー（ERR_CONNECTION_RESET 等）もリトライ対象とする
+            # ただし ERR_ABORTED は並行ナビゲーションやページ閉鎖が原因であり
+            # リトライしても回復しないため除外する
             error_msg = str(e)
-            is_network_error = any(
-                keyword in error_msg
-                for keyword in ("ERR_", "net::", "ECONNRESET", "ECONNREFUSED")
+            is_network_error = (
+                any(
+                    keyword in error_msg
+                    for keyword in ("ERR_", "net::", "ECONNRESET", "ECONNREFUSED")
+                )
+                and "ERR_ABORTED" not in error_msg
             )
             if is_network_error and attempt < len(delays):
                 last_error = e

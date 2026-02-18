@@ -340,7 +340,7 @@ def run_read_loop(
                             raw_record_count_by_head.get(head, 0) + 1
                         )
                         # パース前スキップ（JVSkip でファイル単位スキップ）
-                        if should_skip_raw(head, phase, option, current_dataspec):
+                        if should_skip_raw(head, phase, current_dataspec):
                             if record_iter is None:
                                 api.jv_skip()
                                 reading_count += 1
@@ -370,7 +370,7 @@ def run_read_loop(
                         ctx.add_parse_elapsed(t_parse_end - t_parse_start)
 
                     # パース後スキップ（record_iter 使用時のフォールバック）
-                    if should_skip_parsed(record_spec, phase, option, current_dataspec):
+                    if should_skip_parsed(record_spec, phase, current_dataspec):
                         continue
 
                     # ハンドラにディスパッチ
@@ -378,7 +378,7 @@ def run_read_loop(
                     del parsed
                 del data
 
-                if raw_records_from_stream % 200 == 0:
+                if raw_records_from_stream % 5000 == 0:
                     gc.collect()
 
             # ── ファイル切替 ──
@@ -542,11 +542,11 @@ def _handle_eof(
 
     ctx.finalize(flush_race_buffer_callback=_flush_race_buffer)
 
-    # phase=races 時: 派生カラムを一括計算
+    # phase=races 時: 派生カラムを一括計算（日付範囲があれば限定更新）
     if phase == "races":
-        update_interval_days(engine)
-        update_post_pace_position_4c_ratio(engine)
-        update_post_speed_figure(engine)
+        update_interval_days(engine, since_date=start_date)
+        update_post_pace_position_4c_ratio(engine, since_date=start_date)
+        update_post_speed_figure(engine, since_date=start_date)
 
     if post_eof_callback:
         post_eof_callback()

@@ -5,7 +5,7 @@ YS → races テーブルへの反映を行う。
   race_entries にも data_division を伝播する
 - data_division='0'（削除）: 該当日・場の全レースの data_division を '0' に更新し、
   race_entries にも data_division を伝播する
-- その他: weekday_cd を更新し、race_entries の冗長フィールドを再同期する
+- その他: weekday_cd と重賞案内を更新する
 """
 
 from __future__ import annotations
@@ -15,8 +15,6 @@ import logging
 from typing import Any, Dict
 
 from sqlalchemy import text
-
-from jvstable.loaders.races.entries import sync_race_entries_redundant_by_prefix
 
 logger = logging.getLogger(__name__)
 
@@ -130,8 +128,9 @@ def apply_ys_schedule(
     if graded_races:
         total_count += _apply_graded_races(conn, prefix, graded_races)
 
-    # P2: races 更新後に race_entries の冗長フィールド（track_cd 等）を再同期
-    sync_race_entries_redundant_by_prefix(conn, prefix)
+    # YS が変更するのは weekday_cd / graded_race_info / grade_cd 等であり、
+    # race_entries の冗長フィールド（track_cd, distance, track_condition_cd）とは
+    # 重ならないため、再同期は不要である。
 
     return total_count
 

@@ -25,46 +25,38 @@ class TestShouldSkipRaw:
 
     def test_races_phase_skips_odds(self) -> None:
         for spec in ("O1", "O2", "O3", "O4", "O5", "O6"):
-            assert should_skip_raw(spec, "races", None, None) is True
+            assert should_skip_raw(spec, "races", None) is True
 
     def test_races_phase_skips_hr_h1_h6_wf(self) -> None:
         for spec in ("HR", "H1", "H6", "WF"):
-            assert should_skip_raw(spec, "races", None, None) is True
+            assert should_skip_raw(spec, "races", None) is True
 
     def test_races_phase_keeps_ra(self) -> None:
-        assert should_skip_raw("RA", "races", None, None) is False
+        assert should_skip_raw("RA", "races", None) is False
 
     def test_races_phase_keeps_se(self) -> None:
-        assert should_skip_raw("SE", "races", None, None) is False
+        assert should_skip_raw("SE", "races", None) is False
 
     def test_odds_phase_skips_base(self) -> None:
-        for spec in ("O5", "O6", "BR", "BN", "KS", "CH", "UM"):
-            assert (
-                should_skip_raw(spec, "odds", option=2, current_dataspec=None) is True
-            )
-
-    def test_odds_phase_option_not_2_skips_h6(self) -> None:
-        assert should_skip_raw("H6", "odds", option=1, current_dataspec=None) is True
-
-    def test_odds_phase_option_2_keeps_h6(self) -> None:
-        assert should_skip_raw("H6", "odds", option=2, current_dataspec=None) is False
+        for spec in ("O5", "O6", "H6", "BR", "BN", "KS", "CH", "UM"):
+            assert should_skip_raw(spec, "odds", None) is True
 
     def test_odds_phase_keeps_o1(self) -> None:
-        assert should_skip_raw("O1", "odds", option=2, current_dataspec=None) is False
+        assert should_skip_raw("O1", "odds", None) is False
 
     def test_masters_diff_skips_br_um(self) -> None:
-        assert should_skip_raw("BR", "masters", None, "DIFF") is True
-        assert should_skip_raw("UM", "masters", None, "DIFF") is True
+        assert should_skip_raw("BR", "masters", "DIFF") is True
+        assert should_skip_raw("UM", "masters", "DIFF") is True
 
     def test_masters_difn_keeps_br_um(self) -> None:
-        assert should_skip_raw("BR", "masters", None, "DIFN") is False
-        assert should_skip_raw("UM", "masters", None, "DIFN") is False
+        assert should_skip_raw("BR", "masters", "DIFN") is False
+        assert should_skip_raw("UM", "masters", "DIFN") is False
 
     def test_unknown_phase_returns_false(self) -> None:
-        assert should_skip_raw("RA", "unknown", None, None) is False
+        assert should_skip_raw("RA", "unknown", None) is False
 
     def test_stats_phase_returns_false(self) -> None:
-        assert should_skip_raw("CK", "stats", None, None) is False
+        assert should_skip_raw("CK", "stats", None) is False
 
 
 # ------------------------------------------------------------------
@@ -76,33 +68,34 @@ class TestShouldSkipParsed:
     """should_skip_parsed() のテスト."""
 
     def test_races_phase_skips_odds(self) -> None:
-        assert should_skip_parsed("O1", "races", None, None) is True
+        assert should_skip_parsed("O1", "races", None) is True
 
     def test_odds_phase_skips_base_specs(self) -> None:
-        assert should_skip_parsed("BR", "odds", None, None) is True
-        assert should_skip_parsed("UM", "odds", None, None) is True
+        assert should_skip_parsed("BR", "odds", None) is True
+        assert should_skip_parsed("UM", "odds", None) is True
+        assert should_skip_parsed("H6", "odds", None) is True
 
     def test_races_phase_race_dataspec_skips_cs_hc_wc(self) -> None:
-        assert should_skip_parsed("CS", "races", None, "RACE") is True
-        assert should_skip_parsed("HC", "races", None, "RACE") is True
-        assert should_skip_parsed("WC", "races", None, "RACE") is True
+        assert should_skip_parsed("CS", "races", "RACE") is True
+        assert should_skip_parsed("HC", "races", "RACE") is True
+        assert should_skip_parsed("WC", "races", "RACE") is True
 
     def test_races_phase_non_race_dataspec_keeps_cs(self) -> None:
-        assert should_skip_parsed("CS", "races", None, "COMM") is False
+        assert should_skip_parsed("CS", "races", "COMM") is False
 
     def test_masters_phase_accepts_only_known_specs(self) -> None:
-        assert should_skip_parsed("UM", "masters", None, "DIFN") is False
-        assert should_skip_parsed("KS", "masters", None, None) is False
-        assert should_skip_parsed("RA", "masters", None, None) is True
-        assert should_skip_parsed("SE", "masters", None, None) is True
+        assert should_skip_parsed("UM", "masters", "DIFN") is False
+        assert should_skip_parsed("KS", "masters", None) is False
+        assert should_skip_parsed("RA", "masters", None) is True
+        assert should_skip_parsed("SE", "masters", None) is True
 
     def test_masters_diff_skips_br_um(self) -> None:
-        assert should_skip_parsed("BR", "masters", None, "DIFF") is True
-        assert should_skip_parsed("UM", "masters", None, "DIFF") is True
+        assert should_skip_parsed("BR", "masters", "DIFF") is True
+        assert should_skip_parsed("UM", "masters", "DIFF") is True
 
     def test_masters_difn_keeps_br_um(self) -> None:
-        assert should_skip_parsed("BR", "masters", None, "DIFN") is False
-        assert should_skip_parsed("UM", "masters", None, "DIFN") is False
+        assert should_skip_parsed("BR", "masters", "DIFN") is False
+        assert should_skip_parsed("UM", "masters", "DIFN") is False
 
 
 # ------------------------------------------------------------------

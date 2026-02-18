@@ -1,28 +1,79 @@
-"""調教記録（training_records）の UPSERT（単件・バッチ）."""
+"""調教記録（training_records）の UPSERT — insertmanyvalues 最適化版."""
 
-import json
+from __future__ import annotations
+
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import Column, Date, DateTime, MetaData, String, Table, text
+from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
 
-# Connection は begin() の戻り値（Connection 互換）
 Conn = Any
 
+# ---------------------------------------------------------------------------
+# テーブル定義（insertmanyvalues 用）
+# ---------------------------------------------------------------------------
+_metadata = MetaData()
+_training_records_table = Table(
+    "training_records",
+    _metadata,
+    Column("horse_cd", String(10), nullable=False),
+    Column("training_date", Date, nullable=False),
+    Column("training_time", String(4)),
+    Column("training_timestamp", DateTime),
+    Column("training_center_type", String(1)),
+    Column("course_type", String(1), nullable=False),
+    Column("training_course_cd", String(2)),
+    Column("track_direction", String(1)),
+    Column("lap_times", JSONB),
+    Column("furlong_4_time", String(4)),
+    Column("lap_1_time", String(4)),
+    Column("source_type", String(1)),
+    Column("track_condition", String(1)),
+    Column("evaluation_rank", String(1)),
+    Column("training_comment", String(200)),
+    Column("race_id", String(12)),
+    Column("jv_created_date", Date),
+)
 
-def _training_row_params(data: Dict[str, Any], idx: int) -> Dict[str, Any] | None:
+_CONFLICT_KEYS = [
+    "horse_cd",
+    "training_date",
+    "training_time",
+    "course_type",
+    "training_course_cd",
+]
+
+_UPDATE_COLS = [
+    "training_timestamp",
+    "training_center_type",
+    "track_direction",
+    "lap_times",
+    "furlong_4_time",
+    "lap_1_time",
+    "source_type",
+    "track_condition",
+    "evaluation_rank",
+    "training_comment",
+    "race_id",
+    "jv_created_date",
+]
+
+
+def _prepare_row(data: dict[str, Any]) -> dict[str, Any] | None:
     """1件分の training_records 用パラメータを組み立てる。"""
     horse_cd = data.get("horse_cd")
     training_date = data.get("training_date")
-    training_time = data.get("training_time")
     course_type = data.get("course_type")
-    training_course_cd = data.get("training_course_cd")
     if not horse_cd or not training_date or not course_type:
         return None
+
+    training_time = data.get("training_time")
     lap_times_raw = data.get("lap_times")
-    lap_times_json: str | None = None
+    lap_times_val: list | None = None
     if isinstance(lap_times_raw, list):
-        lap_times_json = json.dumps(lap_times_raw)
+        lap_times_val = lap_times_raw
+
     training_timestamp = None
     if training_date and training_time and len(training_time) >= 4:
         try:
@@ -33,42 +84,43 @@ def _training_row_params(data: Dict[str, Any], idx: int) -> Dict[str, Any] | Non
                 )
         except (ValueError, TypeError):
             pass
+
     return {
-        f"horse_cd_{idx}": horse_cd,
-        f"training_date_{idx}": training_date,
-        f"training_time_{idx}": training_time,
-        f"training_timestamp_{idx}": training_timestamp,
-        f"training_center_type_{idx}": data.get("training_center_type"),
-        f"course_type_{idx}": course_type,
-        f"training_course_cd_{idx}": training_course_cd,
-        f"track_direction_{idx}": data.get("track_direction"),
-        f"lap_times_{idx}": lap_times_json,
-        f"furlong_4_time_{idx}": data.get("furlong_4_time"),
-        f"lap_1_time_{idx}": data.get("lap_1_time"),
-        f"source_type_{idx}": data.get("source_type"),
-        f"track_condition_{idx}": data.get("track_condition"),
-        f"evaluation_rank_{idx}": data.get("evaluation_rank"),
-        f"training_comment_{idx}": data.get("training_comment"),
-        f"race_id_{idx}": data.get("race_id"),
-        f"jv_created_date_{idx}": data.get("jv_created_date"),
+        "horse_cd": horse_cd,
+        "training_date": training_date,
+        "training_time": training_time,
+        "training_timestamp": training_timestamp,
+        "training_center_type": data.get("training_center_type"),
+        "course_type": course_type,
+        "training_course_cd": data.get("training_course_cd"),
+        "track_direction": data.get("track_direction"),
+        "lap_times": lap_times_val,
+        "furlong_4_time": data.get("furlong_4_time"),
+        "lap_1_time": data.get("lap_1_time"),
+        "source_type": data.get("source_type"),
+        "track_condition": data.get("track_condition"),
+        "evaluation_rank": data.get("evaluation_rank"),
+        "training_comment": data.get("training_comment"),
+        "race_id": data.get("race_id"),
+        "jv_created_date": data.get("jv_created_date"),
     }
 
 
 def _dedupe_rows_by_key(
-    rows: List[Dict[str, Any]],
-    key_fields: List[str],
-) -> List[Dict[str, Any]]:
+    rows: list[dict[str, Any]],
+    key_fields: list[str],
+) -> list[dict[str, Any]]:
     """キーで重複を除き、最後の出現を残す。"""
-    seen: Dict[tuple, Dict[str, Any]] = {}
+    seen: dict[tuple, dict[str, Any]] = {}
     for r in rows:
         key = tuple(r.get(f) for f in key_fields)
-        if key is not None and len(key) == len(key_fields):
+        if None not in key:
             seen[key] = r
     return list(seen.values())
 
 
-def ensure_stub_horses_for_training_batch(conn: Conn, horse_cds: List[str]) -> None:
-    """バッチ内の horse_cd のうち、horses に存在しないものをゴーストで挿入する。"""
+def ensure_stub_horses_for_training_batch(conn: Conn, horse_cds: list[str]) -> None:
+    """バッチ内の horse_cd のうち、horses に存在しないものをゴーストで一括挿入する。"""
     if not horse_cds:
         return
     unique_cds = list(dict.fromkeys(c for c in horse_cds if c))
@@ -82,80 +134,44 @@ def ensure_stub_horses_for_training_batch(conn: Conn, horse_cds: List[str]) -> N
     missing = [c for c in unique_cds if c not in existing_set]
     if not missing:
         return
-    for horse_cd in missing:
-        conn.execute(
-            text("""
-                INSERT INTO horses (horse_cd, horse_name, is_stub)
-                VALUES (:horse_cd, :horse_name, TRUE)
-                ON CONFLICT (horse_cd) DO NOTHING
-            """),
-            {"horse_cd": horse_cd, "horse_name": horse_cd},
-        )
-
-
-def upsert_training_records_batch(conn: Conn, rows: List[Dict[str, Any]]) -> None:
-    """training_records を複数行で 1 回の INSERT ON CONFLICT で UPSERT する。conn 必須。"""
-    if not rows:
-        return
-    rows = _dedupe_rows_by_key(
-        rows,
-        [
-            "horse_cd",
-            "training_date",
-            "training_time",
-            "course_type",
-            "training_course_cd",
-        ],
+    conn.execute(
+        text("""
+            INSERT INTO horses (horse_cd, horse_name, is_stub)
+            SELECT unnest(:cds), unnest(:cds), TRUE
+            ON CONFLICT (horse_cd) DO NOTHING
+        """),
+        {"cds": missing},
     )
+
+
+def upsert_training_records_batch(conn: Conn, rows: list[dict[str, Any]]) -> None:
+    """training_records を insertmanyvalues で UPSERT する。conn 必須。"""
     if not rows:
         return
-    horse_cds: List[str] = [
-        c for r in rows for c in [r.get("horse_cd")] if c is not None
-    ]
+
+    valid_rows: list[dict[str, Any]] = []
+    for data in rows:
+        row = _prepare_row(data)
+        if row is not None:
+            valid_rows.append(row)
+    if not valid_rows:
+        return
+
+    valid_rows = _dedupe_rows_by_key(valid_rows, _CONFLICT_KEYS)
+    if not valid_rows:
+        return
+
+    # デッドロック予防: パーティションキー (training_date) 順にソート
+    valid_rows.sort(
+        key=lambda r: (str(r.get("training_date", "")), str(r.get("horse_cd", "")))
+    )
+
+    horse_cds = [r["horse_cd"] for r in valid_rows]
     ensure_stub_horses_for_training_batch(conn, horse_cds)
 
-    params_list: List[Dict[str, Any]] = []
-    for idx, data in enumerate(rows):
-        p = _training_row_params(data, idx)
-        if p:
-            params_list.append(p)
-    if not params_list:
-        return
-    n = len(params_list)
-    flat: Dict[str, Any] = {}
-    for p in params_list:
-        flat.update(p)
-    placeholders = [
-        f"(:horse_cd_{i}, :training_date_{i}, :training_time_{i}, :training_timestamp_{i},"
-        f" :training_center_type_{i}, :course_type_{i}, :training_course_cd_{i}, :track_direction_{i},"
-        f" CAST(:lap_times_{i} AS JSONB), :furlong_4_time_{i}, :lap_1_time_{i}, :source_type_{i},"
-        f" :track_condition_{i}, :evaluation_rank_{i}, :training_comment_{i}, :race_id_{i},"
-        f" :jv_created_date_{i})"
-        for i in range(n)
-    ]
-    stmt = text(
-        "INSERT INTO training_records ("
-        " horse_cd, training_date, training_time, training_timestamp,"
-        " training_center_type, course_type, training_course_cd, track_direction,"
-        " lap_times, furlong_4_time, lap_1_time, source_type,"
-        " track_condition, evaluation_rank, training_comment, race_id, jv_created_date"
-        ") VALUES "
-        + ", ".join(placeholders)
-        + """
-        ON CONFLICT (horse_cd, training_date, training_time, course_type, training_course_cd)
-        DO UPDATE SET
-            training_timestamp = EXCLUDED.training_timestamp,
-            training_center_type = EXCLUDED.training_center_type,
-            track_direction = EXCLUDED.track_direction,
-            lap_times = EXCLUDED.lap_times,
-            furlong_4_time = EXCLUDED.furlong_4_time,
-            lap_1_time = EXCLUDED.lap_1_time,
-            source_type = EXCLUDED.source_type,
-            track_condition = EXCLUDED.track_condition,
-            evaluation_rank = EXCLUDED.evaluation_rank,
-            training_comment = EXCLUDED.training_comment,
-            race_id = EXCLUDED.race_id,
-            jv_created_date = EXCLUDED.jv_created_date
-        """
+    stmt = pg_insert(_training_records_table).values(valid_rows)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=_CONFLICT_KEYS,
+        set_={col: stmt.excluded[col] for col in _UPDATE_COLS},
     )
-    conn.execute(stmt, flat)
+    conn.execute(stmt)

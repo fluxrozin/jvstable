@@ -1,18 +1,50 @@
-"""コース情報（courses）とコースレコード（course_records）の UPSERT（単件・バッチ）."""
+"""コース情報（courses）とコースレコード（course_records）の UPSERT — insertmanyvalues 最適化版."""
+
+from __future__ import annotations
 
 import csv
 import logging
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import Column, Date, Integer, MetaData, Numeric, String, Table, text
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
-# Connection は begin() の戻り値（Connection 互換）
 Conn = Any
 
 logger = logging.getLogger(__name__)
+
+
+# --------------------------------------------------------------------------
+# テーブル定義（insertmanyvalues 用）
+# --------------------------------------------------------------------------
+_metadata = MetaData()
+
+_courses_table = Table(
+    "courses",
+    _metadata,
+    Column("course_cd", String(2), nullable=False),
+    Column("track_cd", String(2), nullable=False),
+    Column("distance", Integer, nullable=False),
+    Column("modification_date", Date),
+    Column("course_description", String),
+    Column("jv_created_date", Date),
+)
+
+_course_records_table = Table(
+    "course_records",
+    _metadata,
+    Column("course_cd", String(2), nullable=False),
+    Column("track_cd", String(2), nullable=False),
+    Column("distance", Integer, nullable=False),
+    Column("record_category", String(1), nullable=False),
+    Column("record_time", String(4)),
+    Column("record_time_sec", Numeric(6, 2)),
+    Column("set_race_id", String(12)),
+    Column("set_date", Date),
+)
 
 
 # --------------------------------------------------------------------------
@@ -20,7 +52,7 @@ logger = logging.getLogger(__name__)
 # --------------------------------------------------------------------------
 
 
-def _course_row_params(data: Dict[str, Any], idx: int) -> Dict[str, Any] | None:
+def _prepare_course_row(data: dict[str, Any]) -> dict[str, Any] | None:
     """1件分の courses 用パラメータを組み立てる。"""
     course_cd = data.get("course_cd")
     track_cd = data.get("track_cd")
@@ -32,104 +64,72 @@ def _course_row_params(data: Dict[str, Any], idx: int) -> Dict[str, Any] | None:
     except (TypeError, ValueError):
         return None
     return {
-        f"course_cd_{idx}": course_cd,
-        f"track_cd_{idx}": track_cd,
-        f"distance_{idx}": distance_int,
-        f"modification_date_{idx}": data.get("modification_date"),
-        f"course_description_{idx}": data.get("course_description"),
-        f"jv_created_date_{idx}": data.get("jv_created_date"),
+        "course_cd": course_cd,
+        "track_cd": track_cd,
+        "distance": distance_int,
+        "modification_date": data.get("modification_date"),
+        "course_description": data.get("course_description"),
+        "jv_created_date": data.get("jv_created_date"),
     }
 
 
-def _dedupe_rows_by_key(
-    rows: List[Dict[str, Any]],
-    key_fields: List[str],
-) -> List[Dict[str, Any]]:
-    """キーで重複を除き、最後の出現を残す。"""
-    seen: Dict[tuple, Dict[str, Any]] = {}
+def _dedupe_rows_by_composite_key(
+    rows: list[dict[str, Any]],
+    key_fields: list[str],
+) -> list[dict[str, Any]]:
+    """複合キーで重複を除き、最後の出現を残す。"""
+    seen: dict[tuple, dict[str, Any]] = {}
     for r in rows:
         key = tuple(r.get(f) for f in key_fields)
-        if key is not None and len(key) == len(key_fields):
+        if None not in key:
             seen[key] = r
     return list(seen.values())
 
 
-def upsert_courses_batch(conn: Conn, rows: List[Dict[str, Any]]) -> None:
-    """courses を複数行で 1 回の INSERT ON CONFLICT で UPSERT する。conn 必須。"""
+def upsert_courses_batch(conn: Conn, rows: list[dict[str, Any]]) -> None:
+    """courses を insertmanyvalues で UPSERT する。conn 必須。"""
     if not rows:
         return
-    rows = _dedupe_rows_by_key(rows, ["course_cd", "track_cd", "distance"])
-    if not rows:
+    valid_rows: list[dict[str, Any]] = []
+    for data in rows:
+        row = _prepare_course_row(data)
+        if row is not None:
+            valid_rows.append(row)
+    if not valid_rows:
         return
-    params_list: List[Dict[str, Any]] = []
-    for idx, data in enumerate(rows):
-        p = _course_row_params(data, idx)
-        if p:
-            params_list.append(p)
-    if not params_list:
-        return
-    n = len(params_list)
-    flat: Dict[str, Any] = {}
-    for p in params_list:
-        flat.update(p)
-    placeholders = [
-        f"(:course_cd_{i}, :track_cd_{i}, :distance_{i},"
-        f" :modification_date_{i}, :course_description_{i}, :jv_created_date_{i})"
-        for i in range(n)
-    ]
-    stmt = text(
-        "INSERT INTO courses ("
-        " course_cd, track_cd, distance, modification_date, course_description, jv_created_date"
-        ") VALUES "
-        + ", ".join(placeholders)
-        + """
-        ON CONFLICT (course_cd, track_cd, distance) DO UPDATE SET
-            modification_date = EXCLUDED.modification_date,
-            course_description = EXCLUDED.course_description,
-            jv_created_date = EXCLUDED.jv_created_date
-        """
+    valid_rows = _dedupe_rows_by_composite_key(
+        valid_rows, ["course_cd", "track_cd", "distance"]
     )
-    conn.execute(stmt, flat)
+    if not valid_rows:
+        return
+    stmt = pg_insert(_courses_table).values(valid_rows)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["course_cd", "track_cd", "distance"],
+        set_={
+            "modification_date": stmt.excluded.modification_date,
+            "course_description": stmt.excluded.course_description,
+            "jv_created_date": stmt.excluded.jv_created_date,
+        },
+    )
+    conn.execute(stmt)
 
 
-def upsert_course(engine: Engine, data: Dict[str, Any]) -> None:
+def upsert_course(engine: Engine, data: dict[str, Any]) -> None:
     """courses を UPSERT（キー: course_cd, track_cd, distance）。"""
-    course_cd = data.get("course_cd")
-    track_cd = data.get("track_cd")
-    distance = data.get("distance")
-    if not course_cd or not track_cd or distance is None:
+    row = _prepare_course_row(data)
+    if row is None:
         return
-    try:
-        distance_int = int(distance)
-    except (TypeError, ValueError):
-        return
-    modification_date = data.get("modification_date")
-    course_description = data.get("course_description")
-    jv_created_date = data.get("jv_created_date")
+    stmt = pg_insert(_courses_table).values([row])
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["course_cd", "track_cd", "distance"],
+        set_={
+            "modification_date": stmt.excluded.modification_date,
+            "course_description": stmt.excluded.course_description,
+            "jv_created_date": stmt.excluded.jv_created_date,
+        },
+    )
     with engine.begin() as conn:
-        conn.execute(
-            text("""
-                INSERT INTO courses (
-                    course_cd, track_cd, distance,
-                    modification_date, course_description, jv_created_date
-                ) VALUES (
-                    :course_cd, :track_cd, :distance,
-                    :modification_date, :course_description, :jv_created_date
-                )
-                ON CONFLICT (course_cd, track_cd, distance) DO UPDATE SET
-                    modification_date = EXCLUDED.modification_date,
-                    course_description = EXCLUDED.course_description,
-                    jv_created_date = EXCLUDED.jv_created_date
-            """),
-            {
-                "course_cd": course_cd,
-                "track_cd": track_cd,
-                "distance": distance_int,
-                "modification_date": modification_date,
-                "course_description": course_description,
-                "jv_created_date": jv_created_date,
-            },
-        )
+        conn.execute(stmt)
 
 
 # --------------------------------------------------------------------------
@@ -137,7 +137,7 @@ def upsert_course(engine: Engine, data: Dict[str, Any]) -> None:
 # --------------------------------------------------------------------------
 
 
-def _record_time_to_seconds(record_time: Optional[str]) -> Optional[float]:
+def _record_time_to_seconds(record_time: str | None) -> float | None:
     """JV-Data のレコードタイム（4桁: 分1桁・秒2桁・1/10秒1桁）を秒数に変換する。"""
     if not record_time or len(record_time) != 4:
         return None
@@ -150,25 +150,8 @@ def _record_time_to_seconds(record_time: Optional[str]) -> Optional[float]:
         return None
 
 
-def _dedupe_course_records_rows(
-    rows: List[Dict[str, Any]],
-) -> List[Dict[str, Any]]:
-    """course_records を (course_cd, track_cd, distance, record_category) で重複除去。"""
-    seen: Dict[tuple, Dict[str, Any]] = {}
-    for data in rows:
-        k = (
-            data.get("course_cd"),
-            data.get("track_cd"),
-            data.get("distance"),
-            data.get("record_category"),
-        )
-        if all(x is not None for x in k):
-            seen[k] = data
-    return list(seen.values())
-
-
-def _course_record_row_params(data: Dict[str, Any], i: int) -> Optional[Dict[str, Any]]:
-    """1件分の course_records 用パラメータを接尾辞 _i 付きで返す。"""
+def _prepare_course_record_row(data: dict[str, Any]) -> dict[str, Any] | None:
+    """1件分の course_records 用パラメータを組み立てる。"""
     course_cd_raw = data.get("course_cd")
     track_cd_raw = data.get("track_cd")
     distance = data.get("distance")
@@ -189,53 +172,44 @@ def _course_record_row_params(data: Dict[str, Any], i: int) -> Optional[Dict[str
     set_race_id = (data.get("set_race_id") or "").strip() or None
     set_date = (data.get("set_date") or "").strip() or None
     return {
-        f"course_cd_{i}": course_cd,
-        f"track_cd_{i}": track_cd,
-        f"distance_{i}": distance,
-        f"record_category_{i}": record_category,
-        f"record_time_{i}": record_time,
-        f"record_time_sec_{i}": record_time_sec,
-        f"set_race_id_{i}": set_race_id,
-        f"set_date_{i}": set_date,
+        "course_cd": course_cd,
+        "track_cd": track_cd,
+        "distance": distance,
+        "record_category": record_category,
+        "record_time": record_time,
+        "record_time_sec": record_time_sec,
+        "set_race_id": set_race_id,
+        "set_date": set_date,
     }
 
 
-def upsert_course_records_batch(conn: Conn, rows: List[Dict[str, Any]]) -> None:
-    """course_records を複数行で 1 回の INSERT ON CONFLICT で UPSERT する。conn 必須。"""
+def upsert_course_records_batch(conn: Conn, rows: list[dict[str, Any]]) -> None:
+    """course_records を insertmanyvalues で UPSERT する。conn 必須。"""
     if not rows:
         return
-    rows = _dedupe_course_records_rows(rows)
-    if not rows:
+    valid_rows: list[dict[str, Any]] = []
+    for data in rows:
+        row = _prepare_course_record_row(data)
+        if row is not None:
+            valid_rows.append(row)
+    if not valid_rows:
         return
-    params_list: List[Dict[str, Any]] = []
-    for idx, data in enumerate(rows):
-        p = _course_record_row_params(data, idx)
-        if p:
-            params_list.append(p)
-    if not params_list:
-        return
-    n = len(params_list)
-    flat: Dict[str, Any] = {}
-    for p in params_list:
-        flat.update(p)
-    placeholders = [
-        f"(:course_cd_{i}, :track_cd_{i}, :distance_{i}, :record_category_{i},"
-        f" :record_time_{i}, :record_time_sec_{i}, :set_race_id_{i}, CAST(:set_date_{i} AS date))"
-        for i in range(n)
-    ]
-    stmt = text(
-        "INSERT INTO course_records (course_cd, track_cd, distance, record_category,"
-        " record_time, record_time_sec, set_race_id, set_date) VALUES "
-        + ", ".join(placeholders)
-        + """
-        ON CONFLICT (course_cd, track_cd, distance, record_category) DO UPDATE SET
-            record_time = EXCLUDED.record_time,
-            record_time_sec = EXCLUDED.record_time_sec,
-            set_race_id = EXCLUDED.set_race_id,
-            set_date = EXCLUDED.set_date
-        """
+    valid_rows = _dedupe_rows_by_composite_key(
+        valid_rows, ["course_cd", "track_cd", "distance", "record_category"]
     )
-    conn.execute(stmt, flat)
+    if not valid_rows:
+        return
+    stmt = pg_insert(_course_records_table).values(valid_rows)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["course_cd", "track_cd", "distance", "record_category"],
+        set_={
+            "record_time": stmt.excluded.record_time,
+            "record_time_sec": stmt.excluded.record_time_sec,
+            "set_race_id": stmt.excluded.set_race_id,
+            "set_date": stmt.excluded.set_date,
+        },
+    )
+    conn.execute(stmt)
 
 
 # --------------------------------------------------------------------------
@@ -245,13 +219,9 @@ def upsert_course_records_batch(conn: Conn, rows: List[Dict[str, Any]]) -> None:
 
 
 def _parse_manual_row(
-    row: Dict[str, str],
-) -> Optional[Dict[str, Any]]:
-    """CSV の 1 行を手入力カラム更新用のパラメータ辞書に変換する。
-
-    必須キー (course_cd, track_cd, distance) が不足、または
-    手入力カラムが 4 つとも空の場合は None を返す。
-    """
+    row: dict[str, str],
+) -> dict[str, Any] | None:
+    """CSV の 1 行を手入力カラム更新用のパラメータ辞書に変換する。"""
     course_cd = (row.get("course_cd") or "").strip()
     track_cd = (row.get("track_cd") or "").strip()
     distance_raw = (row.get("distance") or "").strip()
@@ -262,13 +232,11 @@ def _parse_manual_row(
     except (TypeError, ValueError):
         return None
 
-    # 手入力 4 カラムのパース
     straight_raw = (row.get("straight_distance") or "").strip()
     elevation_raw = (row.get("elevation_diff") or "").strip()
     rotation_raw = (row.get("rotation_direction") or "").strip()
     full_gate_raw = (row.get("full_gate") or "").strip()
 
-    # 4 カラムすべて空なら更新不要
     if (
         not straight_raw
         and not elevation_raw
@@ -277,23 +245,23 @@ def _parse_manual_row(
     ):
         return None
 
-    straight_distance: Optional[Decimal] = None
+    straight_distance: Decimal | None = None
     if straight_raw:
         try:
             straight_distance = Decimal(straight_raw)
         except InvalidOperation:
             pass
 
-    elevation_diff: Optional[Decimal] = None
+    elevation_diff: Decimal | None = None
     if elevation_raw:
         try:
             elevation_diff = Decimal(elevation_raw)
         except InvalidOperation:
             pass
 
-    rotation_direction: Optional[str] = rotation_raw or None
+    rotation_direction: str | None = rotation_raw or None
 
-    full_gate: Optional[int] = None
+    full_gate: int | None = None
     if full_gate_raw:
         try:
             full_gate = int(full_gate_raw)
@@ -314,10 +282,6 @@ def _parse_manual_row(
 def update_courses_manual_columns(engine: Engine, csv_path: str | Path) -> int:
     """CSV ファイルから手入力カラムを読み込み、courses テーブルを UPDATE する。
 
-    CSV は (course_cd, track_cd, distance) をキーとして既存レコードにマッチさせ、
-    straight_distance, elevation_diff, rotation_direction, full_gate を更新する。
-    対象行が courses テーブルに存在しない場合はスキップする（INSERT しない）。
-
     Returns:
         更新した行数。
     """
@@ -326,7 +290,7 @@ def update_courses_manual_columns(engine: Engine, csv_path: str | Path) -> int:
         msg = f"CSV ファイルが見つからない: {csv_path}"
         raise FileNotFoundError(msg)
 
-    rows: list[Dict[str, Any]] = []
+    rows: list[dict[str, Any]] = []
     with open(csv_path, encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
         for raw_row in reader:
@@ -338,8 +302,7 @@ def update_courses_manual_columns(engine: Engine, csv_path: str | Path) -> int:
         logger.info("手入力データが 0 件であるため更新をスキップする")
         return 0
 
-    # キーで重複除去（最後の出現を優先）
-    rows = _dedupe_rows_by_key(rows, ["course_cd", "track_cd", "distance"])
+    rows = _dedupe_rows_by_composite_key(rows, ["course_cd", "track_cd", "distance"])
 
     updated = 0
     with engine.begin() as conn:

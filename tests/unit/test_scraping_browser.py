@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 from jvstable.scraping.browser import (
     BrowserConfig,
     BrowserManager,
+    goto_with_retry,
     take_screenshot,
     wait_and_click,
     wait_and_fill,
@@ -386,6 +387,49 @@ class TestBrowserManager:
 
         mock_start.assert_called_once()
         mock_stop.assert_called_once()
+
+
+class TestGotoWithRetry:
+    """goto_with_retry のテスト."""
+
+    @pytest.mark.anyio
+    async def test_success(self) -> None:
+        """正常遷移時は Response を返す."""
+        page = AsyncMock()
+        response = AsyncMock()
+        response.status = 200
+        page.goto = AsyncMock(return_value=response)
+        result = await goto_with_retry(page, "https://example.com")
+        assert result is response
+
+    @pytest.mark.anyio
+    async def test_network_error_retries(self) -> None:
+        """ERR_CONNECTION_RESET 等のネットワークエラーはリトライする."""
+        page = AsyncMock()
+        response = AsyncMock()
+        response.status = 200
+        page.goto = AsyncMock(
+            side_effect=[
+                Exception("net::ERR_CONNECTION_RESET"),
+                response,
+            ]
+        )
+        result = await goto_with_retry(page, "https://example.com", delays=(0.01,))
+        assert result is response
+        assert page.goto.call_count == 2
+
+    @pytest.mark.anyio
+    async def test_err_aborted_not_retried(self) -> None:
+        """ERR_ABORTED はリトライせず即座に例外を送出する."""
+        page = AsyncMock()
+        page.goto = AsyncMock(
+            side_effect=Exception("Page.goto: net::ERR_ABORTED at https://example.com")
+        )
+        with pytest.raises(Exception, match="ERR_ABORTED"):
+            await goto_with_retry(
+                page, "https://example.com", delays=(0.01, 0.01, 0.01)
+            )
+        assert page.goto.call_count == 1
 
 
 class TestUtilityFunctions:

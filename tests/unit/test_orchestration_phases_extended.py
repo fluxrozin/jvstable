@@ -233,7 +233,7 @@ class TestHandleJgRecord:
         assert result is False
 
     def test_jg_with_valid_data(self, ctx_races) -> None:
-        """JG で有効なデータが処理される."""
+        """JG で有効なデータがバッファに追加される."""
         parsed = {
             "race_id": "202406010101",
             "horse_cd": "1234567890",
@@ -242,9 +242,11 @@ class TestHandleJgRecord:
         result = handle_jg_record(ctx_races, "JG", parsed)
         assert result is True
         assert ctx_races.record_count_by_spec.get("JG") == 1
+        assert len(ctx_races._jg_updates) == 1
+        assert ctx_races._jg_updates[0] == ("202406010101", "1234567890", "2")
 
     def test_jg_without_entry_status(self, ctx_races) -> None:
-        """JG で entry_status が None のとき True（カウントのみ）."""
+        """JG で entry_status が None のとき True（バッファには追加されない）."""
         parsed = {
             "race_id": "202406010101",
             "horse_cd": "1234567890",
@@ -252,6 +254,7 @@ class TestHandleJgRecord:
         }
         result = handle_jg_record(ctx_races, "JG", parsed)
         assert result is True
+        assert len(ctx_races._jg_updates) == 0
 
 
 # --- handle_schedule_record ---
@@ -265,13 +268,13 @@ class TestHandleScheduleRecord:
         assert handle_schedule_record(ctx_races, "RA", {}) is False
 
     def test_valid_ys_record(self, ctx_races, mocker: MockerFixture) -> None:
-        """YS レコードでスケジュール処理が呼ばれる."""
-        mock_apply = mocker.patch(
-            "jvstable.orchestration.phases._handlers.loaders_schedule.apply_ys_schedule"
-        )
-        result = handle_schedule_record(ctx_races, "YS", {"schedule": "data"})
+        """YS レコードが YS バッファに追加される."""
+        mock_buffer = mocker.patch.object(ctx_races, "buffer_ys_record")
+        parsed = {"schedule": "data"}
+        result = handle_schedule_record(ctx_races, "YS", parsed)
         assert result is True
-        mock_apply.assert_called_once()
+        mock_buffer.assert_called_once_with(parsed)
+        assert ctx_races.record_count_by_spec.get("YS") == 1
 
 
 # --- handle_odds_record edge cases ---

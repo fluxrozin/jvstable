@@ -7,7 +7,7 @@ DM（タイム型）と TM（対戦型）をバッファリングし、
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Callable
 
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
@@ -17,8 +17,8 @@ from jvstable.infra.error_logging import log_etl_error
 from jvstable.loaders import mining as loaders_mining
 from jvstable.orchestration.buffers._base import tune_etl_session
 from jvstable.orchestration.constants import (
-    MASTER_BATCH_COMMIT_SIZE,
-    MASTER_BATCH_UPSERT_SIZE,
+    MINING_BATCH_COMMIT_SIZE,
+    MINING_BATCH_UPSERT_SIZE,
 )
 
 logger = logging.getLogger(__name__)
@@ -34,12 +34,14 @@ class MiningBuffer:
     def __init__(
         self,
         engine: Engine,
+        race_exists_fn: Callable[[Any, str], bool] | None = None,
         *,
-        batch_upsert_size: int = MASTER_BATCH_UPSERT_SIZE,
-        batch_commit_size: int = MASTER_BATCH_COMMIT_SIZE,
+        batch_upsert_size: int = MINING_BATCH_UPSERT_SIZE,
+        batch_commit_size: int = MINING_BATCH_COMMIT_SIZE,
     ) -> None:
         """初期化."""
         self.engine = engine
+        self.race_exists_fn = race_exists_fn
         self.batch_upsert_size = batch_upsert_size
         self.batch_commit_size = batch_commit_size
         self._dm_buffer: list[dict[str, Any]] = []
@@ -47,6 +49,7 @@ class MiningBuffer:
         self._conn: Any | None = None
         self._trans: Any | None = None
         self._total_count = 0
+        self._uncommitted_count = 0
         self._conn_failed = False
 
     def add_dm(self, record: dict[str, Any]) -> None:
@@ -100,8 +103,12 @@ class MiningBuffer:
         if not self._dm_buffer:
             return
         self._ensure_conn()
-        loaders_mining.upsert_dm_mining_predictions_batch(self._conn, self._dm_buffer)
-        self._total_count += len(self._dm_buffer)
+        loaders_mining.upsert_dm_mining_predictions_batch(
+            self._conn, self._dm_buffer, race_exists_fn=self.race_exists_fn
+        )
+        count = len(self._dm_buffer)
+        self._total_count += count
+        self._uncommitted_count += count
         self._dm_buffer.clear()
         self._maybe_commit()
 
@@ -110,14 +117,18 @@ class MiningBuffer:
         if not self._tm_buffer:
             return
         self._ensure_conn()
-        loaders_mining.upsert_tm_mining_predictions_batch(self._conn, self._tm_buffer)
-        self._total_count += len(self._tm_buffer)
+        loaders_mining.upsert_tm_mining_predictions_batch(
+            self._conn, self._tm_buffer, race_exists_fn=self.race_exists_fn
+        )
+        count = len(self._tm_buffer)
+        self._total_count += count
+        self._uncommitted_count += count
         self._tm_buffer.clear()
         self._maybe_commit()
 
     def _maybe_commit(self) -> None:
-        """コミット閾値に達したらコミットする."""
-        if self._total_count % self.batch_commit_size == 0 and self._total_count > 0:
+        """未コミット件数が閾値に達したらコミットする."""
+        if self._uncommitted_count >= self.batch_commit_size:
             self._commit()
 
     def _commit(self) -> None:
@@ -125,7 +136,8 @@ class MiningBuffer:
         if self._trans is not None and self._conn is not None:
             self._trans.commit()
             self._trans = self._conn.begin()
-            logger.debug("マイニング %s 行コミット", self.batch_commit_size)
+            logger.debug("マイニング %s 行コミット", self._uncommitted_count)
+        self._uncommitted_count = 0
 
     def close(self) -> None:
         """残りのバッファを flush し、接続をクローズする."""
