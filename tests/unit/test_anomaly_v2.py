@@ -41,13 +41,53 @@ class TestFindNearestOdds:
         result = _find_nearest_odds([], datetime(2024, 5, 1, 14, 0))
         assert result is None
 
-    def test_single_element(self) -> None:
-        """要素が1つの場合はそれを返す."""
+    def test_single_element_no_max_delta(self) -> None:
+        """max_delta 未指定時は距離に関係なく返す."""
         t = datetime(2024, 5, 1, 14, 0)
         series = [(5.0, t, 3)]
         result = _find_nearest_odds(series, t + timedelta(hours=2))
         assert result is not None
         assert result[0] == 5.0
+
+    def test_max_delta_rejects_distant_data(self) -> None:
+        """max_delta を超える乖離のデータは None を返す."""
+        t = datetime(2024, 5, 1, 14, 0)
+        series = [(5.0, t, 3)]
+        result = _find_nearest_odds(
+            series, t + timedelta(hours=2), max_delta=timedelta(minutes=15)
+        )
+        assert result is None
+
+    def test_max_delta_accepts_within_range(self) -> None:
+        """max_delta 以内の乖離のデータは返す."""
+        t = datetime(2024, 5, 1, 14, 0)
+        series = [(5.0, t, 3)]
+        result = _find_nearest_odds(
+            series, t + timedelta(minutes=10), max_delta=timedelta(minutes=15)
+        )
+        assert result is not None
+        assert result[0] == 5.0
+
+    def test_max_delta_boundary_equal(self) -> None:
+        """max_delta とちょうど同じ乖離のデータは返す."""
+        t = datetime(2024, 5, 1, 14, 0)
+        series = [(5.0, t, 3)]
+        result = _find_nearest_odds(
+            series, t + timedelta(minutes=15), max_delta=timedelta(minutes=15)
+        )
+        assert result is not None
+        assert result[0] == 5.0
+
+    def test_max_delta_boundary_exceeded(self) -> None:
+        """max_delta を 1 秒でも超えると None を返す."""
+        t = datetime(2024, 5, 1, 14, 0)
+        series = [(5.0, t, 3)]
+        result = _find_nearest_odds(
+            series,
+            t + timedelta(minutes=15, seconds=1),
+            max_delta=timedelta(minutes=15),
+        )
+        assert result is None
 
     def test_popularity_none(self) -> None:
         """popularity が None でも動作する."""
@@ -283,15 +323,12 @@ class TestComputeOddsFeatures:
         )
         features = _compute_odds_features(series, start)
         assert features["data_points"] == 2
-        # change_rate_60_30 は算出可能
+        # change_rate_60_30 は算出可能（T5=10.0, T6=8.0）
         assert "change_rate_60_30" in features
         assert features["change_rate_60_30"] == -0.2
-        # T1(-60min) と T2(nearest to -240min) は同じ点を参照するため
-        # day_change は 0.0 で算出される
-        assert features.get("day_change") == 0.0
-        # acceleration は T3/T4/T5 が同一点を参照するため算出される場合がある
-        # 重要なのは data_points が正しいこと
-        assert features["data_points"] == 2
+        # T2〜T4 は max_delta の範囲外のため None → day_change / acceleration は算出されない
+        assert "day_change" not in features
+        assert "acceleration" not in features
 
     def test_many_data_points(self) -> None:
         """150+ データ点でも正常に動作する."""
@@ -326,14 +363,17 @@ class TestComputeOddsFeatures:
         assert snaps["t6"] == 2.0
 
     def test_snapshots_sparse_data(self) -> None:
-        """snapshots: 2点のみの場合でも利用可能な時点のオッズ値が格納される."""
+        """snapshots: 2点のみの場合は max_delta 範囲内の時点のみ格納される."""
         start = datetime(2024, 5, 1, 15, 40)
         series = self._make_series(start, [-60, -30], [10.0, 8.0])
         features = _compute_odds_features(series, start)
         assert "snapshots" in features
         snaps = features["snapshots"]
-        # 2点のみでも T1〜T6 は最近傍選択で埋まるため、値が存在する
-        assert "t5" in snaps
-        assert "t6" in snaps
+        # T1（最古）= 10.0, T5（60分前）= 10.0, T6（30分前）= 8.0 のみ
+        assert snaps["t1"] == 10.0
         assert snaps["t5"] == 10.0
         assert snaps["t6"] == 8.0
+        # T2〜T4 は max_delta の範囲外のため含まれない
+        assert "t2" not in snaps
+        assert "t3" not in snaps
+        assert "t4" not in snaps

@@ -19,6 +19,7 @@ from jvstable.orchestration.check_stubs import (
 from .analyze_comments import analyze_comments
 from .audit import check_integrity_cmd, link_postponed_cmd
 from .check_stubs import check_stubs_cmd
+from .compute_anomaly import compute_anomaly
 from .embed_comments import embed_comments
 from .extract_comments import extract_comments
 from .init_db import init_db
@@ -48,6 +49,7 @@ __all__ = [
     # main
     "main",
     # コマンド関数
+    "compute_anomaly",
     "init_db",
     "scrape",
     "analyze_comments",
@@ -407,6 +409,41 @@ def main() -> None:
     )
     link_parser.set_defaults(
         func=lambda args: link_postponed_cmd(
+            log_file=getattr(args, "log_file", None),
+        ),
+    )
+
+    # compute-anomalyコマンド
+    ca_parser = subparsers.add_parser(
+        "compute-anomaly",
+        help="DB 上の odds_win_history から異常検知特徴量（8特徴量）を再算出する（JV-Link 不要）",
+    )
+    ca_parser.add_argument(
+        "--start-date",
+        default=None,
+        help="開始日（YYYY-MM-DD 形式）。省略時は実行日の3日前",
+    )
+    ca_parser.add_argument(
+        "--end-date",
+        default=None,
+        help="終了日（YYYY-MM-DD 形式）。省略時は実行日の3日後",
+    )
+    ca_parser.add_argument(
+        "--race-id",
+        dest="race_id",
+        default=None,
+        help="特定レースのみ処理（YYYYMMDDJJRR 形式）",
+    )
+    ca_parser.add_argument(
+        "--log-file",
+        default="logs/compute-anomaly.log",
+        help="ログ出力先ファイルパス（既定: logs/compute-anomaly.log）",
+    )
+    ca_parser.set_defaults(
+        func=lambda args: compute_anomaly(
+            start_date=getattr(args, "start_date", None),
+            end_date=getattr(args, "end_date", None),
+            race_id=getattr(args, "race_id", None),
             log_file=getattr(args, "log_file", None),
         ),
     )

@@ -875,12 +875,14 @@ def _detect_and_save_anomalies(conn: Connection, race_id: str) -> None:
 def _find_nearest_odds(
     odds_series: list[tuple[float, datetime, int | None]],
     target_time: datetime,
+    max_delta: timedelta | None = None,
 ) -> tuple[float, int | None] | None:
     """時系列オッズから target_time に最も近い時点のオッズを返す.
 
     Args:
         odds_series: (odds_value, timestamp, popularity) のリスト（時系列順）
         target_time: 取得したい時点
+        max_delta: 許容する最大乖離。超過時は None を返す
 
     Returns:
         (odds_value, popularity) または該当なし時 None
@@ -888,6 +890,9 @@ def _find_nearest_odds(
     if not odds_series:
         return None
     best = min(odds_series, key=lambda x: abs((x[1] - target_time).total_seconds()))
+    if max_delta is not None:
+        if abs((best[1] - target_time).total_seconds()) > max_delta.total_seconds():
+            return None
     return (best[0], best[2])
 
 
@@ -916,14 +921,13 @@ def _compute_odds_features(
     if len(odds_series) < 2:
         return features
 
-    # T1-T6 の目標時刻を計算
-    t_targets = {
-        "T1": None,  # 最古の時点を使用
-        "T2": race_start - timedelta(minutes=240),
-        "T3": race_start - timedelta(minutes=120),
-        "T4": race_start - timedelta(minutes=90),
-        "T5": race_start - timedelta(minutes=60),
-        "T6": race_start - timedelta(minutes=30),
+    # T2-T6: (目標時刻, 許容乖離) — 隣接時点との最小間隔の 1/2
+    t_config: dict[str, tuple[datetime, timedelta]] = {
+        "T2": (race_start - timedelta(minutes=240), timedelta(minutes=60)),
+        "T3": (race_start - timedelta(minutes=120), timedelta(minutes=15)),
+        "T4": (race_start - timedelta(minutes=90), timedelta(minutes=15)),
+        "T5": (race_start - timedelta(minutes=60), timedelta(minutes=15)),
+        "T6": (race_start - timedelta(minutes=30), timedelta(minutes=15)),
     }
 
     # T1 は最古の時点を直接使用
@@ -931,12 +935,9 @@ def _compute_odds_features(
         "T1": (odds_series[0][0], odds_series[0][2]),
     }
 
-    # T2-T6 は最近傍選択
-    for label, target in t_targets.items():
-        if label == "T1" or target is None:
-            continue
-        result = _find_nearest_odds(odds_series, target)
-        t_values[label] = result
+    # T2-T6 は最近傍選択（許容乖離を超えたら None）
+    for label, (target, max_delta) in t_config.items():
+        t_values[label] = _find_nearest_odds(odds_series, target, max_delta=max_delta)
 
     # 各時点のオッズ値を取得
     def _odds(label: str) -> float | None:

@@ -26,6 +26,7 @@ JVStable の全 CLI コマンドとオプションを説明する。正本は `s
 | 13  | [link-postponed](#13-link-postponed)                           | 順延レースのリンク設定       | —       |
 | 14  | [realtime](#14-realtime)                                       | リアルタイム速報データ取得   | Windows |
 | 15  | [load-timeseries-odds](#15-load-timeseries-odds)               | 時系列オッズ一括取得         | Windows |
+| 15b | [compute-anomaly](#15b-compute-anomaly)                        | 異常検知特徴量の再算出       | —       |
 | 16  | [scrape](#16-scrape)                                           | Web スクレイピング           | —       |
 | 17  | [extract-comments](#17-extract-comments)                       | コメントプレフィックス除去   | —       |
 | 18  | [analyze-comments](#18-analyze-comments)                       | コメント構造化（LLM）        | —       |
@@ -532,6 +533,49 @@ uv run jvstable load-timeseries-odds --start-date 2024-01-01 --end-date 2024-12-
 | 1 か月    | 約 300 レース    | 約 10 分                  |
 | 1 年      | 約 3,500 レース  | 約 2 時間                 |
 | 全期間    | 約 140,000 レース | 約 3〜4 日               |
+
+---
+
+## 15b. compute-anomaly
+
+DB 上の `odds_win_history` のデータから異常検知特徴量（8特徴量）を再算出し、`race_entries.odds_anomaly`（JSONB）に上書き保存する。JV-Link への通信は一切行わない。
+
+`load-timeseries-odds --with-anomaly` とは異なり、オッズデータの再取得を伴わずに異常検知の再計算だけを実行できる。アルゴリズム修正後のバックフィルや、特定レースの再算出に使用する。
+
+```powershell
+uv run jvstable compute-anomaly [オプション]
+```
+
+| オプション                | 説明                                                         |
+| ------------------------- | ------------------------------------------------------------ |
+| `--start-date YYYY-MM-DD` | 開始日。省略時は実行日の 3 日前                              |
+| `--end-date YYYY-MM-DD`   | 終了日。省略時は実行日の 3 日後                              |
+| `--race-id YYYYMMDDJJRR`  | 特定レースのみ処理（日付範囲と併用可）                       |
+| `--log-file PATH`         | ログ出力先ファイル（既定: `logs/compute-anomaly.log`）        |
+
+### 動作
+
+1. `odds_win_history` にデータが存在するレースを日付範囲（または `--race-id`）で絞り込む
+2. 各レースに対し `_detect_and_save_anomalies_v2()` を実行し、T1〜T6 の6時点から8特徴量を算出する
+3. `race_entries.odds_anomaly` を上書き更新する
+
+### 前提条件
+
+- `odds_win_history` にデータが投入済みであること（`load-timeseries-odds` または `realtime` で取得済み）
+- `races` テーブルに発走時刻（`start_time_value`）が設定されていること
+
+### 実行例
+
+```powershell
+# 直近3日分を再算出（日付省略）
+uv run jvstable compute-anomaly
+
+# 2024年1月分を再算出
+uv run jvstable compute-anomaly --start-date 2024-01-01 --end-date 2024-01-31
+
+# 特定レースのみ再算出
+uv run jvstable compute-anomaly --race-id 202402180510
+```
 
 ---
 
