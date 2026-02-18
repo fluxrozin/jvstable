@@ -11,6 +11,11 @@ import time
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
+from jvstable.infra.dump_reader import (
+    PipelinedDumpReader,
+    _EVENT_FILE_SWITCH,
+    _EVENT_RECORD,
+)
 from jvstable.orchestration.constants import JV_READ_BUFFER_SIZE
 from jvstable.orchestration.derived_columns import (
     update_interval_days,
@@ -54,7 +59,7 @@ def log_file_progress(
     readcount: int,
     record_count: int,
     elapsed_file: float,
-    jv_read_elapsed_file: float,
+    read_elapsed_file: float,
     phase_started_at: float,
     total_record_count: Optional[int] = None,
     filename: Optional[str] = None,
@@ -69,7 +74,7 @@ def log_file_progress(
         readcount: 予定ファイル数
         record_count: 処理済みレコード数
         elapsed_file: 当該ファイルの処理時間
-        jv_read_elapsed_file: JVRead呼び出し時間
+        read_elapsed_file: レコード読取時間（JSONL デコードまたは JVRead）
         phase_started_at: フェーズ開始時刻
         total_record_count: 全体レコード数（指定時のみ）
         filename: ファイル名（指定時のみ）
@@ -79,7 +84,7 @@ def log_file_progress(
     if is_final and elapsed_file < 0.01:
         return
 
-    parse_plus_db_elapsed = max(0.0, elapsed_file - jv_read_elapsed_file)
+    parse_plus_db_elapsed = max(0.0, elapsed_file - read_elapsed_file)
 
     if is_final:
         logger.debug(
@@ -109,7 +114,7 @@ def log_file_progress(
         readcount,
         filename or "?",
         format_elapsed(elapsed_file),
-        format_elapsed(jv_read_elapsed_file),
+        format_elapsed(read_elapsed_file),
         format_elapsed(parse_plus_db_elapsed),
     )
 
@@ -272,8 +277,8 @@ def run_read_loop(
 
     phase_started_at = time.monotonic()
     last_file_at = phase_started_at
-    jv_read_elapsed_file = 0.0
-    jv_read_total_phase = 0.0
+    read_elapsed_file = 0.0
+    read_total_phase = 0.0
     dataspec_label = current_dataspec or "(不明)"
     logger.info(
         "読み込み・処理開始: データ種別=%s, phase=%s, 予定ファイル数=%s",
@@ -309,12 +314,50 @@ def run_read_loop(
     raw_record_count_by_head: dict[str, int] = {}
     prev_record_count_for_log = 0
 
+    # パイプラインモード判定
+    is_pipelined = isinstance(record_iter, PipelinedDumpReader)
+
     while True:
         try:
             # ── レコード取得 ──
-            if record_iter is not None:
+            if is_pipelined:
+                # パイプラインモード: パース済みレコードをキューから取得
+                t_before_get = time.monotonic()
+                try:
+                    pitem = next(record_iter)  # type: ignore[arg-type]
+                except StopIteration:
+                    # EOF: プロデューサが完了
+                    read_elapsed_file += time.monotonic() - t_before_get
+                    return_code = 0
+                    filename = None
+                else:
+                    read_elapsed_file += time.monotonic() - t_before_get
+                    event = pitem[0]
+                    if event == _EVENT_RECORD:
+                        _, record_spec, parsed, data, filename = pitem
+                        current_read_filename = filename
+                        raw_records_from_stream += 1
+                        raw_record_count_by_spec[record_spec] = (
+                            raw_record_count_by_spec.get(record_spec, 0) + 1
+                        )
+                        route_record(ctx, record_spec, parsed, raw_data=data)
+                        if raw_records_from_stream % 5000 == 0:
+                            gc.collect()
+                        continue
+                    elif event == _EVENT_FILE_SWITCH:
+                        return_code = -1
+                        filename = pitem[4]
+                        current_read_filename = filename
+                    else:
+                        return_code = 0
+                        filename = None
+            elif record_iter is not None:
+                t_before_get = time.monotonic()
                 rec = next(record_iter, (0, None, None))
-                t_after_get = time.monotonic()
+                read_elapsed_file += time.monotonic() - t_before_get
+                return_code, data, filename = rec
+                del rec
+                current_read_filename = filename
             else:
                 _log_filename = current_read_filename or "(初回)"
                 if _log_filename != last_logged_read_filename:
@@ -324,13 +367,12 @@ def run_read_loop(
                         _h.flush()
                 t_before_get = time.monotonic()
                 rec = api.jv_read(JV_READ_BUFFER_SIZE)
-                t_after_get = time.monotonic()
-                jv_read_elapsed_file += t_after_get - t_before_get
-            return_code, data, filename = rec
-            del rec
-            current_read_filename = filename
+                read_elapsed_file += time.monotonic() - t_before_get
+                return_code, data, filename = rec
+                del rec
+                current_read_filename = filename
 
-            # ── 正常レコード ──
+            # ── 正常レコード（非パイプラインのみ） ──
             if return_code > 0:
                 if data:
                     raw_records_from_stream += 1
@@ -366,8 +408,7 @@ def run_read_loop(
                     raw_record_count_by_spec[record_spec] = (
                         raw_record_count_by_spec.get(record_spec, 0) + 1
                     )
-                    if phase in ("masters", "races"):
-                        ctx.add_parse_elapsed(t_parse_end - t_parse_start)
+                    ctx.add_parse_elapsed(t_parse_end - t_parse_start)
 
                     # パース後スキップ（record_iter 使用時のフォールバック）
                     if should_skip_parsed(record_spec, phase, current_dataspec):
@@ -407,7 +448,7 @@ def run_read_loop(
                             "updated_at": datetime.now().isoformat(),
                         },
                     )
-                jv_read_total_phase += jv_read_elapsed_file
+                read_total_phase += read_elapsed_file
                 elapsed_file = time.monotonic() - last_file_at
                 log_file_progress(
                     phase=phase,
@@ -415,7 +456,7 @@ def run_read_loop(
                     readcount=readcount,
                     record_count=ctx.record_count,
                     elapsed_file=elapsed_file,
-                    jv_read_elapsed_file=jv_read_elapsed_file,
+                    read_elapsed_file=read_elapsed_file,
                     phase_started_at=phase_started_at,
                     total_record_count=total_record_count,
                     filename=filename,
@@ -424,11 +465,17 @@ def run_read_loop(
                 )
                 prev_record_count_for_log = ctx.record_count
                 last_file_at = time.monotonic()
-                jv_read_elapsed_file = 0.0
+                read_elapsed_file = 0.0
                 gc.collect()
 
             # ── EOF ──
             elif return_code == 0:
+                # パイプラインモード: プロデューサの計測値を反映
+                if is_pipelined and isinstance(record_iter, PipelinedDumpReader):
+                    ctx.add_parse_elapsed(record_iter.parse_elapsed_total)
+                    raw_records_from_stream = record_iter.raw_records_from_stream
+                    raw_record_count_by_head = record_iter.raw_record_count_by_head
+
                 _handle_eof(
                     engine=engine,
                     ctx=ctx,
@@ -437,8 +484,8 @@ def run_read_loop(
                     reading_count=reading_count,
                     phase_started_at=phase_started_at,
                     last_file_at=last_file_at,
-                    jv_read_elapsed_file=jv_read_elapsed_file,
-                    jv_read_total_phase=jv_read_total_phase,
+                    read_elapsed_file=read_elapsed_file,
+                    read_total_phase=read_total_phase,
                     total_record_count=total_record_count,
                     dataspec_label=dataspec_label,
                     current_dataspec=current_dataspec,
@@ -484,8 +531,8 @@ def _handle_eof(
     reading_count: int,
     phase_started_at: float,
     last_file_at: float,
-    jv_read_elapsed_file: float,
-    jv_read_total_phase: float,
+    read_elapsed_file: float,
+    read_total_phase: float,
     total_record_count: Optional[int],
     dataspec_label: str,
     current_dataspec: Optional[str],
@@ -515,7 +562,7 @@ def _handle_eof(
                 progress_key,
             )
 
-    jv_read_total_phase += jv_read_elapsed_file
+    read_total_phase += read_elapsed_file
     elapsed_file = time.monotonic() - last_file_at
     log_file_progress(
         phase=phase,
@@ -523,7 +570,7 @@ def _handle_eof(
         readcount=readcount,
         record_count=ctx.record_count,
         elapsed_file=elapsed_file,
-        jv_read_elapsed_file=jv_read_elapsed_file,
+        read_elapsed_file=read_elapsed_file,
         phase_started_at=phase_started_at,
         is_final=True,
     )
@@ -564,7 +611,7 @@ def _handle_eof(
     log_bottleneck_summary(
         phase,
         phase_elapsed,
-        jv_read_total_phase,
+        read_total_phase,
         parse_elapsed=ctx.parse_elapsed_total,
         db_elapsed=ctx.db_elapsed_total,
     )

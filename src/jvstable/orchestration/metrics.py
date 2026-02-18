@@ -147,52 +147,64 @@ class MetricsCollector:
 def log_bottleneck_summary(
     phase: str,
     phase_elapsed: float,
-    jv_read_total_phase: float,
+    read_total: float,
     *,
     parse_elapsed: float | None = None,
     db_elapsed: float | None = None,
 ) -> None:
-    """フェーズ終了時にボトルネック監査サマリを DEBUG で出力する.
+    """フェーズ終了時にボトルネック監査サマリを出力する.
 
     Args:
         phase: フェーズ名（masters, races, odds, mining）
         phase_elapsed: フェーズ全体の経過時間（秒）
-        jv_read_total_phase: JV-Link読取の合計時間（秒）
+        read_total: レコード読取の合計時間（秒）。JSONL デコードまたは JV-Link 読取。
         parse_elapsed: パース処理の合計時間（秒、オプション）
         db_elapsed: DB処理の合計時間（秒、オプション）
     """
-    parse_plus_db_total = max(0.0, phase_elapsed - jv_read_total_phase)
-    if phase_elapsed <= 0:
-        pct_jv = 0.0
-        pct_parse_db = 0.0
-    else:
-        pct_jv = 100.0 * jv_read_total_phase / phase_elapsed
-        pct_parse_db = 100.0 * parse_plus_db_total / phase_elapsed
-    main_cause = (
-        "パース+DB" if parse_plus_db_total >= jv_read_total_phase else "JV-Link読取"
-    )
     logger.debug(
         "【ボトルネック監査サマリ】phase=%s: 合計 %s",
         phase,
         format_elapsed(phase_elapsed),
     )
-    logger.debug(
-        "  JV-Link読取 %s (%.1f%%), パース+DB %s (%.1f%%). 主因: %s",
-        format_elapsed(jv_read_total_phase),
-        pct_jv,
-        format_elapsed(parse_plus_db_total),
-        pct_parse_db,
-        main_cause,
-    )
-    if parse_elapsed is not None and db_elapsed is not None and parse_plus_db_total > 0:
-        pct_parse = 100.0 * parse_elapsed / parse_plus_db_total
-        pct_db = 100.0 * db_elapsed / parse_plus_db_total
+    if phase_elapsed <= 0:
+        return
+
+    if parse_elapsed is not None and db_elapsed is not None:
+        other = max(0.0, phase_elapsed - read_total - parse_elapsed - db_elapsed)
+        pct_read = 100.0 * read_total / phase_elapsed
+        pct_parse = 100.0 * parse_elapsed / phase_elapsed
+        pct_db = 100.0 * db_elapsed / phase_elapsed
+        pct_other = 100.0 * other / phase_elapsed
         logger.info(
-            "【パース vs DB】パース %s (%.1f%%), DB %s (%.1f%%)",
+            "  読取 %s (%.1f%%), パース %s (%.1f%%), "
+            "DB %s (%.1f%%), その他 %s (%.1f%%)",
+            format_elapsed(read_total),
+            pct_read,
             format_elapsed(parse_elapsed),
             pct_parse,
             format_elapsed(db_elapsed),
             pct_db,
+            format_elapsed(other),
+            pct_other,
+        )
+        components = {
+            "読取": read_total,
+            "パース": parse_elapsed,
+            "DB": db_elapsed,
+            "その他": other,
+        }
+        main_cause = max(components, key=components.get)  # type: ignore[arg-type]
+        logger.info("  主因: %s", main_cause)
+    else:
+        process_total = max(0.0, phase_elapsed - read_total)
+        pct_read = 100.0 * read_total / phase_elapsed
+        pct_process = 100.0 * process_total / phase_elapsed
+        logger.debug(
+            "  読取 %s (%.1f%%), パース+DB %s (%.1f%%)",
+            format_elapsed(read_total),
+            pct_read,
+            format_elapsed(process_total),
+            pct_process,
         )
 
 

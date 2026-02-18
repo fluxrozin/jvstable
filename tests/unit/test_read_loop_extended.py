@@ -37,7 +37,7 @@ def test_log_file_progress_final_elapsed_under_threshold_returns_early(
         readcount=1,
         record_count=10,
         elapsed_file=0.005,
-        jv_read_elapsed_file=0.0,
+        read_elapsed_file=0.0,
         phase_started_at=0.0,
         is_final=True,
     )
@@ -59,7 +59,7 @@ def test_log_file_progress_final_elapsed_at_least_threshold_logs_debug(
         readcount=1,
         record_count=10,
         elapsed_file=0.1,
-        jv_read_elapsed_file=0.05,
+        read_elapsed_file=0.05,
         phase_started_at=0.0,
         is_final=True,
     )
@@ -83,7 +83,7 @@ def test_log_file_progress_prev_record_count_equal_with_filename_logs_debug(
         readcount=5,
         record_count=100,
         elapsed_file=0.1,
-        jv_read_elapsed_file=0.05,
+        read_elapsed_file=0.05,
         phase_started_at=0.0,
         filename="file.jvd",
         prev_record_count=100,
@@ -109,7 +109,7 @@ def test_log_file_progress_prev_record_count_equal_without_filename_returns_earl
         readcount=5,
         record_count=100,
         elapsed_file=0.1,
-        jv_read_elapsed_file=0.05,
+        read_elapsed_file=0.05,
         phase_started_at=0.0,
         filename=None,
         prev_record_count=100,
@@ -138,7 +138,7 @@ def test_log_file_progress_normal_with_total_record_count_logs_info(
         readcount=5,
         record_count=50,
         elapsed_file=0.1,
-        jv_read_elapsed_file=0.05,
+        read_elapsed_file=0.05,
         phase_started_at=0.0,
         total_record_count=200,
         filename="f.jvd",
@@ -169,7 +169,7 @@ def test_log_file_progress_normal_without_total_record_count_logs_info(
         readcount=5,
         record_count=50,
         elapsed_file=0.1,
-        jv_read_elapsed_file=0.05,
+        read_elapsed_file=0.05,
         phase_started_at=0.0,
         total_record_count=None,
         filename="f.jvd",
@@ -370,7 +370,7 @@ def test_run_read_loop_file_switch_then_eof(mocker: MockerFixture) -> None:
     ctx.odds_win_history_rows_in_file = 0
     ctx.payout_rows_in_file = 0
 
-    monotonic_times = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]
+    monotonic_times = [float(i) for i in range(20)]
 
     mocker.patch(
         "jvstable.orchestration.read_loop.PhaseContext",

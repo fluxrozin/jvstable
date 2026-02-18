@@ -9,11 +9,13 @@ import logging
 import time
 from typing import Any
 
+from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from jvstable.exceptions import DatabaseConnectionError
 from jvstable.infra.error_logging import log_etl_error
+from jvstable.loaders._common import race_id_string_from_dict
 from jvstable.loaders.stats import upsert_race_entry_stats_batch
 from jvstable.orchestration.buffers._base import tune_etl_session
 from jvstable.orchestration.constants import (
@@ -46,6 +48,7 @@ class StatsBuffer:
         self._total_fk_skipped = 0
         self._db_elapsed_total = 0.0
         self._conn_failed = False
+        self._race_id_cache: set[str] | None = None
 
     def add(self, record: dict[str, Any]) -> None:
         """CK レコードをバッファに追加する."""
@@ -75,25 +78,51 @@ class StatsBuffer:
                     "PostgreSQL が起動しているか、接続設定を確認してください。"
                 ) from e
 
+    def _load_race_id_cache(self) -> set[str]:
+        """races テーブルの全 race_id をキャッシュする."""
+        if self._race_id_cache is not None:
+            return self._race_id_cache
+        assert self._conn is not None
+        t0 = time.monotonic()
+        rows = self._conn.execute(text("SELECT race_id FROM races")).fetchall()
+        self._race_id_cache = {r[0] for r in rows}
+        logger.info(
+            "race_id キャッシュをロード: %d 件 (%.1fs)",
+            len(self._race_id_cache),
+            time.monotonic() - t0,
+        )
+        return self._race_id_cache
+
     def _flush(self) -> None:
         """バッファを DB に保存する.
 
-        COPY → INSERT SELECT (WHERE EXISTS) で races テーブルに存在しない
-        race_id は SQL レベルで除外される（FK 違反が発生しない）。
+        Python 側で race_id をキャッシュし、存在しないレースのレコードを除外する。
+        これにより SQL 側の FK フィルタ（ステージング DELETE）をスキップできる。
         万一 IntegrityError が発生した場合は安全弁として 1 件ずつリトライする。
         """
         if not self._buffer:
             return
         self._ensure_conn()
         assert self._conn is not None  # _ensure_conn で保証
+
+        valid_race_ids = self._load_race_id_cache()
+        original_len = len(self._buffer)
+        self._buffer = [
+            r
+            for r in self._buffer
+            if race_id_string_from_dict(r.get("race_id")) in valid_race_ids
+        ]
+        pre_filtered = original_len - len(self._buffer)
+
         t_start = time.monotonic()
         flushed = 0
-        fk_skipped = 0
+        fk_skipped = pre_filtered
         try:
             try:
-                flushed, fk_skipped = upsert_race_entry_stats_batch(
+                flushed, _ = upsert_race_entry_stats_batch(
                     self._conn,
                     self._buffer,
+                    skip_fk_filter=True,
                 )
             except IntegrityError:
                 # 安全弁: WHERE EXISTS で防げなかった予期しない FK 違反
@@ -117,7 +146,7 @@ class StatsBuffer:
                         self._trans = self._conn.begin()
                         skipped += 1
                 flushed = inserted
-                fk_skipped = skipped
+                fk_skipped = pre_filtered + skipped
             self._total_count += flushed
             self._uncommitted_count += flushed
             self._total_fk_skipped += fk_skipped

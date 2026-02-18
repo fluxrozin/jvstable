@@ -22,7 +22,7 @@ class ReadAndSaveOptions:
     phase: PhaseLiteral = "races"
     masters_format: Optional[MastersFormatLiteral] = None
     current_dataspec: Optional[str] = None
-    record_iter: Optional[Iterator[Tuple[int, Any, Optional[str]]]] = None
+    record_iter: Iterator[Tuple[int, Any, Optional[str]]] | Iterator[Any] | None = None
     total_record_count: Optional[int] = None
     start_date: Optional[date] = None
     end_date: Optional[date] = None

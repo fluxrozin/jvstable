@@ -1209,14 +1209,25 @@ def upsert_race_entries_batch(
         )
     tentative_list = list(by_key_tentative.values())
     if tentative_list:
+        race_ids = [p["race_id"] for p in tentative_list]
+        horse_cds = [p["horse_cd"] for p in tentative_list]
+        race_dates = [p["race_date"] for p in tentative_list]
+        conn.execute(
+            text(
+                "DELETE FROM race_entries "
+                "WHERE (race_id, horse_cd, race_date) IN ("
+                "  SELECT unnest(CAST(:race_ids AS text[])), "
+                "         unnest(CAST(:horse_cds AS text[])), "
+                "         unnest(CAST(:race_dates AS date[]))"
+                ") AND horse_number IS NULL"
+            ),
+            {"race_ids": race_ids, "horse_cds": horse_cds, "race_dates": race_dates},
+        )
         arrays = _params_to_arrays(tentative_list)
         conn.execute(
             text(
                 f"""{insert_base}
-            ON CONFLICT (race_id, horse_cd, race_date)
-                WHERE horse_number IS NULL AND horse_cd <> '0000000000'
-                DO UPDATE SET
-{upsert_set_clause}
+            ON CONFLICT DO NOTHING
             """
             ),
             arrays,

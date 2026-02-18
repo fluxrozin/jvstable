@@ -357,6 +357,8 @@ def _escape_copy_val(val: str) -> str:
 def _upsert_copy(
     conn: Conn,
     rows: List[Dict[str, Any]],
+    *,
+    skip_fk_filter: bool = False,
 ) -> tuple[int, int]:
     """COPY FROM STDIN → ステージング → DELETE（FK フィルタ） → INSERT ON CONFLICT.
 
@@ -369,6 +371,7 @@ def _upsert_copy(
     Args:
         conn: SQLAlchemy 接続
         rows: 正規化済みの行データリスト
+        skip_fk_filter: True の場合、Python 側で事前フィルタ済みとみなし FK フィルタをスキップ
 
     Returns:
         (inserted_count, fk_skipped_count) のタプル
@@ -442,8 +445,10 @@ def _upsert_copy(
         return (n, 0)
 
     # FK フィルタ: races に存在しない race_id をステージングから削除
-    del_result = conn.execute(text(_FK_FILTER_SQL))
-    fk_skipped = del_result.rowcount
+    fk_skipped = 0
+    if not skip_fk_filter:
+        del_result = conn.execute(text(_FK_FILTER_SQL))
+        fk_skipped = del_result.rowcount
 
     # ステージング → 本テーブルに INSERT ON CONFLICT
     result = conn.execute(text(_COPY_UPSERT_SQL))
@@ -489,18 +494,20 @@ def upsert_race_entry_stats_batch(
     records: List[Dict[str, Any]],
     *,
     use_copy: bool = True,
+    skip_fk_filter: bool = False,
 ) -> tuple[int, int]:
     """CK パース結果をバッチで race_entry_stats に UPSERT する.
 
     COPY 戦略（デフォルト）を使用して高速にバッチ処理する。
     ステージング上の FK フィルタにより races テーブルに存在しない race_id は
-    SQL レベルで除外される。
+    SQL レベルで除外される（skip_fk_filter=True の場合はスキップ）。
     単件リトライ時は use_copy=False で text() ベースにフォールバックする。
 
     Args:
         conn: SQLAlchemy Connection（トランザクション内で呼ばれることを想定）
         records: parse_ck() の戻り値のリスト
         use_copy: True で COPY 戦略を使用、False で text() ベース
+        skip_fk_filter: True の場合、Python 側で事前フィルタ済みとみなし FK フィルタをスキップ
 
     Returns:
         (inserted_count, fk_skipped_count) のタプル
@@ -515,6 +522,6 @@ def upsert_race_entry_stats_batch(
         return (0, 0)
 
     if use_copy and len(rows) > 1:
-        return _upsert_copy(conn, rows)
+        return _upsert_copy(conn, rows, skip_fk_filter=skip_fk_filter)
     n = _upsert_text(conn, rows)
     return (n, 0)

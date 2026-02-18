@@ -15,6 +15,22 @@ from jvstable.exceptions import DatabaseConnectionError
 from jvstable.orchestration.buffers.stats import StatsBuffer
 
 
+_TEST_RACE_ID = "202301010101"
+
+
+def _make_record(idx: int = 0) -> dict:
+    """race_id キャッシュで受理されるテスト用レコードを作成する."""
+    return {
+        "horse_cd": f"00{idx}",
+        "race_id": {
+            "year": "2023",
+            "month_day": "0101",
+            "jyo_cd": "01",
+            "race_num": "01",
+        },
+    }
+
+
 def _make_engine() -> MagicMock:
     """テスト用のモック Engine を作成する."""
     engine = MagicMock()
@@ -23,6 +39,11 @@ def _make_engine() -> MagicMock:
     engine.connect.return_value = conn
     conn.begin.return_value = trans
     return engine
+
+
+def _preset_cache(buf: StatsBuffer) -> None:
+    """race_id キャッシュを事前設定してDBクエリをスキップする."""
+    buf._race_id_cache = {_TEST_RACE_ID}
 
 
 class TestStatsBufferInit:
@@ -52,8 +73,7 @@ class TestStatsBufferAdd:
         )
         engine = _make_engine()
         buf = StatsBuffer(engine, batch_upsert_size=10)
-        buf.add({"horse_cd": "001"})
-        # 閾値未満なので flush されない
+        buf.add(_make_record())
         mock_upsert.assert_not_called()
 
     def test_add_triggers_flush_at_threshold(self, mocker: MockerFixture) -> None:
@@ -62,9 +82,10 @@ class TestStatsBufferAdd:
         )
         engine = _make_engine()
         buf = StatsBuffer(engine, batch_upsert_size=3, batch_commit_size=1000)
+        _preset_cache(buf)
         mock_upsert.return_value = (3, 0)
         for i in range(3):
-            buf.add({"horse_cd": f"00{i}"})
+            buf.add(_make_record(i))
         mock_upsert.assert_called_once()
         assert buf.total_count == 3
 
@@ -109,11 +130,12 @@ class TestStatsBufferFlush:
         )
         engine = _make_engine()
         buf = StatsBuffer(engine, batch_upsert_size=100)
-        mock_upsert.return_value = (5, 1)
-        buf._buffer = [{"horse_cd": f"00{i}"} for i in range(5)]
+        _preset_cache(buf)
+        mock_upsert.return_value = (5, 0)
+        buf._buffer = [_make_record(i) for i in range(5)]
         buf._flush()
         assert buf.total_count == 5
-        assert buf.total_fk_skipped == 1
+        assert buf.total_fk_skipped == 0
 
     def test_flush_integrity_error_fallback(self, mocker: MockerFixture) -> None:
         """IntegrityError 時に 1 件ずつリトライするテスト."""
@@ -122,14 +144,14 @@ class TestStatsBufferFlush:
         )
         engine = _make_engine()
         buf = StatsBuffer(engine, batch_upsert_size=100, batch_commit_size=10000)
+        _preset_cache(buf)
 
-        # 最初のバッチ呼び出しは IntegrityError、個別は成功
         call_count = 0
 
         def side_effect(
             conn: MagicMock,
             records: list,
-            use_copy: bool = True,
+            **kwargs: object,
         ) -> tuple[int, int]:
             nonlocal call_count
             call_count += 1
@@ -138,9 +160,8 @@ class TestStatsBufferFlush:
             return (1, 0)
 
         mock_upsert.side_effect = side_effect
-        buf._buffer = [{"horse_cd": "001"}, {"horse_cd": "002"}]
+        buf._buffer = [_make_record(0), _make_record(1)]
         buf._flush()
-        # 2 件が個別にリトライされて成功
         assert buf.total_count == 2
 
     def test_flush_integrity_error_individual_skip(self, mocker: MockerFixture) -> None:
@@ -150,9 +171,10 @@ class TestStatsBufferFlush:
         )
         engine = _make_engine()
         buf = StatsBuffer(engine, batch_upsert_size=100, batch_commit_size=10000)
+        _preset_cache(buf)
 
         mock_upsert.side_effect = IntegrityError("", {}, Exception())
-        buf._buffer = [{"horse_cd": "001"}]
+        buf._buffer = [_make_record()]
         buf._flush()
         assert buf.total_count == 0
         assert buf.total_fk_skipped == 1
@@ -167,10 +189,10 @@ class TestStatsBufferCommit:
         )
         engine = _make_engine()
         buf = StatsBuffer(engine, batch_upsert_size=2, batch_commit_size=4)
+        _preset_cache(buf)
         mock_upsert.return_value = (2, 0)
-        # 4 件で commit が発生する
         for i in range(4):
-            buf.add({"horse_cd": f"00{i}"})
+            buf.add(_make_record(i))
         conn = engine.connect.return_value
         trans = conn.begin.return_value
         # commit が呼ばれたか確認
@@ -195,8 +217,9 @@ class TestStatsBufferClose:
         )
         engine = _make_engine()
         buf = StatsBuffer(engine, batch_upsert_size=100)
+        _preset_cache(buf)
         mock_upsert.return_value = (3, 0)
-        buf._buffer = [{"horse_cd": f"00{i}"} for i in range(3)]
+        buf._buffer = [_make_record(i) for i in range(3)]
         buf.close()
         mock_upsert.assert_called_once()
         assert buf._conn is None
@@ -208,7 +231,7 @@ class TestStatsBufferClose:
         engine = _make_engine()
         buf = StatsBuffer(engine)
         buf._conn_failed = True
-        buf._buffer = [{"horse_cd": "001"}]
+        buf._buffer = [_make_record()]
         buf.close()
         mock_log_error.assert_called_once()
         assert buf._conn is None
@@ -237,8 +260,12 @@ class TestStatsBufferClose:
         )
         engine = _make_engine()
         buf = StatsBuffer(engine, batch_upsert_size=100)
-        mock_upsert.return_value = (2, 3)
-        buf._buffer = [{"horse_cd": f"00{i}"} for i in range(5)]
+        _preset_cache(buf)
+        mock_upsert.return_value = (2, 0)
+        # 5 件中 2 件は有効な race_id、3 件は無効な race_id → Python 側で 3 件除外
+        valid = [_make_record(i) for i in range(2)]
+        invalid = [{"horse_cd": f"bad{i}"} for i in range(3)]
+        buf._buffer = valid + invalid
         buf.close()
         assert buf.total_fk_skipped == 3
 

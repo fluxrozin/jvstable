@@ -14,6 +14,9 @@ import pytest
 from jvstable.infra.dump_reader import (
     DumpFileIterator,
     DumpResult,
+    PipelinedDumpReader,
+    _EVENT_FILE_SWITCH,
+    _EVENT_RECORD,
     is_dump_complete,
     read_dump_meta,
     result_from_dump_file,
@@ -237,3 +240,184 @@ class TestResultFromDumpFile:
         result = result_from_dump_file(str(dump_file))
         assert result.return_code == -1  # デフォルト
         assert result.read_count == 0  # デフォルト
+
+
+# --- PipelinedDumpReader ---
+
+
+def _make_dump_file(
+    tmp_path: Path,
+    records: list[dict],
+    *,
+    filename: str = "test.jsonl",
+) -> Path:
+    """テスト用ダンプファイルを作成する."""
+    dump_file = tmp_path / filename
+    meta = {
+        "type": "meta",
+        "return_code": 0,
+        "read_count": len(records),
+        "download_count": 0,
+        "timestamp": "20240101000000",
+    }
+    lines = [json.dumps(meta)]
+    for rec in records:
+        lines.append(json.dumps(rec))
+    lines.append(json.dumps({"rc": 0}))
+    dump_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return dump_file
+
+
+def _make_data_record(data_str: str, filename: str = "f1.jvd") -> dict:
+    """テスト用データレコードを作成する."""
+    raw = data_str.encode("cp932")
+    return {"rc": 1, "d": base64.b64encode(raw).decode(), "f": filename}
+
+
+class TestPipelinedDumpReader:
+    """PipelinedDumpReader のテスト."""
+
+    def test_basic_records(self, tmp_path: Path) -> None:
+        """パース済みレコードがキュー経由で取得できる."""
+        records = [_make_data_record("UM" + "A" * 100)]
+        dump_file = _make_dump_file(tmp_path, records)
+
+        parsed_result = {"record_spec": "UM", "name": "test"}
+
+        with PipelinedDumpReader(
+            str(dump_file),
+            phase="masters",
+            current_dataspec="DIFN",
+            masters_format="new",
+            parse_fn=lambda data, **kw: parsed_result,
+            skip_raw_fn=lambda head, phase, ds: False,
+            skip_parsed_fn=lambda spec, phase, ds: False,
+        ) as reader:
+            items = list(reader)
+
+        assert len(items) == 1
+        assert items[0][0] == _EVENT_RECORD
+        assert items[0][1] == "UM"
+        assert items[0][2] == parsed_result
+
+    def test_skip_raw_filters_records(self, tmp_path: Path) -> None:
+        """skip_raw_fn で除外されたレコードはキューに入らない."""
+        records = [
+            _make_data_record("UM" + "A" * 100),
+            _make_data_record("KS" + "B" * 100),
+        ]
+        dump_file = _make_dump_file(tmp_path, records)
+
+        with PipelinedDumpReader(
+            str(dump_file),
+            phase="masters",
+            current_dataspec="DIFF",
+            masters_format="old",
+            parse_fn=lambda data, **kw: {"record_spec": data[:2]},
+            skip_raw_fn=lambda head, phase, ds: head == "UM",
+            skip_parsed_fn=lambda spec, phase, ds: False,
+        ) as reader:
+            items = list(reader)
+
+        assert len(items) == 1
+        assert items[0][1] == "KS"
+
+    def test_skip_parsed_filters_records(self, tmp_path: Path) -> None:
+        """skip_parsed_fn で除外されたレコードはキューに入らない."""
+        records = [
+            _make_data_record("UM" + "A" * 100),
+            _make_data_record("KS" + "B" * 100),
+        ]
+        dump_file = _make_dump_file(tmp_path, records)
+
+        with PipelinedDumpReader(
+            str(dump_file),
+            phase="masters",
+            current_dataspec="DIFN",
+            masters_format="new",
+            parse_fn=lambda data, **kw: {"record_spec": data[:2]},
+            skip_raw_fn=lambda head, phase, ds: False,
+            skip_parsed_fn=lambda spec, phase, ds: spec == "UM",
+        ) as reader:
+            items = list(reader)
+
+        assert len(items) == 1
+        assert items[0][1] == "KS"
+
+    def test_file_switch_events(self, tmp_path: Path) -> None:
+        """ファイル切替イベント（rc=-1）が正しく伝搬される."""
+        records = [
+            _make_data_record("KS" + "A" * 100, filename="f1.jvd"),
+            {"rc": -1, "f": "f2.jvd"},
+            _make_data_record("CH" + "B" * 100, filename="f2.jvd"),
+        ]
+        dump_file = _make_dump_file(tmp_path, records)
+
+        with PipelinedDumpReader(
+            str(dump_file),
+            phase="masters",
+            current_dataspec="DIFN",
+            masters_format="new",
+            parse_fn=lambda data, **kw: {"record_spec": data[:2]},
+            skip_raw_fn=lambda head, phase, ds: False,
+            skip_parsed_fn=lambda spec, phase, ds: False,
+        ) as reader:
+            items = list(reader)
+
+        events = [item[0] for item in items]
+        assert _EVENT_RECORD in events
+        assert _EVENT_FILE_SWITCH in events
+
+    def test_parse_elapsed_tracked(self, tmp_path: Path) -> None:
+        """パース時間が正しく計測される."""
+        records = [_make_data_record("UM" + "A" * 100)]
+        dump_file = _make_dump_file(tmp_path, records)
+
+        with PipelinedDumpReader(
+            str(dump_file),
+            phase="masters",
+            current_dataspec="DIFN",
+            masters_format="new",
+            parse_fn=lambda data, **kw: {"record_spec": "UM"},
+            skip_raw_fn=lambda head, phase, ds: False,
+            skip_parsed_fn=lambda spec, phase, ds: False,
+        ) as reader:
+            list(reader)
+
+        assert reader.parse_elapsed_total > 0
+
+    def test_empty_dump(self, tmp_path: Path) -> None:
+        """レコードなし（メタ行 + EOF のみ）のダンプファイルで空リストを返す."""
+        dump_file = _make_dump_file(tmp_path, [])
+
+        with PipelinedDumpReader(
+            str(dump_file),
+            phase="masters",
+            current_dataspec="DIFN",
+            masters_format="new",
+            parse_fn=lambda data, **kw: {"record_spec": "UM"},
+            skip_raw_fn=lambda head, phase, ds: False,
+            skip_parsed_fn=lambda spec, phase, ds: False,
+        ) as reader:
+            items = list(reader)
+
+        assert items == []
+
+    def test_parse_returns_none_skipped(self, tmp_path: Path) -> None:
+        """parse_fn が None を返したレコードはスキップされる."""
+        records = [_make_data_record("XX" + "A" * 100)]
+        dump_file = _make_dump_file(tmp_path, records)
+
+        with PipelinedDumpReader(
+            str(dump_file),
+            phase="masters",
+            current_dataspec="DIFN",
+            masters_format="new",
+            parse_fn=lambda data, **kw: None,
+            skip_raw_fn=lambda head, phase, ds: False,
+            skip_parsed_fn=lambda spec, phase, ds: False,
+        ) as reader:
+            items = list(reader)
+
+        assert items == []
+        assert reader.raw_records_from_stream == 1

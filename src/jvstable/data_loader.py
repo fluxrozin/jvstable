@@ -25,6 +25,7 @@ from jvstable.infra.dump_manager import (
 from jvstable.infra.dump_reader import (
     DumpFileIterator,
     DumpResult,
+    PipelinedDumpReader,
     is_dump_complete,
     result_from_dump_file,
 )
@@ -724,11 +725,24 @@ class DataLoader:
             options: 読み込み・保存オプション（ReadAndSaveOptions dataclass）
         """
         from jvstable.orchestration.read_loop import run_read_loop
+        from jvstable.orchestration.record_router import (
+            should_skip_parsed,
+            should_skip_raw,
+        )
+        from jvstable.parsers import parse_record
 
-        iterator: Optional[DumpFileIterator] = None
+        reader: PipelinedDumpReader | DumpFileIterator | None = None
         if options.dump_file:
-            iterator = DumpFileIterator(options.dump_file)
-            options.record_iter = iterator
+            reader = PipelinedDumpReader(
+                options.dump_file,
+                phase=options.phase,
+                current_dataspec=options.current_dataspec,
+                masters_format=options.masters_format,
+                parse_fn=parse_record,
+                skip_raw_fn=should_skip_raw,
+                skip_parsed_fn=should_skip_parsed,
+            )
+            options.record_iter = reader
 
         try:
             run_read_loop(
@@ -739,8 +753,8 @@ class DataLoader:
                 post_eof_callback=self._clear_race_id_cache,
             )
         finally:
-            if iterator:
-                iterator.close()
+            if reader:
+                reader.close()
 
     def _race_exists(self, conn: Any, race_id: str) -> bool:
         """races に race_id が存在するか."""

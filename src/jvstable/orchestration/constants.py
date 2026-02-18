@@ -37,9 +37,9 @@ BREEDING_BATCH_COMMIT_SIZE = 5000
 BREEDING_BATCH_UPSERT_SIZE = 1000
 
 # 出走別着度数フェーズ（CK）: この件数ごとにトランザクションをコミットする
-# COPY 戦略ではバッチあたりの処理量が大きいため、コミット間隔も広げる
-STATS_BATCH_COMMIT_SIZE = 5000
+# コミット間隔を広げることで WAL sync + 一時テーブル再作成の頻度を抑える
+STATS_BATCH_COMMIT_SIZE = 50000
 
 # 出走別着度数フェーズ（CK）: バッチ UPSERT の1回あたり件数
-# COPY FROM STDIN 戦略では大きいバッチほど効率が良いため 5000 に設定
-STATS_BATCH_UPSERT_SIZE = 5000
+# COPY FROM STDIN 戦略では大きいバッチほど効率が良い
+STATS_BATCH_UPSERT_SIZE = 10000
