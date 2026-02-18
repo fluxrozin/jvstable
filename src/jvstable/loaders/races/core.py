@@ -19,6 +19,9 @@ from jvstable.loaders.races.entries import (
 
 logger = logging.getLogger(__name__)
 
+# JRA 中央競馬の競馬場コード (01:札幌 〜 10:小倉)
+JRA_COURSE_CDS: frozenset[str] = frozenset(f"{i:02d}" for i in range(1, 11))
+
 Conn = Any
 
 
@@ -115,12 +118,23 @@ def build_race_context(
         race_number = int(race_num) if race_num.isdigit() else 0
     except (ValueError, TypeError):
         race_number = 0
-    if race_number < 1 or race_number > 14:
+    is_domestic = jyo_cd in JRA_COURSE_CDS
+    if is_domestic and not (1 <= race_number <= 14):
         log_etl_error(
             None,
             process_name="build_race_context",
             error_type="ValidationFailure",
             error_message=f"レース番号が1～14の範囲外: race_number={race_number}",
+            source_table="races",
+            source_record_id=race_id,
+        )
+        return None
+    if not is_domestic and race_number < 0:
+        log_etl_error(
+            None,
+            process_name="build_race_context",
+            error_type="ValidationFailure",
+            error_message=f"レース番号が負値: race_number={race_number}",
             source_table="races",
             source_record_id=race_id,
         )

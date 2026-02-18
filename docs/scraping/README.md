@@ -161,9 +161,10 @@ https://jiro8.sakura.ne.jp/index.php?code={nishida_race_id}
 | 項目           | 値      | 説明                                               |
 | -------------- | ------- | -------------------------------------------------- |
 | リクエスト間隔 | 1〜3 秒 | ランダムジッター付き（`base × uniform(0.5, 1.5)`） |
-| 並列リクエスト | 1       | 同時リクエスト数は 1 に制限                        |
+| サイト間並列   | 3 サイト | 各サイトを独立した Worker タスクとして同時実行      |
+| サイト内並列   | 2〜3    | Semaphore による同時リクエスト数制御               |
 
-環境変数 `SCRAPE_RATE_LIMIT_SEC`（既定: `2`）で基本間隔を設定する。
+環境変数 `SCRAPE_RATE_LIMIT_SEC`（既定: `2`）で基本間隔を設定する。サイト内の同時実行数は `SCRAPE_MAX_CONCURRENT_NETKEIBA`（既定: `2`）、`SCRAPE_MAX_CONCURRENT_KEIBABOOK`（既定: `2`）、`SCRAPE_MAX_CONCURRENT_NISHIDA`（既定: `3`）で制御する。
 
 ### 5.2 リトライ
 

@@ -578,6 +578,8 @@ def _get_keibabook_targets(
 async def _collect_keibabook_danwa(
     scraper: KeibabookScraper,
     targets: list[tuple[str, str]],
+    *,
+    max_concurrent: int = 1,
 ) -> list[DanwaEntry]:
     """指定レース ID リストの談話を競馬ブックからスクレイピングし収集する.
 
@@ -587,25 +589,28 @@ async def _collect_keibabook_danwa(
     Args:
         scraper: ログイン済みの KeibabookScraper
         targets: (race_id, keibabook_race_id) のタプルリスト
+        max_concurrent: 同時スクレイピング数
 
     Returns:
         収集した談話エントリーのリスト
     """
-    all_entries: list[DanwaEntry] = []
+    sem = asyncio.Semaphore(max_concurrent)
 
-    for race_id, kb_race_id in targets:
-        try:
-            entries = await scraper.scrape_danwa(race_id, kb_race_id)
-            if entries:
-                all_entries.extend(entries)
-        except Exception:
-            logger.exception(
-                "談話取得に失敗: race_id=%s, keibabook_race_id=%s",
-                race_id,
-                kb_race_id,
-            )
-            # 1 レース分の失敗で全体を止めない
-            continue
+    async def _scrape_one(race_id: str, kb_race_id: str) -> list[DanwaEntry]:
+        async with sem:
+            try:
+                entries = await scraper.scrape_danwa(race_id, kb_race_id)
+                return entries or []
+            except Exception:
+                logger.exception(
+                    "談話取得に失敗: race_id=%s, keibabook_race_id=%s",
+                    race_id,
+                    kb_race_id,
+                )
+                return []
+
+    results = await asyncio.gather(*[_scrape_one(r, k) for r, k in targets])
+    all_entries = [e for entries in results for e in entries]
 
     logger.info("談話スクレイピング完了: %d 件収集", len(all_entries))
     return all_entries
@@ -614,6 +619,8 @@ async def _collect_keibabook_danwa(
 async def _collect_keibabook_training(
     scraper: KeibabookScraper,
     targets: list[tuple[str, str]],
+    *,
+    max_concurrent: int = 1,
 ) -> list[TrainingEntry]:
     """指定レース ID リストの調教データを競馬ブックからスクレイピングし収集する.
 
@@ -622,24 +629,28 @@ async def _collect_keibabook_training(
     Args:
         scraper: ログイン済みの KeibabookScraper
         targets: (race_id, keibabook_race_id) のタプルリスト
+        max_concurrent: 同時スクレイピング数
 
     Returns:
         収集した調教エントリーのリスト
     """
-    all_entries: list[TrainingEntry] = []
+    sem = asyncio.Semaphore(max_concurrent)
 
-    for race_id, kb_race_id in targets:
-        try:
-            entries = await scraper.scrape_training(race_id, kb_race_id)
-            if entries:
-                all_entries.extend(entries)
-        except Exception:
-            logger.exception(
-                "調教取得に失敗: race_id=%s, keibabook_race_id=%s",
-                race_id,
-                kb_race_id,
-            )
-            continue
+    async def _scrape_one(race_id: str, kb_race_id: str) -> list[TrainingEntry]:
+        async with sem:
+            try:
+                entries = await scraper.scrape_training(race_id, kb_race_id)
+                return entries or []
+            except Exception:
+                logger.exception(
+                    "調教取得に失敗: race_id=%s, keibabook_race_id=%s",
+                    race_id,
+                    kb_race_id,
+                )
+                return []
+
+    results = await asyncio.gather(*[_scrape_one(r, k) for r, k in targets])
+    all_entries = [e for entries in results for e in entries]
 
     logger.info("調教スクレイピング完了: %d 件収集", len(all_entries))
     return all_entries
@@ -704,6 +715,8 @@ def _get_nishida_targets(
 async def _collect_nishida_speed_figure(
     scraper: NishidaScraper,
     targets: list[tuple[str, str]],
+    *,
+    max_concurrent: int = 1,
 ) -> list[SpeedFigureEntry]:
     """指定レース ID リストのスピード指数をスクレイピングし収集する.
 
@@ -712,24 +725,28 @@ async def _collect_nishida_speed_figure(
     Args:
         scraper: NishidaScraper
         targets: (race_id, nishida_race_id) のタプルリスト
+        max_concurrent: 同時スクレイピング数
 
     Returns:
         収集したスピード指数エントリーのリスト
     """
-    all_entries: list[SpeedFigureEntry] = []
+    sem = asyncio.Semaphore(max_concurrent)
 
-    for race_id, nishida_id in targets:
-        try:
-            entries = await scraper.scrape_speed_figure(race_id, nishida_id)
-            if entries:
-                all_entries.extend(entries)
-        except Exception:
-            logger.exception(
-                "スピード指数取得に失敗: race_id=%s, nishida_race_id=%s",
-                race_id,
-                nishida_id,
-            )
-            continue
+    async def _scrape_one(race_id: str, nishida_id: str) -> list[SpeedFigureEntry]:
+        async with sem:
+            try:
+                entries = await scraper.scrape_speed_figure(race_id, nishida_id)
+                return entries or []
+            except Exception:
+                logger.exception(
+                    "スピード指数取得に失敗: race_id=%s, nishida_race_id=%s",
+                    race_id,
+                    nishida_id,
+                )
+                return []
+
+    results = await asyncio.gather(*[_scrape_one(r, n) for r, n in targets])
+    all_entries = [e for entries in results for e in entries]
 
     logger.info("スピード指数スクレイピング完了: %d 件収集", len(all_entries))
     return all_entries
@@ -738,6 +755,8 @@ async def _collect_nishida_speed_figure(
 async def _collect_netkeiba_comments(
     scraper: NetkeibaScraper,
     targets: list[tuple[str, str]],
+    *,
+    max_concurrent: int = 1,
 ) -> list[NkCommentEntry]:
     """指定レース ID リストの厩舎コメントを netkeiba からスクレイピングし収集する.
 
@@ -746,24 +765,28 @@ async def _collect_netkeiba_comments(
     Args:
         scraper: ログイン済みの NetkeibaScraper
         targets: (race_id, netkeiba_race_id) のタプルリスト
+        max_concurrent: 同時スクレイピング数
 
     Returns:
         収集した厩舎コメントエントリーのリスト
     """
-    all_entries: list[NkCommentEntry] = []
+    sem = asyncio.Semaphore(max_concurrent)
 
-    for race_id, nk_race_id in targets:
-        try:
-            entries = await scraper.scrape_comments(race_id, nk_race_id)
-            if entries:
-                all_entries.extend(entries)
-        except Exception:
-            logger.exception(
-                "厩舎コメント取得に失敗: race_id=%s, netkeiba_race_id=%s",
-                race_id,
-                nk_race_id,
-            )
-            continue
+    async def _scrape_one(race_id: str, nk_race_id: str) -> list[NkCommentEntry]:
+        async with sem:
+            try:
+                entries = await scraper.scrape_comments(race_id, nk_race_id)
+                return entries or []
+            except Exception:
+                logger.exception(
+                    "厩舎コメント取得に失敗: race_id=%s, netkeiba_race_id=%s",
+                    race_id,
+                    nk_race_id,
+                )
+                return []
+
+    results = await asyncio.gather(*[_scrape_one(r, n) for r, n in targets])
+    all_entries = [e for entries in results for e in entries]
 
     logger.info("netkeiba 厩舎コメントスクレイピング完了: %d 件収集", len(all_entries))
     return all_entries
@@ -772,6 +795,8 @@ async def _collect_netkeiba_comments(
 async def _collect_netkeiba_training(
     scraper: NetkeibaScraper,
     targets: list[tuple[str, str]],
+    *,
+    max_concurrent: int = 1,
 ) -> list[NkTrainingEntry]:
     """指定レース ID リストの調教評価を netkeiba からスクレイピングし収集する.
 
@@ -780,24 +805,28 @@ async def _collect_netkeiba_training(
     Args:
         scraper: ログイン済みの NetkeibaScraper
         targets: (race_id, netkeiba_race_id) のタプルリスト
+        max_concurrent: 同時スクレイピング数
 
     Returns:
         収集した調教評価エントリーのリスト
     """
-    all_entries: list[NkTrainingEntry] = []
+    sem = asyncio.Semaphore(max_concurrent)
 
-    for race_id, nk_race_id in targets:
-        try:
-            entries = await scraper.scrape_training(race_id, nk_race_id)
-            if entries:
-                all_entries.extend(entries)
-        except Exception:
-            logger.exception(
-                "調教評価取得に失敗: race_id=%s, netkeiba_race_id=%s",
-                race_id,
-                nk_race_id,
-            )
-            continue
+    async def _scrape_one(race_id: str, nk_race_id: str) -> list[NkTrainingEntry]:
+        async with sem:
+            try:
+                entries = await scraper.scrape_training(race_id, nk_race_id)
+                return entries or []
+            except Exception:
+                logger.exception(
+                    "調教評価取得に失敗: race_id=%s, netkeiba_race_id=%s",
+                    race_id,
+                    nk_race_id,
+                )
+                return []
+
+    results = await asyncio.gather(*[_scrape_one(r, n) for r, n in targets])
+    all_entries = [e for entries in results for e in entries]
 
     logger.info("netkeiba 調教評価スクレイピング完了: %d 件収集", len(all_entries))
     return all_entries
@@ -806,6 +835,8 @@ async def _collect_netkeiba_training(
 async def _collect_netkeiba_race_names(
     scraper: NetkeibaScraper,
     dates: list[date],
+    *,
+    max_concurrent: int = 1,
 ) -> list[RaceNameEntry]:
     """指定日付リストのレース名を netkeiba からスクレイピングし収集する.
 
@@ -815,27 +846,306 @@ async def _collect_netkeiba_race_names(
     Args:
         scraper: ログイン済みの NetkeibaScraper
         dates: スクレイピング対象の日付リスト
+        max_concurrent: 同時スクレイピング数
 
     Returns:
         収集したレース名エントリーのリスト
     """
-    all_entries: list[RaceNameEntry] = []
+    sem = asyncio.Semaphore(max_concurrent)
 
-    for target_date in dates:
-        try:
-            entries = await scraper.scrape_race_names(target_date)
-            if entries:
-                all_entries.extend(entries)
-        except Exception:
-            logger.exception(
-                "レース名取得に失敗: date=%s",
-                target_date.isoformat(),
-            )
-            # 1 日分の失敗で全体を止めない
-            continue
+    async def _scrape_one(target_date: date) -> list[RaceNameEntry]:
+        async with sem:
+            try:
+                entries = await scraper.scrape_race_names(target_date)
+                return entries or []
+            except Exception:
+                logger.exception(
+                    "レース名取得に失敗: date=%s",
+                    target_date.isoformat(),
+                )
+                return []
+
+    results = await asyncio.gather(*[_scrape_one(d) for d in dates])
+    all_entries = [e for entries in results for e in entries]
 
     logger.info("レース名スクレイピング完了: %d 件収集", len(all_entries))
     return all_entries
+
+
+async def _round_netkeiba(
+    scraper: NetkeibaScraper,
+    checkpoint: ScrapeCheckpoint,
+    dates: list[date],
+    targets: list[tuple[str, str]],
+    ni: int,
+    nci: int,
+    *,
+    chunk_size: int = 1,
+    max_concurrent: int = 1,
+) -> tuple[int, int]:
+    """netkeiba の1ラウンド分（レース名 + コメント・調教）を処理する.
+
+    Args:
+        scraper: ログイン済みの NetkeibaScraper
+        checkpoint: JSONL チェックポイント
+        dates: レース名取得対象の日付リスト
+        targets: (race_id, netkeiba_race_id) のタプルリスト
+        ni: レース名の現在インデックス
+        nci: コメント・調教の現在インデックス
+        chunk_size: 1ラウンドあたりの処理件数
+        max_concurrent: 同時スクレイピング数
+
+    Returns:
+        更新後の (ni, nci)
+    """
+    if ni < len(dates):
+        chunk = dates[ni : ni + chunk_size]
+        entries = await _collect_netkeiba_race_names(
+            scraper, chunk, max_concurrent=max_concurrent
+        )
+        checkpoint.append_race_names(entries)
+        ni += len(chunk)
+
+    if nci < len(targets):
+        chunk = targets[nci : nci + chunk_size]
+        c = await _collect_netkeiba_comments(
+            scraper, chunk, max_concurrent=max_concurrent
+        )
+        checkpoint.append_nk_comments(c)
+        t = await _collect_netkeiba_training(
+            scraper, chunk, max_concurrent=max_concurrent
+        )
+        checkpoint.append_nk_training(t)
+        nci += len(chunk)
+
+    return ni, nci
+
+
+async def _round_keibabook(
+    scraper: KeibabookScraper,
+    checkpoint: ScrapeCheckpoint,
+    targets: list[tuple[str, str]],
+    ki: int,
+    *,
+    chunk_size: int = 1,
+    max_concurrent: int = 1,
+) -> int:
+    """keibabook の1ラウンド分（談話 + 調教）を処理する.
+
+    Args:
+        scraper: ログイン済みの KeibabookScraper
+        checkpoint: JSONL チェックポイント
+        targets: (race_id, keibabook_race_id) のタプルリスト
+        ki: 現在インデックス
+        chunk_size: 1ラウンドあたりの処理件数
+        max_concurrent: 同時スクレイピング数
+
+    Returns:
+        更新後の ki
+    """
+    if ki < len(targets):
+        chunk = targets[ki : ki + chunk_size]
+        d = await _collect_keibabook_danwa(
+            scraper, chunk, max_concurrent=max_concurrent
+        )
+        checkpoint.append_danwa(d)
+        t = await _collect_keibabook_training(
+            scraper, chunk, max_concurrent=max_concurrent
+        )
+        checkpoint.append_training(t)
+        ki += len(chunk)
+
+    return ki
+
+
+async def _round_nishida(
+    scraper: NishidaScraper,
+    checkpoint: ScrapeCheckpoint,
+    targets: list[tuple[str, str]],
+    si: int,
+    *,
+    chunk_size: int = 1,
+    max_concurrent: int = 1,
+) -> int:
+    """nishida の1ラウンド分（スピード指数）を処理する.
+
+    Args:
+        scraper: NishidaScraper
+        checkpoint: JSONL チェックポイント
+        targets: (race_id, nishida_race_id) のタプルリスト
+        si: 現在インデックス
+        chunk_size: 1ラウンドあたりの処理件数
+        max_concurrent: 同時スクレイピング数
+
+    Returns:
+        更新後の si
+    """
+    if si < len(targets):
+        chunk = targets[si : si + chunk_size]
+        entries = await _collect_nishida_speed_figure(
+            scraper, chunk, max_concurrent=max_concurrent
+        )
+        checkpoint.append_speed_figure(entries)
+        si += len(chunk)
+
+    return si
+
+
+class _ActiveCounter:
+    """アクティブなスクレイピングチャンクのカウンター.
+
+    ワーカーがチャンク処理中に increment/decrement し、
+    VPN ローテーション時にすべてのワーカーが待機状態になるまで
+    wait_for_zero で待つために使用する。
+    """
+
+    def __init__(self) -> None:
+        self._count = 0
+        self._zero = asyncio.Event()
+        self._zero.set()
+
+    def increment(self) -> None:
+        """アクティブチャンク数を +1 する."""
+        self._count += 1
+        self._zero.clear()
+
+    def decrement(self) -> None:
+        """アクティブチャンク数を -1 する."""
+        self._count -= 1
+        if self._count <= 0:
+            self._count = 0
+            self._zero.set()
+
+    async def wait_for_zero(self) -> None:
+        """全チャンクの処理完了を待つ."""
+        await self._zero.wait()
+
+
+async def _worker_netkeiba(
+    scraper: NetkeibaScraper,
+    checkpoint: ScrapeCheckpoint,
+    dates: list[date],
+    targets: list[tuple[str, str]],
+    resume: asyncio.Event,
+    active: _ActiveCounter,
+    max_concurrent: int,
+) -> None:
+    """netkeiba の全対象を処理するワーカー.
+
+    レース名取得 → コメント・調教取得の順で処理する。
+    各チャンク処理前に resume イベントを確認し、
+    VPN ローテーション中は自動的に一時停止する。
+
+    Args:
+        scraper: ログイン済みの NetkeibaScraper
+        checkpoint: JSONL チェックポイント
+        dates: レース名取得対象の日付リスト
+        targets: (race_id, netkeiba_race_id) のタプルリスト
+        resume: 一時停止/再開制御イベント
+        active: アクティブチャンクカウンター
+        max_concurrent: 同時スクレイピング数（= チャンクサイズ）
+    """
+    for i in range(0, len(dates), max_concurrent):
+        await resume.wait()
+        active.increment()
+        try:
+            chunk = dates[i : i + max_concurrent]
+            entries = await _collect_netkeiba_race_names(
+                scraper, chunk, max_concurrent=max_concurrent
+            )
+            checkpoint.append_race_names(entries)
+        except Exception:
+            logger.exception("netkeiba レース名処理でエラー（チャンク %d）", i)
+        finally:
+            active.decrement()
+
+    for i in range(0, len(targets), max_concurrent):
+        await resume.wait()
+        active.increment()
+        try:
+            chunk = targets[i : i + max_concurrent]
+            c = await _collect_netkeiba_comments(
+                scraper, chunk, max_concurrent=max_concurrent
+            )
+            checkpoint.append_nk_comments(c)
+            t = await _collect_netkeiba_training(
+                scraper, chunk, max_concurrent=max_concurrent
+            )
+            checkpoint.append_nk_training(t)
+        except Exception:
+            logger.exception("netkeiba コメント・調教処理でエラー（チャンク %d）", i)
+        finally:
+            active.decrement()
+
+
+async def _worker_keibabook(
+    scraper: KeibabookScraper,
+    checkpoint: ScrapeCheckpoint,
+    targets: list[tuple[str, str]],
+    resume: asyncio.Event,
+    active: _ActiveCounter,
+    max_concurrent: int,
+) -> None:
+    """keibabook の全対象を処理するワーカー.
+
+    Args:
+        scraper: ログイン済みの KeibabookScraper
+        checkpoint: JSONL チェックポイント
+        targets: (race_id, keibabook_race_id) のタプルリスト
+        resume: 一時停止/再開制御イベント
+        active: アクティブチャンクカウンター
+        max_concurrent: 同時スクレイピング数（= チャンクサイズ）
+    """
+    for i in range(0, len(targets), max_concurrent):
+        await resume.wait()
+        active.increment()
+        try:
+            chunk = targets[i : i + max_concurrent]
+            d = await _collect_keibabook_danwa(
+                scraper, chunk, max_concurrent=max_concurrent
+            )
+            checkpoint.append_danwa(d)
+            t = await _collect_keibabook_training(
+                scraper, chunk, max_concurrent=max_concurrent
+            )
+            checkpoint.append_training(t)
+        except Exception:
+            logger.exception("keibabook 処理でエラー（チャンク %d）", i)
+        finally:
+            active.decrement()
+
+
+async def _worker_nishida(
+    scraper: NishidaScraper,
+    checkpoint: ScrapeCheckpoint,
+    targets: list[tuple[str, str]],
+    resume: asyncio.Event,
+    active: _ActiveCounter,
+    max_concurrent: int,
+) -> None:
+    """nishida の全対象を処理するワーカー.
+
+    Args:
+        scraper: NishidaScraper
+        checkpoint: JSONL チェックポイント
+        targets: (race_id, nishida_race_id) のタプルリスト
+        resume: 一時停止/再開制御イベント
+        active: アクティブチャンクカウンター
+        max_concurrent: 同時スクレイピング数（= チャンクサイズ）
+    """
+    for i in range(0, len(targets), max_concurrent):
+        await resume.wait()
+        active.increment()
+        try:
+            chunk = targets[i : i + max_concurrent]
+            entries = await _collect_nishida_speed_figure(
+                scraper, chunk, max_concurrent=max_concurrent
+            )
+            checkpoint.append_speed_figure(entries)
+        except Exception:
+            logger.exception("nishida 処理でエラー（チャンク %d）", i)
+        finally:
+            active.decrement()
 
 
 async def _run_scraping(
@@ -856,8 +1166,8 @@ async def _run_scraping(
     0. **自動リカバリ** — JSONL チェックポイントが残っていれば前回中断と判断し、
        残データを DB にフラッシュしてから ``force=False`` に自動切替する。
     1. **対象取得** — DB から未取得の日付・レース ID を取得
-    2. **ラウンドロビン + 定期フラッシュ** — 各サイトを少量ずつ巡回し、
-       一定ラウンドごとに VPN 切断 → DB 書き込み → VPN 再接続のサイクルを行う。
+    2. **Worker パイプライン + 定期フラッシュ** — 各サイトを独立した Worker タスクで
+       並列処理し、一定時間ごとに VPN 切断 → DB 書き込み → VPN 再接続のサイクルを行う。
        これにより長時間実行時のデータロスリスクを低減する。
     3. **最終フラッシュ** — ループ終了後、残りの JSONL を DB に書き込む
 
@@ -916,24 +1226,39 @@ async def _run_scraping(
     keibabook_targets: list[tuple[str, str]] = []  # (race_id, keibabook_race_id)
     nishida_targets: list[tuple[str, str]] = []  # (race_id, nishida_race_id)
 
-    if source in ("all", "netkeiba"):
-        netkeiba_dates = _get_netkeiba_target_dates(start_date, end_date, force=force)
-        if not netkeiba_dates:
-            logger.info("race_name_netkeiba の補完対象なし")
+    try:
+        if source in ("all", "netkeiba"):
+            netkeiba_dates = _get_netkeiba_target_dates(
+                start_date, end_date, force=force
+            )
+            if not netkeiba_dates:
+                logger.info("race_name_netkeiba の補完対象なし")
 
-        netkeiba_targets = _get_netkeiba_targets(start_date, end_date, force=force)
-        if not netkeiba_targets:
-            logger.info("netkeiba コメント・調教の補完対象なし")
+            netkeiba_targets = _get_netkeiba_targets(start_date, end_date, force=force)
+            if not netkeiba_targets:
+                logger.info("netkeiba コメント・調教の補完対象なし")
 
-    if source in ("all", "keibabook"):
-        keibabook_targets = _get_keibabook_targets(start_date, end_date, force=force)
-        if not keibabook_targets:
-            logger.info("競馬ブックの補完対象なし")
+        if source in ("all", "keibabook"):
+            keibabook_targets = _get_keibabook_targets(
+                start_date, end_date, force=force
+            )
+            if not keibabook_targets:
+                logger.info("競馬ブックの補完対象なし")
 
-    if source in ("all", "nishida"):
-        nishida_targets = _get_nishida_targets(start_date, end_date, force=force)
-        if not nishida_targets:
-            logger.info("スピード指数の補完対象なし")
+        if source in ("all", "nishida"):
+            nishida_targets = _get_nishida_targets(start_date, end_date, force=force)
+            if not nishida_targets:
+                logger.info("スピード指数の補完対象なし")
+    except Exception as exc:
+        from sqlalchemy.exc import ProgrammingError
+
+        if isinstance(exc, ProgrammingError) and "v_race_external_ids" in str(exc):
+            logger.error(
+                "ビュー v_race_external_ids が存在しない。"
+                "uv run jvstable apply-views を実行してから再実行すること"
+            )
+            return 1
+        raise
 
     # スクレイピング対象がない場合は早期終了
     if (
@@ -946,16 +1271,15 @@ async def _run_scraping(
         return 0
 
     # ==================================================================
-    # Step 2: ラウンドロビン + 定期フラッシュ
+    # Step 2: Worker パイプライン + 定期フラッシュ
     #
-    # 各サイトを少量ずつ巡回しながら JSONL に書き出す。
-    # flush_interval ラウンドごとに VPN 切断 → DB 書き込み → VPN 再接続
-    # のサイクルを実行し、中間データを DB に確定させる。
+    # 各サイトを独立した Worker タスクとして起動し、それぞれが自分の
+    # 全対象を処理する。asyncio.wait で全 Worker 完了またはフラッシュ
+    # 間隔のタイムアウトを待ち、タイムアウト時に VPN 切断 → DB 書き
+    # 込み → VPN 再接続のサイクルを実行する。
     #
-    # 1 ラウンドあたりの処理量:
-    #   - netkeiba: 1 日分（1 ページ → 複数レース名）
-    #   - keibabook: 1 レース分（談話 + 調教 = 2 ページ）
-    #   - nishida: 1 レース分（1 ページ）
+    # Worker 間は asyncio.Event + _ActiveCounter で同期し、VPN ロー
+    # テーション中は全 Worker が安全に一時停止する。
     # ==================================================================
     from contextlib import AsyncExitStack
 
@@ -983,7 +1307,7 @@ async def _run_scraping(
     else:
         logger.info("VPN接続をスキップ")
 
-    # ラウンドロビン対象の件数をログ出力
+    # スクレイピング対象の件数をログ出力
     parts: list[str] = []
     if netkeiba_dates:
         parts.append(f"netkeiba レース名={len(netkeiba_dates)}日")
@@ -998,7 +1322,7 @@ async def _run_scraping(
             parts.append(f"VPNローテーション+DBフラッシュ={flush_interval}ラウンド毎")
         else:
             parts.append(f"DBフラッシュ={flush_interval}ラウンド毎")
-    logger.info("スクレイピング開始（ラウンドロビン）: %s", ", ".join(parts))
+    logger.info("スクレイピング開始（サイト並列）: %s", ", ".join(parts))
 
     try:
         async with AsyncExitStack() as stack:
@@ -1059,136 +1383,141 @@ async def _run_scraping(
                 )
                 await stack.enter_async_context(nishida_scraper)
 
-            # --- ラウンドロビンループ ---
-            # ni=レース名, nci=コメント・調教, ki=競馬ブック, si=西田
-            ni, nci, ki, si = 0, 0, 0, 0
-            round_num = 0
-            total_rounds = max(
-                len(netkeiba_dates) if netkeiba_scraper else 0,
-                len(netkeiba_targets) if netkeiba_scraper else 0,
-                len(keibabook_targets) if keibabook_scraper else 0,
-                len(nishida_targets) if nishida_scraper else 0,
+            # --- Worker パイプライン ---
+            mc_nk = int(os.environ.get("SCRAPE_MAX_CONCURRENT_NETKEIBA", "2"))
+            mc_kb = int(os.environ.get("SCRAPE_MAX_CONCURRENT_KEIBABOOK", "2"))
+            mc_nd = int(os.environ.get("SCRAPE_MAX_CONCURRENT_NISHIDA", "3"))
+            flush_secs = float(os.environ.get("SCRAPE_FLUSH_INTERVAL_SECS", "120"))
+
+            resume = asyncio.Event()
+            resume.set()
+            active = _ActiveCounter()
+
+            worker_tasks: list[asyncio.Task[None]] = []
+            if netkeiba_scraper:
+                worker_tasks.append(
+                    asyncio.create_task(
+                        _worker_netkeiba(
+                            netkeiba_scraper,
+                            checkpoint,
+                            netkeiba_dates,
+                            netkeiba_targets,
+                            resume,
+                            active,
+                            mc_nk,
+                        ),
+                        name="worker-netkeiba",
+                    )
+                )
+            if keibabook_scraper:
+                worker_tasks.append(
+                    asyncio.create_task(
+                        _worker_keibabook(
+                            keibabook_scraper,
+                            checkpoint,
+                            keibabook_targets,
+                            resume,
+                            active,
+                            mc_kb,
+                        ),
+                        name="worker-keibabook",
+                    )
+                )
+            if nishida_scraper:
+                worker_tasks.append(
+                    asyncio.create_task(
+                        _worker_nishida(
+                            nishida_scraper,
+                            checkpoint,
+                            nishida_targets,
+                            resume,
+                            active,
+                            mc_nd,
+                        ),
+                        name="worker-nishida",
+                    )
+                )
+
+            logger.info(
+                "ワーカー起動: %s",
+                ", ".join(t.get_name() for t in worker_tasks),
             )
 
-            while True:
-                progress = False
-                round_num += 1
+            # --- オーケストレーター: Worker 監視 + 定期フラッシュ ---
+            flush_timeout: float | None = flush_secs if flush_interval > 0 else None
+            pending: set[asyncio.Task[None]] = set(worker_tasks)
 
-                # netkeiba レース名: 1 日分
-                if netkeiba_scraper is not None and ni < len(netkeiba_dates):
-                    chunk = netkeiba_dates[ni : ni + 1]
-                    entries = await _collect_netkeiba_race_names(
-                        netkeiba_scraper, chunk
-                    )
-                    checkpoint.append_race_names(entries)
-                    ni += 1
-                    progress = True
+            while pending:
+                done, pending = await asyncio.wait(pending, timeout=flush_timeout)
 
-                # netkeiba コメント・調教: 1 レース分
-                if netkeiba_scraper is not None and nci < len(netkeiba_targets):
-                    chunk = netkeiba_targets[nci : nci + 1]
-                    c = await _collect_netkeiba_comments(netkeiba_scraper, chunk)
-                    checkpoint.append_nk_comments(c)
-                    t = await _collect_netkeiba_training(netkeiba_scraper, chunk)
-                    checkpoint.append_nk_training(t)
-                    nci += 1
-                    progress = True
+                for task in done:
+                    exc = task.exception()
+                    if exc is not None:
+                        logger.error(
+                            "ワーカー '%s' がエラーで終了: %s",
+                            task.get_name(),
+                            exc,
+                            exc_info=exc,
+                        )
+                    else:
+                        logger.info("ワーカー '%s' が完了", task.get_name())
 
-                # keibabook: 1 レース分（談話＋調教をまとめて処理）
-                if keibabook_scraper is not None and ki < len(keibabook_targets):
-                    chunk = keibabook_targets[ki : ki + 1]
-                    d = await _collect_keibabook_danwa(keibabook_scraper, chunk)
-                    checkpoint.append_danwa(d)
-                    t = await _collect_keibabook_training(keibabook_scraper, chunk)
-                    checkpoint.append_training(t)
-                    ki += 1
-                    progress = True
-
-                # nishida: 1 レース分
-                if nishida_scraper is not None and si < len(nishida_targets):
-                    chunk = nishida_targets[si : si + 1]
-                    entries = await _collect_nishida_speed_figure(
-                        nishida_scraper, chunk
-                    )
-                    checkpoint.append_speed_figure(entries)
-                    si += 1
-                    progress = True
-
-                if not progress:
+                if not pending:
                     break
 
-                if round_num % 10 == 0:
-                    counts = checkpoint.counts()
-                    counts_str = ", ".join(f"{k}={v}" for k, v in counts.items())
+                # --- 定期フラッシュ ---
+                resume.clear()
+                await active.wait_for_zero()
+
+                if vpn is not None:
                     logger.info(
-                        "ラウンドロビン進捗: %d/%d "
-                        "(netkeiba名=%d/%d, netkeiba コメ・調=%d/%d, "
-                        "keibabook=%d/%d, nishida=%d/%d) "
-                        "[JSONL: %s]",
-                        round_num,
-                        total_rounds,
-                        ni,
-                        len(netkeiba_dates) if netkeiba_scraper else 0,
-                        nci,
-                        len(netkeiba_targets) if netkeiba_scraper else 0,
-                        ki,
-                        len(keibabook_targets) if keibabook_scraper else 0,
-                        si,
-                        len(nishida_targets) if nishida_scraper else 0,
-                        counts_str or "0",
+                        "定期フラッシュ: ワーカー一時停止 → "
+                        "VPN 切断 → DB 書き込み → VPN 再接続"
+                    )
+                    vpn.disconnect()
+                else:
+                    logger.info("定期フラッシュ: DB 中間書き込み")
+
+                try:
+                    _flush_checkpoint_to_db(checkpoint)
+                except Exception:
+                    logger.exception(
+                        "DB 中間書き込みに失敗 — JSONL を保持しスクレイピングを継続"
                     )
 
-                # --- 定期フラッシュ: DB 中間書き込み ---
-                if flush_interval > 0 and round_num % flush_interval == 0:
-                    if vpn is not None:
+                if vpn is not None:
+                    new_status = vpn.connect()
+                    if new_status.connected:
                         logger.info(
-                            "定期フラッシュ: VPN 切断 → DB 書き込み"
-                            " → VPN 再接続（%d ラウンド経過）",
-                            round_num,
+                            "VPN 再接続完了: server=%s, ip=%s",
+                            new_status.server,
+                            new_status.ip,
                         )
-                        vpn.disconnect()
-
-                        try:
-                            _flush_checkpoint_to_db(checkpoint)
-                        except Exception:
-                            logger.exception(
-                                "DB 中間書き込みに失敗 — "
-                                "JSONL を保持しスクレイピングを継続"
-                            )
-
-                        new_status = vpn.connect()
-                        if new_status.connected:
-                            logger.info(
-                                "VPN 再接続完了: server=%s, ip=%s",
-                                new_status.server,
-                                new_status.ip,
-                            )
-                        else:
-                            logger.warning(
-                                "VPN 再接続に失敗 — "
-                                "スクレイピングを中断し最終フラッシュへ進む"
-                            )
-                            break
                     else:
-                        logger.info(
-                            "定期フラッシュ: DB 中間書き込み（%d ラウンド経過）",
-                            round_num,
+                        logger.warning(
+                            "VPN 再接続に失敗 — "
+                            "ワーカーをキャンセルし最終フラッシュへ進む"
                         )
-                        try:
-                            _flush_checkpoint_to_db(checkpoint)
-                        except Exception:
-                            logger.exception(
-                                "DB 中間書き込みに失敗 — "
-                                "JSONL を保持しスクレイピングを継続"
-                            )
+                        for task in pending:
+                            task.cancel()
+                        await asyncio.gather(*pending, return_exceptions=True)
+                        break
+
+                resume.set()
+
+                counts = checkpoint.counts()
+                if counts:
+                    counts_str = ", ".join(f"{k}={v}" for k, v in counts.items())
+                    logger.info(
+                        "進捗 [JSONL: %s] 残ワーカー: %s",
+                        counts_str,
+                        ", ".join(t.get_name() for t in pending),
+                    )
 
     except Exception as e:
         logger.exception("スクレイピング中にエラー: %s", e)
-        # スクレイピング途中で失敗しても、JSONL 書き込み済みデータは
-        # 最終フラッシュで DB に保存する
 
     finally:
-        # NordVPN切断
         if vpn is not None:
             vpn.disconnect()
 

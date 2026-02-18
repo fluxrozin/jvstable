@@ -119,12 +119,25 @@ uv run jvstable load-data [オプション]
 
 ### mining フェーズ後の自動後処理
 
-mining フェーズ完了後、以下が自動実行される。
+mining フェーズ完了後、`--setup` の有無で自動実行される内容が異なる。
 
-1. **apply-views**: `schemas/views.sql` を実行し、ビュー・MV 定義を作成/更新する
-2. **refresh-statistics**: 統計 MV のデータを最新化する
-3. **refresh-backtest-statistics**: バックテスト用 MV（`mv_payout_normalized`, `mv_multi_race_trends`, `mv_backtest_feature_vector`, `mv_price_drift`）のデータを最新化する
-4. **refresh-derived**: 派生カラム（`interval_days`, `post_pace_position_4c_ratio`, `post_speed_figure`）を未計算分のみ更新する
+#### `--setup` 時（初回構築）
+
+全データ投入完了後にインデックス・ビュー定義を作成し、MV を実体化する。
+
+1. **apply-indexes**: `schemas/indexes.sql` を実行し、検索用インデックスを作成する（`IF NOT EXISTS` により冪等）。bulk insert 完了後にインデックスを作成するため、投入速度と MV 作成速度の両方を最適化する
+2. **apply-views**: `schemas/views.sql` を実行し、ビュー・MV 定義を作成/更新する（MV は `IF NOT EXISTS` で初回のみ実体化）
+3. **refresh-statistics**: 統計 MV のデータを最新化する
+4. **refresh-backtest-statistics**: バックテスト用 MV（`mv_payout_normalized`, `mv_multi_race_trends`, `mv_backtest_feature_vector`, `mv_price_drift`）のデータを最新化する
+5. **refresh-derived**: 派生カラム（`interval_days`, `post_pace_position_4c_ratio`, `post_speed_figure`）を未計算分のみ更新する
+
+#### `--setup` なし（日次更新）
+
+インデックス・ビュー定義は既に存在するため、MV のリフレッシュと派生カラムの更新のみ実行する。
+
+1. **refresh-statistics**: 統計 MV のデータを最新化する
+2. **refresh-backtest-statistics**: バックテスト用 MV のデータを最新化する
+3. **refresh-derived**: 派生カラムを未計算分のみ更新する
 
 ### 実行例
 
@@ -203,7 +216,7 @@ uv run jvstable apply-views [オプション]
 | `--file PATH`     | 実行する SQL ファイルのパス（省略時は `schemas/views.sql`） |
 | `--log-file PATH` | ログ出力先ファイル                                          |
 
-> **注**: load-data の mining フェーズ完了後に自動実行される。ビュー定義のみを手動で更新したい場合は本コマンドを個別実行する。
+> **注**: `load-data --setup` の mining フェーズ完了後に自動実行される。日次更新時は MV 定義が既に存在するため自動実行されない。ビュー定義のみを手動で更新したい場合は本コマンドを個別実行する。
 
 ---
 
@@ -220,7 +233,7 @@ uv run jvstable apply-indexes [オプション]
 | `--file PATH`     | 実行する SQL ファイルのパス（省略時は `schemas/indexes.sql`） |
 | `--log-file PATH` | ログ出力先ファイル                                            |
 
-**運用の目安**: init-db → load-data → 本コマンドの順で実行すると、インデックスなしでの大量ロードが高速になる。
+**運用の目安**: `load-data --setup` の mining フェーズ完了後に自動実行される（bulk insert 完了後にインデックスを作成するため、投入速度が最適化される）。日次更新時はインデックスが既に存在するため自動実行されない。手動でインデックスを追加・再作成したい場合は本コマンドを個別実行する。
 
 ---
 
@@ -626,6 +639,7 @@ uv run jvstable scrape --start-date 2020-01-01 --end-date 2024-12-31
 
 ### 前提条件
 
+- `v_race_external_ids` ビューが DB に作成済みであること。未作成の場合は起動に失敗する。`uv run jvstable apply-views` で作成できる
 - Playwright の Chromium をインストールする: `uv run playwright install chromium`
 - `.env` に認証情報（`NETKEIBA_USERNAME`, `NETKEIBA_PASSWORD`, `KEIBABOOK_USERNAME`, `KEIBABOOK_PASSWORD`）を設定する
 

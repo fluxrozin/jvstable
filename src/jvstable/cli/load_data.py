@@ -9,12 +9,13 @@ from typing import Literal
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-from jvstable.cli._common import DAYS_10_YEARS, PROJECT_ROOT, add_log_file_handler
+from jvstable.cli._common import PROJECT_ROOT, add_log_file_handler
 from jvstable.data_loader import DataLoader
 from jvstable.exceptions import DatabaseConnectionError
 from jvstable.infra.database import (
     refresh_all_statistics,
     refresh_backtest_statistics,
+    run_indexes_with_progress,
     run_sql_file,
 )
 from jvstable.orchestration.derived_columns import update_all_derived_columns
@@ -26,6 +27,7 @@ from jvstable.orchestration.progress import (
 )
 
 _VIEWS_SQL = PROJECT_ROOT / "schemas" / "views.sql"
+_INDEXES_SQL = PROJECT_ROOT / "schemas" / "indexes.sql"
 
 logger = logging.getLogger(__name__)
 
@@ -79,29 +81,59 @@ def _is_phase_stale(engine: Engine, start: date, end: date, phase: str) -> bool:
     return (count or 0) == 0
 
 
-def _run_post_mining_tasks(engine: Engine) -> None:
+def _run_post_mining_tasks(engine: Engine, *, use_setup: bool) -> None:
     """mining フェーズ完了後の後処理を順に実行する.
 
-    1. apply-views: ビュー・MV 定義を作成/更新
-    2. refresh-statistics: 統計 MV を最新化
-    3. refresh-backtest-statistics: バックテスト用 MV を最新化
-    4. refresh-derived: 派生カラムを未計算分のみ更新
+    --setup 時（初回構築）:
+      1. apply-indexes: 検索用インデックスを作成（bulk insert 完了後に作成）
+      2. apply-views: ビュー・MV 定義を作成/更新（MV 初回実体化）
+      3. refresh-statistics: 統計 MV を最新化
+      4. refresh-backtest-statistics: バックテスト用 MV を最新化
+      5. refresh-derived: 派生カラムを未計算分のみ更新
+
+    日次更新時（--setup なし）:
+      1. refresh-statistics: 統計 MV を最新化
+      2. refresh-backtest-statistics: バックテスト用 MV を最新化
+      3. refresh-derived: 派生カラムを未計算分のみ更新
 
     各ステップは独立して try/except し、一方が失敗しても他方は実行する。
-    """
-    # 1. apply-views: ビュー・MV 定義を作成/更新（DDL）
-    logger.info("ビュー定義を適用しています: %s", _VIEWS_SQL)
-    try:
-        run_sql_file(engine, _VIEWS_SQL)
-        logger.info("ビュー定義の適用が完了した")
-    except Exception:
-        logger.warning(
-            "ビュー定義の適用に失敗した（MV の更新はスキップする）",
-            exc_info=True,
-        )
-        return
 
-    # 2. refresh-statistics: 統計 MV を最新化（REFRESH MATERIALIZED VIEW）
+    Args:
+        engine: SQLAlchemy エンジン
+        use_setup: --setup フラグ。True の場合はインデックス・ビュー定義の
+                   作成を含むフルセットアップを実行する。
+    """
+    if use_setup:
+        # apply-indexes: bulk insert 完了後にインデックスを作成する。
+        # MV の不等条件 JOIN（mv_multi_race_trends 等）が高速化される。
+        logger.info("インデックスを適用しています: %s", _INDEXES_SQL)
+        try:
+            result = run_indexes_with_progress(engine, _INDEXES_SQL)
+            logger.info(
+                "インデックスの適用が完了した (%d テーブル, %d インデックス, %s)",
+                result["tables"],
+                result["indexes"],
+                result["elapsed"],
+            )
+        except Exception:
+            logger.warning(
+                "インデックスの適用に失敗した（続行する）",
+                exc_info=True,
+            )
+
+        # apply-views: ビュー・MV 定義を作成/更新（DDL）
+        logger.info("ビュー定義を適用しています: %s", _VIEWS_SQL)
+        try:
+            run_sql_file(engine, _VIEWS_SQL)
+            logger.info("ビュー定義の適用が完了した")
+        except Exception:
+            logger.warning(
+                "ビュー定義の適用に失敗した（MV の更新はスキップする）",
+                exc_info=True,
+            )
+            return
+
+    # refresh-statistics: 統計 MV を最新化（REFRESH MATERIALIZED VIEW）
     logger.info("統計マテリアライズドビューを更新しています...")
     try:
         refresh_all_statistics(engine)
@@ -112,7 +144,7 @@ def _run_post_mining_tasks(engine: Engine) -> None:
             exc_info=True,
         )
 
-    # 3. refresh-backtest-statistics: バックテスト用 MV を最新化
+    # refresh-backtest-statistics: バックテスト用 MV を最新化
     logger.info("バックテスト用マテリアライズドビューを更新しています...")
     try:
         refresh_backtest_statistics(engine)
@@ -123,7 +155,7 @@ def _run_post_mining_tasks(engine: Engine) -> None:
             exc_info=True,
         )
 
-    # 4. refresh-derived: 派生カラムを未計算分のみ更新（force=False）
+    # refresh-derived: 派生カラムを未計算分のみ更新（force=False）
     logger.info("派生カラム（未計算分）を更新しています...")
     try:
         results = update_all_derived_columns(engine, force=False)
@@ -191,14 +223,6 @@ def load_data(
     course_list = None
     if courses:
         course_list = [c.strip() for c in courses.split(",")]
-
-    if (end - start).days > DAYS_10_YEARS:
-        logger.warning(
-            "指定期間が10年を超えています（%s ～ %s）。"
-            "初回フルロードは10年ずつ分割実行することを推奨します。",
-            start_date,
-            end_date,
-        )
 
     loader = DataLoader()
     run_start = time.monotonic()
@@ -291,10 +315,10 @@ def load_data(
         }
         logger.info("%s%s", METRICS_PREFIX, json.dumps(run_summary, ensure_ascii=False))
 
-        # mining フェーズ完了後: apply-views → refresh-statistics → refresh-derived を自動実行
+        # mining フェーズ完了後の自動後処理
         executed_phases = {p["phase"] for p in phase_results}
         if "mining" in executed_phases:
-            _run_post_mining_tasks(loader.engine)
+            _run_post_mining_tasks(loader.engine, use_setup=setup)
     except DatabaseConnectionError as e:
         logger.error("%s", e)
         raise SystemExit(1) from e

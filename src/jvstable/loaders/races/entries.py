@@ -1031,14 +1031,19 @@ def upsert_race_entries_batch(
             ),
             nt_arrays,
         )
-    # ON CONFLICT では同一バッチ内の (race_id, horse_number, race_date) 重複が許されないため、
-    # 最後の出現を残して重複を除く
-    by_key: Dict[Tuple[Any, Any, Any], Dict[str, Any]] = {}
+    # horse_number の有無で分離:
+    # - 確定済み (horse_number IS NOT NULL): ON CONFLICT (race_id, horse_number, race_date) で upsert
+    # - 暫定/海外 (horse_number IS NULL): ON CONFLICT (race_id, horse_cd, race_date) WHERE ... で upsert
+    #   （NULL は SQL の等価比較で一致しないため、別の conflict target が必要）
+    by_key_normal: Dict[Tuple[Any, Any, Any], Dict[str, Any]] = {}
+    by_key_tentative: Dict[Tuple[Any, Any, Any], Dict[str, Any]] = {}
     for p in params_list:
-        key = (p.get("race_id"), p.get("horse_number"), p.get("race_date"))
-        by_key[key] = p
-    params_list = list(by_key.values())
-    arrays = _params_to_arrays(params_list)
+        if p.get("horse_number") is None:
+            key = (p.get("race_id"), p.get("horse_cd"), p.get("race_date"))
+            by_key_tentative[key] = p
+        else:
+            key = (p.get("race_id"), p.get("horse_number"), p.get("race_date"))
+            by_key_normal[key] = p
     cols = ", ".join(_RACE_ENTRY_BULK_COLUMNS)
     unnest_args = ", ".join(
         f"CAST(:{col} AS text[])" for col in _RACE_ENTRY_BULK_COLUMNS
@@ -1091,18 +1096,7 @@ def upsert_race_entries_batch(
         else:
             select_cols.append(f"NULLIF(TRIM(t.{col}), '')")
     select_list = ", ".join(select_cols)
-    conn.execute(
-        text(
-            f"""
-            INSERT INTO race_entries (
-                {cols}
-            )
-            SELECT {select_list}
-            FROM (
-                SELECT * FROM unnest({unnest_args})
-                AS t({unnest_cols})
-            ) t
-            ON CONFLICT (race_id, horse_number, race_date) DO UPDATE SET
+    upsert_set_clause = """\
                 data_division = EXCLUDED.data_division,
                 horse_name = EXCLUDED.horse_name,
                 horse_sex_cd = EXCLUDED.horse_sex_cd,
@@ -1163,8 +1157,39 @@ def upsert_race_entries_batch(
                 post_dm_error_plus = EXCLUDED.post_dm_error_plus,
                 post_dm_error_minus = EXCLUDED.post_dm_error_minus,
                 running_style_type = EXCLUDED.running_style_type,
-                jv_created_date = EXCLUDED.jv_created_date
+                jv_created_date = EXCLUDED.jv_created_date"""
+    insert_base = f"""
+            INSERT INTO race_entries (
+                {cols}
+            )
+            SELECT {select_list}
+            FROM (
+                SELECT * FROM unnest({unnest_args})
+                AS t({unnest_cols})
+            ) t"""
+    normal_list = list(by_key_normal.values())
+    if normal_list:
+        arrays = _params_to_arrays(normal_list)
+        conn.execute(
+            text(
+                f"""{insert_base}
+            ON CONFLICT (race_id, horse_number, race_date) DO UPDATE SET
+{upsert_set_clause}
             """
-        ),
-        arrays,
-    )
+            ),
+            arrays,
+        )
+    tentative_list = list(by_key_tentative.values())
+    if tentative_list:
+        arrays = _params_to_arrays(tentative_list)
+        conn.execute(
+            text(
+                f"""{insert_base}
+            ON CONFLICT (race_id, horse_cd, race_date)
+                WHERE horse_number IS NULL AND horse_cd <> '0000000000'
+                DO UPDATE SET
+{upsert_set_clause}
+            """
+            ),
+            arrays,
+        )

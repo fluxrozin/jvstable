@@ -79,8 +79,8 @@ class TestBuildRaceContextExtended:
         }
         assert build_race_context(race_data) is None
 
-    def test_invalid_race_number_zero(self) -> None:
-        """race_number が 0 → 1-14 範囲外で None を返す."""
+    def test_invalid_race_number_zero_domestic(self) -> None:
+        """国内 JRA (jyo_cd=06) で race_number=0 → 範囲外で None."""
         race_data = {
             "race_id": {
                 "year": "2025",
@@ -93,6 +93,33 @@ class TestBuildRaceContextExtended:
         }
         result = build_race_context(race_data)
         assert result is None
+
+    def test_valid_race_number_zero_overseas(self) -> None:
+        """海外 (jyo_cd=A6: イギリス) で race_number=0 → 正常に受理."""
+        race_data = {
+            "race_id": {
+                "year": "2013",
+                "month_day": "0823",
+                "jyo_cd": "A6",
+                "kaiji": "00",
+                "nichiji": "00",
+                "race_num": "00",
+            },
+            "race_info": {
+                "youbi_cd": "",
+                "hondai": "海外レース",
+                "fukudai": "",
+                "ryakusyo10": "",
+                "ryakusyo6": "",
+            },
+        }
+        result = build_race_context(race_data)
+        assert result is not None
+        race_id, race_date, course_cd, race_number, *_ = result
+        assert race_id == "20130823A600"
+        assert race_date == "2013-08-23"
+        assert course_cd == "A6"
+        assert race_number == 0
 
     def test_valid(self) -> None:
         race_data = {

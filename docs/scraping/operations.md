@@ -54,7 +54,11 @@
 | `SCRAPE_NO_FORCE`            | `1` / `true` / `yes` で未取得分のみに限定する                | なし（強制上書き）      |
 | `SCRAPE_RATE_LIMIT_SEC`      | レート制限秒数（ランダムジッターの基本値）                   | `2`                     |
 | `SCRAPE_SKIP_VPN`            | `1` / `true` / `yes` で VPN 接続をスキップする               | なし（VPN 接続）        |
-| `SCRAPE_VPN_ROTATE_INTERVAL` | VPN ローテーション + DB フラッシュのラウンド間隔。`0` で無効 | `20`                    |
+| `SCRAPE_VPN_ROTATE_INTERVAL` | VPN ローテーション + DB フラッシュの有効化。`0` で無効       | `20`                    |
+| `SCRAPE_FLUSH_INTERVAL_SECS` | 定期フラッシュの間隔（秒）                                   | `120`                   |
+| `SCRAPE_MAX_CONCURRENT_NETKEIBA`  | netkeiba のサイト内同時リクエスト数                      | `2`                     |
+| `SCRAPE_MAX_CONCURRENT_KEIBABOOK` | keibabook のサイト内同時リクエスト数                     | `2`                     |
+| `SCRAPE_MAX_CONCURRENT_NISHIDA`   | nishida のサイト内同時リクエスト数                       | `3`                     |
 | `SCRAPE_LOG_FILE`            | ログ出力先ファイルパス                                       | `logs/scrape.log`       |
 | `BROWSER_HEADLESS`           | ヘッドレスモード（`true` / `false`）                         | `true`                  |
 | `BROWSER_SLOW_MO`            | ブラウザ操作の遅延（ミリ秒、デバッグ用）                     | `0`                     |
@@ -72,6 +76,8 @@
 ### 4.1 ローカル実行（開発・デバッグ）
 
 ローカル環境で VPN なし・ブラウザ表示ありで実行できる。ログインフォームの挙動を目視確認しながら作り込む際に使用する。
+
+**前提**: `v_race_external_ids` ビューが DB に作成済みであること。未作成の場合は起動に失敗する。`uv run jvstable apply-views` で作成できる。
 
 **初回のみ**: Playwright の Chromium をインストールする必要がある。
 

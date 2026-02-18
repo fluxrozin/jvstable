@@ -31,9 +31,6 @@ _console_handler.setLevel(_CONSOLE_LEVEL)
 _console_handler.setFormatter(logging.Formatter(_LOG_FORMAT))
 _root_logger.addHandler(_console_handler)
 
-# 10年（うるう年含め約3652日以上で警告）
-DAYS_10_YEARS = 3652
-
 # ログファイルの既定値（--log-file 未指定時に使用）
 DEFAULT_LOG_FILE = PROJECT_ROOT / "logs" / "jvstable.log"
 
