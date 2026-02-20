@@ -222,19 +222,15 @@ def test_progress_manager_context_no_clear_on_exception(
 
 def test_save_progress_run_os_error(tmp_path: Path, mocker: MockerFixture) -> None:
     """save_progress_run: 書き込み失敗時は警告ログのみで例外を出さない."""
-    real_open = open
-
-    def open_raise_on_write(path, mode="r", **kwargs):
-        if mode == "w":
-            raise OSError("Permission denied")
-        return real_open(path, mode, **kwargs)
-
     mocker.patch("jvstable.orchestration.progress._PROGRESS_DIR", tmp_path)
     key = get_progress_key(
         date(2024, 1, 1), date(2024, 1, 31), phase="races", use_setup=False
     )
     (tmp_path / "load_progress.json").write_text("{}")
-    mocker.patch("jvstable.orchestration.progress.open", open_raise_on_write)
+    mocker.patch(
+        "jvstable.orchestration.progress._atomic_json_write",
+        side_effect=OSError("Permission denied"),
+    )
     save_progress_run(key, {"last_file_index": 1})
     assert load_progress().get(key, {}).get("last_file_index") != 1
 

@@ -1,6 +1,7 @@
 """コマンドラインインターフェース."""
 
 import argparse
+import logging
 import os
 import platform
 
@@ -767,10 +768,14 @@ def main() -> None:
 
     args = parser.parse_args()
 
-    if hasattr(args, "func"):
-        args.func(args)
-    else:
-        parser.print_help()
+    try:
+        if hasattr(args, "func"):
+            args.func(args)
+        else:
+            parser.print_help()
+    except KeyboardInterrupt:
+        logging.getLogger(__name__).warning("ユーザーにより中断された")
+        raise SystemExit(130)
 
 
 if __name__ == "__main__":

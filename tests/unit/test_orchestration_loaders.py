@@ -20,7 +20,7 @@ def test_load_masters_phase_no_data_returns_metrics(mocker: MockerFixture) -> No
     engine = MagicMock()
     api = MagicMock()
     # dump_data がデータなし（read_count=0）を返す
-    api.dump_data.return_value = make_dump_result(return_code=0, read_count=0)
+    api.start_dump.return_value = make_dump_result(return_code=0, read_count=0)
 
     config = LoadConfig(
         engine=engine,
@@ -49,8 +49,8 @@ def test_load_masters_phase_no_data_returns_metrics(mocker: MockerFixture) -> No
     assert result["phase"] == "masters"
     assert result["event"] == "phase_metrics"
     # fromtime_masters 未設定のため MASTERS_FROMTIME（1986年）にフォールバック
-    assert api.dump_data.call_count == 2
-    calls = api.dump_data.call_args_list
+    assert api.start_dump.call_count == 2
+    calls = api.start_dump.call_args_list
     assert calls[0].kwargs["dataspec"] == "DIFF"
     assert calls[0].kwargs["fromtime"] == "19860101000000"
     assert calls[1].kwargs["dataspec"] == "DIFN"
@@ -64,7 +64,7 @@ def test_load_masters_phase_with_diff_data_calls_read_and_save(
     engine = MagicMock()
     api = MagicMock()
     # DIFF: データあり (read_count=2), DIFN: データなし (read_count=0)
-    api.dump_data.side_effect = [
+    api.start_dump.side_effect = [
         make_dump_result(return_code=0, read_count=2, output_path="diff.jsonl"),
         make_dump_result(return_code=0, read_count=0),
     ]
@@ -110,7 +110,7 @@ def test_load_masters_phase_updates_watermark(mocker: MockerFixture) -> None:
     """masters フェーズ完了時に etl_watermarks が更新される."""
     engine = MagicMock()
     api = MagicMock()
-    api.dump_data.return_value = make_dump_result(return_code=0, read_count=0)
+    api.start_dump.return_value = make_dump_result(return_code=0, read_count=0)
 
     config = LoadConfig(
         engine=engine,
@@ -143,7 +143,7 @@ def test_load_masters_phase_uses_watermark_fromtime(mocker: MockerFixture) -> No
     """fromtime_masters が設定されていれば dump_data の fromtime に使用される."""
     engine = MagicMock()
     api = MagicMock()
-    api.dump_data.return_value = make_dump_result(return_code=0, read_count=0)
+    api.start_dump.return_value = make_dump_result(return_code=0, read_count=0)
 
     config = LoadConfig(
         engine=engine,
@@ -169,7 +169,7 @@ def test_load_masters_phase_uses_watermark_fromtime(mocker: MockerFixture) -> No
     load_masters_phase(config, 0.0)
 
     # watermark の fromtime が使われる（日付ベースの fromtime ではなく）
-    calls = api.dump_data.call_args_list
+    calls = api.start_dump.call_args_list
     assert calls[0].kwargs["dataspec"] == "DIFF"
     assert calls[0].kwargs["fromtime"] == "20240501120000"
     assert calls[1].kwargs["dataspec"] == "DIFN"
@@ -180,7 +180,7 @@ def test_load_masters_phase_falls_back_to_1986(mocker: MockerFixture) -> None:
     """fromtime_masters が空のとき 1986 年からの全件取得にフォールバックする."""
     engine = MagicMock()
     api = MagicMock()
-    api.dump_data.return_value = make_dump_result(return_code=0, read_count=0)
+    api.start_dump.return_value = make_dump_result(return_code=0, read_count=0)
 
     config = LoadConfig(
         engine=engine,
@@ -206,7 +206,7 @@ def test_load_masters_phase_falls_back_to_1986(mocker: MockerFixture) -> None:
     load_masters_phase(config, 0.0)
 
     # CLI の日付ベース fromtime ではなく、1986 年からの全件取得にフォールバック
-    calls = api.dump_data.call_args_list
+    calls = api.start_dump.call_args_list
     assert calls[0].kwargs["dataspec"] == "DIFF"
     assert calls[0].kwargs["fromtime"] == "19860101000000"
     assert calls[1].kwargs["dataspec"] == "DIFN"
@@ -287,7 +287,7 @@ def test_load_mining_phase_updates_watermark(mocker: MockerFixture) -> None:
     """mining フェーズ完了時に etl_watermarks が更新される."""
     engine = MagicMock()
     api = MagicMock()
-    api.dump_data.return_value = make_dump_result(return_code=0, read_count=0)
+    api.start_dump.return_value = make_dump_result(return_code=0, read_count=0)
 
     config = LoadConfig(
         engine=engine,

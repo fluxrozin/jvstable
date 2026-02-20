@@ -2,14 +2,78 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import date
 from typing import TYPE_CHECKING, Any, Callable, List, Literal, Optional
 
+import structlog
 from sqlalchemy.engine import Engine
 
 if TYPE_CHECKING:
     from jvstable.core.models import ReadAndSaveOptions
+
+_phase_log = structlog.get_logger("jvstable.orchestration.phase")
+
+
+@contextmanager
+def phase_context(
+    phase: str,
+    *,
+    dataspec: str | None = None,
+    resumed: bool = False,
+) -> Iterator[None]:
+    """フェーズコンテキストを contextvars にバインドする.
+
+    with ブロック内の全ログに自動的に phase= が付与される。
+    """
+    ctx: dict[str, Any] = {"phase": phase}
+    if dataspec:
+        ctx["dataspec"] = dataspec
+    if resumed:
+        ctx["resumed"] = True
+    structlog.contextvars.bind_contextvars(**ctx)
+    try:
+        yield
+    finally:
+        structlog.contextvars.unbind_contextvars("phase", "dataspec", "resumed")
+
+
+def log_phase_start(
+    phase: str,
+    *,
+    dataspec: str | None = None,
+    files: int | None = None,
+    option: int | None = None,
+    resumed: bool = False,
+    resume_file: int | None = None,
+) -> None:
+    """フェーズ/ストリーム開始を目立つ形でログ出力する."""
+    kw: dict[str, Any] = {}
+    if dataspec:
+        kw["dataspec"] = dataspec
+    if files is not None:
+        kw["files"] = files
+    if option is not None:
+        kw["option"] = option
+    if resumed:
+        kw["resumed"] = True
+    if resume_file is not None:
+        kw["resume_from"] = resume_file
+
+    sep = f"{'=' * 20} {phase.upper()}"
+    if dataspec:
+        sep += f" / {dataspec}"
+    if resumed:
+        sep += " (RESUME)"
+    sep += f" {'=' * 20}"
+    _phase_log.info(sep, **kw)
+
+
+def log_phase_error(phase: str, msg: str, **kw: Any) -> None:
+    """フェーズ内エラーを目立つ形でログ出力する."""
+    _phase_log.error(f"[ERROR] {msg}", phase=phase, **kw)
 
 
 @dataclass
@@ -51,6 +115,10 @@ class LoadConfig:
 
     # ダンプモード: C# が出力した JSONL ファイルのパス（data_loader が設定）
     dump_file: Optional[str] = None
+
+    # 並列パイプライン: C# が書き込み中の JSONL を tail-f で読み取る
+    tail_mode: bool = False
+    writer_pid: Optional[int] = None
 
     # masters フェーズ用オプション
     option_masters: int = field(default=1, init=False)

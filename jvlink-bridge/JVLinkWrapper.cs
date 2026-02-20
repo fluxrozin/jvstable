@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
@@ -163,8 +164,16 @@ public sealed class JVLinkWrapper : IDisposable
             var trimmed = buff.TrimEnd('\0');
             if (!string.IsNullOrEmpty(trimmed))
             {
-                var bytes = BstrToShiftJisBytes(trimmed);
-                data = Convert.ToBase64String(bytes);
+                var rented = ArrayPool<byte>.Shared.Rent(trimmed.Length);
+                try
+                {
+                    int len = BstrToShiftJisBytes(trimmed, rented);
+                    data = Convert.ToBase64String(rented, 0, len);
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(rented);
+                }
             }
 
             if (!string.IsNullOrEmpty(fname))
@@ -198,10 +207,41 @@ public sealed class JVLinkWrapper : IDisposable
         }
         else
         {
-            Log($"Read[{_readCount}]: エラー rc={rc}");
+            // エラー時もファイル名を取得（JVFiledelete 用）
+            if (!string.IsNullOrEmpty(fname))
+            {
+                var fnameClean = fname.TrimEnd('\0');
+                if (!string.IsNullOrEmpty(fnameClean))
+                    filename = fnameClean;
+            }
+            Log($"ERROR Read[{_readCount}]: JVRead エラー rc={rc}, file={filename}");
         }
 
         return (rc, data, filename);
+    }
+
+    /// <summary>ダウンロード済みファイルを削除する（JVFiledelete）.</summary>
+    public int FileDelete(string filename)
+    {
+        EnsureInitialized();
+        try
+        {
+            var type = _jvLink!.GetType();
+            var result = type.InvokeMember(
+                "JVFiledelete",
+                System.Reflection.BindingFlags.InvokeMethod,
+                null,
+                _jvLink,
+                new object[] { filename });
+            int rc = Convert.ToInt32(result);
+            Log($"FileDelete: file={filename}, rc={rc}");
+            return rc;
+        }
+        catch (Exception ex)
+        {
+            Log($"ERROR FileDelete 失敗: file={filename}, {ex.Message}");
+            return -1;
+        }
     }
 
     /// <summary>読み込み処理終了.</summary>
@@ -287,32 +327,30 @@ public sealed class JVLinkWrapper : IDisposable
     ///   (b) CP1252 変換済み: COM マーシャリングが 0x80-0x9F を CP1252 で Unicode に変換
     ///
     /// このメソッドは両方のケースに対応し、元のバイト値を正しく復元する。
+    /// バッファは呼び出し元から <see cref="ArrayPool{T}"/> 経由で提供される。
     /// </summary>
-    private byte[] BstrToShiftJisBytes(string s)
+    /// <returns>書き込んだバイト数（= s.Length）.</returns>
+    private int BstrToShiftJisBytes(string s, byte[] bytes)
     {
-        var bytes = new byte[s.Length];
         for (int i = 0; i < s.Length; i++)
         {
             char c = s[i];
             if (c <= '\u00FF')
             {
-                // U+0000–U+00FF: 下位バイトがそのまま元のバイト値
                 bytes[i] = unchecked((byte)c);
             }
             else if (s_cp1252Reverse.TryGetValue(c, out byte b))
             {
-                // CP1252 で変換された文字 → 元のバイト値に逆変換
                 bytes[i] = b;
             }
             else
             {
-                // 想定外の文字（本来到達しない）
                 bytes[i] = 0x3F; // '?'
                 if (_readCount <= 3)
                     Log($"BstrToShiftJisBytes: 想定外の文字 U+{(int)c:X4} at index {i}");
             }
         }
-        return bytes;
+        return s.Length;
     }
 
     private void EnsureInitialized()
@@ -334,8 +372,6 @@ public sealed class JVLinkWrapper : IDisposable
         if (_disposed) return;
         _disposed = true;
 
-        Log("Dispose: リソース解放開始");
-
         if (_jvLink != null)
         {
             try { _jvLink.JVClose(); } catch { /* ignore */ }
@@ -347,7 +383,5 @@ public sealed class JVLinkWrapper : IDisposable
             try { _axControl.Dispose(); } catch { /* ignore */ }
             _axControl = null;
         }
-
-        Log("Dispose: 完了");
     }
 }

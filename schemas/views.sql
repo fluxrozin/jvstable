@@ -546,7 +546,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_jockey_course_statistics_pk ON mv_jocke
 CREATE MATERIALIZED VIEW IF NOT EXISTS mv_broodmare_sire_statistics AS
 SELECT
     h.dam_sire_cd AS broodmare_sire_cd,
-    h.dam_sire_name AS broodmare_sire_name,
+    MAX(h.dam_sire_name) AS broodmare_sire_name,
     COUNT(*) AS total_starts,
     COUNT(*) FILTER (WHERE re.post_final_position = 1) AS total_wins,
     COUNT(*) FILTER (WHERE re.post_final_position <= 3) AS total_top3,
@@ -562,7 +562,7 @@ WHERE re.data_division IN ('7', '6')
   AND re.horse_cd != '0000000000'
   AND h.dam_sire_cd IS NOT NULL
   AND h.dam_sire_cd <> '0000000000'
-GROUP BY h.dam_sire_cd, h.dam_sire_name;
+GROUP BY h.dam_sire_cd;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_broodmare_sire_statistics_pk ON mv_broodmare_sire_statistics(broodmare_sire_cd);
 CREATE INDEX IF NOT EXISTS idx_mv_broodmare_sire_statistics_wins ON mv_broodmare_sire_statistics(total_wins DESC);
@@ -572,7 +572,7 @@ CREATE INDEX IF NOT EXISTS idx_mv_broodmare_sire_statistics_wins ON mv_broodmare
 CREATE MATERIALIZED VIEW IF NOT EXISTS mv_sire_statistics AS
 SELECT
     h.sire_cd,
-    h.sire_name,
+    MAX(h.sire_name) AS sire_name,
     COUNT(*) AS total_starts,
     COUNT(*) FILTER (WHERE re.post_final_position = 1) AS total_wins,
     COUNT(*) FILTER (WHERE re.post_final_position <= 3) AS total_top3,
@@ -589,7 +589,7 @@ WHERE re.data_division IN ('7', '6')
   AND re.horse_cd != '0000000000'
   AND h.sire_cd IS NOT NULL
   AND h.sire_cd <> '0000000000'
-GROUP BY h.sire_cd, h.sire_name;
+GROUP BY h.sire_cd;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_sire_statistics_pk ON mv_sire_statistics(sire_cd);
 CREATE INDEX IF NOT EXISTS idx_mv_sire_statistics_wins ON mv_sire_statistics(total_wins DESC);

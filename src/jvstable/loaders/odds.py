@@ -144,11 +144,9 @@ class _MissingRaceIdTracker:
     def flush_summary(self) -> None:
         """蓄積したスキップ情報をサマリとして警告ログに出力し、カウンタをリセットする。"""
         for table_name, count in self._counts.items():
-            sample = sorted(self._samples.get(table_name, set()))[:5]
+            sample = sorted(self._samples.get(table_name, set()))[:3]
             logger.warning(
-                "%s: races テーブルに存在しない race_id を合計 %d 件スキップ\n"
-                "  例: %s\n"
-                "  races フェーズを先に実行しているか確認すること",
+                "%s: races テーブルに存在しない race_id を合計 %d 件スキップ (例: %s)",
                 table_name,
                 count,
                 ", ".join(sample),

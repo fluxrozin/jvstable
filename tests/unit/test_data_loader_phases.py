@@ -84,9 +84,9 @@ def mock_engine():
 
 @pytest.fixture
 def mock_api_no_data():
-    """dump_data がデータなし (read_count=0) を返す API モック（早期 return 用）."""
+    """start_dump がデータなし (read_count=0) を返す API モック（早期 return 用）."""
     api = MagicMock()
-    api.dump_data.return_value = make_dump_result(return_code=0, read_count=0)
+    api.start_dump.return_value = make_dump_result(return_code=0, read_count=0)
     return api
 
 
@@ -216,7 +216,7 @@ def test_resume_from_saved_progress(
     )
 
     api = MagicMock()
-    api.dump_data.return_value = make_dump_result(
+    api.start_dump.return_value = make_dump_result(
         return_code=0,
         read_count=10,
         timestamp="20240101000000",
@@ -239,7 +239,7 @@ def test_resume_from_saved_progress(
         end_date=date(2024, 1, 31),
         phase="races",
     )
-    api.dump_data.assert_called()
+    api.start_dump.assert_called()
 
 
 def test_eof_processing_flushes_buffers(
@@ -250,7 +250,7 @@ def test_eof_processing_flushes_buffers(
     _write_dump_file(dump_path, [(0, None, "")])
 
     api = MagicMock()
-    api.dump_data.return_value = make_dump_result(
+    api.start_dump.return_value = make_dump_result(
         return_code=0,
         read_count=1,
         timestamp="20240101000000",
@@ -277,7 +277,7 @@ def test_eof_processing_flushes_buffers(
         end_date=date(2024, 1, 31),
         phase="races",
     )
-    api.dump_data.assert_called()
+    api.start_dump.assert_called()
 
 
 def test_eof_processing_updates_derived_columns(
@@ -288,7 +288,7 @@ def test_eof_processing_updates_derived_columns(
     _write_dump_file(dump_path, [(0, None, "")])
 
     api = MagicMock()
-    api.dump_data.return_value = make_dump_result(
+    api.start_dump.return_value = make_dump_result(
         return_code=0,
         read_count=1,
         timestamp="20240101000000",
@@ -330,7 +330,7 @@ def test_eof_processing_odds_phase(
     _write_dump_file(dump_path, [(0, None, "")])
 
     api = MagicMock()
-    api.dump_data.return_value = make_dump_result(
+    api.start_dump.return_value = make_dump_result(
         return_code=0,
         read_count=1,
         timestamp="20240101000000",
@@ -350,13 +350,13 @@ def test_eof_processing_odds_phase(
         end_date=date(2024, 1, 31),
         phase="odds",
     )
-    api.dump_data.assert_called()
+    api.start_dump.assert_called()
 
 
 def test_error_during_dump_failure_raises(mock_engine) -> None:
-    """dump_data が例外を出した場合、エラーが伝播する."""
+    """start_dump が例外を出した場合、エラーが伝播する."""
     api = MagicMock()
-    api.dump_data.side_effect = RuntimeError("Dump failed")
+    api.start_dump.side_effect = RuntimeError("Dump failed")
 
     loader = DataLoader(db_engine=mock_engine, jra_api=api)
     with pytest.raises(RuntimeError, match="Dump failed"):
@@ -381,7 +381,7 @@ def test_invalid_record_in_stream_skipped_then_eof(
     )
 
     api = MagicMock()
-    api.dump_data.return_value = make_dump_result(
+    api.start_dump.return_value = make_dump_result(
         return_code=0,
         read_count=1,
         timestamp="20240101000000",

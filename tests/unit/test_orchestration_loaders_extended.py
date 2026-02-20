@@ -73,13 +73,13 @@ class TestLoadPedigreePhase:
             return_value={},
         )
         api = MagicMock()
-        api.dump_data.return_value = make_dump_result(read_count=0)
+        api.start_dump.return_value = make_dump_result(read_count=0)
         config = _make_config(api=api, phase="pedigree")
         result = load_pedigree_phase(config, 0.0)
         assert result is not None
         assert result["phase"] == "pedigree"
         # BLOD と BLDN の 2 回ダンプが試行される
-        assert api.dump_data.call_count == 2
+        assert api.start_dump.call_count == 2
 
     def test_with_data_calls_read_and_save_twice(self, mocker: MockerFixture) -> None:
         """BLOD/BLDN 両方にデータがあるとき read_and_save_data が 2 回呼ばれる."""
@@ -96,7 +96,7 @@ class TestLoadPedigreePhase:
             return_value={},
         )
         api = MagicMock()
-        api.dump_data.return_value = make_dump_result(
+        api.start_dump.return_value = make_dump_result(
             read_count=5, output_path="pedigree.jsonl"
         )
         read_and_save = MagicMock()
@@ -132,7 +132,7 @@ class TestLoadPedigreePhase:
         api = MagicMock()
         blod_result = make_dump_result(read_count=3, output_path="blod.jsonl")
         bldn_result = make_dump_result(read_count=0)
-        api.dump_data.side_effect = [blod_result, bldn_result]
+        api.start_dump.side_effect = [blod_result, bldn_result]
         read_and_save = MagicMock()
         ctx = ExecutionContext(read_and_save_data=read_and_save)
         config = _make_config(api=api, phase="pedigree", ctx=ctx)
@@ -162,7 +162,7 @@ class TestLoadPedigreePhase:
             return_value={},
         )
         api = MagicMock()
-        api.dump_data.side_effect = RuntimeError("dump error")
+        api.start_dump.side_effect = RuntimeError("dump error")
         config = _make_config(api=api, phase="pedigree")
         mocker.patch("os.path.exists", return_value=False)
         result = load_pedigree_phase(config, 0.0)
@@ -185,7 +185,7 @@ class TestLoadPedigreePhase:
         )
         api = MagicMock()
         bldn_result = make_dump_result(read_count=5, output_path="bldn.jsonl")
-        api.dump_data.side_effect = [RuntimeError("blod error"), bldn_result]
+        api.start_dump.side_effect = [RuntimeError("blod error"), bldn_result]
         read_and_save = MagicMock()
         ctx = ExecutionContext(read_and_save_data=read_and_save)
         config = _make_config(api=api, phase="pedigree", ctx=ctx)
@@ -222,7 +222,7 @@ class TestLoadMiningPhase:
             return_value={},
         )
         api = MagicMock()
-        api.dump_data.return_value = make_dump_result(read_count=0)
+        api.start_dump.return_value = make_dump_result(read_count=0)
         config = _make_config(api=api, phase="mining")
         result = load_mining_phase(config, 0.0)
         assert result is not None
@@ -243,7 +243,7 @@ class TestLoadMiningPhase:
             return_value={},
         )
         api = MagicMock()
-        api.dump_data.return_value = make_dump_result(
+        api.start_dump.return_value = make_dump_result(
             read_count=5, output_path="mining.jsonl"
         )
         read_and_save = MagicMock()
@@ -269,7 +269,7 @@ class TestLoadMiningPhase:
             return_value={},
         )
         api = MagicMock()
-        api.dump_data.side_effect = RuntimeError("dump error")
+        api.start_dump.side_effect = RuntimeError("dump error")
         config = _make_config(api=api, phase="mining")
         mocker.patch("os.path.exists", return_value=False)
         result = load_mining_phase(config, 0.0)

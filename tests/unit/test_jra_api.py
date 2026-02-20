@@ -236,14 +236,23 @@ def test_dump_data_multi_dump(mocker: MockerFixture) -> None:
     from jvstable.infra.jra_api import JRAVanAPI
 
     init_resp = {"type": "init", "ok": True, "return_code": 0}
-    dump_resp = {
+    ack_resp = {
+        "type": "ack",
         "ok": True,
         "return_code": 0,
         "read_count": 100,
         "download_count": 5,
         "timestamp": "20260210120000",
     }
-    fake_proc = _make_dump_fake([init_resp, dump_resp])
+    done_resp = {
+        "type": "done",
+        "ok": True,
+        "return_code": 0,
+        "read_count": 100,
+        "download_count": 5,
+        "timestamp": "20260210120000",
+    }
+    fake_proc = _make_dump_fake([init_resp, ack_resp, done_resp])
 
     mocker.patch("jvstable.infra.jra_api._find_bridge_exe", return_value="fake.exe")
     api = JRAVanAPI(app_id="TEST")
@@ -287,9 +296,9 @@ def test_dump_data_process_crash(mocker: MockerFixture) -> None:
     """multi-dump プロセスがダンプ中にクラッシュした場合に RuntimeError を送出する."""
     from jvstable.infra.jra_api import JRAVanAPI
 
-    # init は成功するが、dump レスポンスは空（プロセスクラッシュ）
+    # init は成功するが、ack レスポンスは空（プロセスクラッシュ）
     init_resp = {"type": "init", "ok": True, "return_code": 0}
-    fake_proc = _make_dump_fake([init_resp])  # dump レスポンスなし
+    fake_proc = _make_dump_fake([init_resp])  # ack レスポンスなし
 
     mocker.patch("jvstable.infra.jra_api._find_bridge_exe", return_value="fake.exe")
     api = JRAVanAPI(app_id="TEST")
@@ -309,21 +318,41 @@ def test_dump_data_reuses_process(mocker: MockerFixture) -> None:
     from jvstable.infra.jra_api import JRAVanAPI
 
     init_resp = {"type": "init", "ok": True, "return_code": 0}
-    dump_resp_1 = {
+    ack_resp_1 = {
+        "type": "ack",
         "ok": True,
         "return_code": 0,
         "read_count": 50,
         "download_count": 0,
         "timestamp": "20260210120000",
     }
-    dump_resp_2 = {
+    done_resp_1 = {
+        "type": "done",
+        "ok": True,
+        "return_code": 0,
+        "read_count": 50,
+        "download_count": 0,
+        "timestamp": "20260210120000",
+    }
+    ack_resp_2 = {
+        "type": "ack",
         "ok": True,
         "return_code": 0,
         "read_count": 30,
         "download_count": 0,
         "timestamp": "20260210130000",
     }
-    fake_proc = _make_dump_fake([init_resp, dump_resp_1, dump_resp_2])
+    done_resp_2 = {
+        "type": "done",
+        "ok": True,
+        "return_code": 0,
+        "read_count": 30,
+        "download_count": 0,
+        "timestamp": "20260210130000",
+    }
+    fake_proc = _make_dump_fake(
+        [init_resp, ack_resp_1, done_resp_1, ack_resp_2, done_resp_2]
+    )
 
     mocker.patch("jvstable.infra.jra_api._find_bridge_exe", return_value="fake.exe")
     api = JRAVanAPI(app_id="TEST")

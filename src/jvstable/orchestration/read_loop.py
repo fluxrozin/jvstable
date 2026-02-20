@@ -6,7 +6,6 @@ data_loader から抽出した読み取りループ処理。
 from __future__ import annotations
 
 import gc
-import logging
 import time
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, Callable, Optional
@@ -26,6 +25,7 @@ from jvstable.orchestration.metrics import (
     format_elapsed,
     log_bottleneck_summary,
     log_phase_completion,
+    log_phase_completion_banner,
     log_processing_summary,
 )
 from jvstable.orchestration.phases import PhaseContext
@@ -45,12 +45,41 @@ if TYPE_CHECKING:
 
     from jvstable.core.models import ReadAndSaveOptions
 
-logger = logging.getLogger(__name__)
+import structlog
+
+logger = structlog.get_logger(__name__)
 
 
 # ──────────────────────────────────────────────────
-#  ファイル進捗ログ
+#  ファイル進捗ログ（スロットリング付き）
 # ──────────────────────────────────────────────────
+
+_PROGRESS_INTERVAL_SEC = 60.0
+_PROGRESS_MILESTONES = frozenset({25, 50, 75, 100})
+
+
+def _should_log_progress(
+    reading_count: int,
+    readcount: int,
+    last_progress_log_at: float,
+    now: float,
+) -> bool:
+    """コンソールに進捗 INFO を出すかどうかを判定する.
+
+    以下のいずれかに該当する場合に True を返す:
+    - 前回ログから ``_PROGRESS_INTERVAL_SEC`` 秒以上経過した
+    - ファイル進捗率がマイルストーン（10%, 25%, 50%, 75%, 90%, 100%）に到達した
+    - 最終ファイルの処理が完了した
+    """
+    if (now - last_progress_log_at) >= _PROGRESS_INTERVAL_SEC:
+        return True
+    if readcount > 0:
+        pct = int(100 * reading_count / readcount)
+        if pct in _PROGRESS_MILESTONES:
+            return True
+    if reading_count >= readcount:
+        return True
+    return False
 
 
 def log_file_progress(
@@ -61,12 +90,17 @@ def log_file_progress(
     elapsed_file: float,
     read_elapsed_file: float,
     phase_started_at: float,
-    total_record_count: Optional[int] = None,
-    filename: Optional[str] = None,
+    total_record_count: int | None = None,
+    filename: str | None = None,
     is_final: bool = False,
-    prev_record_count: Optional[int] = None,
-) -> None:
+    prev_record_count: int | None = None,
+    *,
+    last_progress_log_at: float = 0.0,
+) -> float:
     """ファイル切替時または最終ファイルの進捗ログを出力する.
+
+    コンソール（INFO）には時間 / マイルストーン間引きで出力し、
+    ファイルごとの詳細は DEBUG に記録する。
 
     Args:
         phase: 処理フェーズ
@@ -80,65 +114,67 @@ def log_file_progress(
         filename: ファイル名（指定時のみ）
         is_final: 最終ファイルかどうか
         prev_record_count: 前回の処理済みレコード数（増分がない場合は進捗ログをスキップ）
+        last_progress_log_at: 前回 INFO ログを出した monotonic 時刻
+
+    Returns:
+        更新後の last_progress_log_at（呼び出し元で保持すること）
     """
     if is_final and elapsed_file < 0.01:
-        return
+        return last_progress_log_at
 
     parse_plus_db_elapsed = max(0.0, elapsed_file - read_elapsed_file)
 
     if is_final:
         logger.debug(
-            "(phase=%s) 最終ファイル: %s, 累計 %s レコード",
-            phase,
-            format_elapsed(elapsed_file),
-            record_count,
+            "最終ファイル",
+            phase=phase,
+            elapsed=format_elapsed(elapsed_file),
+            records=record_count,
         )
-        return
+        return last_progress_log_at
 
     if prev_record_count is not None and record_count == prev_record_count:
         if filename:
             logger.debug(
-                "(phase=%s) %s/%s %s (対象レコードなし, %s)",
-                phase,
-                reading_count,
-                readcount,
-                filename,
-                format_elapsed(elapsed_file),
+                "スキップ(対象なし)",
+                phase=phase,
+                file=f"{reading_count}/{readcount}",
+                name=filename,
+                elapsed=format_elapsed(elapsed_file),
             )
-        return
+        return last_progress_log_at
 
     logger.debug(
-        "(phase=%s) %s/%s %s: %s (読取 %s, パース+DB %s)",
-        phase,
-        reading_count,
-        readcount,
-        filename or "?",
-        format_elapsed(elapsed_file),
-        format_elapsed(read_elapsed_file),
-        format_elapsed(parse_plus_db_elapsed),
+        "ファイル処理",
+        phase=phase,
+        file=f"{reading_count}/{readcount}",
+        name=filename or "?",
+        elapsed=format_elapsed(elapsed_file),
+        read=format_elapsed(read_elapsed_file),
+        parse_db=format_elapsed(parse_plus_db_elapsed),
     )
 
-    elapsed_sec = time.monotonic() - phase_started_at
+    now = time.monotonic()
+    if not _should_log_progress(reading_count, readcount, last_progress_log_at, now):
+        return last_progress_log_at
+
+    elapsed_sec = now - phase_started_at
     rate_per_sec = record_count / elapsed_sec if elapsed_sec > 0 else 0.0
-    if total_record_count is not None:
-        logger.info(
-            "(phase=%s) 進捗: %s/%s ファイル, %s/%s レコード (%.1f 件/秒)",
-            phase,
-            reading_count,
-            readcount,
-            record_count,
-            total_record_count,
-            rate_per_sec,
-        )
-    else:
-        logger.info(
-            "(phase=%s) 進捗: %s/%s ファイル, %s レコード処理済み (%.1f 件/秒)",
-            phase,
-            reading_count,
-            readcount,
-            record_count,
-            rate_per_sec,
-        )
+    records_str = (
+        f"{record_count}/{total_record_count}"
+        if total_record_count is not None
+        else str(record_count)
+    )
+    pct = int(100 * reading_count / readcount) if readcount > 0 else 0
+    logger.info(
+        "ロード進捗",
+        phase=phase,
+        progress=f"{pct}%",
+        files=f"{reading_count}/{readcount}",
+        records=records_str,
+        rate=f"{rate_per_sec:.1f}/s",
+    )
+    return now
 
 
 # ──────────────────────────────────────────────────
@@ -171,16 +207,10 @@ def skip_to_resume_point(
         elif ret_skip == -3:
             time.sleep(0.5)
         elif ret_skip == 0:
-            logger.warning(
-                "レジューム: EOF に達したためスキップを打ち切り(%s ファイルまで)",
-                reading_count,
-            )
+            logger.warning("レジューム: EOF 到達", skipped_files=reading_count)
             break
 
-    logger.info(
-        "レジューム: ファイル %s までスキップ済み。ここから処理を開始します。",
-        reading_count + 1,
-    )
+    logger.info("レジューム: スキップ完了", resume_from=reading_count + 1)
     return reading_count
 
 
@@ -215,26 +245,17 @@ def _log_empty_stream_diagnostics(
 
     if raw_records_from_stream == 0:
         logger.warning(
-            "ストリームからレコードが1件も返っていません(JV-Link が空のファイルを返した可能性)。"
-            "指定期間: %s ～ %s",
-            start_date,
-            end_date,
+            "ストリーム空(JV-Link が空ファイルを返した可能性)",
+            period=f"{start_date}～{end_date}",
         )
     elif record_count == 0:
         spec_summary = dict(sorted(raw_record_count_by_spec.items()))
-        if spec_summary:
-            detail = "ストリーム内のレコード種別: %s" % (spec_summary,)
-        else:
-            detail = "ストリーム内の先頭2バイト別(パース未実施/失敗): %s" % (
-                dict(sorted(raw_record_count_by_head.items())),
-            )
+        detail = spec_summary or dict(sorted(raw_record_count_by_head.items()))
         logger.warning(
-            "ストリームから %s 件のレコードを受信しましたが、対象期間(%s ～ %s)に含まれるレースが0件でした。"
-            "レース日が指定範囲外か、レコード種別が対象外の可能性があります。%s",
-            raw_records_from_stream,
-            start_date,
-            end_date,
-            detail,
+            "対象レコード0件",
+            raw_count=raw_records_from_stream,
+            period=f"{start_date}～{end_date}",
+            specs=detail,
         )
 
 
@@ -277,14 +298,15 @@ def run_read_loop(
 
     phase_started_at = time.monotonic()
     last_file_at = phase_started_at
+    last_progress_log_at = phase_started_at
     read_elapsed_file = 0.0
     read_total_phase = 0.0
     dataspec_label = current_dataspec or "(不明)"
     logger.info(
-        "読み込み・処理開始: データ種別=%s, phase=%s, 予定ファイル数=%s",
-        dataspec_label,
-        phase,
-        readcount,
+        "読み込み開始",
+        dataspec=dataspec_label,
+        phase=phase,
+        files=readcount,
     )
     current_read_filename: Optional[str] = None
     last_logged_read_filename: Optional[str] = None
@@ -303,8 +325,19 @@ def run_read_loop(
     ctx.race_exists_cached = race_exists_cached
 
     # レジューム処理
+    _rbo = getattr(options, "resume_byte_offset", None)
+    resume_byte_offset: int | None = _rbo if isinstance(_rbo, int) else None
     if record_iter is None:
         reading_count = skip_to_resume_point(api, resume_from_file_index)
+    elif resume_byte_offset is not None and resume_byte_offset > 0:
+        # ダンプモード: チェックポイントからの再開
+        # reading_count はチェックポイント時点のファイルインデックスで初期化
+        reading_count = resume_from_file_index or 0
+        logger.info(
+            "ダンプモードレジューム",
+            byte_offset=resume_byte_offset,
+            file_index=reading_count,
+        )
     else:
         reading_count = 0
 
@@ -313,6 +346,7 @@ def run_read_loop(
     raw_record_count_by_spec: dict[str, int] = {}
     raw_record_count_by_head: dict[str, int] = {}
     prev_record_count_for_log = 0
+    skipped_file_count = 0
 
     # パイプラインモード判定
     is_pipelined = isinstance(record_iter, PipelinedDumpReader)
@@ -361,10 +395,8 @@ def run_read_loop(
             else:
                 _log_filename = current_read_filename or "(初回)"
                 if _log_filename != last_logged_read_filename:
-                    logger.info("JV-Link読取開始: %s", _log_filename)
+                    logger.info("JV-Link読取開始", file=_log_filename)
                     last_logged_read_filename = _log_filename
-                    for _h in logger.handlers:
-                        _h.flush()
                 t_before_get = time.monotonic()
                 rec = api.jv_read(JV_READ_BUFFER_SIZE)
                 read_elapsed_file += time.monotonic() - t_before_get
@@ -387,10 +419,9 @@ def run_read_loop(
                                 api.jv_skip()
                                 reading_count += 1
                                 logger.debug(
-                                    "JVSkip: レコード種別 %s をファイル単位でスキップ（%s/%s）",
-                                    head,
-                                    reading_count,
-                                    readcount,
+                                    "JVSkip",
+                                    spec=head,
+                                    file=f"{reading_count}/{readcount}",
                                 )
                             continue
 
@@ -430,27 +461,40 @@ def run_read_loop(
                     or ctx.payout_rows_in_file > 0
                 ):
                     logger.debug(
-                        "  1ファイル内 投入行数: odds=%s, odds_win_history=%s, payouts=%s",
-                        ctx.odds_rows_in_file,
-                        ctx.odds_win_history_rows_in_file,
-                        ctx.payout_rows_in_file,
+                        "ファイル内行数",
+                        odds=ctx.odds_rows_in_file,
+                        odds_win_history=ctx.odds_win_history_rows_in_file,
+                        payouts=ctx.payout_rows_in_file,
                     )
                 ctx.reset_file_counters()
                 reading_count += 1
                 if progress_key and progress_run_info is not None:
                     file_index_key = progress_file_index_key or "last_file_index"
-                    save_progress_run(
-                        progress_key,
-                        {
-                            **progress_run_info,
-                            file_index_key: reading_count,
-                            "last_filename": filename or "",
-                            "updated_at": datetime.now().isoformat(),
-                        },
-                    )
+                    checkpoint_info: dict[str, Any] = {
+                        **progress_run_info,
+                        file_index_key: reading_count,
+                        "last_filename": filename or "",
+                        "updated_at": datetime.now().isoformat(),
+                    }
+                    # ダンプモード: チェックポイント用バイトオフセットを保存
+                    # ストリーム固有キーを使用（例: checkpoint_byte_offset_diff）
+                    # last_file_index_diff → checkpoint_byte_offset_diff
+                    if record_iter is not None and hasattr(
+                        record_iter, "checkpoint_byte_offset"
+                    ):
+                        checkpoint_offset_key = file_index_key.replace(
+                            "last_file_index", "checkpoint_byte_offset"
+                        )
+                        checkpoint_info[checkpoint_offset_key] = (
+                            record_iter.checkpoint_byte_offset
+                        )
+                    save_progress_run(progress_key, checkpoint_info)
                 read_total_phase += read_elapsed_file
                 elapsed_file = time.monotonic() - last_file_at
-                log_file_progress(
+                file_had_records = ctx.record_count > prev_record_count_for_log
+                if not file_had_records:
+                    skipped_file_count += 1
+                last_progress_log_at = log_file_progress(
                     phase=phase,
                     reading_count=reading_count,
                     readcount=readcount,
@@ -462,6 +506,7 @@ def run_read_loop(
                     filename=filename,
                     is_final=False,
                     prev_record_count=prev_record_count_for_log,
+                    last_progress_log_at=last_progress_log_at,
                 )
                 prev_record_count_for_log = ctx.record_count
                 last_file_at = time.monotonic()
@@ -497,11 +542,18 @@ def run_read_loop(
                     progress_key=progress_key,
                     progress_run_info=progress_run_info,
                     post_eof_callback=post_eof_callback,
+                    skipped_file_count=skipped_file_count,
                 )
                 break
 
             elif return_code == -3:
                 time.sleep(0.5)
+
+            elif return_code <= -400 and return_code >= -499:
+                raise RuntimeError(
+                    f"JVRead ファイル異常 rc={return_code}"
+                    " (ダウンロードファイルのサイズ不正。再実行で復旧する可能性がある)"
+                )
 
             else:
                 raise RuntimeError(f"JVReadエラー: {return_code}")
@@ -513,13 +565,28 @@ def run_read_loop(
                 logger.exception(
                     "ストリームクローズ中に追加エラーが発生（元エラー: %s）", e
                 )
-            logger.error("データ読み込みエラー: %s", e)
+            logger.error("データ読み込みエラー", error=str(e))
             raise
 
 
 # ──────────────────────────────────────────────────
 #  EOF 処理
 # ──────────────────────────────────────────────────
+
+
+def _is_intermediate_stream(phase: str, current_dataspec: str | None) -> bool:
+    """中間ストリーム（フェーズの最終ストリームでない）かを判定する.
+
+    マルチストリームフェーズ（masters DIFF→DIFN, pedigree BLOD→BLDN,
+    stats SNAP→SNPN）の中間ストリームでは completed_at を書かない。
+    """
+    if phase == "masters" and current_dataspec != "DIFN":
+        return True
+    if phase == "pedigree" and current_dataspec != "BLDN":
+        return True
+    if phase == "stats" and current_dataspec != "SNPN":
+        return True
+    return False
 
 
 def _handle_eof(
@@ -544,23 +611,20 @@ def _handle_eof(
     progress_key: Optional[str],
     progress_run_info: Optional[dict[str, Any]],
     post_eof_callback: Optional[Callable[[], None]],
+    skipped_file_count: int = 0,
 ) -> None:
     """EOF（return_code == 0）時の完了処理を行う."""
-    # 進捗クリア
+    intermediate = _is_intermediate_stream(phase, current_dataspec)
+
+    # 進捗クリア（最終ストリーム完了時のみ）
     if progress_key:
-        if phase == "masters" and current_dataspec != "DIFN":
-            pass
-        elif phase == "pedigree" and current_dataspec != "BLDN":
-            # BLOD 完了時はクリアしない（BLDN 完了後にクリア）
+        if intermediate:
             pass
         elif phase == "races" and current_dataspec == "RACE":
             pass
         else:
             clear_progress_run(progress_key)
-            logger.info(
-                "レジューム用進捗をクリアしました(正常完了): %s",
-                progress_key,
-            )
+            logger.info("レジューム進捗クリア(正常完了)", key=progress_key)
 
     read_total_phase += read_elapsed_file
     elapsed_file = time.monotonic() - last_file_at
@@ -598,7 +662,7 @@ def _handle_eof(
     if post_eof_callback:
         post_eof_callback()
 
-    # 完了ログ
+    # 完了ログ（DEBUG: 詳細、INFO: バナー）
     phase_elapsed = time.monotonic() - phase_started_at
     log_phase_completion(
         phase,
@@ -607,6 +671,7 @@ def _handle_eof(
         ctx.record_count,
         phase_elapsed,
         total_record_count,
+        skipped_file_count=skipped_file_count,
     )
     log_bottleneck_summary(
         phase,
@@ -616,6 +681,19 @@ def _handle_eof(
         db_elapsed=ctx.db_elapsed_total,
     )
     log_processing_summary(dataspec_label, phase, ctx.record_count_by_spec)
+    log_phase_completion_banner(
+        phase,
+        dataspec_label,
+        reading_count,
+        readcount,
+        ctx.record_count,
+        phase_elapsed,
+        read_total_phase,
+        ctx.record_count_by_spec,
+        parse_elapsed=ctx.parse_elapsed_total,
+        db_elapsed=ctx.db_elapsed_total,
+        skipped_file_count=skipped_file_count,
+    )
 
     # 診断ログ
     _log_empty_stream_diagnostics(
@@ -630,13 +708,28 @@ def _handle_eof(
 
     # 監査用: ロード完了時の件数を進捗に保存
     if progress_key and progress_run_info is not None and ctx.record_count_by_spec:
-        save_progress_run(
-            progress_key,
-            {
-                **progress_run_info,
-                "record_count_by_spec": ctx.record_count_by_spec,
-                "elapsed_sec": round(phase_elapsed, 2),
-                "completed_at": datetime.now().isoformat(),
-            },
-            replace=True,
-        )
+        if intermediate:
+            # 中間ストリーム: ストリーム単位の完了情報をマージ保存
+            # completed_at は書かず、フェーズ全体の完了判定を防ぐ
+            ds_lower = (current_dataspec or "unknown").lower()
+            save_progress_run(
+                progress_key,
+                {
+                    **progress_run_info,
+                    f"record_count_by_spec_{ds_lower}": ctx.record_count_by_spec,
+                    f"stream_completed_{ds_lower}": datetime.now().isoformat(),
+                    "elapsed_sec": round(phase_elapsed, 2),
+                },
+            )
+        else:
+            # 最終ストリーム: フェーズ全体の完了をマーク
+            save_progress_run(
+                progress_key,
+                {
+                    **progress_run_info,
+                    "record_count_by_spec": ctx.record_count_by_spec,
+                    "elapsed_sec": round(phase_elapsed, 2),
+                    "completed_at": datetime.now().isoformat(),
+                },
+                replace=True,
+            )

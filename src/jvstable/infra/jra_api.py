@@ -19,9 +19,11 @@ import json
 import logging
 import os
 import platform
+import re
 import shutil
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, Tuple
 
@@ -55,11 +57,17 @@ def _find_bridge_exe() -> str:
     # プロジェクトルート（src/jvstable/infra/jra_api.py → 4 階層上）
     project_root = Path(__file__).resolve().parents[3]
 
-    # 2. 開発ビルド: jvlink-bridge/bin/Debug|Release/net*/win-x86/jvlink-bridge.exe
+    # 2. 開発ビルド: jvlink-bridge/bin/Release|Debug/net*/win-x86/jvlink-bridge.exe
+    #    publish/ サブディレクトリは除外（古い dotnet publish の残骸が混入するため）
     bin_dir = project_root / "jvlink-bridge" / "bin"
     if bin_dir.is_dir():
-        for exe in sorted(bin_dir.rglob("jvlink-bridge.exe"), reverse=True):
-            return str(exe)
+        candidates = [
+            p
+            for p in sorted(bin_dir.rglob("jvlink-bridge.exe"), reverse=True)
+            if "publish" not in p.parts
+        ]
+        if candidates:
+            return str(candidates[0])
 
     # 3. publish 済み
     publish_dir = project_root / "jvlink-bridge" / "publish"
@@ -102,6 +110,12 @@ class BridgeProcessManager:
         "Close:",  # JVClose 詳細
         "ダンプ応答送信完了",  # 応答完了（Python 側で既に記録）
     )
+    _BRIDGE_ERROR_KEYWORDS: tuple[str, ...] = (
+        "ERROR",  # C# 側で ERROR プレフィックス付きログ
+        "ファイル異常",  # JVRead -402/-403
+    )
+    _BRIDGE_PROGRESS_INTERVAL = 60.0
+    _BRIDGE_PROGRESS_RE = re.compile(r"進捗\s+(?:\d+%\s+)?(\d+)/(\d+)\s+ファイル")
 
     def __init__(self, app_id: str, bridge_exe: str) -> None:
         self._app_id = app_id
@@ -112,6 +126,7 @@ class BridgeProcessManager:
         # マルチダンプ用の persistent プロセス（遅延初期化）
         self._dump_process: Optional[subprocess.Popen[str]] = None
         self._dump_stderr_thread: Optional[threading.Thread] = None
+        self._last_bridge_progress_at: float = 0.0
 
     # --- ブリッジモード ---
 
@@ -138,6 +153,7 @@ class BridgeProcessManager:
             text=True,
             encoding="utf-8",
             bufsize=1,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
         )
 
         self._stderr_thread = threading.Thread(
@@ -276,6 +292,7 @@ class BridgeProcessManager:
             text=True,
             encoding="utf-8",
             bufsize=1,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
         )
 
         self._dump_stderr_thread = threading.Thread(
@@ -357,17 +374,34 @@ class BridgeProcessManager:
             ) from e
 
     def _read_dump_stderr_loop(self) -> None:
-        """multi-dump の stderr を継続的に読み取り、ログに転記する."""
+        """multi-dump の stderr を継続的に読み取り、ログに転記する.
+
+        C# 側の進捗ログ（「進捗 N/M ファイル」）は時間ベースで間引き、
+        通常は debug、一定間隔超過時と最終ファイル到達時のみ info で出力する。
+        """
         if self._dump_process is None or self._dump_process.stderr is None:
             return
+        self._last_bridge_progress_at = 0.0
         try:
             for line in self._dump_process.stderr:
-                if line:
-                    msg = line.rstrip()
-                    if any(kw in msg for kw in self._BRIDGE_DEBUG_KEYWORDS):
-                        logger.debug("jvlink-bridge: %s", msg)
-                    else:
+                if not line:
+                    continue
+                msg = line.rstrip()
+                if any(kw in msg for kw in self._BRIDGE_ERROR_KEYWORDS):
+                    logger.error("jvlink-bridge: %s", msg)
+                elif any(kw in msg for kw in self._BRIDGE_DEBUG_KEYWORDS):
+                    logger.debug("jvlink-bridge: %s", msg)
+                elif (pm := self._BRIDGE_PROGRESS_RE.search(msg)) is not None:
+                    now = time.monotonic()
+                    is_last = pm.group(1) == pm.group(2)
+                    elapsed = now - self._last_bridge_progress_at
+                    if is_last or elapsed >= self._BRIDGE_PROGRESS_INTERVAL:
                         logger.info("jvlink-bridge: %s", msg)
+                        self._last_bridge_progress_at = now
+                    else:
+                        logger.debug("jvlink-bridge: %s", msg)
+                else:
+                    logger.info("jvlink-bridge: %s", msg)
         except (ValueError, OSError):
             pass
 
@@ -378,6 +412,7 @@ class BridgeProcessManager:
         if self._dump_process is None:
             return
         if self._dump_process.poll() is not None:
+            self._drain_and_join_dump_stderr()
             self._dump_process = None
             return
         try:
@@ -391,7 +426,33 @@ class BridgeProcessManager:
                 self._dump_process.wait(timeout=3)
             except Exception:
                 pass
+        # プロセス終了後、パイプ残行を stderr スレッドが読み切るまで待つ。
+        # wait() 直後はパイプバッファにデータが残っている場合があるため、
+        # スレッドに読み取り時間を与える。
+        self._drain_and_join_dump_stderr()
         self._dump_process = None
+
+    def _drain_and_join_dump_stderr(self) -> None:
+        """stderr スレッドの完了を待つ。未読データがあれば直接読み取る."""
+        thread = self._dump_stderr_thread
+        if thread is None:
+            return
+        thread.join(timeout=3)
+        if thread.is_alive():
+            # スレッドがまだ動いている場合はさらに待つ
+            thread.join(timeout=5)
+        self._dump_stderr_thread = None
+        # スレッドが終了しても読み残しがある場合に備え、パイプを直接ドレインする
+        if self._dump_process is not None and self._dump_process.stderr is not None:
+            try:
+                remaining = self._dump_process.stderr.read()
+                if remaining:
+                    for line in remaining.splitlines():
+                        line = line.strip()
+                        if line:
+                            logger.info("jvlink-bridge: %s", line)
+            except (ValueError, OSError):
+                pass
 
     def cleanup(self) -> None:
         """子プロセス（ブリッジ + multi-dump）を安全に終了する."""
@@ -502,6 +563,7 @@ class JRAVanAPI:
             text=True,
             encoding="utf-8",
             bufsize=1,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
         )
 
         stderr_thread = threading.Thread(
@@ -552,6 +614,7 @@ class JRAVanAPI:
             text=True,
             encoding="utf-8",
             bufsize=1,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
         )
 
         dump_stderr_thread = threading.Thread(
@@ -631,9 +694,29 @@ class JRAVanAPI:
         """multi-dump プロセスを終了する（BridgeProcessManager に委譲）."""
         self._pm.cleanup_dump_process()
 
+    def cleanup_dump_process(self) -> None:
+        """multi-dump プロセスを安全に終了する（パブリック API）."""
+        self._cleanup_dump_process()
+
+    def ensure_jvlink_ready(self) -> None:
+        """multi-dump プロセスを事前起動し、JVInit を完了させる.
+
+        レジュームモードでも JV-Link のダイアログ（認証・更新通知等）が
+        フェーズ処理開始前に表示されることを保証する。
+        """
+        self._ensure_dump_process()
+
     # --- API メソッド ---
 
-    def dump_data(
+    @property
+    def dump_process_pid(self) -> int | None:
+        """multi-dump プロセスの PID を返す（tail-f 読取時の死活監視用）."""
+        proc = self._pm._dump_process
+        if proc is not None and proc.poll() is None:
+            return proc.pid
+        return None
+
+    def start_dump(
         self,
         dataspec: str,
         fromtime: str,
@@ -641,26 +724,31 @@ class JRAVanAPI:
         output_path: str,
         buffer_size: int = 110000,
     ) -> "DumpResult":
-        """JV-Link データをダンプファイルに一括書き出す.
+        """ダンプリクエストを送信し、早期応答（ack）で即座に DumpResult を返す.
 
-        persistent な multi-dump プロセスにダンプリクエストを送信する。
+        C# 側は ack 送信後も JSONL ファイルへの書き出しを継続する。
+        呼び出し側は戻り値の ``read_count > 0`` の場合、JSONL の tail-f 読取を
+        開始し、読取完了後に ``wait_dump_completion()`` で完了応答を回収すること。
+
+        ``read_count == 0`` または ``return_code != 0`` の場合は完了応答も
+        内部で消費済みのため、``wait_dump_completion()`` の呼び出しは不要である。
 
         Args:
             dataspec: データ種別ID（RACE, DIFF, DIFN, MING, BLDN, COMM 等）
             fromtime: 読み出し開始ポイント時刻（YYYYMMDDhhmmss 形式）
-            option: JV-Link オプション（1=通常, 2=今週, 3=セットアップ, 4=ダイアログ無しセットアップ）
+            option: JV-Link オプション
             output_path: 出力 JSONL ファイルのパス
-            buffer_size: JVRead バッファサイズ（デフォルト: 110000）
+            buffer_size: JVRead バッファサイズ
 
         Returns:
-            DumpResult: ダンプ結果のメタデータ
+            DumpResult: JVOpen の結果（read_count=0 の場合は「データなし」）
 
         Raises:
-            RuntimeError: ダンプ処理が失敗した場合
+            RuntimeError: 通信エラーまたは JVOpen エラー
         """
         from jvstable.infra.dump_reader import DumpResult
 
-        self._pm.ensure_dump_process()
+        self._ensure_dump_process()
 
         request = {
             "cmd": "dump",
@@ -678,19 +766,165 @@ class JRAVanAPI:
             option,
         )
 
-        resp = self._pm.send_dump_request(request)
+        # リクエスト送信
+        assert self._dump_process is not None
+        assert self._dump_process.stdin is not None
+        assert self._dump_process.stdout is not None
 
-        if not resp.get("ok"):
-            error = resp.get("error", "不明なエラー")
-            raise RuntimeError(f"multi-dump ダンプエラー: {error}")
+        line = json.dumps(request, ensure_ascii=False) + "\n"
+        try:
+            self._dump_process.stdin.write(line)
+            self._dump_process.stdin.flush()
+        except (BrokenPipeError, OSError) as e:
+            self._pm._dump_process = None
+            raise RuntimeError(f"multi-dump プロセスへの書き込みに失敗: {e}") from e
+
+        # 早期応答（ack）を読み取る
+        ack_line = self._dump_process.stdout.readline()
+        if not ack_line:
+            self._pm._dump_process = None
+            raise RuntimeError(
+                "multi-dump プロセスが予期せず終了しました（ack 応答なし）。"
+            )
+        try:
+            ack = json.loads(ack_line)
+        except json.JSONDecodeError as e:
+            raise RuntimeError(
+                f"multi-dump ack 応答のパースに失敗: {ack_line!r}"
+            ) from e
+
+        if ack.get("type") != "ack":
+            raise RuntimeError(
+                f"multi-dump: ack 応答を期待したが type={ack.get('type')!r} を受信"
+            )
 
         result = DumpResult(
-            return_code=resp.get("return_code", -1),
-            read_count=resp.get("read_count", 0),
-            download_count=resp.get("download_count", 0),
-            timestamp=resp.get("timestamp", ""),
+            return_code=ack.get("return_code", -1),
+            read_count=ack.get("read_count", 0),
+            download_count=ack.get("download_count", 0),
+            timestamp=ack.get("timestamp", ""),
             output_path=output_path,
         )
+
+        if not ack.get("ok"):
+            # ack.ok=false: C# は即座に done も送信するため、ここで消費する
+            self._consume_done_response()
+            logger.info(
+                "multi-dump ack: データなしまたはエラー: dataspec=%s, rc=%s, read_count=%s",
+                dataspec,
+                result.return_code,
+                result.read_count,
+            )
+            return result
+
+        logger.info(
+            "multi-dump ack 受信（書出し中）: dataspec=%s, read_count=%s, download_count=%s",
+            dataspec,
+            result.read_count,
+            result.download_count,
+        )
+        return result
+
+    def wait_dump_completion(self) -> dict[str, Any]:
+        """C# の完了応答（done）を読み取る.
+
+        ``start_dump()`` が ``read_count > 0`` の DumpResult を返した場合にのみ
+        呼び出すこと。JSONL の tail-f 読取が完了した後に呼ぶ。
+
+        Returns:
+            完了応答の辞書（type="done", ok, return_code, read_count 等）
+
+        Raises:
+            RuntimeError: 通信エラーまたはパースエラー
+        """
+        return self._consume_done_response()
+
+    def _consume_done_response(self) -> dict[str, Any]:
+        """stdout から done 応答を1行読み取って返す.
+
+        プロセスが既に終了している場合は例外を投げずに合成応答を返す
+        （Ctrl+C 等による正常中断を許容するため）。
+        """
+        if self._dump_process is None or self._dump_process.poll() is not None:
+            logger.debug("multi-dump プロセスが既に終了している（done 応答スキップ）")
+            return {"type": "done", "ok": False, "error": "プロセスが既に終了している"}
+
+        assert self._dump_process.stdout is not None
+
+        done_line = self._dump_process.stdout.readline()
+        if not done_line:
+            self._pm._dump_process = None
+            logger.debug("multi-dump プロセスが予期せず終了（done 応答なし）")
+            return {"type": "done", "ok": False, "error": "プロセスが予期せず終了"}
+        try:
+            done = json.loads(done_line)
+        except json.JSONDecodeError as e:
+            raise RuntimeError(
+                f"multi-dump done 応答のパースに失敗: {done_line!r}"
+            ) from e
+
+        if done.get("type") != "done":
+            logger.warning(
+                "multi-dump: done 応答を期待したが type=%s を受信",
+                done.get("type"),
+            )
+
+        if not done.get("ok"):
+            error = done.get("error", "")
+            if error:
+                logger.warning("multi-dump done エラー: %s", error)
+
+        logger.debug(
+            "multi-dump done 受信: ok=%s, read_count=%s",
+            done.get("ok"),
+            done.get("read_count"),
+        )
+        return done
+
+    def dump_data(
+        self,
+        dataspec: str,
+        fromtime: str,
+        option: int,
+        output_path: str,
+        buffer_size: int = 110000,
+    ) -> "DumpResult":
+        """JV-Link データをダンプファイルに一括書き出す（同期版）.
+
+        ``start_dump()`` + ``wait_dump_completion()`` を順次呼び出す
+        後方互換ラッパー。ダンプが完全に完了してから DumpResult を返す。
+
+        並列パイプラインでは ``start_dump()`` と ``wait_dump_completion()`` を
+        個別に呼び出すこと。
+
+        Args:
+            dataspec: データ種別ID
+            fromtime: 読み出し開始ポイント時刻
+            option: JV-Link オプション
+            output_path: 出力 JSONL ファイルのパス
+            buffer_size: JVRead バッファサイズ
+
+        Returns:
+            DumpResult: ダンプ結果のメタデータ
+
+        Raises:
+            RuntimeError: ダンプ処理が失敗した場合
+        """
+        result = self.start_dump(
+            dataspec=dataspec,
+            fromtime=fromtime,
+            option=option,
+            output_path=output_path,
+            buffer_size=buffer_size,
+        )
+
+        # ack.ok=true の場合のみ done を待つ（false の場合は start_dump 内で消費済み）
+        if result.return_code == 0 and result.read_count > 0:
+            done = self.wait_dump_completion()
+            if not done.get("ok"):
+                error = done.get("error", "不明なエラー")
+                raise RuntimeError(f"multi-dump ダンプエラー: {error}")
+
         logger.info(
             "multi-dump 完了: dataspec=%s, return_code=%s, read_count=%s",
             dataspec,

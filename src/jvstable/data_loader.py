@@ -1,6 +1,6 @@
 """データ取得・加工・保存のメインモジュール."""
 
-import logging
+import structlog
 import threading
 import time
 from datetime import date, timedelta, timezone
@@ -20,7 +20,9 @@ from jvstable.infra.database import (
 from jvstable.infra.dump_manager import (
     cleanup_dump,
     dump_with_retry,
+    is_dump_loaded,
     make_dump_path,
+    mark_dump_loaded,
 )
 from jvstable.infra.dump_reader import (
     DumpFileIterator,
@@ -59,7 +61,7 @@ from jvstable.parsers import parse_record
 
 # ルートロガーの設定は cli で行う。ここでは basicConfig を呼ばない（
 # cli がターミナル=INFO・ファイル=DEBUG に振り分けるため、ルートは DEBUG にしておく必要がある）
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class DataLoader:
@@ -255,44 +257,22 @@ class DataLoader:
             use_setup_for_race=use_setup_for_race,
         )
 
-        # 取得対象の説明（ログ用）
-        if phase == "masters":
-            target_desc = "データ種別 DIFF→DIFN, レコード種別 UM/KS/CH/BN/BR → horses/jockeys/trainers/owners/breeders"
-        elif phase == "races":
-            target_desc = None  # 取得対象は2行で出力する
-        elif phase == "stats":
-            target_desc = "データ種別 SNAP→SNPN, レコード種別 CK → race_entry_stats"
-        elif phase == "mining":
-            target_desc = "データ種別 MING, レコード種別 DM/TM → dm_mining_predictions/tm_mining_predictions"
-        elif phase == "pedigree":
-            target_desc = "データ種別 BLDN, レコード種別 HN → breeding_horses"
-        else:
-            target_desc = (
-                "データ種別 RACE, レコード種別 O1～O4/HR/H1/H6 等 → odds/payouts"
-            )
         option_label = {
-            4: "4(セットアップ)",
-            1: "1(通常)",
+            4: "セットアップ",
+            1: "通常(増分)",
         }.get(config.option, str(config.option))
         logger.info(
-            "データ取得開始: %s ～ %s (phase=%s, option=%s)",
-            config.start_date,
-            config.end_date,
-            phase,
-            option_label,
+            "データ取得開始",
+            phase=phase,
+            start=str(config.start_date),
+            end=str(config.end_date),
+            option=option_label,
         )
         if not self._phase_order_logged:
             logger.info(
                 "推奨フェーズ実行順序: masters → pedigree → races → stats → odds → mining"
             )
             self._phase_order_logged = True
-        if phase in ("masters", "stats", "odds", "mining", "pedigree"):
-            logger.info("取得対象: %s", target_desc)
-        elif phase == "races":
-            logger.info(
-                "取得対象: データ種別 RACE（RA/SE/CS/HC/WC）→ races/race_entries/courses/training_records"
-            )
-            logger.info("  続けて COMM/SLOP/WOOD/YSCH → courses/training_records/races")
 
         dump_path: Optional[str] = None
         try:
@@ -309,7 +289,7 @@ class DataLoader:
             progress_key = get_progress_key(
                 config.start_date, config.end_date, phase, config.use_setup
             )
-            dump_path, dump_result = self._get_or_create_dump(
+            dump_path, dump_result, is_live = self._get_or_create_dump(
                 progress_key=progress_key,
                 dump_label=f"RACE_{phase}",
                 dataspec="RACE",
@@ -324,13 +304,13 @@ class DataLoader:
             if return_code != 0 or readcount == 0:
                 if return_code != 0:
                     logger.warning(
-                        "JVOpenエラー: return_code=%s, readcount=%s (phase=%s)",
-                        return_code,
-                        readcount,
-                        phase,
+                        "JVOpenエラー",
+                        return_code=return_code,
+                        readcount=readcount,
+                        phase=phase,
                     )
                 else:
-                    logger.info("該当するデータがありません(phase=%s)", phase)
+                    logger.info("該当データなし", phase=phase)
                 self._cleanup_dump(dump_path)
                 elapsed = time.monotonic() - started_at
                 return _emit_phase_metrics(
@@ -343,6 +323,9 @@ class DataLoader:
 
             # dump_file を LoadConfig に保存（phase loaders が参照する）
             config.dump_file = dump_path
+            # is_live=True の場合、C# が書き込み中のため tail-f で並列読み取り
+            config.tail_mode = is_live
+            config.writer_pid = self.api.dump_process_pid if is_live else None
 
             if phase == "races":
                 result = load_races_phase(
@@ -370,13 +353,17 @@ class DataLoader:
                 )
                 result = None
 
-            # 成功 → ダンプファイルを削除
-            self._cleanup_dump(dump_path)
+            # エラー時はダンプファイルを保持（レジュームで再利用するため）
+            if result and result.get("has_read_error"):
+                logger.warning("エラーのためダンプ保持(レジューム用)", file=dump_path)
+            else:
+                mark_dump_loaded(dump_path)
+                self._cleanup_dump(dump_path)
             return result
 
         except Exception as e:
             # エラー時はダンプファイルを保持（レジュームで再利用するため）
-            logger.error(f"データ取得に失敗: {e}")
+            logger.error("データ取得に失敗", error=str(e))
             raise
 
     # ──────────────────────────────────────────────────
@@ -392,38 +379,55 @@ class DataLoader:
         fromtime: str,
         option: int,
         dump_file_key: str = "dump_file",
-    ) -> tuple[str, DumpResult]:
+    ) -> tuple[str, DumpResult, bool]:
         """既存ダンプファイルの再利用を試み、なければ新規ダンプを作成する.
 
         レジューム時にダンプ済みファイルが残っていれば再利用し、
         JV-Link からの再ダンプをスキップする。
+        .loaded サイドカーが存在する場合はロード済みと判定し、
+        ダンプファイルを削除してから新規ダンプを作成する。
+
+        Returns:
+            (dump_path, dump_result, is_live) — is_live=True の場合、
+            C# が JSONL に書き込み中であり、read 完了後に
+            wait_dump_completion() の呼び出しが必要である。
         """
         progress_data = load_progress().get(progress_key, {})
         existing_dump = progress_data.get(dump_file_key)
 
         if existing_dump and is_dump_complete(existing_dump):
-            logger.info(
-                "前回のダンプファイルを再利用: %s (dataspec=%s)",
-                existing_dump,
-                dataspec,
-            )
-            return existing_dump, result_from_dump_file(existing_dump)
+            if is_dump_loaded(existing_dump):
+                logger.info(
+                    "前回ダンプ ロード済み→削除して新規ダンプ",
+                    dataspec=dataspec,
+                )
+                self._cleanup_dump(existing_dump)
+            else:
+                logger.info("前回ダンプ再利用", dataspec=dataspec, file=existing_dump)
+                return existing_dump, result_from_dump_file(existing_dump), False
 
         # 既存ファイルが不完全な場合は削除
         if existing_dump:
             self._cleanup_dump(existing_dump)
 
-        # 新規ダンプ
+        # 新規ダンプ（start_dump で即座に ack を取得し、C# の書き込みと並列で読み取る）
         dump_path = self._make_dump_path(dump_label)
-        dump_result = self._dump_with_retry(
-            dataspec=dataspec,
-            fromtime=fromtime,
-            option=option,
-            output_path=dump_path,
+        from jvstable.core.retry import with_retry
+
+        dump_result = with_retry(
+            lambda: self.api.start_dump(
+                dataspec=dataspec,
+                fromtime=fromtime,
+                option=option,
+                output_path=dump_path,
+            ),
+            should_retry=lambda r: r.return_code < -2,
+            delays=(1.0, 2.0, 4.0),
         )
         # ダンプ成功 → パスを進捗に保存（レジュームで再利用可能にする）
         save_progress_run(progress_key, {dump_file_key: dump_path})
-        return dump_path, dump_result
+        is_live = dump_result.return_code == 0 and dump_result.read_count > 0
+        return dump_path, dump_result, is_live
 
     @staticmethod
     def _make_dump_path(label: str) -> str:
@@ -477,10 +481,10 @@ class DataLoader:
 
         try:
             logger.info(
-                "(phase=races) 取得開始: データ種別=%s, レコード種別=%s → 保存先=%s",
-                dataspec,
-                record_spec,
-                save_target,
+                "補助ストリーム取得開始",
+                dataspec=dataspec,
+                record_spec=record_spec,
+                save_target=save_target,
             )
 
             # ダンプモード: C# が一括で読み取り → JSONL
@@ -493,18 +497,23 @@ class DataLoader:
             )
 
             if dump_result.return_code != 0 or dump_result.read_count == 0:
-                logger.info(
-                    "(phase=races) 該当するデータがありません(データ種別=%s, return_code=%s)",
-                    dataspec,
-                    dump_result.return_code,
-                )
+                logger.info("該当データなし", dataspec=dataspec)
                 return 0
 
-            logger.info(
-                "(phase=races) 読み込み・処理開始: データ種別=%s, ファイル数=%s",
-                dataspec,
-                dump_result.read_count,
+            buf_target = (
+                "TrainingBuffer"
+                if use_training_batch
+                else ("CoursesBuffer" if use_courses_batch else "direct")
             )
+            logger.info(
+                f"{record_spec} 読み込み開始: パース → {buf_target} に蓄積 → 一括保存",
+                dataspec=dataspec,
+                files=dump_result.read_count,
+            )
+
+            _AUX_PROGRESS_INTERVAL = 60.0
+            started_at = time.monotonic()
+            last_progress_at = started_at
 
             # バッファクラスを使用（TrainingBuffer / CoursesBuffer）
             training_buf: Optional[TrainingBuffer] = None
@@ -529,6 +538,18 @@ class DataLoader:
                             elif use_courses_batch and courses_buf is not None:
                                 courses_buf.add(parsed)
                                 count += 1
+                            now = time.monotonic()
+                            if now - last_progress_at >= _AUX_PROGRESS_INTERVAL:
+                                elapsed = now - started_at
+                                rate = count / elapsed if elapsed > 0 else 0
+                                logger.info(
+                                    f"{record_spec} 処理中",
+                                    dataspec=dataspec,
+                                    processed=f"{count:,}",
+                                    elapsed=_format_elapsed(elapsed),
+                                    rate=f"{rate:,.0f}/s",
+                                )
+                                last_progress_at = now
                         del parsed
             finally:
                 if training_buf is not None:
@@ -541,20 +562,23 @@ class DataLoader:
                         courses_buf.close()
                     except Exception:
                         pass
+            elapsed = time.monotonic() - started_at
+            rate = count / elapsed if elapsed > 0 else 0
             logger.info(
-                "(phase=races) 保存完了: データ種別=%s, レコード種別=%s → %s, %s件",
-                dataspec,
-                record_spec,
-                save_target,
-                count,
+                "補助ストリーム保存完了",
+                dataspec=dataspec,
+                record_spec=record_spec,
+                save_target=save_target,
+                count=f"{count:,}",
+                elapsed=_format_elapsed(elapsed),
+                rate=f"{rate:,.0f}/s",
             )
         except Exception as e:
             logger.warning(
-                "(phase=races) 取得・保存エラー: データ種別=%s, レコード種別=%s → %s: %s",
-                dataspec,
-                record_spec,
-                save_target,
-                e,
+                "補助ストリーム取得・保存エラー",
+                dataspec=dataspec,
+                record_spec=record_spec,
+                error=str(e),
             )
         finally:
             self._cleanup_dump(dump_path)
@@ -616,7 +640,10 @@ class DataLoader:
         dump_path: Optional[str] = None
         try:
             logger.info(
-                "(phase=races) 取得開始: データ種別=YSCH, レコード種別=YS → 保存先=races"
+                "補助ストリーム取得開始",
+                dataspec="YSCH",
+                record_spec="YS",
+                save_target="races",
             )
 
             dump_path = self._make_dump_path("YSCH_YS")
@@ -628,17 +655,18 @@ class DataLoader:
             )
 
             if dump_result.return_code != 0 or dump_result.read_count == 0:
-                logger.info(
-                    "(phase=races) 該当するデータがありません(データ種別=YSCH, return_code=%s)",
-                    dump_result.return_code,
-                )
+                logger.info("該当データなし", dataspec="YSCH")
                 return 0
 
             logger.info(
-                "(phase=races) 読み込み・処理開始: データ種別=YSCH, ファイル数=%s",
-                dump_result.read_count,
+                f"YS 読み込み開始: パース → apply_ys_schedule で races を UPDATE, {_YS_COMMIT_INTERVAL}件毎コミット",
+                dataspec="YSCH",
+                files=dump_result.read_count,
             )
 
+            _YS_PROGRESS_INTERVAL = 60.0
+            started_at = time.monotonic()
+            last_progress_at = started_at
             conn = self.engine.connect()
             trans = conn.begin()
             tune_etl_session(conn)
@@ -657,6 +685,17 @@ class DataLoader:
                             if count % _YS_COMMIT_INTERVAL == 0:
                                 trans.commit()
                                 trans = conn.begin()
+                                now = time.monotonic()
+                                if now - last_progress_at >= _YS_PROGRESS_INTERVAL:
+                                    elapsed = now - started_at
+                                    rate = count / elapsed if elapsed > 0 else 0
+                                    logger.info(
+                                        "YS 処理中",
+                                        processed=f"{count:,}",
+                                        elapsed=_format_elapsed(elapsed),
+                                        rate=f"{rate:,.0f}/s",
+                                    )
+                                    last_progress_at = now
                         del parsed
                 trans.commit()
             except Exception:
@@ -665,14 +704,23 @@ class DataLoader:
             finally:
                 conn.close()
 
+            elapsed = time.monotonic() - started_at
+            rate = count / elapsed if elapsed > 0 else 0
             logger.info(
-                "(phase=races) 保存完了: データ種別=YSCH, レコード種別=YS → races, %s件",
-                count,
+                "補助ストリーム保存完了",
+                dataspec="YSCH",
+                record_spec="YS",
+                save_target="races",
+                count=f"{count:,}",
+                elapsed=_format_elapsed(elapsed),
+                rate=f"{rate:,.0f}/s",
             )
         except Exception as e:
             logger.warning(
-                "(phase=races) 取得・保存エラー: データ種別=YSCH, レコード種別=YS → races: %s",
-                e,
+                "補助ストリーム取得・保存エラー",
+                dataspec="YSCH",
+                record_spec="YS",
+                error=str(e),
             )
         finally:
             self._cleanup_dump(dump_path)
@@ -686,8 +734,8 @@ class DataLoader:
             downloadcount: ダウンロード予定ファイル数
         """
         download_started_at = time.monotonic()
-        logger.debug("ダウンロード待機開始: %s ファイル", downloadcount)
-        logger.info("ダウンロード中: 0/%s ファイル", downloadcount)
+        logger.debug("ダウンロード待機開始", total=downloadcount)
+        logger.info("ダウンロード中", progress=f"0/{downloadcount}")
         last_log_status = 0  # 初期「0/N」は既にログ済みのため重複防止
         last_log_time = download_started_at  # 0.0 だと (now - 0) >= 1.0 が常に真になり重複ログになる
         while True:
@@ -700,12 +748,12 @@ class DataLoader:
                     "【ボトルネック】ダウンロード待機完了: 経過 %s",
                     _format_elapsed(elapsed),
                 )
-                logger.info("ダウンロード完了: %s/%s ファイル", status, downloadcount)
+                logger.info("ダウンロード完了", progress=f"{status}/{downloadcount}")
                 break
             now = time.monotonic()
             # 進捗が変わったとき、または1秒以上経過したときにログ
             if status != last_log_status or (now - last_log_time) >= 1.0:
-                logger.info("ダウンロード中: %s/%s ファイル", status, downloadcount)
+                logger.info("ダウンロード中", progress=f"{status}/{downloadcount}")
                 last_log_status = status
                 last_log_time = now
             time.sleep(0.1)  # 100ms待機
@@ -741,9 +789,13 @@ class DataLoader:
                 parse_fn=parse_record,
                 skip_raw_fn=should_skip_raw,
                 skip_parsed_fn=should_skip_parsed,
+                resume_offset=options.resume_byte_offset,
+                tail=options.tail_mode,
+                writer_pid=options.writer_pid,
             )
             options.record_iter = reader
 
+        loop_exit_reason = "normal"
         try:
             run_read_loop(
                 engine=self.engine,
@@ -752,9 +804,37 @@ class DataLoader:
                 race_exists_cached=self._race_exists_cached,
                 post_eof_callback=self._clear_race_id_cache,
             )
+        except KeyboardInterrupt:
+            loop_exit_reason = "KeyboardInterrupt"
+            raise
+        except Exception as exc:
+            loop_exit_reason = f"Exception({type(exc).__name__})"
+            raise
         finally:
+            logger.debug(
+                "read_loop 終了",
+                exit_reason=loop_exit_reason,
+                tail_mode=options.tail_mode,
+            )
             if reader:
                 reader.close()
+            if options.tail_mode:
+                proc_pid = self.api.dump_process_pid
+                proc = self.api._dump_process
+                exit_code = proc.poll() if proc else "no_proc"
+                logger.debug(
+                    "tail_mode 完了時のプロセス状態",
+                    pid=proc_pid,
+                    exit_code=exit_code,
+                )
+                try:
+                    done = self.api.wait_dump_completion()
+                    if not done.get("ok"):
+                        error = done.get("error", "")
+                        if error:
+                            logger.warning("C# done エラー", error=error)
+                except Exception as e:
+                    logger.warning("wait_dump_completion エラー", error=str(e))
 
     def _race_exists(self, conn: Any, race_id: str) -> bool:
         """races に race_id が存在するか."""

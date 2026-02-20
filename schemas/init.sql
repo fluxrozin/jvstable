@@ -295,7 +295,7 @@ CREATE TABLE IF NOT EXISTS races (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT chk_race_status CHECK (status IN ('SCHEDULED', 'COMPLETED', 'CANCELLED')),
-    CONSTRAINT chk_race_number CHECK (race_number >= 1 AND race_number <= 14),
+    CONSTRAINT chk_race_number CHECK (race_number >= 0 AND race_number <= 14),
     CONSTRAINT chk_grade_cd CHECK (grade_cd IS NULL OR grade_cd IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' ')),
     CONSTRAINT chk_grade_cd_before CHECK (grade_cd_before IS NULL OR grade_cd_before IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' '))
 );
@@ -397,7 +397,7 @@ CREATE TABLE IF NOT EXISTS race_entries (
     CONSTRAINT chk_post_dead_heat_type CHECK (post_dead_heat_type IS NULL OR post_dead_heat_type IN ('0', '1')),
     CONSTRAINT chk_post_dead_heat_count CHECK (post_dead_heat_count IS NULL OR (post_dead_heat_count >= 0 AND post_dead_heat_count <= 2)),
     CONSTRAINT chk_post_record_update_type CHECK (post_record_update_type IS NULL OR post_record_update_type IN ('0', '1', '2')),
-    CONSTRAINT chk_distance CHECK (distance IS NULL OR (distance >= 400 AND distance <= 6000))  -- 芝〜障害（例: 中山障害4250m）を許容
+    CONSTRAINT chk_distance CHECK (distance IS NULL OR (distance >= 400 AND distance <= 8000))  -- 国内障害〜海外長距離（例: グランドナショナル約7242m）を許容
 ) PARTITION BY RANGE (race_date);
 
 -- パーティション（pg_partman による自動管理）
@@ -435,10 +435,10 @@ BEGIN
             EXECUTE format('ALTER TABLE public.%I ALTER COLUMN horse_number DROP NOT NULL', r.partition_name);
         END LOOP;
     END IF;
-    -- chk_distance 緩和: 芝〜障害（例: 中山障害4100m/4250m）を許容（400-6000m）
+    -- chk_distance 緩和: 国内障害〜海外長距離（例: グランドナショナル約7242m）を許容（400-8000m）
     IF EXISTS (SELECT 1 FROM information_schema.table_constraints WHERE table_schema = 'public' AND table_name = 'race_entries' AND constraint_name = 'chk_distance') THEN
         ALTER TABLE race_entries DROP CONSTRAINT chk_distance;
-        ALTER TABLE race_entries ADD CONSTRAINT chk_distance CHECK (distance IS NULL OR (distance >= 400 AND distance <= 6000));
+        ALTER TABLE race_entries ADD CONSTRAINT chk_distance CHECK (distance IS NULL OR (distance >= 400 AND distance <= 8000));
     END IF;
 END $$;
 

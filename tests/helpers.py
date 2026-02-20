@@ -112,14 +112,14 @@ def make_mock_api(
     ra_bytes: bytes,
     se_list: list[bytes],
 ) -> MagicMock:
-    """dump_data をモックした JRAVanAPI を返す（ダンプモード対応）.
+    """dump_data / start_dump をモックした JRAVanAPI を返す（ダンプモード対応）.
 
     integration テストで使用する。ra_bytes/se_list を dataspec="RACE" のダンプファイルに
-    書き出す dump_data のモックを設定する。
+    書き出す dump_data / start_dump のモックを設定する。
     """
     all_records = [ra_bytes] + se_list
 
-    def _dump_data(
+    def _write_dump(
         dataspec: str,
         fromtime: str,
         option: int,
@@ -154,5 +154,8 @@ def make_mock_api(
         )
 
     mock = MagicMock()
-    mock.dump_data.side_effect = _dump_data
+    mock.dump_data.side_effect = _write_dump
+    mock.start_dump.side_effect = _write_dump
+    mock.dump_process_pid = None
+    mock.wait_dump_completion.return_value = {"type": "done", "ok": True}
     return mock

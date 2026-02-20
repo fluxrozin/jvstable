@@ -23,6 +23,7 @@ logs/
 
 # ダンプモード中間ファイル（jvlink-bridge dump の出力、処理後に自動削除）
 data/dump/
+*.jsonl.loaded
 
 # スクレイピングチェックポイント JSONL（定期フラッシュで DB に書き込み後削除）
 data/scrape/

@@ -90,11 +90,13 @@ class TestCleanupDump:
     """cleanup_dump のテスト."""
 
     def test_file_exists(self, mocker: MockerFixture) -> None:
-        """ファイルが存在する場合は削除される."""
+        """ファイルと .loaded サイドカーが存在する場合は両方削除される."""
         mocker.patch("os.path.exists", return_value=True)
         mock_unlink = mocker.patch("os.unlink")
         dm_mod.cleanup_dump("test.jsonl")
-        mock_unlink.assert_called_once_with("test.jsonl")
+        assert mock_unlink.call_count == 2
+        mock_unlink.assert_any_call("test.jsonl")
+        mock_unlink.assert_any_call("test.jsonl.loaded")
 
     def test_file_not_exists(self, mocker: MockerFixture) -> None:
         """ファイルが存在しない場合は何もしない."""
@@ -134,11 +136,12 @@ class TestDumpMastersStream:
             return_value={"key": {"dump_file_diff": existing_dump}},
         )
         mocker.patch.object(masters_mod, "is_dump_complete", return_value=True)
+        mocker.patch.object(masters_mod, "is_dump_loaded", return_value=False)
         mock_result = mocker.patch.object(masters_mod, "result_from_dump_file")
         mock_result.return_value = make_dump_result(
             return_code=0, read_count=10, output_path=existing_dump
         )
-        result = masters_mod._dump_masters_stream(
+        result, is_live = masters_mod._dump_masters_stream(
             config,
             "DIFF",
             "19860101000000",
@@ -148,8 +151,9 @@ class TestDumpMastersStream:
         )
         assert result is not None
         assert result.read_count == 10
+        assert is_live is False
         # 新規ダンプは実行されない
-        config.api.dump_data.assert_not_called()
+        config.api.start_dump.assert_not_called()
 
     def test_reuse_incomplete_dump_cleanup(
         self, masters_mod, mocker: MockerFixture
@@ -168,7 +172,7 @@ class TestDumpMastersStream:
         mocker.patch.object(masters_mod, "make_dump_path", return_value="new.jsonl")
         mocker.patch.object(
             config.api,
-            "dump_data",
+            "start_dump",
             return_value=make_dump_result(read_count=0),
         )
         masters_mod._dump_masters_stream(
@@ -194,12 +198,13 @@ class TestDumpMastersStream:
             return_value={"key": {"dump_file_diff": existing_dump}},
         )
         mocker.patch.object(masters_mod, "is_dump_complete", return_value=True)
+        mocker.patch.object(masters_mod, "is_dump_loaded", return_value=False)
         mock_result = mocker.patch.object(masters_mod, "result_from_dump_file")
         mock_cleanup = mocker.patch.object(masters_mod, "cleanup_dump")
         mock_result.return_value = make_dump_result(
             return_code=0, read_count=0, output_path=existing_dump
         )
-        result = masters_mod._dump_masters_stream(
+        result, is_live = masters_mod._dump_masters_stream(
             config,
             "DIFF",
             "19860101000000",
@@ -208,6 +213,7 @@ class TestDumpMastersStream:
             "dump_file_diff",
         )
         assert result is None
+        assert is_live is False
         # データがない場合はファイルが削除される
         mock_cleanup.assert_called_with(existing_dump)
 
@@ -220,11 +226,11 @@ class TestDumpMastersStream:
         mocker.patch.object(masters_mod, "make_dump_path", return_value=new_dump)
         mocker.patch.object(
             config.api,
-            "dump_data",
+            "start_dump",
             return_value=make_dump_result(read_count=5, output_path=new_dump),
         )
         mock_save = mocker.patch.object(masters_mod, "save_progress_run")
-        result = masters_mod._dump_masters_stream(
+        result, is_live = masters_mod._dump_masters_stream(
             config,
             "DIFF",
             "19860101000000",
@@ -234,6 +240,7 @@ class TestDumpMastersStream:
         )
         assert result is not None
         assert result.read_count == 5
+        assert is_live is True
         # 進捗に保存される
         mock_save.assert_called_once()
 
@@ -246,11 +253,11 @@ class TestDumpMastersStream:
         mocker.patch.object(masters_mod, "make_dump_path", return_value=new_dump)
         mocker.patch.object(
             config.api,
-            "dump_data",
+            "start_dump",
             return_value=make_dump_result(read_count=0, output_path=new_dump),
         )
         mock_cleanup = mocker.patch.object(masters_mod, "cleanup_dump")
-        result = masters_mod._dump_masters_stream(
+        result, is_live = masters_mod._dump_masters_stream(
             config,
             "DIFF",
             "19860101000000",
@@ -259,6 +266,7 @@ class TestDumpMastersStream:
             "dump_file_diff",
         )
         assert result is None
+        assert is_live is False
         # データがない場合はファイルが削除される
         mock_cleanup.assert_called_with(new_dump)
 
@@ -270,10 +278,10 @@ class TestDumpMastersStream:
         mocker.patch.object(masters_mod, "load_progress", return_value={})
         mocker.patch.object(masters_mod, "make_dump_path", return_value=new_dump)
         mocker.patch.object(
-            config.api, "dump_data", side_effect=RuntimeError("dump error")
+            config.api, "start_dump", side_effect=RuntimeError("dump error")
         )
         mock_cleanup = mocker.patch.object(masters_mod, "cleanup_dump")
-        result = masters_mod._dump_masters_stream(
+        result, is_live = masters_mod._dump_masters_stream(
             config,
             "DIFF",
             "19860101000000",
@@ -282,6 +290,7 @@ class TestDumpMastersStream:
             "dump_file_diff",
         )
         assert result is None
+        assert is_live is False
         # エラー時もファイルが削除される
         mock_cleanup.assert_called_with(new_dump)
 
@@ -295,9 +304,6 @@ class TestLoadMastersPhase:
     def test_resume_diff(self, masters_mod, mock_engine, mocker: MockerFixture) -> None:
         """DIFF のレジューム処理."""
         api = MagicMock()
-        api.dump_data.return_value = make_dump_result(
-            read_count=5, output_path="diff.jsonl"
-        )
         read_and_save = MagicMock()
         ctx = ExecutionContext(read_and_save_data=read_and_save)
         config = _make_config(engine=mock_engine, api=api, ctx=ctx)
@@ -314,11 +320,9 @@ class TestLoadMastersPhase:
         mocker.patch.object(masters_mod, "set_etl_watermark")
         mocker.patch.object(masters_mod, "cleanup_dump")
         mock_dump = mocker.patch.object(masters_mod, "_dump_masters_stream")
-        # _dump_masters_stream はモックされているので、その内部の load_progress は呼ばれない
-        # DIFF のみを返し、DIFN は None を返す
         mock_dump.side_effect = [
-            make_dump_result(read_count=5, output_path="diff.jsonl"),  # DIFF
-            None,  # DIFN
+            (make_dump_result(read_count=5, output_path="diff.jsonl"), True),  # DIFF
+            (None, False),  # DIFN
         ]
         result = masters_mod.load_masters_phase(config, 0.0)
         assert result is not None
@@ -337,8 +341,6 @@ class TestLoadMastersPhase:
             masters_mod,
             "load_progress",
             side_effect=[
-                {},  # DIFF 用（最初の呼び出し）
-                {},  # DIFF 用（record_count_by_spec 取得）
                 {"key": {"last_file_index_difn": 2}},  # DIFN 用（レジューム確認）
                 {},  # DIFN 用（record_count_by_spec 取得）
             ],
@@ -348,9 +350,10 @@ class TestLoadMastersPhase:
         mocker.patch.object(masters_mod, "cleanup_dump")
         mock_dump = mocker.patch.object(masters_mod, "_dump_masters_stream")
         mock_dump.side_effect = [
-            make_dump_result(read_count=0),  # DIFF: データなし
-            make_dump_result(
-                read_count=3, output_path="difn.jsonl"
+            (None, False),  # DIFF: データなし
+            (
+                make_dump_result(read_count=3, output_path="difn.jsonl"),
+                True,
             ),  # DIFN: データあり
         ]
         result = masters_mod.load_masters_phase(config, 0.0)
@@ -370,7 +373,9 @@ class TestLoadMastersPhase:
         mocker.patch.object(masters_mod, "get_progress_key", return_value="key")
         mock_watermark = mocker.patch.object(masters_mod, "set_etl_watermark")
         mocker.patch.object(masters_mod, "cleanup_dump")
-        mocker.patch.object(masters_mod, "_dump_masters_stream", return_value=None)
+        mocker.patch.object(
+            masters_mod, "_dump_masters_stream", return_value=(None, False)
+        )
         masters_mod.load_masters_phase(config, 0.0)
         # watermark が設定される
         mock_watermark.assert_called_once()
@@ -392,8 +397,8 @@ class TestLoadMastersPhase:
         mocker.patch.object(masters_mod, "cleanup_dump")
         mock_dump = mocker.patch.object(masters_mod, "_dump_masters_stream")
         mock_dump.side_effect = [
-            make_dump_result(read_count=2, output_path="diff.jsonl"),  # DIFF
-            make_dump_result(read_count=3, output_path="difn.jsonl"),  # DIFN
+            (make_dump_result(read_count=2, output_path="diff.jsonl"), True),  # DIFF
+            (make_dump_result(read_count=3, output_path="difn.jsonl"), True),  # DIFN
         ]
         result = masters_mod.load_masters_phase(config, 0.0)
         assert result is not None

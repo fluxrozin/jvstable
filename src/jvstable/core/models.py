@@ -27,11 +27,14 @@ class ReadAndSaveOptions:
     start_date: Optional[date] = None
     end_date: Optional[date] = None
     resume_from_file_index: Optional[int] = None
+    resume_byte_offset: Optional[int] = None
     progress_key: Optional[str] = None
     progress_run_info: Optional[Dict[str, Any]] = None
     progress_file_index_key: Optional[str] = None
     option: Optional[int] = None
     dump_file: Optional[str] = None
+    tail_mode: bool = False
+    writer_pid: Optional[int] = None
 
 
 __all__ = [

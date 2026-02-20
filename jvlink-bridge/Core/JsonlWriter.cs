@@ -25,6 +25,8 @@ internal sealed class JsonlWriter : IDisposable
     /// <summary>書き出したレコード数.</summary>
     public int RecordCount => _recordCount;
 
+    private const int StreamWriterBufferSize = 65536;
+
     public JsonlWriter(string outputPath)
     {
         // 出力ディレクトリの作成
@@ -32,7 +34,8 @@ internal sealed class JsonlWriter : IDisposable
         if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
             Directory.CreateDirectory(dir);
 
-        _output = new StreamWriter(outputPath, false, new UTF8Encoding(false))
+        _output = new StreamWriter(
+            outputPath, false, new UTF8Encoding(false), StreamWriterBufferSize)
         {
             AutoFlush = false,
         };

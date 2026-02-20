@@ -1,11 +1,10 @@
 """load-data コマンド."""
 
-import json
-import logging
 import time
 from datetime import date, datetime, timedelta
 from typing import Literal
 
+import structlog
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
@@ -19,7 +18,6 @@ from jvstable.infra.database import (
     run_sql_file,
 )
 from jvstable.orchestration.derived_columns import update_all_derived_columns
-from jvstable.orchestration.metrics import METRICS_PREFIX
 from jvstable.orchestration.progress import (
     clear_progress_run,
     get_progress_key,
@@ -29,7 +27,7 @@ from jvstable.orchestration.progress import (
 _VIEWS_SQL = PROJECT_ROOT / "schemas" / "views.sql"
 _INDEXES_SQL = PROJECT_ROOT / "schemas" / "indexes.sql"
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 def _count_races_in_period(engine: Engine, start: date, end: date) -> int:
@@ -112,14 +110,13 @@ def _run_post_mining_tasks(
     if use_setup:
         # apply-indexes: bulk insert 完了後にインデックスを作成する。
         # MV の不等条件 JOIN（mv_multi_race_trends 等）が高速化される。
-        logger.info("インデックスを適用しています: %s", _INDEXES_SQL)
+        logger.info(f"インデックスを適用しています: {_INDEXES_SQL}")
         try:
             result = run_indexes_with_progress(engine, _INDEXES_SQL)
             logger.info(
-                "インデックスの適用が完了した (%d テーブル, %d インデックス, %s)",
-                result["tables"],
-                result["indexes"],
-                result["elapsed_formatted"],
+                f"インデックスの適用が完了した"
+                f" ({result['tables']} テーブル, {result['indexes']} インデックス,"
+                f" {result['elapsed_formatted']})"
             )
         except Exception:
             logger.warning(
@@ -128,7 +125,7 @@ def _run_post_mining_tasks(
             )
 
         # apply-views: ビュー・MV 定義を作成/更新（DDL）
-        logger.info("ビュー定義を適用しています: %s", _VIEWS_SQL)
+        logger.info(f"ビュー定義を適用しています: {_VIEWS_SQL}")
         try:
             run_sql_file(engine, _VIEWS_SQL)
             logger.info("ビュー定義の適用が完了した")
@@ -166,11 +163,8 @@ def _run_post_mining_tasks(
     try:
         results = update_all_derived_columns(engine, force=False, since_date=since_date)
         total = sum(results.values())
-        logger.info(
-            "派生カラムの更新が完了した（合計 %s 件: %s）",
-            total,
-            ", ".join(f"{k}: {v}" for k, v in results.items()),
-        )
+        detail = ", ".join(f"{k}: {v}" for k, v in results.items())
+        logger.info(f"派生カラムの更新が完了した（合計 {total} 件: {detail}）")
     except Exception:
         logger.warning(
             "派生カラムの更新に失敗した",
@@ -214,16 +208,16 @@ def load_data(
     today = date.today()
     if start_date is None:
         start_date = (today - timedelta(days=3)).strftime("%Y-%m-%d")
-        logger.info("--start-date 省略のため実行日の3日前 %s を使用", start_date)
+        logger.info("--start-date 省略→3日前を使用", start_date=start_date)
     if end_date is None:
         end_date = (today + timedelta(days=3)).strftime("%Y-%m-%d")
-        logger.info("--end-date 省略のため実行日の3日後 %s を使用", end_date)
+        logger.info("--end-date 省略→3日後を使用", end_date=end_date)
 
     try:
         start = datetime.strptime(start_date, "%Y-%m-%d").date()
         end = datetime.strptime(end_date, "%Y-%m-%d").date()
     except ValueError as e:
-        logger.error("日付の形式が正しくありません: %s", e)
+        logger.error("日付の形式が正しくない", error=str(e))
         return
 
     course_list = None
@@ -231,6 +225,7 @@ def load_data(
         course_list = [c.strip() for c in courses.split(",")]
 
     loader = DataLoader()
+    loader.api.ensure_jvlink_ready()
     run_start = time.monotonic()
     phase_results: list[dict] = []
     try:
@@ -238,7 +233,12 @@ def load_data(
             # フェーズ未指定: --setup でないときは日次更新としてマスタ増分・血統も含める（masters → pedigree → races → stats → odds → mining）。
             # --setup 時はマスタ・血統は別コマンドで1回だけ実行するため含めず、races → stats → odds → mining のみ。
             if setup:
-                phases_to_run = ("races", "stats", "odds", "mining")
+                phases_to_run: tuple[str, ...] = (
+                    "races",
+                    "stats",
+                    "odds",
+                    "mining",
+                )
             else:
                 phases_to_run = (
                     "masters",
@@ -248,60 +248,47 @@ def load_data(
                     "odds",
                     "mining",
                 )
-            for ph in phases_to_run:
-                # セットアップモードのみ完了済みフェーズをスキップする。
-                # 通常モード（日次更新）では JV-Link の fromtime が差分取得を
-                # 担保するため、常にフェーズを実行する（新データがなければ即完了）。
-                if not force and setup and is_phase_completed(start, end, ph, setup):
-                    # 進捗上「完了済み」でも DB にデータが無い場合は
-                    # 進捗ファイルが陳腐化している（DB リセット等）ため再実行する
-                    if _is_phase_stale(loader.engine, start, end, ph):
-                        prog_key = get_progress_key(start, end, ph, setup)
-                        logger.warning(
-                            "フェーズ %s は進捗上「完了済み」であるが、"
-                            "DB にデータが0件のため進捗をクリアして再実行する",
-                            ph,
-                        )
-                        clear_progress_run(prog_key)
-                        # continue せずに下の load_race_data へ落ちる
-                    else:
-                        logger.info(
-                            "フェーズ %s は完了済みのためスキップ（期間: %s ～ %s）",
-                            ph,
-                            start,
-                            end,
-                        )
-                        continue
-
-                # stats / odds / mining は races が DB に存在しないと無駄になるため事前チェック
-                if ph in ("stats", "odds", "mining"):
-                    race_count = _count_races_in_period(loader.engine, start, end)
-                    if race_count == 0:
-                        logger.error(
-                            "フェーズ %s をスキップ: 依存先の races が"
-                            "指定期間(%s ～ %s)に0件である。"
-                            "先に --phase races を実行すること",
-                            ph,
-                            start,
-                            end,
-                        )
-                        continue
-
-                r = loader.load_race_data(
-                    start,
-                    end,
-                    course_list,
-                    phase=ph,
-                    use_setup_for_race=setup,
-                )
-                if r is not None:
-                    phase_results.append(r)
         else:
+            phases_to_run = (phase,)
+
+        for ph in phases_to_run:
+            # セットアップモードでは完了済みフェーズをスキップする（--force で上書き可能）。
+            # 通常モード（日次更新）では JV-Link の fromtime が差分取得を
+            # 担保するため、常にフェーズを実行する（新データがなければ即完了）。
+            if not force and setup and is_phase_completed(start, end, ph, setup):
+                if _is_phase_stale(loader.engine, start, end, ph):
+                    prog_key = get_progress_key(start, end, ph, setup)
+                    logger.warning(
+                        "進捗は完了済みだがDB 0件→再実行",
+                        phase=ph,
+                    )
+                    clear_progress_run(prog_key)
+                else:
+                    logger.info(
+                        "完了済み→スキップ",
+                        phase=ph,
+                        start=str(start),
+                        end=str(end),
+                    )
+                    continue
+
+            # stats / odds / mining は races が DB に存在しないと無駄になるため事前チェック
+            if ph in ("stats", "odds", "mining"):
+                race_count = _count_races_in_period(loader.engine, start, end)
+                if race_count == 0:
+                    logger.error(
+                        "フェーズスキップ: 依存先races 0件。先に --phase races を実行すること",
+                        phase=ph,
+                        start=str(start),
+                        end=str(end),
+                    )
+                    continue
+
             r = loader.load_race_data(
                 start,
                 end,
                 course_list,
-                phase=phase,
+                phase=ph,
                 use_setup_for_race=setup,
             )
             if r is not None:
@@ -311,23 +298,40 @@ def load_data(
         for p in phase_results:
             for spec, n in (p.get("record_count_by_spec") or {}).items():
                 merged_rcs[spec] = merged_rcs.get(spec, 0) + n
-        run_summary = {
-            "event": "run_summary",
-            "elapsed_sec": round(run_elapsed, 2),
-            "phases": [p["phase"] for p in phase_results],
-            "record_count_by_spec": merged_rcs,
-            "start_date": str(start),
-            "end_date": str(end),
-        }
-        logger.info("%s%s", METRICS_PREFIX, json.dumps(run_summary, ensure_ascii=False))
+
+        from jvstable.orchestration.metrics import (
+            RECORD_SPEC_TO_SAVE_TARGET,
+            format_elapsed,
+        )
+
+        total_records = sum(merged_rcs.values())
+        save_parts = [
+            f"{spec}->{RECORD_SPEC_TO_SAVE_TARGET.get(spec, '?')} {n:,}"
+            for spec, n in sorted(merged_rcs.items())
+        ]
+        save_line = "  ".join(save_parts) if save_parts else "(なし)"
+        phase_names = ", ".join(p["phase"] for p in phase_results) or "(なし)"
+        banner_line = "=" * 56
+        logger.info(banner_line)
+        logger.info(
+            "load-data 完了",
+            期間=f"{start} -> {end}",
+            経過=format_elapsed(run_elapsed),
+            合計=f"{total_records:,}件",
+        )
+        logger.info("フェーズ", 実行=phase_names)
+        logger.info("保存", 内訳=save_line)
+        logger.info(banner_line)
 
         # mining フェーズ完了後の自動後処理
         executed_phases = {p["phase"] for p in phase_results}
         if "mining" in executed_phases:
             _run_post_mining_tasks(loader.engine, use_setup=setup, since_date=start)
     except DatabaseConnectionError as e:
-        logger.error("%s", e)
+        logger.error("DB接続エラー", error=str(e))
         raise SystemExit(1) from e
     except Exception:
-        logger.exception("load_race_data で未処理の例外が発生したため終了する")
+        logger.exception("未処理の例外が発生したため終了する")
         raise
+    finally:
+        loader.api.cleanup_dump_process()

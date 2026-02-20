@@ -32,15 +32,42 @@ def make_dump_path(label: str) -> str:
 
 
 def cleanup_dump(dump_path: Optional[str]) -> None:
-    """ダンプファイルを削除する（存在する場合のみ）."""
-    if dump_path and os.path.exists(dump_path):
-        try:
-            os.unlink(dump_path)
-            logger.debug("ダンプファイルを削除: %s", dump_path)
-        except OSError as e:
-            logger.warning(
-                "ダンプファイル削除失敗（手動削除が必要）: %s (%s)", dump_path, e
-            )
+    """ダンプファイルと .loaded サイドカーを削除する（存在する場合のみ）."""
+    if not dump_path:
+        return
+    for p in (dump_path, dump_path + ".loaded"):
+        if os.path.exists(p):
+            try:
+                os.unlink(p)
+                logger.debug("ダンプ関連ファイルを削除: %s", p)
+            except OSError as e:
+                logger.warning("ファイル削除失敗（手動削除が必要）: %s (%s)", p, e)
+
+
+def mark_dump_loaded(dump_path: str) -> None:
+    """ダンプファイルのロード完了マーカー（.loaded サイドカー）を作成する.
+
+    ロード完了後に呼び出すことで、再起動時に同じダンプの再処理をスキップできる。
+    """
+    loaded_path = dump_path + ".loaded"
+    try:
+        with open(loaded_path, "w", encoding="utf-8") as f:
+            from datetime import datetime
+
+            f.write(datetime.now().isoformat())
+        logger.debug("ロード完了マーカーを作成: %s", loaded_path)
+    except OSError as e:
+        logger.warning("ロード完了マーカーの作成に失敗: %s (%s)", loaded_path, e)
+
+
+def is_dump_loaded(dump_path: Optional[str]) -> bool:
+    """ダンプファイルがロード済みかを判定する.
+
+    .loaded サイドカーファイルの存在で判定する。
+    """
+    if not dump_path:
+        return False
+    return os.path.exists(dump_path + ".loaded")
 
 
 def dump_with_retry(

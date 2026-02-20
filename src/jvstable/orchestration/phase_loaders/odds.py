@@ -2,21 +2,26 @@
 
 from __future__ import annotations
 
-import logging
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
+import structlog
 from sqlalchemy import text
 
 from jvstable.core.models import ReadAndSaveOptions
 from jvstable.infra.database import set_etl_watermark
 from jvstable.loaders.odds import flush_missing_race_id_summary
 from jvstable.orchestration.metrics import emit_phase_metrics, format_elapsed
-from jvstable.orchestration.phase_loaders._config import LoadConfig
+from jvstable.orchestration.phase_loaders._config import (
+    LoadConfig,
+    log_phase_error,
+    log_phase_start,
+    phase_context,
+)
 from jvstable.orchestration.progress import get_progress_key, load_progress
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 def load_odds_phase(
@@ -38,22 +43,9 @@ def load_odds_phase(
     Returns:
         フェーズ完了時のメトリクス辞書
     """
-    logger.info(
-        "取得・処理開始: データ種別=RACE, option=%s, ファイル数=%s (ダウンロード=%s)",
-        config.option,
-        readcount,
-        downloadcount,
-    )
-    logger.info(
-        "  → レコード種別 O1～O4/HR/H1/H6 等 → odds/payouts/races.post_ticket_pools"
-    )
-
-    # ダンプモードではダウンロードは C# 側で完了済み
     if not config.dump_file and downloadcount > 0 and config.wait_for_download:
         config.wait_for_download(downloadcount)
 
-    # オッズは「race_id が races に存在する場合のみ」登録する。
-    # 指定期間にレースが1件も無いとオッズが一切入らないため、事前に警告する。
     with config.engine.connect() as conn:
         race_count = conn.execute(
             text(
@@ -67,92 +59,95 @@ def load_odds_phase(
 
     if race_count == 0:
         logger.warning(
-            "指定期間(%s ～ %s)に races テーブルにレースが1件も登録されていません。",
-            config.start_date,
-            config.end_date,
+            "指定期間にレースが0件",
+            start=str(config.start_date),
+            end=str(config.end_date),
         )
         logger.warning(
-            "  オッズは「該当 race_id が races に存在する場合のみ」保存されます。"
-            "先に同じ期間で --phase races を実行してから --phase odds を実行してください。"
+            "先に同じ期間で --phase races を実行してから --phase odds を実行すること"
         )
         if total_races and total_races > 0:
-            logger.warning(
-                "ヒント: races には全期間で %s 件ありますが、指定日には0件です。",
-                total_races,
-            )
+            logger.warning("races全期間件数", total=total_races)
 
     progress_key = get_progress_key(
         config.start_date, config.end_date, phase="odds", use_setup=config.use_setup
     )
     progress_runs = load_progress()
     resume_from_file_index: Optional[int] = None
+    resume_byte_offset: Optional[int] = None
+    is_resumed = False
     if progress_key in progress_runs:
-        last = progress_runs[progress_key].get("last_file_index")
+        prog_data = progress_runs[progress_key]
+        last = prog_data.get("last_file_index")
         if isinstance(last, int) and last > 0:
             resume_from_file_index = last
-            logger.info(
-                "レジューム(phase=odds): ファイル %s から再開（前回 %s ファイルまで処理済み）",
-                last,
-                last,
-            )
+            is_resumed = True
+        checkpoint = prog_data.get("checkpoint_byte_offset")
+        if isinstance(checkpoint, int) and checkpoint > 0:
+            resume_byte_offset = checkpoint
 
     has_read_error = False
-    try:
-        if config.read_and_save_data:
-            config.read_and_save_data(
-                ReadAndSaveOptions(
-                    readcount=readcount,
-                    courses=config.courses,
-                    phase="odds",
-                    current_dataspec="RACE",
-                    resume_from_file_index=resume_from_file_index,
-                    progress_key=progress_key,
-                    progress_run_info={
-                        "start_date": str(config.start_date),
-                        "end_date": str(config.end_date),
-                        "phase": "odds",
-                        "use_setup": config.use_setup,
-                    },
-                    option=config.option,
-                    dump_file=config.dump_file,
-                )
-            )
-    except Exception:
-        has_read_error = True
-        logger.error(
-            "データ読み込みエラーが発生しました(phase=odds, データ種別=RACE)",
-            exc_info=True,
+    with phase_context("odds", dataspec="RACE", resumed=is_resumed):
+        log_phase_start(
+            "odds",
+            dataspec="RACE",
+            files=readcount,
+            option=config.option,
+            resumed=is_resumed,
+            resume_file=resume_from_file_index,
         )
+        try:
+            if config.read_and_save_data:
+                config.read_and_save_data(
+                    ReadAndSaveOptions(
+                        readcount=readcount,
+                        courses=config.courses,
+                        phase="odds",
+                        current_dataspec="RACE",
+                        resume_from_file_index=resume_from_file_index,
+                        resume_byte_offset=resume_byte_offset,
+                        progress_key=progress_key,
+                        progress_run_info={
+                            "start_date": str(config.start_date),
+                            "end_date": str(config.end_date),
+                            "phase": "odds",
+                            "use_setup": config.use_setup,
+                        },
+                        option=config.option,
+                        dump_file=config.dump_file,
+                        tail_mode=config.tail_mode,
+                        writer_pid=config.writer_pid,
+                    )
+                )
+        except Exception:
+            has_read_error = True
+            log_phase_error(
+                "odds", "データ読み込みエラー", dataspec="RACE", exc_info=True
+            )
 
-    # スキップされた race_id のサマリを出力
     flush_missing_race_id_summary()
 
     elapsed = time.monotonic() - started_at
-    logger.info(
-        "データ取得完了(phase=odds, データ種別=RACE): 処理時間 %s",
-        format_elapsed(elapsed),
-    )
+    logger.info("フェーズ完了", elapsed=format_elapsed(elapsed))
 
-    # 読み込みエラーが発生した場合はウォーターマークを更新しない
     if has_read_error:
-        logger.warning(
-            "読み込みエラーが発生したため etl_watermarks(phase=odds) を更新しない"
-            "（次回実行時に再取得される）"
-        )
+        logger.warning("読み込みエラーのためウォーターマーク未更新（次回再取得）")
     else:
         with config.engine.begin() as conn:
             set_etl_watermark(conn, "odds", datetime.now(timezone.utc))
-        logger.debug("etl_watermarks(phase=odds)を更新しました")
+        logger.debug("ウォーターマーク更新完了")
 
-    # 処理完了後に progress から今回のレコード数を取得
     progress_runs = load_progress()
     record_count_by_spec: Dict[str, int] = (
         progress_runs.get(progress_key, {}).get("record_count_by_spec") or {}
     )
-    return emit_phase_metrics(
+    metrics = emit_phase_metrics(
         "odds",
         elapsed,
         config.start_date,
         config.end_date,
         record_count_by_spec,
     )
+    if has_read_error:
+        metrics["has_read_error"] = True
+    return metrics

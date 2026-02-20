@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import tempfile
+import time
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -16,6 +18,51 @@ logger = logging.getLogger(__name__)
 
 # プロジェクトルートの logs ディレクトリ
 _PROGRESS_DIR = Path(__file__).resolve().parent.parent.parent.parent / "logs"
+
+
+_REPLACE_MAX_RETRIES = 5
+_REPLACE_INITIAL_WAIT = 0.1
+
+
+def _atomic_json_write(path: Path, data: dict[str, Any]) -> None:
+    """JSON ファイルをアトミックに書き込む.
+
+    一時ファイルに書き込んでから os.replace でリネームすることで、
+    クラッシュ時にファイルが破損するリスクを排除する。
+    Windows + Dropbox 環境ではファイルロック競合が起きうるため、
+    os.replace をリトライする。
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(
+        dir=str(path.parent), suffix=".tmp", prefix=".progress_"
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        wait = _REPLACE_INITIAL_WAIT
+        for attempt in range(_REPLACE_MAX_RETRIES):
+            try:
+                os.replace(tmp_path, str(path))
+                return
+            except PermissionError:
+                if attempt == _REPLACE_MAX_RETRIES - 1:
+                    raise
+                logger.debug(
+                    "os.replace リトライ %d/%d (%.1f秒後)",
+                    attempt + 1,
+                    _REPLACE_MAX_RETRIES,
+                    wait,
+                )
+                time.sleep(wait)
+                wait = min(wait * 2, 2.0)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def get_progress_key(
@@ -57,17 +104,13 @@ def save_progress_run(
         replace: True の場合はマージせず置き換える（完了時に途中経過フィールドをクリア）
     """
     path = _PROGRESS_DIR / "load_progress.json"
-    _PROGRESS_DIR.mkdir(parents=True, exist_ok=True)
     runs = load_progress()
     if replace:
-        # 置き換え: 途中経過フィールドをクリアして最終結果のみ保持
         runs[key] = run_info
     else:
-        # マージ: masters の DIFF/DIFN で last_file_index_diff と last_file_index_difn を両方保持
         runs[key] = {**runs.get(key, {}), **run_info}
     try:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump({"runs": runs}, f, ensure_ascii=False, indent=2)
+        _atomic_json_write(path, {"runs": runs})
     except OSError as e:
         logger.warning("進捗ファイルの保存に失敗: %s", e)
 
@@ -81,8 +124,7 @@ def clear_progress_run(key: str) -> None:
         runs = load_progress()
         if key in runs:
             del runs[key]
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump({"runs": runs}, f, ensure_ascii=False, indent=2)
+            _atomic_json_write(path, {"runs": runs})
     except (json.JSONDecodeError, OSError) as e:
         logger.debug("進捗クリアスキップ: %s", e)
 
@@ -101,8 +143,7 @@ def reset_all_progress() -> int:
     if count == 0:
         return 0
     try:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump({"runs": {}}, f, ensure_ascii=False, indent=2)
+        _atomic_json_write(path, {"runs": {}})
         logger.info("進捗ファイルをリセットした（%d 件のエントリを削除）", count)
     except OSError as e:
         logger.warning("進捗ファイルのリセットに失敗: %s", e)
@@ -137,7 +178,20 @@ def is_phase_completed(
     return bool(run_info.get("completed_at") and run_info.get("record_count_by_spec"))
 
 
-_DUMP_FILE_KEYS = ("dump_file", "dump_file_diff", "dump_file_difn")
+_DUMP_FILE_KEYS = (
+    "dump_file",
+    "dump_file_diff",
+    "dump_file_difn",
+    "dump_file_blod",
+    "dump_file_bldn",
+    "dump_file_snap",
+    "dump_file_snpn",
+)
+
+
+def _has_stream_completed(info: dict[str, Any]) -> bool:
+    """エントリに中間ストリーム完了マーカーが1つでも存在するかを判定する."""
+    return any(k.startswith("stream_completed_") and info[k] for k in info)
 
 
 def purge_stale_entries() -> int:
@@ -145,8 +199,8 @@ def purge_stale_entries() -> int:
 
     以下の条件を**すべて**満たすエントリを孤立とみなし削除する:
     - ``completed_at`` が存在しない（未完了）
-    - エントリ内のダンプファイルパス（dump_file / dump_file_diff / dump_file_difn）が
-      すべて存在しない、またはダンプパスキーが一切ない
+    - ``stream_completed_*`` マーカーが一切ない（中間ストリーム完了もなし）
+    - エントリ内のダンプファイルパスがすべて存在しない、またはダンプパスキーが一切ない
 
     Returns:
         削除したエントリ数
@@ -162,17 +216,19 @@ def purge_stale_entries() -> int:
     stale_keys: list[str] = []
     for key, info in runs.items():
         if info.get("completed_at"):
-            continue  # 完了済み → スキップ
+            continue
 
-        # ダンプファイルパスを収集
+        # 中間ストリームが完了済みのエントリは保持する
+        # （完了済みストリームのスキップに必要なため）
+        if _has_stream_completed(info):
+            continue
+
         dump_paths = [info[k] for k in _DUMP_FILE_KEYS if k in info and info[k]]
 
         if not dump_paths:
-            # ダンプパスが一切ない未完了エントリ → 孤立
             stale_keys.append(key)
             continue
 
-        # いずれかのダンプファイルが存在すればレジューム可能
         if any(os.path.exists(p) for p in dump_paths):
             continue
 
@@ -183,11 +239,10 @@ def purge_stale_entries() -> int:
 
     for key in stale_keys:
         del runs[key]
-        logger.warning("孤立した進捗エントリを削除: %s", key)
+        logger.info("孤立した進捗エントリを削除: %s", key)
 
     try:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump({"runs": runs}, f, ensure_ascii=False, indent=2)
+        _atomic_json_write(path, {"runs": runs})
     except OSError as e:
         logger.warning("進捗ファイルの保存に失敗: %s", e)
 
@@ -281,15 +336,7 @@ class ProgressManager:
 
     def _replace(self, run_info: dict[str, Any]) -> None:
         """進捗情報を置き換える（マージではなく上書き）."""
-        path = _PROGRESS_DIR / "load_progress.json"
-        _PROGRESS_DIR.mkdir(parents=True, exist_ok=True)
-        runs = load_progress()
-        runs[self._key] = run_info
-        try:
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump({"runs": runs}, f, ensure_ascii=False, indent=2)
-        except OSError as e:
-            logger.warning("進捗ファイルの保存に失敗: %s", e)
+        save_progress_run(self._key, run_info, replace=True)
 
     # コンテキストマネージャサポート
     _should_clear_on_exit: bool = False

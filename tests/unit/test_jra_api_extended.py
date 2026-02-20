@@ -398,14 +398,23 @@ def test_dump_data_success_returns_dump_result(mocker: MockerFixture) -> None:
     mocker.patch("jvstable.infra.jra_api._find_bridge_exe", return_value="fake.exe")
     api = JRAVanAPI(app_id="TEST")
     init_resp = {"ok": True, "return_code": 0}
-    dump_resp = {
+    ack_resp = {
+        "type": "ack",
         "ok": True,
         "return_code": 0,
         "read_count": 99,
         "download_count": 1,
         "timestamp": "20260210120000",
     }
-    proc = _make_dump_proc(init_resp, [dump_resp])
+    done_resp = {
+        "type": "done",
+        "ok": True,
+        "return_code": 0,
+        "read_count": 99,
+        "download_count": 1,
+        "timestamp": "20260210120000",
+    }
+    proc = _make_dump_proc(init_resp, [ack_resp, done_resp])
     mocker.patch("jvstable.infra.jra_api.subprocess.Popen", return_value=proc)
     result = api.dump_data(
         dataspec="RACE",
@@ -439,7 +448,7 @@ def test_dump_data_broken_pipe_raises(mocker: MockerFixture) -> None:
 
 
 def test_dump_data_empty_response_raises(mocker: MockerFixture) -> None:
-    """ダンプ完了レスポンスが空の場合は RuntimeError を送出する."""
+    """ack 応答が空（プロセスクラッシュ）の場合は RuntimeError を送出する."""
     mocker.patch("jvstable.infra.jra_api._find_bridge_exe", return_value="fake.exe")
     api = JRAVanAPI(app_id="TEST")
     init_resp = {"ok": True, "return_code": 0}
@@ -457,7 +466,7 @@ def test_dump_data_empty_response_raises(mocker: MockerFixture) -> None:
 
 
 def test_dump_data_invalid_json_response_raises(mocker: MockerFixture) -> None:
-    """ダンプレスポンスが不正 JSON の場合は RuntimeError を送出する."""
+    """ack 応答が不正 JSON の場合は RuntimeError を送出する."""
     mocker.patch("jvstable.infra.jra_api._find_bridge_exe", return_value="fake.exe")
     api = JRAVanAPI(app_id="TEST")
     init_resp = {"ok": True, "return_code": 0}
@@ -474,20 +483,22 @@ def test_dump_data_invalid_json_response_raises(mocker: MockerFixture) -> None:
 
 
 def test_dump_data_response_not_ok_raises(mocker: MockerFixture) -> None:
-    """ダンプレスポンスで ok が False の場合は RuntimeError を送出する."""
+    """ack 応答で ok が False の場合、done を消費してから DumpResult(read_count=0) を返す."""
     mocker.patch("jvstable.infra.jra_api._find_bridge_exe", return_value="fake.exe")
     api = JRAVanAPI(app_id="TEST")
     init_resp = {"ok": True, "return_code": 0}
-    dump_resp = {"ok": False, "error": "JVOpen failed"}
-    proc = _make_dump_proc(init_resp, [dump_resp])
+    ack_resp = {"type": "ack", "ok": False, "return_code": -1, "read_count": 0}
+    done_resp = {"type": "done", "ok": False, "return_code": -1, "read_count": 0}
+    proc = _make_dump_proc(init_resp, [ack_resp, done_resp])
     mocker.patch("jvstable.infra.jra_api.subprocess.Popen", return_value=proc)
-    with pytest.raises(RuntimeError, match="multi-dump ダンプエラー"):
-        api.dump_data(
-            dataspec="RACE",
-            fromtime="20260101000000",
-            option=4,
-            output_path="out.jsonl",
-        )
+    result = api.dump_data(
+        dataspec="RACE",
+        fromtime="20260101000000",
+        option=4,
+        output_path="out.jsonl",
+    )
+    assert result.return_code == -1
+    assert result.read_count == 0
 
 
 # ─────────────────────────────────────────────────────────────

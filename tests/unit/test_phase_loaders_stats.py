@@ -72,7 +72,7 @@ class TestDumpStatsStream:
         mock_result.return_value = MagicMock(return_code=0, read_count=100)
 
         config = _make_config()
-        result = _dump_stats_stream(
+        result, is_live = _dump_stats_stream(
             config,
             "SNAP",
             "20250101000000",
@@ -83,6 +83,7 @@ class TestDumpStatsStream:
         )
         assert result is not None
         assert result.read_count == 100
+        assert is_live is False
 
     def test_existing_dump_no_data(
         self,
@@ -105,7 +106,7 @@ class TestDumpStatsStream:
         mock_result.return_value = MagicMock(return_code=0, read_count=0)
 
         config = _make_config()
-        result = _dump_stats_stream(
+        result, is_live = _dump_stats_stream(
             config,
             "SNAP",
             "20250101000000",
@@ -115,6 +116,7 @@ class TestDumpStatsStream:
             dump_file_key="dump_file",
         )
         assert result is None
+        assert is_live is False
         mock_cleanup.assert_called_once()
 
     def test_new_dump_success(
@@ -133,11 +135,11 @@ class TestDumpStatsStream:
         mock_progress.return_value = {}
         mock_dump_path.return_value = "/tmp/dump.jsonl"
         config = _make_config()
-        config.api.dump_data.return_value = MagicMock(
+        config.api.start_dump.return_value = MagicMock(
             return_code=0, read_count=50, output_path="/tmp/dump.jsonl"
         )
 
-        result = _dump_stats_stream(
+        result, is_live = _dump_stats_stream(
             config,
             "SNAP",
             "20250101000000",
@@ -148,6 +150,7 @@ class TestDumpStatsStream:
         )
         assert result is not None
         assert result.read_count == 50
+        assert is_live is True
         mock_save.assert_called_once()
 
     def test_new_dump_no_data(
@@ -164,9 +167,9 @@ class TestDumpStatsStream:
         mock_progress.return_value = {}
         mock_dump_path.return_value = "/tmp/dump.jsonl"
         config = _make_config()
-        config.api.dump_data.return_value = MagicMock(return_code=0, read_count=0)
+        config.api.start_dump.return_value = MagicMock(return_code=0, read_count=0)
 
-        result = _dump_stats_stream(
+        result, is_live = _dump_stats_stream(
             config,
             "SNAP",
             "20250101000000",
@@ -176,6 +179,7 @@ class TestDumpStatsStream:
             dump_file_key="dump_file",
         )
         assert result is None
+        assert is_live is False
 
     def test_dump_error_returns_none(
         self,
@@ -193,9 +197,9 @@ class TestDumpStatsStream:
         mock_progress.return_value = {}
         mock_dump_path.return_value = "/tmp/dump.jsonl"
         config = _make_config()
-        config.api.dump_data.side_effect = RuntimeError("dump failed")
+        config.api.start_dump.side_effect = RuntimeError("dump failed")
 
-        result = _dump_stats_stream(
+        result, is_live = _dump_stats_stream(
             config,
             "SNAP",
             "20250101000000",
@@ -205,6 +209,7 @@ class TestDumpStatsStream:
             dump_file_key="dump_file",
         )
         assert result is None
+        assert is_live is False
         mock_cleanup.assert_called()
 
     def test_incomplete_existing_dump_deleted(
@@ -226,7 +231,7 @@ class TestDumpStatsStream:
         mock_complete.return_value = False
 
         config = _make_config()
-        config.api.dump_data.return_value = MagicMock(return_code=0, read_count=0)
+        config.api.start_dump.return_value = MagicMock(return_code=0, read_count=0)
 
         _dump_stats_stream(
             config,
@@ -263,7 +268,7 @@ class TestLoadStatsPhase:
             "jvstable.orchestration.phase_loaders.stats._dump_stats_stream"
         )
         mocker.patch("jvstable.orchestration.phase_loaders.stats.cleanup_dump")
-        mock_dump.return_value = None
+        mock_dump.return_value = (None, False)
         mock_metrics.return_value = {"phase": "stats"}
         config = _make_config()
 
@@ -289,7 +294,7 @@ class TestLoadStatsPhase:
         )
         # SNAP が成功、SNPN は None
         snap_result = MagicMock(output_path="/tmp/snap.jsonl", read_count=100)
-        mock_dump.side_effect = [snap_result, None]
+        mock_dump.side_effect = [(snap_result, True), (None, False)]
         mock_progress.return_value = {}
         mock_metrics.return_value = {"phase": "stats"}
 
@@ -312,7 +317,7 @@ class TestLoadStatsPhase:
             "jvstable.orchestration.phase_loaders.stats._dump_stats_stream"
         )
         mocker.patch("jvstable.orchestration.phase_loaders.stats.cleanup_dump")
-        mock_dump.return_value = None
+        mock_dump.return_value = (None, False)
         mock_metrics.return_value = {"phase": "stats"}
         config = _make_config(use_setup=True)
 
@@ -333,7 +338,7 @@ class TestLoadStatsPhase:
             "jvstable.orchestration.phase_loaders.stats._dump_stats_stream"
         )
         mocker.patch("jvstable.orchestration.phase_loaders.stats.cleanup_dump")
-        mock_dump.return_value = None
+        mock_dump.return_value = (None, False)
         mock_metrics.return_value = {"phase": "stats"}
         config = _make_config(fromtime_stats="20230101000000")
 
@@ -354,7 +359,7 @@ class TestLoadStatsPhase:
             "jvstable.orchestration.phase_loaders.stats._dump_stats_stream"
         )
         mocker.patch("jvstable.orchestration.phase_loaders.stats.cleanup_dump")
-        mock_dump.return_value = None
+        mock_dump.return_value = (None, False)
         mock_metrics.return_value = {"phase": "stats"}
         config = _make_config(start_date=date(1990, 1, 1))
 
@@ -381,7 +386,7 @@ class TestLoadStatsPhase:
         )
         """SNPN ストリームにデータがあるケース."""
         snpn_result = MagicMock(output_path="/tmp/snpn.jsonl", read_count=50)
-        mock_dump.side_effect = [None, snpn_result]
+        mock_dump.side_effect = [(None, False), (snpn_result, True)]
         mock_progress.return_value = {}
         mock_metrics.return_value = {"phase": "stats"}
 
@@ -410,7 +415,7 @@ class TestLoadStatsPhase:
         """SNAP + SNPN の両方にデータがあり、レジュームがあるケース."""
         snap_result = MagicMock(output_path="/tmp/snap.jsonl", read_count=100)
         snpn_result = MagicMock(output_path="/tmp/snpn.jsonl", read_count=50)
-        mock_dump.side_effect = [snap_result, snpn_result]
+        mock_dump.side_effect = [(snap_result, True), (snpn_result, True)]
         # レジューム情報あり
         progress_key = "test_key"
         mock_progress.return_value = {

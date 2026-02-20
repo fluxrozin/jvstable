@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import os
 import queue
 import threading
 import time
@@ -19,6 +20,8 @@ from dataclasses import dataclass
 from typing import IO, Any, Callable, Dict, Iterator, Literal, Optional, Tuple
 
 logger = logging.getLogger(__name__)
+
+_TAIL_POLL_INTERVAL = 0.01  # tail-f ポーリング間隔（秒）
 
 
 @dataclass
@@ -127,41 +130,130 @@ class DumpFileIterator:
         以降:  {"rc":1,"d":"<base64>","f":"filename.jvd"}          ← データ
                {"rc":-1,"f":"filename.jvd"}                        ← ファイル切替
                {"rc":0}                                            ← EOF
+
+    ``tail=True`` を指定すると、C# が書き込み中のファイルを tail -f 方式で
+    追従読み取りする。EOF マーカー（``{"rc":0}``）を検出するまでポーリングし、
+    writer プロセスの死亡時はタイムアウトで検出する。
     """
 
-    def __init__(self, path: str) -> None:
+    def __init__(
+        self,
+        path: str,
+        *,
+        resume_offset: int | None = None,
+        tail: bool = False,
+        writer_pid: int | None = None,
+    ) -> None:
         """イテレータを初期化する.
 
         Args:
             path: JSONL ダンプファイルのパス
+            resume_offset: チェックポイントからの再開位置（バイトオフセット）。
+                指定時はメタ行スキップを行わず直接 seek する。
+            tail: True の場合、ファイル終端でポーリングして新しい行を待つ
+                （C# が書き込み中のファイルを追従読み取りする）。
+            writer_pid: C# writer プロセスの PID（tail モード時の死活監視用）。
         """
         self._path = path
         self._file: IO[str] = open(path, "r", encoding="utf-8")  # noqa: SIM115
-        # メタ行を読み飛ばす（DumpResult で既に処理済み）
-        first_line = self._file.readline()
-        if first_line:
-            try:
-                meta = json.loads(first_line)
-                if meta.get("type") != "meta":
-                    # メタ行がない場合はファイルを巻き戻す
+        self.checkpoint_byte_offset: int = 0
+        self._tail = tail
+        self._writer_pid = writer_pid
+
+        if tail:
+            logger.info(
+                "DumpFileIterator: tail-f モード開始 (writer_pid=%s, file=%s)",
+                writer_pid,
+                path,
+            )
+
+        if resume_offset is not None and resume_offset > 0:
+            self._file.seek(resume_offset)
+            logger.info(
+                "JSONL チェックポイントから再開: offset=%s (%s)",
+                resume_offset,
+                path,
+            )
+        else:
+            # メタ行を読み飛ばす（DumpResult で既に処理済み）
+            first_line = self._file.readline()
+            if first_line:
+                try:
+                    meta = json.loads(first_line)
+                    if meta.get("type") != "meta":
+                        self._file.seek(0)
+                except json.JSONDecodeError:
                     self._file.seek(0)
-            except json.JSONDecodeError:
-                self._file.seek(0)
+
+    def _is_writer_alive(self) -> bool:
+        """writer プロセスが生存しているか確認する."""
+        if self._writer_pid is None:
+            return True
+        try:
+            os.kill(self._writer_pid, 0)
+            return True
+        except (OSError, ProcessLookupError):
+            return False
+
+    def _read_complete_line(self) -> str:
+        """完全な行（改行で終わる）を読み取る.
+
+        tail モードでは部分行（バッファ未フラッシュ）を待機して結合する。
+        通常モードでは readline() の結果をそのまま返す。
+        """
+        line = self._file.readline()
+        if not line:
+            return ""
+
+        if self._tail and not line.endswith("\n"):
+            # 部分行: 残りが来るまで待機
+            while not line.endswith("\n"):
+                more = self._file.readline()
+                if more:
+                    line += more
+                elif not self._is_writer_alive():
+                    break
+                else:
+                    time.sleep(_TAIL_POLL_INTERVAL)
+        return line
 
     def __iter__(self) -> Iterator[Tuple[int, Optional[str], Optional[str]]]:
         return self
 
     def __next__(self) -> Tuple[int, Optional[str], Optional[str]]:
-        line = self._file.readline()
-        if not line or not line.strip():
-            # ファイル終端（EOF 行が欠落している場合のフォールバック）
-            return (0, None, None)
+        while True:
+            line = self._read_complete_line()
+
+            if line and line.strip():
+                break
+
+            if not self._tail:
+                return (0, None, None)
+
+            # tail モード: writer の死活を確認
+            if not self._is_writer_alive():
+                # writer 死亡後、バッファに残ったデータを読み切る
+                remaining = self._file.read()
+                if remaining:
+                    for rline in remaining.strip().split("\n"):
+                        rline = rline.strip()
+                        if rline and '"rc":0' in rline:
+                            return (0, None, None)
+                logger.warning(
+                    "writer プロセス (pid=%s) が終了、EOF マーカーなし"
+                    " (file_pos=%s, file=%s)",
+                    self._writer_pid,
+                    self._file.tell(),
+                    self._path,
+                )
+                return (0, None, None)
+
+            time.sleep(_TAIL_POLL_INTERVAL)
 
         record = json.loads(line)
         rc: int = record.get("rc", 0)
 
         if rc > 0:
-            # データレコード: base64 デコード → cp932 デコード
             data: Optional[str] = None
             data_b64 = record.get("d")
             if data_b64:
@@ -174,15 +266,26 @@ class DumpFileIterator:
             return (rc, data, filename)
 
         if rc == -1:
-            # ファイル切替
+            self.checkpoint_byte_offset = self._file.tell()
             return (-1, None, record.get("f"))
 
         if rc == 0:
-            # EOF
             return (0, None, None)
 
-        # その他（エラー等）
+        if -499 <= rc <= -400:
+            logger.error(
+                "JVRead ファイル異常: rc=%s, file=%s"
+                " (ダウンロードファイルのサイズ不正。JVFiledelete 済みの場合は再実行で復旧する)",
+                rc,
+                record.get("f"),
+            )
+        else:
+            logger.error("JVRead エラー: rc=%s, file=%s", rc, record.get("f"))
         return (rc, None, record.get("f"))
+
+    def tell(self) -> int:
+        """現在の読取位置（バイトオフセット）を返す."""
+        return self._file.tell()
 
     def close(self) -> None:
         """ファイルを閉じる."""
@@ -205,9 +308,10 @@ _EVENT_EOF: Literal["E"] = "E"
 _EVENT_ERROR: Literal["X"] = "X"
 
 # キューに入るアイテムの型
+# FILE_SWITCH の slot[1] にはチェックポイント用バイトオフセット (int) が入る
 type _QueueItem = (
     tuple[Literal["R"], str, dict[str, Any], str | None, str | None]
-    | tuple[Literal["F"], None, None, None, str | None]
+    | tuple[Literal["F"], int, None, None, str | None]
     | tuple[Literal["E"], None, None, None, None]
     | tuple[Literal["X"], BaseException, None, None, None]
 )
@@ -237,6 +341,9 @@ class PipelinedDumpReader:
         skip_raw_fn: Callable[[str, str, str | None], bool],
         skip_parsed_fn: Callable[[str, str, str | None], bool],
         queue_size: int = 500,
+        resume_offset: int | None = None,
+        tail: bool = False,
+        writer_pid: int | None = None,
     ) -> None:
         """初期化.
 
@@ -249,8 +356,16 @@ class PipelinedDumpReader:
             skip_raw_fn: パース前スキップ判定関数（should_skip_raw）
             skip_parsed_fn: パース後スキップ判定関数（should_skip_parsed）
             queue_size: キューの最大サイズ（メモリ制御用）
+            resume_offset: チェックポイントからの再開位置（バイトオフセット）
+            tail: True の場合、tail-f 方式で追従読み取りする
+            writer_pid: C# writer プロセスの PID（tail モード時の死活監視用）
         """
-        self._inner = DumpFileIterator(path)
+        self._inner = DumpFileIterator(
+            path,
+            resume_offset=resume_offset,
+            tail=tail,
+            writer_pid=writer_pid,
+        )
         self._queue: queue.Queue[_QueueItem] = queue.Queue(maxsize=queue_size)
         self._phase = phase
         self._current_dataspec = current_dataspec
@@ -264,6 +379,7 @@ class PipelinedDumpReader:
         self.parse_elapsed_total = 0.0
         self.raw_records_from_stream = 0
         self.raw_record_count_by_head: dict[str, int] = {}
+        self.checkpoint_byte_offset: int = 0
 
         self._thread = threading.Thread(
             target=self._produce,
@@ -316,10 +432,15 @@ class PipelinedDumpReader:
                     put((_EVENT_RECORD, record_spec, parsed, data, filename))
 
                 elif rc == -1:
-                    put((_EVENT_FILE_SWITCH, None, None, None, filename))
+                    # ファイル切替: inner のチェックポイントオフセットを取得
+                    offset = self._inner.checkpoint_byte_offset
+                    put((_EVENT_FILE_SWITCH, offset, None, None, filename))
 
                 elif rc == 0:
                     break
+
+                elif rc < 0:
+                    raise RuntimeError(f"JVRead エラー rc={rc} (ファイル異常等)")
 
         except Exception as e:
             try:
@@ -351,6 +472,9 @@ class PipelinedDumpReader:
         if event == _EVENT_ERROR:
             self._done = True
             raise item[1]  # type: ignore[misc]
+        if event == _EVENT_FILE_SWITCH:
+            # FILE_SWITCH イベントの slot[1] にバイトオフセットが格納されている
+            self.checkpoint_byte_offset = item[1]  # type: ignore[assignment]
 
         return item
 

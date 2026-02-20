@@ -1,24 +1,24 @@
 """メトリクス収集・出力モジュール.
 
 ETL 処理のメトリクス（処理件数・経過時間など）を収集し、
-JSON 形式でログに出力する。
+構造化ログで出力する。
 """
 
 from __future__ import annotations
 
 import functools
-import json
-import logging
 import time
 from datetime import date
 from typing import Any, Callable, ParamSpec, TypeVar
 
-logger = logging.getLogger(__name__)
+import structlog
+
+logger = structlog.get_logger(__name__)
 
 P = ParamSpec("P")
 R = TypeVar("R")
 
-# load-data メトリクス出力のプレフィックス（ログフィルタ用）。1 行 JSON。
+# load-data メトリクス出力のイベント名（ログフィルタ用）
 METRICS_PREFIX = "METRICS "
 
 # レコード種別 → 保存先テーブル（ログサマリ用）
@@ -83,7 +83,7 @@ def emit_phase_metrics(
     end_date: date,
     record_count_by_spec: dict[str, int] | None = None,
 ) -> dict[str, Any]:
-    """phase 完了時のメトリクスを JSON 1 行でログに出力し、同じ内容の辞書を返す.
+    """phase 完了時のメトリクスを構造化ログで出力し、同じ内容の辞書を返す.
 
     CLI の run サマリ集計に利用する.
     """
@@ -96,7 +96,14 @@ def emit_phase_metrics(
         "end_date": str(end_date),
         "record_count_by_spec": dict(rcs),
     }
-    logger.info("%s%s", METRICS_PREFIX, json.dumps(metrics, ensure_ascii=False))
+    logger.info(
+        METRICS_PREFIX,
+        phase=phase,
+        elapsed=format_elapsed(elapsed_sec),
+        start_date=str(start_date),
+        end_date=str(end_date),
+        record_count_by_spec=rcs,
+    )
     return metrics
 
 
@@ -144,6 +151,28 @@ class MetricsCollector:
         )
 
 
+_BANNER_LINE = "-" * 56
+
+
+def _format_bottleneck(
+    phase_elapsed: float,
+    read_total: float,
+    parse_elapsed: float | None = None,
+    db_elapsed: float | None = None,
+) -> str:
+    """ボトルネック内訳を1行の文字列として返す."""
+    if phase_elapsed <= 0:
+        return ""
+    if parse_elapsed is not None and db_elapsed is not None:
+        pct_read = 100.0 * read_total / phase_elapsed
+        pct_parse = 100.0 * parse_elapsed / phase_elapsed
+        pct_db = 100.0 * db_elapsed / phase_elapsed
+        return f"読取 {pct_read:.0f}%  パース {pct_parse:.0f}%  DB {pct_db:.0f}%"
+    pct_read = 100.0 * read_total / phase_elapsed
+    pct_process = 100.0 * (phase_elapsed - read_total) / phase_elapsed
+    return f"読取 {pct_read:.0f}%  パースDB {pct_process:.0f}%"
+
+
 def log_bottleneck_summary(
     phase: str,
     phase_elapsed: float,
@@ -152,21 +181,15 @@ def log_bottleneck_summary(
     parse_elapsed: float | None = None,
     db_elapsed: float | None = None,
 ) -> None:
-    """フェーズ終了時にボトルネック監査サマリを出力する.
+    """フェーズ終了時にボトルネック監査サマリを DEBUG ログに記録する.
 
-    Args:
-        phase: フェーズ名（masters, races, odds, mining）
-        phase_elapsed: フェーズ全体の経過時間（秒）
-        read_total: レコード読取の合計時間（秒）。JSONL デコードまたは JV-Link 読取。
-        parse_elapsed: パース処理の合計時間（秒、オプション）
-        db_elapsed: DB処理の合計時間（秒、オプション）
+    コンソール向けのサマリは ``log_phase_completion_banner()`` で統合出力する。
+    このメソッドはログファイル向けの詳細記録として残す。
     """
-    logger.debug(
-        "【ボトルネック監査サマリ】phase=%s: 合計 %s",
-        phase,
-        format_elapsed(phase_elapsed),
-    )
     if phase_elapsed <= 0:
+        logger.debug(
+            "ボトルネック監査", phase=phase, elapsed=format_elapsed(phase_elapsed)
+        )
         return
 
     if parse_elapsed is not None and db_elapsed is not None:
@@ -175,18 +198,6 @@ def log_bottleneck_summary(
         pct_parse = 100.0 * parse_elapsed / phase_elapsed
         pct_db = 100.0 * db_elapsed / phase_elapsed
         pct_other = 100.0 * other / phase_elapsed
-        logger.info(
-            "  読取 %s (%.1f%%), パース %s (%.1f%%), "
-            "DB %s (%.1f%%), その他 %s (%.1f%%)",
-            format_elapsed(read_total),
-            pct_read,
-            format_elapsed(parse_elapsed),
-            pct_parse,
-            format_elapsed(db_elapsed),
-            pct_db,
-            format_elapsed(other),
-            pct_other,
-        )
         components = {
             "読取": read_total,
             "パース": parse_elapsed,
@@ -194,17 +205,26 @@ def log_bottleneck_summary(
             "その他": other,
         }
         main_cause = max(components, key=components.get)  # type: ignore[arg-type]
-        logger.info("  主因: %s", main_cause)
+        logger.debug(
+            "ボトルネック監査",
+            phase=phase,
+            elapsed=format_elapsed(phase_elapsed),
+            読取=f"{format_elapsed(read_total)} ({pct_read:.1f}%)",
+            パース=f"{format_elapsed(parse_elapsed)} ({pct_parse:.1f}%)",
+            DB=f"{format_elapsed(db_elapsed)} ({pct_db:.1f}%)",
+            その他=f"{format_elapsed(other)} ({pct_other:.1f}%)",
+            主因=main_cause,
+        )
     else:
         process_total = max(0.0, phase_elapsed - read_total)
         pct_read = 100.0 * read_total / phase_elapsed
         pct_process = 100.0 * process_total / phase_elapsed
         logger.debug(
-            "  読取 %s (%.1f%%), パース+DB %s (%.1f%%)",
-            format_elapsed(read_total),
-            pct_read,
-            format_elapsed(process_total),
-            pct_process,
+            "ボトルネック監査",
+            phase=phase,
+            elapsed=format_elapsed(phase_elapsed),
+            読取=f"{format_elapsed(read_total)} ({pct_read:.1f}%)",
+            パースDB=f"{format_elapsed(process_total)} ({pct_process:.1f}%)",
         )
 
 
@@ -213,24 +233,22 @@ def log_processing_summary(
     phase: str,
     record_count_by_spec: dict[str, int],
 ) -> None:
-    """処理・保存サマリをログ出力する.
+    """処理・保存サマリを DEBUG ログに記録する.
 
-    Args:
-        dataspec_label: データ種別ラベル（DIFF/DIFN/RACE 等）
-        phase: フェーズ名（masters, races, odds, mining）
-        record_count_by_spec: レコード種別ごとの件数辞書
+    コンソール向けのサマリは ``log_phase_completion_banner()`` で統合出力する。
     """
     if not record_count_by_spec:
         return
-    logger.info(
-        "処理・保存サマリ(データ種別=%s, phase=%s):",
-        dataspec_label,
-        phase,
+    summary = {
+        f"{spec}→{RECORD_SPEC_TO_SAVE_TARGET.get(spec, '?')}": n
+        for spec, n in sorted(record_count_by_spec.items())
+    }
+    logger.debug(
+        "保存サマリ",
+        dataspec=dataspec_label,
+        phase=phase,
+        **summary,
     )
-    for spec in sorted(record_count_by_spec.keys()):
-        n = record_count_by_spec[spec]
-        target = RECORD_SPEC_TO_SAVE_TARGET.get(spec, "(未対応)")
-        logger.info("  %s → %s %s件", spec, target, n)
 
 
 def log_phase_completion(
@@ -240,39 +258,87 @@ def log_phase_completion(
     record_count: int,
     phase_elapsed: float,
     total_record_count: int | None = None,
+    *,
+    skipped_file_count: int = 0,
 ) -> None:
-    """データ読み込み完了ログを出力する.
+    """データ読み込み完了ログを DEBUG に記録する.
 
-    Args:
-        phase: フェーズ名
-        reading_count: 読み込んだファイル数
-        readcount: 予定ファイル数
-        record_count: 処理したレコード数
-        phase_elapsed: フェーズ経過時間（秒）
-        total_record_count: 全体レコード数（指定時のみ表示）
+    コンソール向けのサマリは ``log_phase_completion_banner()`` で統合出力する。
     """
     rate_per_sec = record_count / phase_elapsed if phase_elapsed > 0 else 0.0
-    if total_record_count is not None:
-        logger.info(
-            "(phase=%s) 完了: %s/%s ファイル, %s/%s レコード (%.1f 件/秒, %s)",
-            phase,
-            reading_count,
-            readcount,
-            record_count,
-            total_record_count,
-            rate_per_sec,
-            format_elapsed(phase_elapsed),
+    records_str = (
+        f"{record_count}/{total_record_count}"
+        if total_record_count is not None
+        else str(record_count)
+    )
+    extra: dict[str, Any] = {}
+    unreached = readcount - reading_count
+    if skipped_file_count > 0 or unreached > 0:
+        processed = reading_count - skipped_file_count
+        extra["内訳"] = (
+            f"処理={processed} 対象外={skipped_file_count} 未到達={unreached}"
         )
-    else:
-        logger.info(
-            "(phase=%s) 完了: %s/%s ファイル, %s レコード (%.1f 件/秒, %s)",
-            phase,
-            reading_count,
-            readcount,
-            record_count,
-            rate_per_sec,
-            format_elapsed(phase_elapsed),
-        )
+    logger.debug(
+        "フェーズ完了(詳細)",
+        phase=phase,
+        files=f"{reading_count}/{readcount}",
+        records=records_str,
+        rate=f"{rate_per_sec:.1f}/s",
+        elapsed=format_elapsed(phase_elapsed),
+        **extra,
+    )
+
+
+def log_phase_completion_banner(
+    phase: str,
+    dataspec_label: str,
+    reading_count: int,
+    readcount: int,
+    record_count: int,
+    phase_elapsed: float,
+    read_total: float,
+    record_count_by_spec: dict[str, int],
+    *,
+    parse_elapsed: float | None = None,
+    db_elapsed: float | None = None,
+    skipped_file_count: int = 0,
+) -> None:
+    """フェーズ完了サマリをバナー形式でコンソールに出力する.
+
+    フェーズ完了・ボトルネック監査・保存サマリを1つのブロックに統合し、
+    視認性を高める。
+    """
+    rate = record_count / phase_elapsed if phase_elapsed > 0 else 0.0
+    save_parts = [
+        f"{spec}->{RECORD_SPEC_TO_SAVE_TARGET.get(spec, '?')} {n:,}"
+        for spec, n in sorted(record_count_by_spec.items())
+    ]
+    save_line = "  ".join(save_parts) if save_parts else "(なし)"
+    bottleneck = _format_bottleneck(
+        phase_elapsed, read_total, parse_elapsed, db_elapsed
+    )
+
+    unreached = readcount - reading_count
+    processed = reading_count - skipped_file_count
+
+    logger.info(_BANNER_LINE)
+    logger.info(
+        f"{phase.upper()} / {dataspec_label} 完了",
+        elapsed=format_elapsed(phase_elapsed),
+        records=f"{record_count:,}",
+        rate=f"{rate:,.0f}/s",
+    )
+    logger.info(
+        "ファイル",
+        total=f"{reading_count}/{readcount}",
+        処理=processed,
+        対象外=skipped_file_count,
+        未到達=unreached,
+    )
+    if bottleneck:
+        logger.info("ボトルネック", 内訳=bottleneck)
+    logger.info("保存", 内訳=save_line)
+    logger.info(_BANNER_LINE)
 
 
 def with_phase_metrics(
@@ -303,11 +369,10 @@ def with_phase_metrics(
         @functools.wraps(func)
         def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
             started_at = time.monotonic()
-            logger.info("フェーズ開始: %s", phase)
+            logger.info("フェーズ開始", phase=phase)
             try:
                 result = func(*args, **kwargs)
                 elapsed = time.monotonic() - started_at
-                # 戻り値が dict[str, int] の場合は record_count_by_spec として扱う
                 record_counts: dict[str, int] = {}
                 if isinstance(result, dict):
                     for k, v in result.items():
@@ -321,17 +386,13 @@ def with_phase_metrics(
                     record_count_by_spec=record_counts if record_counts else None,
                 )
                 logger.info(
-                    "フェーズ完了: %s (%s)",
-                    phase,
-                    format_elapsed(elapsed),
+                    "フェーズ完了", phase=phase, elapsed=format_elapsed(elapsed)
                 )
                 return result
             except Exception:
                 elapsed = time.monotonic() - started_at
                 logger.error(
-                    "フェーズ失敗: %s (%s)",
-                    phase,
-                    format_elapsed(elapsed),
+                    "フェーズ失敗", phase=phase, elapsed=format_elapsed(elapsed)
                 )
                 raise
 
@@ -367,7 +428,7 @@ class PhaseMetricsContext:
     def __enter__(self) -> "PhaseMetricsContext":
         """コンテキスト開始."""
         self._started_at = time.monotonic()
-        logger.info("フェーズ開始: %s", self.phase)
+        logger.info("フェーズ開始", phase=self.phase)
         return self
 
     def __exit__(
@@ -387,13 +448,9 @@ class PhaseMetricsContext:
                 record_count_by_spec=self.record_counts if self.record_counts else None,
             )
             logger.info(
-                "フェーズ完了: %s (%s)",
-                self.phase,
-                format_elapsed(elapsed),
+                "フェーズ完了", phase=self.phase, elapsed=format_elapsed(elapsed)
             )
         else:
             logger.error(
-                "フェーズ失敗: %s (%s)",
-                self.phase,
-                format_elapsed(elapsed),
+                "フェーズ失敗", phase=self.phase, elapsed=format_elapsed(elapsed)
             )

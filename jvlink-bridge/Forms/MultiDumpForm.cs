@@ -42,6 +42,12 @@ internal sealed class MultiDumpForm : Form
     private int _openDownloadCount;
     private string _openTimestamp = "";
 
+    // JVRead エラー追跡
+    private bool _jvReadError;
+
+    // ack 応答の送信済みフラグ（2段階プロトコル用）
+    private bool _ackSent;
+
     public MultiDumpForm(string appId)
     {
         _appId = appId;
@@ -204,6 +210,8 @@ internal sealed class MultiDumpForm : Form
         _openReadCount = 0;
         _openDownloadCount = 0;
         _openTimestamp = "";
+        _jvReadError = false;
+        _ackSent = false;
         _downloadWaiter?.Dispose();
         _downloadWaiter = null;
         _readLoop = null;
@@ -226,6 +234,10 @@ internal sealed class MultiDumpForm : Form
             _openTimestamp = timestamp;
 
             _writer.WriteMeta(rc, readCount, downloadCount, timestamp);
+
+            // 早期応答（ack）: JVOpen の結果を即座に Python へ返す。
+            // Python はこの応答を受け取り次第、JSONL の tail-f 読取を開始できる。
+            SendAck(rc == 0 && readCount > 0, rc, readCount, downloadCount, timestamp);
 
             if (rc != 0 || readCount == 0)
             {
@@ -251,21 +263,55 @@ internal sealed class MultiDumpForm : Form
                     downloadCount,
                     onComplete: () => _readLoop.Start(
                         onComplete: FinishDump,
-                        onError: FinishDump),
-                    onError: FinishDump);
+                        onError: FinishDumpWithError),
+                    onError: FinishDumpWithError);
             }
             else
             {
                 _readLoop.Start(
                     onComplete: FinishDump,
-                    onError: FinishDump);
+                    onError: FinishDumpWithError);
             }
         }
         catch (Exception ex)
         {
             JVLinkWrapper.Log($"MultiDumpForm: ダンプ開始エラー: {ex.Message}");
+            if (!_ackSent)
+                SendAck(false, _openReturnCode, 0, 0, "", ex.Message);
             FinishDump();
         }
+    }
+
+    /// <summary>
+    /// 早期応答（ack）を stdout に送信する。
+    /// Python 側はこの応答で DumpResult を即座に構築し、
+    /// JSONL ファイルの tail-f 読取を開始できる。
+    /// </summary>
+    private void SendAck(
+        bool ok, int rc, int readCount, int downloadCount,
+        string timestamp, string? error = null)
+    {
+        var ack = new Dictionary<string, object?>
+        {
+            ["type"] = "ack",
+            ["ok"] = ok,
+            ["return_code"] = rc,
+            ["read_count"] = readCount,
+            ["download_count"] = downloadCount,
+            ["timestamp"] = timestamp,
+        };
+        if (error != null)
+            ack["error"] = error;
+        Console.WriteLine(JsonSerializer.Serialize(ack, s_jsonOptions));
+        Console.Out.Flush();
+        _ackSent = true;
+    }
+
+    /// <summary>JVRead エラー発生時のダンプ完了.</summary>
+    private void FinishDumpWithError()
+    {
+        _jvReadError = true;
+        FinishDump();
     }
 
     /// <summary>
@@ -286,15 +332,18 @@ internal sealed class MultiDumpForm : Form
         try { _wrapper.Close(); }
         catch { /* ignore */ }
 
-        // レスポンスを stdout に送信
+        // 完了応答（done）を stdout に送信
         var resp = new Dictionary<string, object?>
         {
-            ["ok"] = true,
+            ["type"] = "done",
+            ["ok"] = !_jvReadError,
             ["return_code"] = _openReturnCode,
             ["read_count"] = _openReadCount,
             ["download_count"] = _openDownloadCount,
             ["timestamp"] = _openTimestamp,
         };
+        if (_jvReadError)
+            resp["error"] = "JVRead ファイル異常が発生しました。JVFiledelete で破損ファイルを削除済みです。再実行してください。";
         Console.WriteLine(JsonSerializer.Serialize(resp, s_jsonOptions));
         Console.Out.Flush();
 
@@ -313,11 +362,15 @@ internal sealed class MultiDumpForm : Form
         if (_shutdownRequested) return;
         _shutdownRequested = true;
 
-        JVLinkWrapper.Log($"MultiDumpForm: シャットダウン (exit_code={exitCode})");
-
         _readLoop?.Stop();
         _writer?.FlushAndClose();
         _writer?.Dispose();
+
+        // COM クリーンアップはネイティブクラッシュの可能性があるため、
+        // 全ログ出力と stderr フラッシュを Dispose の前に完了させる。
+        JVLinkWrapper.Log($"MultiDumpForm: シャットダウン完了 (exit_code={exitCode})");
+        Console.Error.Flush();
+
         try { _wrapper.Dispose(); }
         catch { /* ignore */ }
 

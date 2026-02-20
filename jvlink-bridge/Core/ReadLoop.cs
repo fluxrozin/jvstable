@@ -7,6 +7,9 @@ namespace JvlinkBridge.Core;
 ///
 /// DumpForm / MultiDumpForm で重複していた
 /// BeginInvoke 経由の JVRead スケジューリングとレコード読み取りロジックを共通化したクラス。
+///
+/// 1回の BeginInvoke コールバックで最大 <see cref="Constants.ReadBatchSize"/> 件を
+/// まとめて読み取ることで、メッセージキュー往復のオーバーヘッドを削減する。
 /// </summary>
 internal sealed class ReadLoop
 {
@@ -18,6 +21,8 @@ internal sealed class ReadLoop
     private readonly int _openReadCount;
     private int _fileCount;
     private bool _stopped;
+    private DateTime _lastProgressLog = DateTime.MinValue;
+    private static readonly TimeSpan ProgressLogInterval = TimeSpan.FromSeconds(10);
 
     /// <summary>読み取ったファイル数.</summary>
     public int FileCount => _fileCount;
@@ -67,61 +72,105 @@ internal sealed class ReadLoop
     private void ScheduleNext(Action onComplete, Action onError)
     {
         if (_stopped) return;
-        _hostForm.BeginInvoke(new Action(() => DoRead(onComplete, onError)));
+        _hostForm.BeginInvoke(new Action(() => DoReadBatch(onComplete, onError)));
     }
 
-    private void DoRead(Action onComplete, Action onError)
+    /// <summary>
+    /// 最大 <see cref="Constants.ReadBatchSize"/> 件の JVRead を1回のコールバックで処理する.
+    /// データレコード (rc &gt; 0) とファイル切替 (rc == -1) はバッチ内で連続処理し、
+    /// EOF・ダウンロード待ち・エラー時はバッチを中断して適切なハンドリングに移る。
+    /// </summary>
+    private void DoReadBatch(Action onComplete, Action onError)
     {
         if (_stopped) return;
 
         try
         {
-            var (rc, data, filename) = _wrapper.Read(_bufferSize);
+            for (int i = 0; i < Constants.ReadBatchSize; i++)
+            {
+                var (rc, data, filename) = _wrapper.Read(_bufferSize);
 
-            if (rc > 0)
-            {
-                _writer.WriteRecord(data, filename);
-                ScheduleNext(onComplete, onError);
-            }
-            else if (rc == Constants.RC_FileSwitch)
-            {
-                _fileCount++;
-                _writer.WriteFileSwitch(filename);
-                if (_fileCount % Constants.LogIntervalFiles == 0)
+                if (rc > 0)
+                {
+                    _writer.WriteRecord(data, filename);
+                    continue;
+                }
+
+                if (rc == Constants.RC_FileSwitch)
+                {
+                    _fileCount++;
+                    _writer.WriteFileSwitch(filename);
+                    var now = DateTime.UtcNow;
+                    if (now - _lastProgressLog >= ProgressLogInterval
+                        || _fileCount == _openReadCount)
+                    {
+                        var pct = _openReadCount > 0
+                            ? (int)(100L * _fileCount / _openReadCount)
+                            : 0;
+                        JVLinkWrapper.Log(
+                            $"{_logPrefix}: 進捗 {pct}% {_fileCount}/{_openReadCount} ファイル, " +
+                            $"{_writer.RecordCount} レコード");
+                        _lastProgressLog = now;
+                    }
+                    continue;
+                }
+
+                if (rc == Constants.RC_DownloadWait)
+                {
+                    var retryTimer = new System.Windows.Forms.Timer
+                    {
+                        Interval = Constants.DownloadRetryIntervalMs,
+                    };
+                    retryTimer.Tick += (s, ev) =>
+                    {
+                        retryTimer.Stop();
+                        retryTimer.Dispose();
+                        ScheduleNext(onComplete, onError);
+                    };
+                    retryTimer.Start();
+                    return;
+                }
+
+                if (rc == Constants.RC_Eof)
+                {
+                    _writer.WriteEof();
                     JVLinkWrapper.Log(
-                        $"{_logPrefix}: 進捗 {_fileCount}/{_openReadCount} ファイル, " +
-                        $"{_writer.RecordCount} レコード");
-                ScheduleNext(onComplete, onError);
-            }
-            else if (rc == Constants.RC_DownloadWait)
-            {
-                // ダウンロード/解凍待ち: Timer で遅延リトライ
-                var retryTimer = new System.Windows.Forms.Timer
+                        $"{_logPrefix}: 完了 - {_writer.RecordCount} レコード, {_fileCount} ファイル");
+                    onComplete();
+                    return;
+                }
+
+                if (rc <= -400 && rc >= -499)
                 {
-                    Interval = Constants.DownloadRetryIntervalMs,
-                };
-                retryTimer.Tick += (s, ev) =>
-                {
-                    retryTimer.Stop();
-                    retryTimer.Dispose();
-                    ScheduleNext(onComplete, onError);
-                };
-                retryTimer.Start();
-            }
-            else if (rc == Constants.RC_Eof)
-            {
-                _writer.WriteEof();
-                JVLinkWrapper.Log(
-                    $"{_logPrefix}: 完了 - {_writer.RecordCount} レコード, {_fileCount} ファイル");
-                onComplete();
-            }
-            else
-            {
-                JVLinkWrapper.Log($"{_logPrefix}: JVRead エラー rc={rc}");
+                    JVLinkWrapper.Log(
+                        $"ERROR {_logPrefix}: JVRead ファイル異常 rc={rc}, file={filename}");
+
+                    if (!string.IsNullOrEmpty(filename))
+                    {
+                        try { _wrapper.FileDelete(filename); }
+                        catch (Exception ex)
+                        {
+                            JVLinkWrapper.Log(
+                                $"ERROR {_logPrefix}: FileDelete 失敗: {ex.Message}");
+                        }
+                    }
+
+                    try { _writer.WriteError(rc); }
+                    catch { /* ignore */ }
+                    onError();
+                    return;
+                }
+
+                // 未知のエラーコード
+                JVLinkWrapper.Log($"ERROR {_logPrefix}: JVRead エラー rc={rc}");
                 try { _writer.WriteError(rc); }
                 catch { /* ignore */ }
                 onError();
+                return;
             }
+
+            // バッチ完了 → 次のバッチをスケジュール
+            ScheduleNext(onComplete, onError);
         }
         catch (Exception ex)
         {
