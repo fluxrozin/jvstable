@@ -89,7 +89,7 @@ def test_log_file_progress_prev_record_count_equal_with_filename_logs_debug(
         prev_record_count=100,
     )
     debug.assert_called_once()
-    assert "対象レコードなし" in debug.call_args[0][0]
+    assert "スキップ(対象なし)" in debug.call_args[0][0]
     info.assert_not_called()
 
 
@@ -128,7 +128,7 @@ def test_log_file_progress_normal_with_total_record_count_logs_info(
     )
     mocker.patch(
         "jvstable.orchestration.read_loop.time.monotonic",
-        return_value=10.0,
+        return_value=100.0,
     )
     debug = mocker.patch.object(read_loop.logger, "debug")
     info = mocker.patch.object(read_loop.logger, "info")
@@ -146,7 +146,7 @@ def test_log_file_progress_normal_with_total_record_count_logs_info(
     )
     assert debug.call_count >= 1
     info.assert_called_once()
-    assert "50/200" in info.call_args[0][1] or "50" in str(info.call_args)
+    assert "50/200" in str(info.call_args)
 
 
 def test_log_file_progress_normal_without_total_record_count_logs_info(
@@ -159,7 +159,7 @@ def test_log_file_progress_normal_without_total_record_count_logs_info(
     )
     mocker.patch(
         "jvstable.orchestration.read_loop.time.monotonic",
-        return_value=10.0,
+        return_value=100.0,
     )
     debug = mocker.patch.object(read_loop.logger, "debug")
     info = mocker.patch.object(read_loop.logger, "info")
@@ -177,7 +177,7 @@ def test_log_file_progress_normal_without_total_record_count_logs_info(
     )
     assert debug.call_count >= 1
     info.assert_called_once()
-    assert "レコード処理済み" in info.call_args[0][0]
+    assert "ロード進捗" in info.call_args[0][0]
 
 
 # --- skip_to_resume_point ---

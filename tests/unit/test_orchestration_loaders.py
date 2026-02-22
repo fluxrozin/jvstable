@@ -43,6 +43,9 @@ def test_load_masters_phase_no_data_returns_metrics(mocker: MockerFixture) -> No
     mocker.patch(
         "jvstable.orchestration.phase_loaders.masters.cleanup_dump",
     )
+    mocker.patch(
+        "jvstable.orchestration.phase_loaders.masters.mark_dump_loaded",
+    )
     result = load_masters_phase(config, started_at)
 
     assert result is not None
@@ -93,6 +96,9 @@ def test_load_masters_phase_with_diff_data_calls_read_and_save(
     mocker.patch(
         "jvstable.orchestration.phase_loaders.masters.cleanup_dump",
     )
+    mocker.patch(
+        "jvstable.orchestration.phase_loaders.masters.mark_dump_loaded",
+    )
     result = load_masters_phase(config, started_at)
 
     assert result is not None
@@ -132,6 +138,9 @@ def test_load_masters_phase_updates_watermark(mocker: MockerFixture) -> None:
     mocker.patch(
         "jvstable.orchestration.phase_loaders.masters.cleanup_dump",
     )
+    mocker.patch(
+        "jvstable.orchestration.phase_loaders.masters.mark_dump_loaded",
+    )
     load_masters_phase(config, 0.0)
 
     mock_watermark.assert_called_once()
@@ -165,6 +174,9 @@ def test_load_masters_phase_uses_watermark_fromtime(mocker: MockerFixture) -> No
     )
     mocker.patch(
         "jvstable.orchestration.phase_loaders.masters.cleanup_dump",
+    )
+    mocker.patch(
+        "jvstable.orchestration.phase_loaders.masters.mark_dump_loaded",
     )
     load_masters_phase(config, 0.0)
 
@@ -202,6 +214,9 @@ def test_load_masters_phase_falls_back_to_1986(mocker: MockerFixture) -> None:
     )
     mocker.patch(
         "jvstable.orchestration.phase_loaders.masters.cleanup_dump",
+    )
+    mocker.patch(
+        "jvstable.orchestration.phase_loaders.masters.mark_dump_loaded",
     )
     load_masters_phase(config, 0.0)
 
@@ -308,6 +323,9 @@ def test_load_mining_phase_updates_watermark(mocker: MockerFixture) -> None:
     )
     mocker.patch(
         "jvstable.orchestration.phase_loaders.mining.cleanup_dump",
+    )
+    mocker.patch(
+        "jvstable.orchestration.phase_loaders.mining.mark_dump_loaded",
     )
     mocker.patch(
         "jvstable.orchestration.phase_loaders.mining.flush_mining_missing",

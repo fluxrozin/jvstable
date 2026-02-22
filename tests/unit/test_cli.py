@@ -445,8 +445,8 @@ def test_main_load_data_default_dates(
     with caplog.at_level(logging.INFO):
         cli.main()
     # デフォルト日付が使用されたログが出力される
-    assert "省略のため実行日の3日前" in caplog.text
-    assert "省略のため実行日の3日後" in caplog.text
+    assert "省略→3日前を使用" in caplog.text
+    assert "省略→3日後を使用" in caplog.text
     # load_race_data に 3日前〜3日後 が渡される
     mock_loader.load_race_data.assert_called_once()
     call_args = mock_loader.load_race_data.call_args[0]
@@ -474,7 +474,7 @@ def test_main_load_data_invalid_date_format_logs_error(
     )
     with caplog.at_level(logging.ERROR):
         cli.main()
-    assert "日付の形式が正しくありません" in caplog.text
+    assert "日付の形式が正しくない" in caplog.text
 
 
 def test_main_load_data_invalid_date_value_logs_error(
@@ -497,7 +497,7 @@ def test_main_load_data_invalid_date_value_logs_error(
     )
     with caplog.at_level(logging.ERROR):
         cli.main()
-    assert "日付の形式が正しくありません" in caplog.text
+    assert "日付の形式が正しくない" in caplog.text
 
 
 def test_main_load_data_courses_option(mocker: MockerFixture) -> None:

@@ -39,9 +39,11 @@ def cleanup_dump(dump_path: Optional[str]) -> None:
         if os.path.exists(p):
             try:
                 os.unlink(p)
-                logger.debug("ダンプ関連ファイルを削除: %s", p)
+                logger.debug("ダンプファイル削除: %s", p)
             except OSError as e:
-                logger.warning("ファイル削除失敗（手動削除が必要）: %s (%s)", p, e)
+                logger.warning(
+                    "ダンプファイル削除失敗（手動削除が必要）: %s (%s)", p, e
+                )
 
 
 def mark_dump_loaded(dump_path: str) -> None:

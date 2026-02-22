@@ -330,13 +330,9 @@ def run_read_loop(
     if record_iter is None:
         reading_count = skip_to_resume_point(api, resume_from_file_index)
     elif resume_byte_offset is not None and resume_byte_offset > 0:
-        # ダンプモード: チェックポイントからの再開
-        # reading_count はチェックポイント時点のファイルインデックスで初期化
         reading_count = resume_from_file_index or 0
         logger.info(
-            "ダンプモードレジューム",
-            byte_offset=resume_byte_offset,
-            file_index=reading_count,
+            f"レジューム: ファイル {reading_count}/{readcount} 地点から再開（checkpoint={resume_byte_offset} bytes）",
         )
     else:
         reading_count = 0
@@ -563,7 +559,7 @@ def run_read_loop(
                 ctx.close_all_streams()
             except Exception:
                 logger.exception(
-                    "ストリームクローズ中に追加エラーが発生（元エラー: %s）", e
+                    f"ストリームクローズ中に追加エラーが発生（元エラー: {e}）",
                 )
             logger.error("データ読み込みエラー", error=str(e))
             raise

@@ -409,7 +409,7 @@ CHECK (status IN ('SCHEDULED', 'COMPLETED', 'CANCELLED'));
 
 -- レース番号（1-14R）
 ALTER TABLE races ADD CONSTRAINT chk_race_number
-CHECK (race_number >= 1 AND race_number <= 14);
+CHECK (race_number >= 0 AND race_number <= 99);
 
 -- グレードコード（JV-Data コード表 2003）
 ALTER TABLE races ADD CONSTRAINT chk_grade_cd

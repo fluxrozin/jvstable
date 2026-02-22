@@ -24,6 +24,17 @@ logger = logging.getLogger(__name__)
 _TAIL_POLL_INTERVAL = 0.01  # tail-f ポーリング間隔（秒）
 
 
+def _fmt_bytes(n: int) -> str:
+    """バイト数を人間可読な文字列に変換する（ログ表示用）."""
+    if n >= 1024 * 1024 * 1024:
+        return f"{n / (1024**3):.1f}GB"
+    if n >= 1024 * 1024:
+        return f"{n / (1024**2):.1f}MB"
+    if n >= 1024:
+        return f"{n / 1024:.0f}KB"
+    return f"{n}B"
+
+
 @dataclass
 class DumpResult:
     """ダンプ結果のメタデータ.
@@ -88,6 +99,38 @@ def is_dump_complete(path: str) -> bool:
             tail = f.read().decode("utf-8", errors="replace").rstrip()
             last_line = tail.split("\n")[-1].strip()
             return '"rc":0' in last_line or '"rc": 0' in last_line
+    except Exception:
+        return False
+
+
+def is_dump_partial(path: str) -> bool:
+    """ダンプファイルが不完全だが部分再利用可能かを判定する.
+
+    メタ行が有効でメタ行以降にデータ行が存在し、EOF マーカーがない場合に
+    True を返す。レジューム時に C# の再ダンプを回避し、既存 JSONL の続きから
+    処理を再開できるようにするために使用する。
+
+    Args:
+        path: ダンプファイルのパス
+
+    Returns:
+        部分再利用可能であれば True
+    """
+    if not os.path.exists(path):
+        return False
+    if is_dump_complete(path):
+        return False
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            first_line = f.readline()
+            if not first_line:
+                return False
+            meta = json.loads(first_line)
+            if meta.get("type") != "meta":
+                return False
+            # メタ行以降にデータ行が1行以上存在するか
+            second_line = f.readline()
+            return bool(second_line and second_line.strip())
     except Exception:
         return False
 
@@ -160,21 +203,31 @@ class DumpFileIterator:
         self._tail = tail
         self._writer_pid = writer_pid
 
-        if tail:
-            logger.info(
-                "DumpFileIterator: tail-f モード開始 (writer_pid=%s, file=%s)",
-                writer_pid,
-                path,
-            )
+        file_size = os.path.getsize(path) if os.path.exists(path) else 0
+        file_size_mb = f"{file_size / (1024 * 1024):.1f}"
 
         if resume_offset is not None and resume_offset > 0:
             self._file.seek(resume_offset)
+            resume_pct = (
+                f"{resume_offset / file_size * 100:.0f}" if file_size > 0 else "?"
+            )
+            mode = "tail-f+レジューム" if tail else "レジューム"
             logger.info(
-                "JSONL チェックポイントから再開: offset=%s (%s)",
-                resume_offset,
-                path,
+                "JSONL読取: %s（checkpoint=%s / %sMB, %s%%地点）%s",
+                mode,
+                _fmt_bytes(resume_offset),
+                file_size_mb,
+                resume_pct,
+                f" writer_pid={writer_pid}" if tail else "",
             )
         else:
+            mode = "tail-f（先頭から）" if tail else "通常読取"
+            logger.info(
+                "JSONL読取: %s（%sMB）%s",
+                mode,
+                file_size_mb,
+                f" writer_pid={writer_pid}" if tail else "",
+            )
             # メタ行を読み飛ばす（DumpResult で既に処理済み）
             first_line = self._file.readline()
             if first_line:
@@ -250,7 +303,14 @@ class DumpFileIterator:
 
             time.sleep(_TAIL_POLL_INTERVAL)
 
-        record = json.loads(line)
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            logger.warning(
+                "不完全な JSONL 行をスキップ（ファイル末尾）: %s",
+                line[:100].rstrip(),
+            )
+            return (0, None, None)
         rc: int = record.get("rc", 0)
 
         if rc > 0:
@@ -463,7 +523,14 @@ class PipelinedDumpReader:
         if self._done:
             raise StopIteration
 
-        item = self._queue.get()
+        # Windows では queue.get() (タイムアウトなし) が KeyboardInterrupt を
+        # ブロックするため、短いタイムアウトでポーリングする
+        while True:
+            try:
+                item = self._queue.get(timeout=0.5)
+                break
+            except queue.Empty:
+                continue
         event = item[0]
 
         if event == _EVENT_EOF:

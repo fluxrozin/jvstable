@@ -136,6 +136,37 @@ class TestDumpFileIteratorExtended:
         assert records[0][0] == 1
         assert records[0][1] is not None
 
+    def test_truncated_last_line_treated_as_eof(self, tmp_path: Path) -> None:
+        """不完全な最終行（JSONDecodeError）は EOF として扱われる."""
+        dump_file = tmp_path / "truncated.jsonl"
+        meta = {"type": "meta", "return_code": 0, "read_count": 2}
+        raw_data = "data".encode("shift_jis")
+        b64 = base64.b64encode(raw_data).decode()
+        rec1 = {"rc": 1, "d": b64, "f": "file1.jvd"}
+        # 最終行が途中で切れている
+        truncated_line = '{"rc":1,"d":"' + b64[:5]
+        dump_file.write_text(
+            json.dumps(meta) + "\n" + json.dumps(rec1) + "\n" + truncated_line + "\n"
+        )
+        with DumpFileIterator(str(dump_file)) as it:
+            records = _collect_records(it)
+        # 正常レコード1件 + 不完全行が EOF（rc=0）になる
+        assert len(records) == 2
+        assert records[0][0] == 1
+        assert records[1][0] == 0
+
+    def test_truncated_line_without_newline(self, tmp_path: Path) -> None:
+        """改行なしで途切れた最終行も EOF として扱われる."""
+        dump_file = tmp_path / "no_newline.jsonl"
+        meta = {"type": "meta", "return_code": 0, "read_count": 1}
+        # EOF マーカーなし、最終行が改行なしで途切れる
+        dump_file.write_text(json.dumps(meta) + "\n" + '{"rc":1,"d":"abc')
+        with DumpFileIterator(str(dump_file)) as it:
+            records = _collect_records(it)
+        # 不完全行 → EOF
+        assert len(records) == 1
+        assert records[0][0] == 0
+
 
 # --- is_dump_complete ---
 

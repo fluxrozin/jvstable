@@ -1,5 +1,6 @@
 """データ取得・加工・保存のメインモジュール."""
 
+import os
 import structlog
 import threading
 import time
@@ -29,6 +30,7 @@ from jvstable.infra.dump_reader import (
     DumpResult,
     PipelinedDumpReader,
     is_dump_complete,
+    is_dump_partial,
     result_from_dump_file,
 )
 from jvstable.orchestration.buffers import (
@@ -62,6 +64,15 @@ from jvstable.parsers import parse_record
 # ルートロガーの設定は cli で行う。ここでは basicConfig を呼ばない（
 # cli がターミナル=INFO・ファイル=DEBUG に振り分けるため、ルートは DEBUG にしておく必要がある）
 logger = structlog.get_logger(__name__)
+
+
+def _file_size_mb(path: str) -> str:
+    """ファイルサイズを MB 単位の文字列で返す（ログ表示用）."""
+    try:
+        size = os.path.getsize(path)
+        return f"{size / (1024 * 1024):.1f}"
+    except OSError:
+        return "?"
 
 
 class DataLoader:
@@ -347,23 +358,27 @@ class DataLoader:
                 # 未知のフェーズ（到達しないはず）
                 elapsed = time.monotonic() - started_at
                 logger.info(
-                    "データ取得完了: 最終タイムスタンプ=%s (合計 %s)",
-                    lastfiletimestamp,
-                    _format_elapsed(elapsed),
+                    f"データ取得完了: 最終タイムスタンプ={lastfiletimestamp} (合計 {_format_elapsed(elapsed)})",
                 )
                 result = None
 
-            # エラー時はダンプファイルを保持（レジュームで再利用するため）
             if result and result.get("has_read_error"):
-                logger.warning("エラーのためダンプ保持(レジューム用)", file=dump_path)
+                logger.warning(
+                    "ダンプ後処理: エラーあり → ダンプ保持（次回レジューム用）",
+                    file=dump_path,
+                )
             else:
                 mark_dump_loaded(dump_path)
                 self._cleanup_dump(dump_path)
+                logger.info("ダンプ後処理: 正常完了 → ダンプ削除済み")
             return result
 
         except Exception as e:
-            # エラー時はダンプファイルを保持（レジュームで再利用するため）
-            logger.error("データ取得に失敗", error=str(e))
+            logger.error(
+                "ダンプ後処理: 例外発生 → ダンプ保持（次回レジューム用）",
+                error=str(e),
+                file=dump_path,
+            )
             raise
 
     # ──────────────────────────────────────────────────
@@ -398,19 +413,44 @@ class DataLoader:
         if existing_dump and is_dump_complete(existing_dump):
             if is_dump_loaded(existing_dump):
                 logger.info(
-                    "前回ダンプ ロード済み→削除して新規ダンプ",
+                    "ダンプ判定: 完全+ロード済み → 削除して新規ダンプ",
                     dataspec=dataspec,
+                    file=existing_dump,
                 )
                 self._cleanup_dump(existing_dump)
             else:
-                logger.info("前回ダンプ再利用", dataspec=dataspec, file=existing_dump)
+                dump_size = _file_size_mb(existing_dump)
+                logger.info(
+                    "ダンプ判定: 完全（EOF あり） → 再利用（C# スキップ）",
+                    dataspec=dataspec,
+                    file=existing_dump,
+                    size_mb=dump_size,
+                )
                 return existing_dump, result_from_dump_file(existing_dump), False
 
-        # 既存ファイルが不完全な場合は削除
-        if existing_dump:
-            self._cleanup_dump(existing_dump)
+        if existing_dump and is_dump_partial(existing_dump):
+            dump_size = _file_size_mb(existing_dump)
+            logger.info(
+                "ダンプ判定: 不完全（EOF なし） → 部分再利用（C# スキップ）",
+                dataspec=dataspec,
+                file=existing_dump,
+                size_mb=dump_size,
+            )
+            return existing_dump, result_from_dump_file(existing_dump), False
 
-        # 新規ダンプ（start_dump で即座に ack を取得し、C# の書き込みと並列で読み取る）
+        if existing_dump:
+            logger.info(
+                "ダンプ判定: 再利用不可 → 削除して新規ダンプ",
+                dataspec=dataspec,
+                file=existing_dump,
+            )
+            self._cleanup_dump(existing_dump)
+        else:
+            logger.info(
+                "ダンプ判定: 前回ダンプなし → 新規ダンプ",
+                dataspec=dataspec,
+            )
+
         dump_path = self._make_dump_path(dump_label)
         from jvstable.core.retry import with_retry
 
@@ -745,8 +785,7 @@ class DataLoader:
             if status == downloadcount:
                 elapsed = time.monotonic() - download_started_at
                 logger.debug(
-                    "【ボトルネック】ダウンロード待機完了: 経過 %s",
-                    _format_elapsed(elapsed),
+                    f"【ボトルネック】ダウンロード待機完了: 経過 {_format_elapsed(elapsed)}",
                 )
                 logger.info("ダウンロード完了", progress=f"{status}/{downloadcount}")
                 break

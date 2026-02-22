@@ -72,6 +72,9 @@ class TestLoadPedigreePhase:
             "jvstable.orchestration.phase_loaders.pedigree.load_progress",
             return_value={},
         )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.pedigree.mark_dump_loaded",
+        )
         api = MagicMock()
         api.start_dump.return_value = make_dump_result(read_count=0)
         config = _make_config(api=api, phase="pedigree")
@@ -94,6 +97,9 @@ class TestLoadPedigreePhase:
         mocker.patch(
             "jvstable.orchestration.phase_loaders.pedigree.load_progress",
             return_value={},
+        )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.pedigree.mark_dump_loaded",
         )
         api = MagicMock()
         api.start_dump.return_value = make_dump_result(
@@ -129,6 +135,9 @@ class TestLoadPedigreePhase:
             "jvstable.orchestration.phase_loaders.pedigree.load_progress",
             return_value={},
         )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.pedigree.mark_dump_loaded",
+        )
         api = MagicMock()
         blod_result = make_dump_result(read_count=3, output_path="blod.jsonl")
         bldn_result = make_dump_result(read_count=0)
@@ -161,6 +170,9 @@ class TestLoadPedigreePhase:
             "jvstable.orchestration.phase_loaders.pedigree.load_progress",
             return_value={},
         )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.pedigree.mark_dump_loaded",
+        )
         api = MagicMock()
         api.start_dump.side_effect = RuntimeError("dump error")
         config = _make_config(api=api, phase="pedigree")
@@ -182,6 +194,9 @@ class TestLoadPedigreePhase:
         mocker.patch(
             "jvstable.orchestration.phase_loaders.pedigree.load_progress",
             return_value={},
+        )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.pedigree.mark_dump_loaded",
         )
         api = MagicMock()
         bldn_result = make_dump_result(read_count=5, output_path="bldn.jsonl")
@@ -221,6 +236,9 @@ class TestLoadMiningPhase:
             "jvstable.orchestration.phase_loaders.mining.load_progress",
             return_value={},
         )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.mining.mark_dump_loaded",
+        )
         api = MagicMock()
         api.start_dump.return_value = make_dump_result(read_count=0)
         config = _make_config(api=api, phase="mining")
@@ -241,6 +259,9 @@ class TestLoadMiningPhase:
         mocker.patch(
             "jvstable.orchestration.phase_loaders.mining.load_progress",
             return_value={},
+        )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.mining.mark_dump_loaded",
         )
         api = MagicMock()
         api.start_dump.return_value = make_dump_result(
@@ -267,6 +288,9 @@ class TestLoadMiningPhase:
         mocker.patch(
             "jvstable.orchestration.phase_loaders.mining.load_progress",
             return_value={},
+        )
+        mocker.patch(
+            "jvstable.orchestration.phase_loaders.mining.mark_dump_loaded",
         )
         api = MagicMock()
         api.start_dump.side_effect = RuntimeError("dump error")

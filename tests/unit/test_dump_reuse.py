@@ -11,6 +11,7 @@ import pytest
 from jvstable.infra.dump_reader import (
     DumpResult,
     is_dump_complete,
+    is_dump_partial,
     result_from_dump_file,
 )
 
@@ -121,3 +122,43 @@ class TestResultFromDumpFile:
         assert result.read_count == 0
         assert result.download_count == 0
         assert result.timestamp == ""
+
+
+class TestIsDumpPartial:
+    """is_dump_partial のテスト."""
+
+    def test_incomplete_dump_is_partial(self, tmp_path: Path) -> None:
+        """メタ行 + データ行あり、EOF マーカーなしの場合は True."""
+        dump = _write_dump_file(tmp_path / "no_eof.jsonl", eof=False)
+        assert is_dump_partial(dump) is True
+
+    def test_complete_dump_is_not_partial(self, tmp_path: Path) -> None:
+        """完全なダンプ（EOF マーカーあり）は False."""
+        dump = _write_dump_file(tmp_path / "complete.jsonl", eof=True)
+        assert is_dump_partial(dump) is False
+
+    def test_missing_file(self) -> None:
+        """ファイルが存在しない場合は False."""
+        assert is_dump_partial("/nonexistent/path.jsonl") is False
+
+    def test_empty_file(self, tmp_path: Path) -> None:
+        """空ファイルは False."""
+        empty = tmp_path / "empty.jsonl"
+        empty.write_text("", encoding="utf-8")
+        assert is_dump_partial(str(empty)) is False
+
+    def test_invalid_meta(self, tmp_path: Path) -> None:
+        """メタ行の type が meta でない場合は False."""
+        dump = _write_dump_file(
+            tmp_path / "bad_meta.jsonl",
+            meta={"type": "unknown", "return_code": 0},
+            eof=False,
+        )
+        assert is_dump_partial(dump) is False
+
+    def test_tiny_file_not_partial(self, tmp_path: Path) -> None:
+        """メタ行のみでデータがほぼない場合は False（200バイト以下）."""
+        tiny = tmp_path / "tiny.jsonl"
+        meta = json.dumps({"type": "meta", "return_code": 0, "read_count": 0})
+        tiny.write_text(meta, encoding="utf-8")
+        assert is_dump_partial(str(tiny)) is False

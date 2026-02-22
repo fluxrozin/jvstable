@@ -295,7 +295,7 @@ CREATE TABLE IF NOT EXISTS races (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT chk_race_status CHECK (status IN ('SCHEDULED', 'COMPLETED', 'CANCELLED')),
-    CONSTRAINT chk_race_number CHECK (race_number >= 0 AND race_number <= 14),
+    CONSTRAINT chk_race_number CHECK (race_number >= 0 AND race_number <= 99),
     CONSTRAINT chk_grade_cd CHECK (grade_cd IS NULL OR grade_cd IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' ')),
     CONSTRAINT chk_grade_cd_before CHECK (grade_cd_before IS NULL OR grade_cd_before IN ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', ' '))
 );

@@ -319,6 +319,7 @@ class TestLoadMastersPhase:
         mocker.patch.object(masters_mod, "get_progress_key", return_value="key")
         mocker.patch.object(masters_mod, "set_etl_watermark")
         mocker.patch.object(masters_mod, "cleanup_dump")
+        mocker.patch.object(masters_mod, "mark_dump_loaded")
         mock_dump = mocker.patch.object(masters_mod, "_dump_masters_stream")
         mock_dump.side_effect = [
             (make_dump_result(read_count=5, output_path="diff.jsonl"), True),  # DIFF
@@ -348,6 +349,7 @@ class TestLoadMastersPhase:
         mocker.patch.object(masters_mod, "get_progress_key", return_value="key")
         mocker.patch.object(masters_mod, "set_etl_watermark")
         mocker.patch.object(masters_mod, "cleanup_dump")
+        mocker.patch.object(masters_mod, "mark_dump_loaded")
         mock_dump = mocker.patch.object(masters_mod, "_dump_masters_stream")
         mock_dump.side_effect = [
             (None, False),  # DIFF: データなし
@@ -373,6 +375,7 @@ class TestLoadMastersPhase:
         mocker.patch.object(masters_mod, "get_progress_key", return_value="key")
         mock_watermark = mocker.patch.object(masters_mod, "set_etl_watermark")
         mocker.patch.object(masters_mod, "cleanup_dump")
+        mocker.patch.object(masters_mod, "mark_dump_loaded")
         mocker.patch.object(
             masters_mod, "_dump_masters_stream", return_value=(None, False)
         )
@@ -395,6 +398,7 @@ class TestLoadMastersPhase:
         mocker.patch.object(masters_mod, "get_progress_key", return_value="key")
         mocker.patch.object(masters_mod, "set_etl_watermark")
         mocker.patch.object(masters_mod, "cleanup_dump")
+        mocker.patch.object(masters_mod, "mark_dump_loaded")
         mock_dump = mocker.patch.object(masters_mod, "_dump_masters_stream")
         mock_dump.side_effect = [
             (make_dump_result(read_count=2, output_path="diff.jsonl"), True),  # DIFF
