@@ -6,13 +6,13 @@ JVStable の Docker サービス構成を説明する。正本は `docker-compos
 
 ## 1. サービス一覧
 
-| サービス      | イメージ                                     | コンテナ名              | 用途                                         |
-| ------------- | -------------------------------------------- | ----------------------- | -------------------------------------------- |
-| `db`          | `jvstable-postgres:18.2`（カスタムビルド）   | `jvstable-postgres`     | PostgreSQL 18 データベース                   |
-| `backups`     | `prodrigestivill/postgres-backup-local:18`   | `jvstable-backups`      | pg_dump による定期バックアップ               |
-| `pgadmin`     | `dpage/pgadmin4:latest`                      | `jvstable-pgadmin`      | pgAdmin 管理 UI                              |
-| `ml-pipeline` | カスタムビルド（`Dockerfile.ml-pipeline`）   | `jvstable-ml-pipeline`  | ML パイプライン（コメント抽出・構造化・埋込）|
-| `scraper`     | カスタムビルド（`Dockerfile.scraper`）       | `jvstable-scraper`      | NordVPN 経由のスクレイピング                 |
+| サービス      | イメージ                                   | コンテナ名             | 用途                                          |
+| ------------- | ------------------------------------------ | ---------------------- | --------------------------------------------- |
+| `db`          | `jvstable-postgres:18.2`（カスタムビルド） | `jvstable-postgres`    | PostgreSQL 18 データベース                    |
+| `backups`     | `prodrigestivill/postgres-backup-local:18` | `jvstable-backups`     | pg_dump による定期バックアップ                |
+| `pgadmin`     | `dpage/pgadmin4:latest`                    | `jvstable-pgadmin`     | pgAdmin 管理 UI                               |
+| `ml-pipeline` | カスタムビルド（`Dockerfile.ml-pipeline`） | `jvstable-ml-pipeline` | ML パイプライン（コメント抽出・構造化・埋込） |
+| `scraper`     | カスタムビルド（`Dockerfile.scraper`）     | `jvstable-scraper`     | NordVPN 経由のスクレイピング                  |
 
 ---
 
@@ -206,22 +206,7 @@ docker-compose run --rm scraper bash
 
 ---
 
-## 7. docker-compose.override.yml（開発用）
-
-`docker-compose.override.yml` は開発時に自動マージされ、以下を追加する。
-
-| 設定                        | 説明                                           |
-| --------------------------- | ---------------------------------------------- |
-| `./src:/app/src:ro`         | ソースコードをマウント（コンテナ再ビルド不要） |
-| `./scripts:/app/scripts:ro` | スクリプトをマウント                           |
-| `SCRAPE_SKIP_VPN`           | VPN をスキップ（ローカルデバッグ用）           |
-| `BROWSER_HEADLESS`          | ブラウザ表示設定（デバッグ用）                 |
-| `LOG_LEVEL`                 | ログレベル（開発時は DEBUG）                   |
-| `stdin_open` / `tty`        | インタラクティブモード用                       |
-
----
-
-## 8. 起動コマンド
+## 7. 起動コマンド
 
 ```powershell
 # 全サービス起動
@@ -242,7 +227,7 @@ docker-compose down
 
 ---
 
-## 9. NAS 上で運用する場合
+## 8. NAS 上で運用する場合
 
 Synology NAS 等で PostgreSQL を動かし、Windows の JVStable からネットワーク経由で接続する構成。
 
@@ -256,7 +241,7 @@ docker-compose up -d
 
 ---
 
-## 10. 接続確認
+## 9. 接続確認
 
 ```powershell
 # psql で接続
@@ -268,7 +253,7 @@ docker-compose config
 
 ---
 
-## 11. 関連ドキュメント
+## 10. 関連ドキュメント
 
 - 初回セットアップ: [setup.md](setup.md)
 - バックアップ・リカバリ: [backup.md](backup.md)

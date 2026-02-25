@@ -23,7 +23,9 @@ from playwright.async_api import (
     Response,
     async_playwright,
 )
+from playwright._impl._errors import Error as PlaywrightError
 from playwright._impl._errors import TimeoutError as PlaywrightTimeoutError
+from playwright._impl._errors import TargetClosedError as PlaywrightTargetClosedError
 from playwright_stealth import Stealth
 
 if TYPE_CHECKING:
@@ -33,6 +35,17 @@ if TYPE_CHECKING:
 WaitUntilState = Literal["commit", "domcontentloaded", "load", "networkidle"]
 
 logger = logging.getLogger(__name__)
+
+
+def _is_shutdown_related_playwright_error(exc: BaseException) -> bool:
+    """終了処理中に起きる既知の Playwright エラーか判定する."""
+    message = str(exc)
+    return (
+        "Target page, context or browser has been closed" in message
+        or "Failed to find browser context" in message
+        or "Connection closed while reading from the driver" in message
+        or "Protocol error (Target.createTarget): Not supported" in message
+    )
 
 
 @dataclass
@@ -143,8 +156,16 @@ class BrowserManager:
             return
 
         state_path.parent.mkdir(parents=True, exist_ok=True)
-        await self._context.storage_state(path=str(state_path))
-        logger.info("セッション状態を保存: %s", state_path)
+        try:
+            await self._context.storage_state(path=str(state_path))
+            logger.info("セッション状態を保存: %s", state_path)
+        except (PlaywrightTargetClosedError, PlaywrightError) as e:
+            if not _is_shutdown_related_playwright_error(e):
+                raise
+            logger.info(
+                "ブラウザが既に閉じているためセッション保存をスキップ: %s",
+                state_path,
+            )
 
     async def start(self) -> None:
         """ブラウザを起動する."""
@@ -187,12 +208,27 @@ class BrowserManager:
         セッション永続化が有効な場合、停止前にセッション状態を保存する。
         """
         if self._context is not None:
-            await self.save_storage_state()
-            await self._context.close()
+            try:
+                await self.save_storage_state()
+            except (PlaywrightTargetClosedError, PlaywrightError) as e:
+                if not _is_shutdown_related_playwright_error(e):
+                    raise
+                logger.debug("セッション保存時に TargetClosedError を無視する")
+            try:
+                await self._context.close()
+            except (PlaywrightTargetClosedError, PlaywrightError) as e:
+                if not _is_shutdown_related_playwright_error(e):
+                    raise
+                logger.debug("context.close 時の TargetClosedError を無視する")
             self._context = None
 
         if self._browser is not None:
-            await self._browser.close()
+            try:
+                await self._browser.close()
+            except (PlaywrightTargetClosedError, PlaywrightError) as e:
+                if not _is_shutdown_related_playwright_error(e):
+                    raise
+                logger.debug("browser.close 時の TargetClosedError を無視する")
             self._browser = None
 
         if self._playwright is not None:

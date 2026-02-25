@@ -14,6 +14,28 @@ from pytest_mock import MockerFixture
 from jvstable import cli
 
 
+@pytest.fixture(autouse=True)
+def _disable_real_log_archive_in_cli_tests(
+    request: pytest.FixtureRequest, mocker: MockerFixture
+) -> None:
+    """test_cli 内では実ワークスペースの logs/ アーカイブ副作用を防ぐ.
+
+    _archive_logs 自体の挙動を検証するテストのみ実処理を許可し、
+    それ以外のテストでは no-op に差し替える。
+    """
+    allow_real_archive = {
+        "test_init_db_archives_log_files",
+        "test_init_db_deletes_test_log_files",
+        "test_init_db_archive_logs_skips_locked_files",
+    }
+    if request.node.name in allow_real_archive:
+        return
+    mocker.patch(
+        "jvstable.cli.init_db._archive_logs",
+        return_value={"archived": 0, "deleted": 0},
+    )
+
+
 def test_main_no_args_prints_help(
     capsys: pytest.CaptureFixture[str], mocker: MockerFixture
 ) -> None:

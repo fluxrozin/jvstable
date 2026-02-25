@@ -10,6 +10,8 @@ import asyncio
 import logging
 import os
 import sys
+import time
+from collections import defaultdict
 from datetime import date
 from typing import TYPE_CHECKING
 
@@ -32,6 +34,40 @@ if TYPE_CHECKING:
     from jvstable.scraping.sites.nishida import NishidaScraper, SpeedFigureEntry
 
 logger = logging.getLogger(__name__)
+_FETCH_CUMULATIVE_COUNTS: dict[str, int] = defaultdict(int)
+
+
+def _is_target_closed_error(exc: BaseException) -> bool:
+    """Playwright の TargetClosed 系エラーか判定する."""
+    message = str(exc)
+    return (
+        "Target page, context or browser has been closed" in message
+        or "Connection closed while reading from the driver" in message
+        or "Protocol error (Target.createTarget): Not supported" in message
+    )
+
+
+def _log_fetch_result(
+    category: str,
+    url: str,
+    fetched_count: int,
+    *,
+    status: str,
+    elapsed_ms: int,
+) -> None:
+    """fetch 単位の結果を記録する."""
+    if fetched_count > 0:
+        _FETCH_CUMULATIVE_COUNTS[category] += fetched_count
+    cumulative = _FETCH_CUMULATIVE_COUNTS[category]
+    logger.info(
+        "[fetch][%s] status=%s url=%s fetched=%d件 累計=%d件 elapsed_ms=%d",
+        category,
+        status,
+        url,
+        fetched_count,
+        cumulative,
+        elapsed_ms,
+    )
 
 
 def _build_site_config(
@@ -87,28 +123,31 @@ def _save_race_names_to_db(entries: list[RaceNameEntry]) -> int:
     engine = create_engine_from_env()
     updated = 0
 
-    with engine.begin() as conn:
-        for entry in entries:
-            result = conn.execute(
-                text(
-                    "UPDATE races "
-                    "SET race_name_netkeiba = :race_name "
-                    "WHERE race_id = ("
-                    "  SELECT race_id FROM v_race_external_ids "
-                    "  WHERE netkeiba_race_id = :netkeiba_race_id"
-                    ")"
-                ),
-                {
-                    "netkeiba_race_id": entry.netkeiba_race_id,
-                    "race_name": entry.race_name,
-                },
-            )
-            if result.rowcount == 0:
-                logger.warning(
-                    "race_id が見つからない: netkeiba_race_id=%s",
-                    entry.netkeiba_race_id,
+    try:
+        with engine.begin() as conn:
+            for entry in entries:
+                result = conn.execute(
+                    text(
+                        "UPDATE races "
+                        "SET race_name_netkeiba = :race_name "
+                        "WHERE race_id = ("
+                        "  SELECT race_id FROM v_race_external_ids "
+                        "  WHERE netkeiba_race_id = :netkeiba_race_id"
+                        ")"
+                    ),
+                    {
+                        "netkeiba_race_id": entry.netkeiba_race_id,
+                        "race_name": entry.race_name,
+                    },
                 )
-            updated += result.rowcount
+                if result.rowcount == 0:
+                    logger.warning(
+                        "race_id が見つからない: netkeiba_race_id=%s",
+                        entry.netkeiba_race_id,
+                    )
+                updated += result.rowcount
+    finally:
+        engine.dispose()
 
     logger.info("race_name_netkeiba を %d / %d 件更新", updated, len(entries))
     return updated
@@ -143,10 +182,13 @@ def _get_netkeiba_target_dates(
         "ORDER BY race_date DESC"
     )
 
-    with engine.connect() as conn:
-        rows = conn.execute(
-            text(query), {"start_date": start_date, "end_date": end_date}
-        ).fetchall()
+    try:
+        with engine.connect() as conn:
+            rows = conn.execute(
+                text(query), {"start_date": start_date, "end_date": end_date}
+            ).fetchall()
+    finally:
+        engine.dispose()
 
     dates = [row[0] for row in rows]
     mode = "強制上書き" if force else "未取得のみ"
@@ -206,8 +248,11 @@ def _get_netkeiba_targets(
             "ORDER BY v.race_id DESC"
         )
 
-    with engine.connect() as conn:
-        rows = conn.execute(text(query), params).fetchall()
+    try:
+        with engine.connect() as conn:
+            rows = conn.execute(text(query), params).fetchall()
+    finally:
+        engine.dispose()
 
     targets = [(row[0], row[1]) for row in rows]
     mode = "強制上書き" if force else "未取得のみ"
@@ -243,33 +288,36 @@ def _save_danwa_to_db(entries: list[DanwaEntry]) -> int:
     engine = create_engine_from_env()
     upserted = 0
 
-    with engine.begin() as conn:
-        for entry in entries:
-            result = conn.execute(
-                text(
-                    "INSERT INTO race_entries_extra "
-                    "  (race_id, horse_number, race_date,"
-                    "   kb_discourse_evaluation,"
-                    "   kb_stable_comment_source, kb_stable_comment) "
-                    "VALUES "
-                    "  (:race_id, :horse_number,"
-                    "   (SELECT race_date FROM races WHERE race_id = :race_id),"
-                    "   :kb_discourse_evaluation,"
-                    "   :kb_stable_comment_source, :kb_stable_comment) "
-                    "ON CONFLICT (race_id, horse_number, race_date) DO UPDATE SET "
-                    "  kb_discourse_evaluation = EXCLUDED.kb_discourse_evaluation,"
-                    "  kb_stable_comment_source = EXCLUDED.kb_stable_comment_source,"
-                    "  kb_stable_comment = EXCLUDED.kb_stable_comment"
-                ),
-                {
-                    "race_id": entry.race_id,
-                    "horse_number": entry.horse_number,
-                    "kb_discourse_evaluation": entry.kb_discourse_evaluation,
-                    "kb_stable_comment_source": entry.kb_stable_comment_source,
-                    "kb_stable_comment": entry.kb_stable_comment,
-                },
-            )
-            upserted += result.rowcount
+    try:
+        with engine.begin() as conn:
+            for entry in entries:
+                result = conn.execute(
+                    text(
+                        "INSERT INTO race_entries_extra "
+                        "  (race_id, horse_number, race_date,"
+                        "   kb_discourse_evaluation,"
+                        "   kb_stable_comment_source, kb_stable_comment) "
+                        "VALUES "
+                        "  (:race_id, :horse_number,"
+                        "   (SELECT race_date FROM races WHERE race_id = :race_id),"
+                        "   :kb_discourse_evaluation,"
+                        "   :kb_stable_comment_source, :kb_stable_comment) "
+                        "ON CONFLICT (race_id, horse_number, race_date) DO UPDATE SET "
+                        "  kb_discourse_evaluation = EXCLUDED.kb_discourse_evaluation,"
+                        "  kb_stable_comment_source = EXCLUDED.kb_stable_comment_source,"
+                        "  kb_stable_comment = EXCLUDED.kb_stable_comment"
+                    ),
+                    {
+                        "race_id": entry.race_id,
+                        "horse_number": entry.horse_number,
+                        "kb_discourse_evaluation": entry.kb_discourse_evaluation,
+                        "kb_stable_comment_source": entry.kb_stable_comment_source,
+                        "kb_stable_comment": entry.kb_stable_comment,
+                    },
+                )
+                upserted += result.rowcount
+    finally:
+        engine.dispose()
 
     logger.info("race_entries_extra を %d / %d 件更新", upserted, len(entries))
     return upserted
@@ -297,29 +345,32 @@ def _save_training_to_db(entries: list[TrainingEntry]) -> int:
     engine = create_engine_from_env()
     upserted = 0
 
-    with engine.begin() as conn:
-        for entry in entries:
-            result = conn.execute(
-                text(
-                    "INSERT INTO race_entries_extra "
-                    "  (race_id, horse_number, race_date,"
-                    "   kb_training_brief, kb_training_analysis) "
-                    "VALUES "
-                    "  (:race_id, :horse_number,"
-                    "   (SELECT race_date FROM races WHERE race_id = :race_id),"
-                    "   :kb_training_brief, :kb_training_analysis) "
-                    "ON CONFLICT (race_id, horse_number, race_date) DO UPDATE SET "
-                    "  kb_training_brief = EXCLUDED.kb_training_brief,"
-                    "  kb_training_analysis = EXCLUDED.kb_training_analysis"
-                ),
-                {
-                    "race_id": entry.race_id,
-                    "horse_number": entry.horse_number,
-                    "kb_training_brief": entry.kb_training_brief,
-                    "kb_training_analysis": entry.kb_training_analysis,
-                },
-            )
-            upserted += result.rowcount
+    try:
+        with engine.begin() as conn:
+            for entry in entries:
+                result = conn.execute(
+                    text(
+                        "INSERT INTO race_entries_extra "
+                        "  (race_id, horse_number, race_date,"
+                        "   kb_training_brief, kb_training_analysis) "
+                        "VALUES "
+                        "  (:race_id, :horse_number,"
+                        "   (SELECT race_date FROM races WHERE race_id = :race_id),"
+                        "   :kb_training_brief, :kb_training_analysis) "
+                        "ON CONFLICT (race_id, horse_number, race_date) DO UPDATE SET "
+                        "  kb_training_brief = EXCLUDED.kb_training_brief,"
+                        "  kb_training_analysis = EXCLUDED.kb_training_analysis"
+                    ),
+                    {
+                        "race_id": entry.race_id,
+                        "horse_number": entry.horse_number,
+                        "kb_training_brief": entry.kb_training_brief,
+                        "kb_training_analysis": entry.kb_training_analysis,
+                    },
+                )
+                upserted += result.rowcount
+    finally:
+        engine.dispose()
 
     logger.info("調教データを %d / %d 件更新", upserted, len(entries))
     return upserted
@@ -348,33 +399,36 @@ def _save_nk_comments_to_db(entries: list[NkCommentEntry]) -> int:
     engine = create_engine_from_env()
     upserted = 0
 
-    with engine.begin() as conn:
-        for entry in entries:
-            result = conn.execute(
-                text(
-                    "INSERT INTO race_entries_extra "
-                    "  (race_id, horse_number, race_date,"
-                    "   nk_stable_comment, nk_stable_comment_extracted,"
-                    "   nk_stable_evaluation) "
-                    "VALUES "
-                    "  (:race_id, :horse_number,"
-                    "   (SELECT race_date FROM races WHERE race_id = :race_id),"
-                    "   :nk_stable_comment, :nk_stable_comment_extracted,"
-                    "   :nk_stable_evaluation) "
-                    "ON CONFLICT (race_id, horse_number, race_date) DO UPDATE SET "
-                    "  nk_stable_comment = EXCLUDED.nk_stable_comment,"
-                    "  nk_stable_comment_extracted = EXCLUDED.nk_stable_comment_extracted,"
-                    "  nk_stable_evaluation = EXCLUDED.nk_stable_evaluation"
-                ),
-                {
-                    "race_id": entry.race_id,
-                    "horse_number": entry.horse_number,
-                    "nk_stable_comment": entry.nk_stable_comment,
-                    "nk_stable_comment_extracted": entry.nk_stable_comment_extracted,
-                    "nk_stable_evaluation": entry.nk_stable_evaluation,
-                },
-            )
-            upserted += result.rowcount
+    try:
+        with engine.begin() as conn:
+            for entry in entries:
+                result = conn.execute(
+                    text(
+                        "INSERT INTO race_entries_extra "
+                        "  (race_id, horse_number, race_date,"
+                        "   nk_stable_comment, nk_stable_comment_extracted,"
+                        "   nk_stable_evaluation) "
+                        "VALUES "
+                        "  (:race_id, :horse_number,"
+                        "   (SELECT race_date FROM races WHERE race_id = :race_id),"
+                        "   :nk_stable_comment, :nk_stable_comment_extracted,"
+                        "   :nk_stable_evaluation) "
+                        "ON CONFLICT (race_id, horse_number, race_date) DO UPDATE SET "
+                        "  nk_stable_comment = EXCLUDED.nk_stable_comment,"
+                        "  nk_stable_comment_extracted = EXCLUDED.nk_stable_comment_extracted,"
+                        "  nk_stable_evaluation = EXCLUDED.nk_stable_evaluation"
+                    ),
+                    {
+                        "race_id": entry.race_id,
+                        "horse_number": entry.horse_number,
+                        "nk_stable_comment": entry.nk_stable_comment,
+                        "nk_stable_comment_extracted": entry.nk_stable_comment_extracted,
+                        "nk_stable_evaluation": entry.nk_stable_evaluation,
+                    },
+                )
+                upserted += result.rowcount
+    finally:
+        engine.dispose()
 
     logger.info("netkeiba コメントを %d / %d 件更新", upserted, len(entries))
     return upserted
@@ -402,29 +456,32 @@ def _save_nk_training_to_db(entries: list[NkTrainingEntry]) -> int:
     engine = create_engine_from_env()
     upserted = 0
 
-    with engine.begin() as conn:
-        for entry in entries:
-            result = conn.execute(
-                text(
-                    "INSERT INTO race_entries_extra "
-                    "  (race_id, horse_number, race_date,"
-                    "   nk_training_brief, nk_training_evaluation) "
-                    "VALUES "
-                    "  (:race_id, :horse_number,"
-                    "   (SELECT race_date FROM races WHERE race_id = :race_id),"
-                    "   :nk_training_brief, :nk_training_evaluation) "
-                    "ON CONFLICT (race_id, horse_number, race_date) DO UPDATE SET "
-                    "  nk_training_brief = EXCLUDED.nk_training_brief,"
-                    "  nk_training_evaluation = EXCLUDED.nk_training_evaluation"
-                ),
-                {
-                    "race_id": entry.race_id,
-                    "horse_number": entry.horse_number,
-                    "nk_training_brief": entry.nk_training_brief,
-                    "nk_training_evaluation": entry.nk_training_evaluation,
-                },
-            )
-            upserted += result.rowcount
+    try:
+        with engine.begin() as conn:
+            for entry in entries:
+                result = conn.execute(
+                    text(
+                        "INSERT INTO race_entries_extra "
+                        "  (race_id, horse_number, race_date,"
+                        "   nk_training_brief, nk_training_evaluation) "
+                        "VALUES "
+                        "  (:race_id, :horse_number,"
+                        "   (SELECT race_date FROM races WHERE race_id = :race_id),"
+                        "   :nk_training_brief, :nk_training_evaluation) "
+                        "ON CONFLICT (race_id, horse_number, race_date) DO UPDATE SET "
+                        "  nk_training_brief = EXCLUDED.nk_training_brief,"
+                        "  nk_training_evaluation = EXCLUDED.nk_training_evaluation"
+                    ),
+                    {
+                        "race_id": entry.race_id,
+                        "horse_number": entry.horse_number,
+                        "nk_training_brief": entry.nk_training_brief,
+                        "nk_training_evaluation": entry.nk_training_evaluation,
+                    },
+                )
+                upserted += result.rowcount
+    finally:
+        engine.dispose()
 
     logger.info("netkeiba 調教評価を %d / %d 件更新", upserted, len(entries))
     return upserted
@@ -451,21 +508,24 @@ def _save_speed_figure_to_db(entries: list[SpeedFigureEntry]) -> int:
     engine = create_engine_from_env()
     updated = 0
 
-    with engine.begin() as conn:
-        for entry in entries:
-            result = conn.execute(
-                text(
-                    "UPDATE race_entries "
-                    "SET post_speed_figure_nishida = :speed_figure "
-                    "WHERE race_id = :race_id AND horse_number = :horse_number"
-                ),
-                {
-                    "race_id": entry.race_id,
-                    "horse_number": entry.horse_number,
-                    "speed_figure": entry.speed_figure,
-                },
-            )
-            updated += result.rowcount
+    try:
+        with engine.begin() as conn:
+            for entry in entries:
+                result = conn.execute(
+                    text(
+                        "UPDATE race_entries "
+                        "SET post_speed_figure_nishida = :speed_figure "
+                        "WHERE race_id = :race_id AND horse_number = :horse_number"
+                    ),
+                    {
+                        "race_id": entry.race_id,
+                        "horse_number": entry.horse_number,
+                        "speed_figure": entry.speed_figure,
+                    },
+                )
+                updated += result.rowcount
+    finally:
+        engine.dispose()
 
     logger.info("スピード指数を %d / %d 件更新", updated, len(entries))
     return updated
@@ -560,8 +620,11 @@ def _get_keibabook_targets(
             "ORDER BY r.race_id DESC"
         )
 
-    with engine.connect() as conn:
-        rows = conn.execute(text(query), params).fetchall()
+    try:
+        with engine.connect() as conn:
+            rows = conn.execute(text(query), params).fetchall()
+    finally:
+        engine.dispose()
 
     targets = [(row[0], row[1]) for row in rows]
     mode = "強制上書き" if force else "未取得のみ"
@@ -594,19 +657,43 @@ async def _collect_keibabook_danwa(
     Returns:
         収集した談話エントリーのリスト
     """
+    from jvstable.scraping.sites.keibabook import KEIBABOOK_DANWA_URL
+
     sem = asyncio.Semaphore(max_concurrent)
 
     async def _scrape_one(race_id: str, kb_race_id: str) -> list[DanwaEntry]:
         async with sem:
             page = await scraper.browser.new_page(stealth=True)
+            url = KEIBABOOK_DANWA_URL.format(kb_race_id=kb_race_id)
+            started = time.perf_counter()
             try:
                 entries = await scraper.scrape_danwa(race_id, kb_race_id, page=page)
+                count = len(entries or [])
+                elapsed_ms = int((time.perf_counter() - started) * 1000)
+                _log_fetch_result(
+                    "keibabook/danwa",
+                    url,
+                    count,
+                    status="ok" if count > 0 else "zero",
+                    elapsed_ms=elapsed_ms,
+                )
                 return entries or []
-            except Exception:
+            except Exception as e:
+                if _is_target_closed_error(e):
+                    raise
+                elapsed_ms = int((time.perf_counter() - started) * 1000)
+                _log_fetch_result(
+                    "keibabook/danwa",
+                    url,
+                    0,
+                    status=f"error:{type(e).__name__}",
+                    elapsed_ms=elapsed_ms,
+                )
                 logger.exception(
-                    "談話取得に失敗: race_id=%s, keibabook_race_id=%s",
+                    "談話取得に失敗: race_id=%s, keibabook_race_id=%s, url=%s",
                     race_id,
                     kb_race_id,
+                    url,
                 )
                 return []
             finally:
@@ -637,19 +724,43 @@ async def _collect_keibabook_training(
     Returns:
         収集した調教エントリーのリスト
     """
+    from jvstable.scraping.sites.keibabook import KEIBABOOK_CYOKYO_URL
+
     sem = asyncio.Semaphore(max_concurrent)
 
     async def _scrape_one(race_id: str, kb_race_id: str) -> list[TrainingEntry]:
         async with sem:
             page = await scraper.browser.new_page(stealth=True)
+            url = KEIBABOOK_CYOKYO_URL.format(kb_race_id=kb_race_id)
+            started = time.perf_counter()
             try:
                 entries = await scraper.scrape_training(race_id, kb_race_id, page=page)
+                count = len(entries or [])
+                elapsed_ms = int((time.perf_counter() - started) * 1000)
+                _log_fetch_result(
+                    "keibabook/training",
+                    url,
+                    count,
+                    status="ok" if count > 0 else "zero",
+                    elapsed_ms=elapsed_ms,
+                )
                 return entries or []
-            except Exception:
+            except Exception as e:
+                if _is_target_closed_error(e):
+                    raise
+                elapsed_ms = int((time.perf_counter() - started) * 1000)
+                _log_fetch_result(
+                    "keibabook/training",
+                    url,
+                    0,
+                    status=f"error:{type(e).__name__}",
+                    elapsed_ms=elapsed_ms,
+                )
                 logger.exception(
-                    "調教取得に失敗: race_id=%s, keibabook_race_id=%s",
+                    "調教取得に失敗: race_id=%s, keibabook_race_id=%s, url=%s",
                     race_id,
                     kb_race_id,
+                    url,
                 )
                 return []
             finally:
@@ -703,8 +814,11 @@ def _get_nishida_targets(
             "ORDER BY v.race_id DESC"
         )
 
-    with engine.connect() as conn:
-        rows = conn.execute(text(query), params).fetchall()
+    try:
+        with engine.connect() as conn:
+            rows = conn.execute(text(query), params).fetchall()
+    finally:
+        engine.dispose()
 
     targets = [(row[0], row[1]) for row in rows]
     mode = "強制上書き" if force else "未取得のみ"
@@ -736,21 +850,45 @@ async def _collect_nishida_speed_figure(
     Returns:
         収集したスピード指数エントリーのリスト
     """
+    from jvstable.scraping.sites.nishida import NISHIDA_RACE_URL
+
     sem = asyncio.Semaphore(max_concurrent)
 
     async def _scrape_one(race_id: str, nishida_id: str) -> list[SpeedFigureEntry]:
         async with sem:
             page = await scraper.browser.new_page(stealth=True)
+            url = NISHIDA_RACE_URL.format(nishida_race_id=nishida_id)
+            started = time.perf_counter()
             try:
                 entries = await scraper.scrape_speed_figure(
                     race_id, nishida_id, page=page
                 )
+                count = len(entries or [])
+                elapsed_ms = int((time.perf_counter() - started) * 1000)
+                _log_fetch_result(
+                    "nishida/speed",
+                    url,
+                    count,
+                    status="ok" if count > 0 else "zero",
+                    elapsed_ms=elapsed_ms,
+                )
                 return entries or []
-            except Exception:
+            except Exception as e:
+                if _is_target_closed_error(e):
+                    raise
+                elapsed_ms = int((time.perf_counter() - started) * 1000)
+                _log_fetch_result(
+                    "nishida/speed",
+                    url,
+                    0,
+                    status=f"error:{type(e).__name__}",
+                    elapsed_ms=elapsed_ms,
+                )
                 logger.exception(
-                    "スピード指数取得に失敗: race_id=%s, nishida_race_id=%s",
+                    "スピード指数取得に失敗: race_id=%s, nishida_race_id=%s, url=%s",
                     race_id,
                     nishida_id,
+                    url,
                 )
                 return []
             finally:
@@ -781,19 +919,43 @@ async def _collect_netkeiba_comments(
     Returns:
         収集した厩舎コメントエントリーのリスト
     """
+    from jvstable.scraping.sites.netkeiba import NETKEIBA_COMMENT_URL
+
     sem = asyncio.Semaphore(max_concurrent)
 
     async def _scrape_one(race_id: str, nk_race_id: str) -> list[NkCommentEntry]:
         async with sem:
             page = await scraper.browser.new_page(stealth=True)
+            url = NETKEIBA_COMMENT_URL.format(race_id=nk_race_id)
+            started = time.perf_counter()
             try:
                 entries = await scraper.scrape_comments(race_id, nk_race_id, page=page)
+                count = len(entries or [])
+                elapsed_ms = int((time.perf_counter() - started) * 1000)
+                _log_fetch_result(
+                    "netkeiba/comments",
+                    url,
+                    count,
+                    status="ok" if count > 0 else "zero",
+                    elapsed_ms=elapsed_ms,
+                )
                 return entries or []
-            except Exception:
+            except Exception as e:
+                if _is_target_closed_error(e):
+                    raise
+                elapsed_ms = int((time.perf_counter() - started) * 1000)
+                _log_fetch_result(
+                    "netkeiba/comments",
+                    url,
+                    0,
+                    status=f"error:{type(e).__name__}",
+                    elapsed_ms=elapsed_ms,
+                )
                 logger.exception(
-                    "厩舎コメント取得に失敗: race_id=%s, netkeiba_race_id=%s",
+                    "厩舎コメント取得に失敗: race_id=%s, netkeiba_race_id=%s, url=%s",
                     race_id,
                     nk_race_id,
+                    url,
                 )
                 return []
             finally:
@@ -824,19 +986,43 @@ async def _collect_netkeiba_training(
     Returns:
         収集した調教評価エントリーのリスト
     """
+    from jvstable.scraping.sites.netkeiba import NETKEIBA_OIKIRI_URL
+
     sem = asyncio.Semaphore(max_concurrent)
 
     async def _scrape_one(race_id: str, nk_race_id: str) -> list[NkTrainingEntry]:
         async with sem:
             page = await scraper.browser.new_page(stealth=True)
+            url = NETKEIBA_OIKIRI_URL.format(race_id=nk_race_id)
+            started = time.perf_counter()
             try:
                 entries = await scraper.scrape_training(race_id, nk_race_id, page=page)
+                count = len(entries or [])
+                elapsed_ms = int((time.perf_counter() - started) * 1000)
+                _log_fetch_result(
+                    "netkeiba/training",
+                    url,
+                    count,
+                    status="ok" if count > 0 else "zero",
+                    elapsed_ms=elapsed_ms,
+                )
                 return entries or []
-            except Exception:
+            except Exception as e:
+                if _is_target_closed_error(e):
+                    raise
+                elapsed_ms = int((time.perf_counter() - started) * 1000)
+                _log_fetch_result(
+                    "netkeiba/training",
+                    url,
+                    0,
+                    status=f"error:{type(e).__name__}",
+                    elapsed_ms=elapsed_ms,
+                )
                 logger.exception(
-                    "調教評価取得に失敗: race_id=%s, netkeiba_race_id=%s",
+                    "調教評価取得に失敗: race_id=%s, netkeiba_race_id=%s, url=%s",
                     race_id,
                     nk_race_id,
+                    url,
                 )
                 return []
             finally:
@@ -868,18 +1054,43 @@ async def _collect_netkeiba_race_names(
     Returns:
         収集したレース名エントリーのリスト
     """
+    from jvstable.scraping.sites.netkeiba import NETKEIBA_RACE_LIST_URL
+
     sem = asyncio.Semaphore(max_concurrent)
 
     async def _scrape_one(target_date: date) -> list[RaceNameEntry]:
         async with sem:
             page = await scraper.browser.new_page(stealth=True)
+            date_str = target_date.strftime("%Y%m%d")
+            url = NETKEIBA_RACE_LIST_URL.format(date=date_str)
+            started = time.perf_counter()
             try:
                 entries = await scraper.scrape_race_names(target_date, page=page)
+                count = len(entries or [])
+                elapsed_ms = int((time.perf_counter() - started) * 1000)
+                _log_fetch_result(
+                    "netkeiba/race_names",
+                    url,
+                    count,
+                    status="ok" if count > 0 else "zero",
+                    elapsed_ms=elapsed_ms,
+                )
                 return entries or []
-            except Exception:
+            except Exception as e:
+                if _is_target_closed_error(e):
+                    raise
+                elapsed_ms = int((time.perf_counter() - started) * 1000)
+                _log_fetch_result(
+                    "netkeiba/race_names",
+                    url,
+                    0,
+                    status=f"error:{type(e).__name__}",
+                    elapsed_ms=elapsed_ms,
+                )
                 logger.exception(
-                    "レース名取得に失敗: date=%s",
+                    "レース名取得に失敗: date=%s, url=%s",
                     target_date.isoformat(),
+                    url,
                 )
                 return []
             finally:
@@ -1074,7 +1285,10 @@ async def _worker_netkeiba(
                 scraper, chunk, max_concurrent=max_concurrent
             )
             checkpoint.append_race_names(entries)
-        except Exception:
+        except Exception as e:
+            if _is_target_closed_error(e):
+                logger.info("netkeiba ブラウザ終了を検知したためワーカーを停止")
+                break
             logger.exception("netkeiba レース名処理でエラー（チャンク %d）", i)
         finally:
             active.decrement()
@@ -1094,7 +1308,10 @@ async def _worker_netkeiba(
                 scraper, chunk, max_concurrent=max_concurrent
             )
             checkpoint.append_nk_training(t)
-        except Exception:
+        except Exception as e:
+            if _is_target_closed_error(e):
+                logger.info("netkeiba ブラウザ終了を検知したためワーカーを停止")
+                break
             logger.exception("netkeiba コメント・調教処理でエラー（チャンク %d）", i)
         finally:
             active.decrement()
@@ -1133,7 +1350,10 @@ async def _worker_keibabook(
                 scraper, chunk, max_concurrent=max_concurrent
             )
             checkpoint.append_training(t)
-        except Exception:
+        except Exception as e:
+            if _is_target_closed_error(e):
+                logger.info("keibabook ブラウザ終了を検知したためワーカーを停止")
+                break
             logger.exception("keibabook 処理でエラー（チャンク %d）", i)
         finally:
             active.decrement()
@@ -1168,7 +1388,10 @@ async def _worker_nishida(
                 scraper, chunk, max_concurrent=max_concurrent
             )
             checkpoint.append_speed_figure(entries)
-        except Exception:
+        except Exception as e:
+            if _is_target_closed_error(e):
+                logger.info("nishida ブラウザ終了を検知したためワーカーを停止")
+                break
             logger.exception("nishida 処理でエラー（チャンク %d）", i)
         finally:
             active.decrement()
@@ -1186,6 +1409,7 @@ async def _run_scraping(
     end_date: str,
     force: bool,
     vpn_rotate_interval: int,
+    no_resume: bool,
 ) -> int:
     """スクレイピングを非同期で実行する.
 
@@ -1217,6 +1441,8 @@ async def _run_scraping(
                False にすると未取得分のみ対象とする。
         vpn_rotate_interval: VPN ローテーション（= DB フラッシュ）のラウンド間隔。
                              0 以下の場合はローテーションもフラッシュもしない。
+        no_resume: True の場合は起動時に既存チェックポイントを削除し、
+                   自動リカバリを行わず新規開始する。
 
     Returns:
         終了コード（0: 成功, 1: 失敗）
@@ -1231,6 +1457,17 @@ async def _run_scraping(
     from jvstable.scraping.checkpoint import ScrapeCheckpoint
 
     checkpoint = ScrapeCheckpoint()
+
+    if no_resume and checkpoint.has_data():
+        counts = checkpoint.counts()
+        counts_str = ", ".join(f"{k}={v}" for k, v in counts.items())
+        if not counts_str:
+            counts_str = "(件数不明)"
+        logger.warning(
+            "--no-resume 指定のため既存チェックポイントを削除して開始: %s",
+            counts_str,
+        )
+        checkpoint.cleanup()
 
     if checkpoint.has_data():
         logger.info(
@@ -1575,6 +1812,7 @@ def scrape(
     end_date: str | None = None,
     no_force: bool = False,
     skip_vpn: bool = False,
+    no_resume: bool = False,
     log_file: str | None = None,
     headless: bool = True,
 ) -> int:
@@ -1588,6 +1826,8 @@ def scrape(
                   False（既定）の場合は既取得分も含めて強制上書きする。
         skip_vpn: True の場合は VPN 接続をスキップする。
                   CLI 引数（--skip-vpn）または環境変数（SCRAPE_SKIP_VPN）で有効化する。
+        no_resume: True の場合は起動時に既存チェックポイントを削除して開始する。
+                   CLI 引数（--no-resume）または環境変数（SCRAPE_NO_RESUME）で有効化する。
         log_file: ログ出力先ファイルパス
         headless: ヘッドレスモードで起動するか（False でブラウザ表示）
 
@@ -1602,6 +1842,13 @@ def scrape(
     # CLI 引数（--skip-vpn）が True なら優先、そうでなければ環境変数を参照
     if not skip_vpn:
         skip_vpn = os.environ.get("SCRAPE_SKIP_VPN", "").lower() in (
+            "1",
+            "true",
+            "yes",
+        )
+    # CLI 引数（--no-resume）が True なら優先、そうでなければ環境変数を参照
+    if not no_resume:
+        no_resume = os.environ.get("SCRAPE_NO_RESUME", "").lower() in (
             "1",
             "true",
             "yes",
@@ -1625,19 +1872,24 @@ def scrape(
         headless,
     )
 
-    return asyncio.run(
-        _run_scraping(
-            source,
-            rate_limit_sec,
-            skip_vpn,
-            headless,
-            session_dir,
-            resolved_start,
-            resolved_end,
-            force,
-            vpn_rotate_interval,
+    try:
+        return asyncio.run(
+            _run_scraping(
+                source,
+                rate_limit_sec,
+                skip_vpn,
+                headless,
+                session_dir,
+                resolved_start,
+                resolved_end,
+                force,
+                vpn_rotate_interval,
+                no_resume,
+            )
         )
-    )
+    except KeyboardInterrupt:
+        logger.warning("ユーザーにより中断された")
+        return 130
 
 
 def main() -> int:

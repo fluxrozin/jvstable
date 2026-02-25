@@ -18,27 +18,27 @@
 
 ## パーティション対象テーブル一覧
 
-| 親テーブル              | パーティションキー | キー型      | 主キー構成          | UNIQUE 制約                                                               | 定義元                                     |
-| ----------------------- | ------------------ | ----------- | ------------------- | ------------------------------------------------------------------------- | ------------------------------------------ |
-| race_entries            | race_date          | DATE        | (id, race_date)     | (race_id, horse_number, race_date)                                        | [tables-races.md](tables-races.md)         |
-| race_entries_extra      | race_date          | DATE        | (id, race_date)     | (race_id, horse_number, race_date)                                        | [tables-races.md](tables-races.md)         |
-| odds                    | race_date          | DATE        | (id, race_date)     | (race_id, odds_type, horse_numbers, race_date)                            | [tables-odds.md](tables-odds.md)           |
-| odds_win_history        | race_date          | DATE        | (id, race_date)     | (race_id, horse_number, announcement_timestamp, race_date)                | [tables-odds.md](tables-odds.md)           |
-| training_records        | training_date      | DATE        | (id, training_date) | (horse_cd, training_date, training_time, course_type, training_course_cd) | [tables-auxiliary.md](tables-auxiliary.md) |
-| race_entry_stats        | race_date          | DATE        | (id, race_date)     | (race_id, horse_cd, race_date)                                            | [tables-auxiliary.md](tables-auxiliary.md) |
-| race_events             | happened_at        | TIMESTAMPTZ | (id, happened_at)   | —                                                                         | [tables-races.md](tables-races.md)         |
-| race_entry_snapshots    | snapshot_time      | TIMESTAMPTZ | (id, snapshot_time) | (race_id, horse_number, snapshot_timing, snapshot_time)                   | [tables-races.md](tables-races.md)         |
-| payouts                 | race_date          | DATE        | (id, race_date)     | (race_id, payout_type, horse_numbers, race_date)                          | [tables-odds.md](tables-odds.md)           |
-| race_comments_features  | race_date          | DATE        | (id, race_date)     | (race_id, horse_number, target_column, race_date)                         | [tables-auxiliary.md](tables-auxiliary.md) |
+| 親テーブル             | パーティションキー | キー型      | 主キー構成          | UNIQUE 制約                                                               | 定義元                                     |
+| ---------------------- | ------------------ | ----------- | ------------------- | ------------------------------------------------------------------------- | ------------------------------------------ |
+| race_entries           | race_date          | DATE        | (id, race_date)     | (race_id, horse_number, race_date)                                        | [tables-races.md](tables-races.md)         |
+| race_entries_extra     | race_date          | DATE        | (id, race_date)     | (race_id, horse_number, race_date)                                        | [tables-races.md](tables-races.md)         |
+| odds                   | race_date          | DATE        | (id, race_date)     | (race_id, odds_type, horse_numbers, race_date)                            | [tables-odds.md](tables-odds.md)           |
+| odds_win_history       | race_date          | DATE        | (id, race_date)     | (race_id, horse_number, announcement_timestamp, race_date)                | [tables-odds.md](tables-odds.md)           |
+| training_records       | training_date      | DATE        | (id, training_date) | (horse_cd, training_date, training_time, course_type, training_course_cd) | [tables-auxiliary.md](tables-auxiliary.md) |
+| race_entry_stats       | race_date          | DATE        | (id, race_date)     | (race_id, horse_cd, race_date)                                            | [tables-auxiliary.md](tables-auxiliary.md) |
+| race_events            | happened_at        | TIMESTAMPTZ | (id, happened_at)   | —                                                                         | [tables-races.md](tables-races.md)         |
+| race_entry_snapshots   | snapshot_time      | TIMESTAMPTZ | (id, snapshot_time) | (race_id, horse_number, snapshot_timing, snapshot_time)                   | [tables-races.md](tables-races.md)         |
+| payouts                | race_date          | DATE        | (id, race_date)     | (race_id, payout_type, horse_numbers, race_date)                          | [tables-odds.md](tables-odds.md)           |
+| race_comments_features | race_date          | DATE        | (id, race_date)     | (race_id, horse_number, target_column, race_date)                         | [tables-auxiliary.md](tables-auxiliary.md) |
 
 ### パーティションキーの型について
 
 10 テーブルのうち 8 テーブルは `DATE` 型、2 テーブル（`race_events`, `race_entry_snapshots`）は `TIMESTAMPTZ` 型をパーティションキーとして使用している。
 
-| キー型      | 対象テーブル                                                                                                              | 理由                                                                                                   |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| キー型      | 対象テーブル                                                                                                                  | 理由                                                                                                   |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | DATE        | race_entries, race_entries_extra, odds, odds_win_history, payouts, training_records, race_entry_stats, race_comments_features | レース日付や調教日付は日単位の精度で十分。JV-Data のデータ構造に準拠                                   |
-| TIMESTAMPTZ | race_events, race_entry_snapshots                                                                                         | イベント発生時刻・スナップショット取得時刻を秒単位で記録する必要がある。タイムスタンプが自然キーとなる |
+| TIMESTAMPTZ | race_events, race_entry_snapshots                                                                                             | イベント発生時刻・スナップショット取得時刻を秒単位で記録する必要がある。タイムスタンプが自然キーとなる |
 
 pg_partman の年単位パーティション（`p_interval => '1 year'`）は DATE 型・TIMESTAMPTZ 型の両方を同一パラメータで正しく処理するため、運用上の問題はない。
 

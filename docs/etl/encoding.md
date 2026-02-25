@@ -8,7 +8,7 @@ JV-Dataは `Encoding.GetEncoding("Shift_JIS")`（CP932/Windows-31J）で提供�
 
 ## 目次
 
-- [文字コード変換・データ型変換（Shift\_JIS → UTF-8）](#文字コード変換データ型変換shift_jis--utf-8)
+- [文字コード変換・データ型変換（Shift_JIS → UTF-8）](#文字コード変換データ型変換shift_jis--utf-8)
   - [目次](#目次)
   - [1. デコード処理の中核関数](#1-デコード処理の中核関数)
     - [動作仕様](#動作仕様)

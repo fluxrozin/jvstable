@@ -367,6 +367,17 @@ class DataLoader:
                     "ダンプ後処理: エラーあり → ダンプ保持（次回レジューム用）",
                     file=dump_path,
                 )
+            elif (
+                dump_path
+                and is_dump_partial(dump_path)
+                and not result.get("record_count_by_spec")
+            ):
+                logger.warning(
+                    "ダンプ後処理: 不完全ダンプから0件処理 → ダンプ削除"
+                    "（次回は新規ダンプを生成する）",
+                    file=dump_path,
+                )
+                self._cleanup_dump(dump_path)
             else:
                 mark_dump_loaded(dump_path)
                 self._cleanup_dump(dump_path)
@@ -429,14 +440,35 @@ class DataLoader:
                 return existing_dump, result_from_dump_file(existing_dump), False
 
         if existing_dump and is_dump_partial(existing_dump):
-            dump_size = _file_size_mb(existing_dump)
-            logger.info(
-                "ダンプ判定: 不完全（EOF なし） → 部分再利用（C# スキップ）",
-                dataspec=dataspec,
-                file=existing_dump,
-                size_mb=dump_size,
+            checkpoint = progress_data.get("checkpoint_byte_offset")
+            file_size = (
+                os.path.getsize(existing_dump) if os.path.exists(existing_dump) else 0
             )
-            return existing_dump, result_from_dump_file(existing_dump), False
+            exhausted = (
+                checkpoint is not None
+                and isinstance(checkpoint, int)
+                and checkpoint > 0
+                and file_size > 0
+                and (file_size - checkpoint) / file_size < 0.01
+            )
+            if exhausted:
+                logger.info(
+                    "ダンプ判定: 不完全かつチェックポイント到達済み → 削除して新規ダンプ",
+                    dataspec=dataspec,
+                    file=existing_dump,
+                    checkpoint=checkpoint,
+                    file_size=file_size,
+                )
+                self._cleanup_dump(existing_dump)
+            else:
+                dump_size = _file_size_mb(existing_dump)
+                logger.info(
+                    "ダンプ判定: 不完全（EOF なし） → 部分再利用（C# スキップ）",
+                    dataspec=dataspec,
+                    file=existing_dump,
+                    size_mb=dump_size,
+                )
+                return existing_dump, result_from_dump_file(existing_dump), False
 
         if existing_dump:
             logger.info(

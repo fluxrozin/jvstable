@@ -52,6 +52,15 @@ _RE_RACE_IDENTITY = re.compile(rf"(\d+)回({_VENUES})(\d+)日\s*(\d+)R")
 # 行検索用ラベルテキスト
 _LABEL_HORSE_NUMBER = "馬番"
 _LABEL_RACE_RESULT = "レース結果"
+_TRANSIENT_NAV_ERROR_KEYWORDS: tuple[str, ...] = (
+    "ERR_CONNECTION_CLOSED",
+    "ERR_CONNECTION_RESET",
+    "ERR_CONNECTION_REFUSED",
+    "ERR_NETWORK_CHANGED",
+    "ERR_TIMED_OUT",
+    "ECONNRESET",
+    "ECONNREFUSED",
+)
 
 
 @dataclass
@@ -132,12 +141,24 @@ class NishidaScraper:
             race_id,
             nishida_race_id,
         )
-        response = await goto_with_retry(
-            _page,
-            url,
-            wait_until="domcontentloaded",
-            referer=self._internal_referrer,
-        )
+        try:
+            response = await goto_with_retry(
+                _page,
+                url,
+                wait_until="domcontentloaded",
+                referer=self._internal_referrer,
+            )
+        except Exception as e:
+            error_msg = str(e)
+            if any(k in error_msg for k in _TRANSIENT_NAV_ERROR_KEYWORDS):
+                logger.warning(
+                    "スピード指数ページへの接続が一時的に失敗: race_id=%s, url=%s, error=%s",
+                    race_id,
+                    url,
+                    error_msg,
+                )
+                return []
+            raise
         await self._wait_rate_limit()
 
         if response is not None and response.status >= 400:
@@ -382,7 +403,7 @@ class NishidaScraper:
         # 全馬のスピード指数が 0 の場合はまだ確定していないとみなす
         if all(e.speed_figure == 0 for e in entries):
             logger.info(
-                "全馬のスピード指数が 0 のため未確定と判定: race_id=%s (%d 頭)",
+                "スピード指数未取得: race_id=%s, reason=全馬の指数が0（%d頭）",
                 race_id,
                 len(entries),
             )

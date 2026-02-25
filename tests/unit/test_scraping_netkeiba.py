@@ -12,6 +12,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 from jvstable.scraping.sites.netkeiba import (
+    _RE_RACE_ID,
     NETKEIBA_BASE_URL,
     NETKEIBA_COMMENT_URL,
     NETKEIBA_LOGIN_URL,
@@ -24,9 +25,7 @@ from jvstable.scraping.sites.netkeiba import (
     NkCommentEntry,
     NkTrainingEntry,
     RaceNameEntry,
-    _RE_RACE_ID,
 )
-
 
 # ------------------------------------------------------------------
 # NetkeibaCredentials
@@ -635,10 +634,11 @@ class TestNetkeibaScraperAsync:
         assert entries == []
 
     @pytest.mark.anyio
-    async def test_scrape_race_names_no_results(self) -> None:
+    async def test_scrape_race_names_no_results(self, mocker: MockerFixture) -> None:
         """レースが 0 件の場合."""
         from datetime import date
 
+        mock_logger = mocker.patch("jvstable.scraping.sites.netkeiba.logger")
         browser = MagicMock()
         page = AsyncMock()
         response = AsyncMock()
@@ -650,12 +650,15 @@ class TestNetkeibaScraperAsync:
         scraper._page = page
         entries = await scraper.scrape_race_names(date(2025, 6, 1))
         assert entries == []
+        mock_logger.info.assert_called_once()
+        mock_logger.warning.assert_not_called()
 
     @pytest.mark.anyio
-    async def test_scrape_race_names_no_title(self) -> None:
+    async def test_scrape_race_names_no_title(self, mocker: MockerFixture) -> None:
         """ItemTitle が見つからないリンクはスキップされる."""
         from datetime import date
 
+        mock_logger = mocker.patch("jvstable.scraping.sites.netkeiba.logger")
         browser = MagicMock()
         page = AsyncMock()
         response = AsyncMock()
@@ -674,6 +677,7 @@ class TestNetkeibaScraperAsync:
         scraper._page = page
         entries = await scraper.scrape_race_names(date(2025, 6, 1))
         assert entries == []
+        mock_logger.warning.assert_called_once()
 
     @pytest.mark.anyio
     async def test_scrape_comments_with_explicit_page(self) -> None:
@@ -714,8 +718,8 @@ class TestNetkeibaScraperAsync:
         browser.new_page.assert_not_called()
 
     @pytest.mark.anyio
-    async def test_scrape_comments_fileloader_skips(self) -> None:
-        """FileLoader が検出された場合はリトライなしで空リストを返す."""
+    async def test_scrape_comments_unavailable_notice_skips(self) -> None:
+        """公開対象外の案内文がある場合は空リストを返す."""
         browser = MagicMock()
         page = AsyncMock()
         response = AsyncMock()
@@ -724,22 +728,22 @@ class TestNetkeibaScraperAsync:
         page.content = AsyncMock(
             return_value=(
                 "<html><body>"
-                '<div class="FileLoader">'
-                '<img src="https://cdn.netkeiba.com/img.race/common/img/common/'
-                'gif-load.gif?2019080101" alt="">'
-                "</div></body></html>"
+                '<p class="Inner_Txt01">'
+                "厩舎コメント公開の対象は新馬戦と特別レースです。"
+                "</p>"
+                "</body></html>"
             )
         )
         browser.new_page = AsyncMock(return_value=page)
         scraper = NetkeibaScraper(browser, rate_limit_sec=0)
         entries = await scraper.scrape_comments("202602100511", "202605010511")
         assert entries == []
-        # wait_for_selector は呼ばれない（早期リターン）
+        # 早期リターンするため wait_for_selector は呼ばれない
         page.wait_for_selector.assert_not_awaited()
 
     @pytest.mark.anyio
-    async def test_scrape_training_fileloader_skips(self) -> None:
-        """FileLoader が検出された場合はリトライなしで空リストを返す."""
+    async def test_scrape_training_no_oikiri_table_skips(self) -> None:
+        """All_Oikiri_Table が無い場合は空リストを返す."""
         browser = MagicMock()
         page = AsyncMock()
         response = AsyncMock()
@@ -758,7 +762,7 @@ class TestNetkeibaScraperAsync:
         scraper = NetkeibaScraper(browser, rate_limit_sec=0)
         entries = await scraper.scrape_training("202602100511", "202605010511")
         assert entries == []
-        page.wait_for_selector.assert_not_awaited()
+        page.wait_for_selector.assert_awaited_once()
 
     @pytest.mark.anyio
     async def test_context_manager_enter(self) -> None:

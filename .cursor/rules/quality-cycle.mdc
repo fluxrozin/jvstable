@@ -29,8 +29,8 @@ alwaysApply: true
 
 以下の4点を、変更の粒度に応じて短い間隔で反復すること。
 
-- Lint（静的解析）: `uv run ruff check .`
-- Format（自動整形）: `uv run ruff format .`
+- Lint（静的解析）: `uv run ruff check .` / `npm run lint:md`
+- Format（自動整形）: `uv run ruff format .` / `npm run format:md`
 - Type check（型検査）: `uv run ty check .`
 - Test（テスト）: `uv run pytest`
 
@@ -45,6 +45,15 @@ alwaysApply: true
 
 - 全件: `uv run ruff format .`
 - 特定ファイル: `uv run ruff format src/jvstable/loaders/races/core.py`
+
+### Markdown Format（prettier）
+
+- 全件: `npm run format:md`
+- チェックのみ: `npm run check:md`
+
+### Markdown Lint（markdownlint-cli2）
+
+- 全件: `npm run lint:md`
 
 ### Type check（ty）
 

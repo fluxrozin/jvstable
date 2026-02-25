@@ -9,6 +9,9 @@ wheels/
 # Virtual environments
 .venv
 
+# Node.js dependencies
+node_modules/
+
 # 環境変数（機密情報: DB接続・APIキー等。.env.example はテンプレートとして管理する）
 .env
 .env.local

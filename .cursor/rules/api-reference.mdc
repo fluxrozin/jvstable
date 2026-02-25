@@ -11,14 +11,14 @@ alwaysApply: true
 
 ## 参照リソース
 
-| 種別 | パス |
-| --- | --- |
-| JV-Data IF仕様書 | `references/JVData_IF_Specifications.pdf` |
-| JV-Data仕様（CSV） | `references/csv/JVData_Specifications_class.csv`（データ種別・レコード種別） |
-|  | `references/csv/JVData_Specifications_code.csv`（コード表） |
-|  | `references/csv/JVData_Specifications_format.csv`（レコードフォーマット） |
-| JV-Data仕様（Excel） | `references/JVData_Specifications.xlsx` |
-| JV-Data構造体（C#） | `references/JVData_Struct.cs` |
+| 種別                 | パス                                                                         |
+| -------------------- | ---------------------------------------------------------------------------- |
+| JV-Data IF仕様書     | `references/JVData_IF_Specifications.pdf`                                    |
+| JV-Data仕様（CSV）   | `references/csv/JVData_Specifications_class.csv`（データ種別・レコード種別） |
+|                      | `references/csv/JVData_Specifications_code.csv`（コード表）                  |
+|                      | `references/csv/JVData_Specifications_format.csv`（レコードフォーマット）    |
+| JV-Data仕様（Excel） | `references/JVData_Specifications.xlsx`                                      |
+| JV-Data構造体（C#）  | `references/JVData_Struct.cs`                                                |
 
 データベース設計・ETL・API連携はいずれも上記を参照先とすること。
 

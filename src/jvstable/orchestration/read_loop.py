@@ -612,6 +612,22 @@ def _handle_eof(
     """EOF（return_code == 0）時の完了処理を行う."""
     intermediate = _is_intermediate_stream(phase, current_dataspec)
 
+    # 未到達ファイルが大量にある場合は不完全完了として警告
+    if (
+        reading_count < readcount
+        and ctx.record_count == 0
+        and readcount - reading_count > 0
+    ):
+        logger.warning(
+            "不完全完了: 0件処理で未到達ファイルあり"
+            "（不完全ダンプの可能性。次回は新規ダンプを生成する）",
+            phase=phase,
+            dataspec=dataspec_label,
+            processed=reading_count,
+            total=readcount,
+            unprocessed=readcount - reading_count,
+        )
+
     # 進捗クリア（最終ストリーム完了時のみ）
     if progress_key:
         if intermediate:

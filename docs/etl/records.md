@@ -11,7 +11,7 @@ JV-Data の各レコード種別に対する ETL 処理（マッピング、処�
   - [全体アーキテクチャ](#全体アーキテクチャ)
     - [データフロー](#データフロー)
     - [フェーズ別レコード種別マッピング](#フェーズ別レコード種別マッピング)
-    - [スキップリスト（read\_loop.py）](#スキップリストread_looppy)
+    - [スキップリスト（read_loop.py）](#スキップリストread_looppy)
     - [バッチサイズ定数（`orchestration/constants.py`）](#バッチサイズ定数orchestrationconstantspy)
   - [1. レース詳細（RA）](#1-レース詳細ra)
   - [2. 馬毎レース情報（SE）](#2-馬毎レース情報se)
@@ -24,7 +24,7 @@ JV-Data の各レコード種別に対する ETL 処理（マッピング、処�
     - [ETLフロー詳細](#etlフロー詳細)
       - [Phase 1: JV-Data ロード (必須)](#phase-1-jv-data-ロード-必須)
       - [Phase 2: 外部データ補完 (任意/ベストエフォート)](#phase-2-外部データ補完-任意ベストエフォート)
-    - [JV\_CS\_COURSE マッピング](#jv_cs_course-マッピング)
+    - [JV_CS_COURSE マッピング](#jv_cs_course-マッピング)
   - [8. レコードマスタ（RC）](#8-レコードマスタrc)
   - [9. 繁殖馬マスタ（HN）](#9-繁殖馬マスタhn)
   - [10. マスタデータ（UM, KS, CH, BN, BR）](#10-マスタデータum-ks-ch-bn-br)
@@ -40,10 +40,10 @@ JV-Data の各レコード種別に対する ETL 処理（マッピング、処�
   - [14. 出走別着度数（CK）](#14-出走別着度数ck)
   - [15. 開催スケジュール（YS）](#15-開催スケジュールys)
   - [16. 変更情報の取り込みフロー](#16-変更情報の取り込みフロー)
-    - [騎手変更 (JV\_JC\_INFO)](#騎手変更-jv_jc_info)
-    - [出走取消・競走除外 (JV\_AV\_INFO)](#出走取消競走除外-jv_av_info)
-    - [天候・馬場状態変更 (JV\_WE\_WEATHER)](#天候馬場状態変更-jv_we_weather)
-    - [発走時刻・コース変更 (JV\_TC\_INFO / JV\_CC\_INFO)](#発走時刻コース変更-jv_tc_info--jv_cc_info)
+    - [騎手変更 (JV_JC_INFO)](#騎手変更-jv_jc_info)
+    - [出走取消・競走除外 (JV_AV_INFO)](#出走取消競走除外-jv_av_info)
+    - [天候・馬場状態変更 (JV_WE_WEATHER)](#天候馬場状態変更-jv_we_weather)
+    - [発走時刻・コース変更 (JV_TC_INFO / JV_CC_INFO)](#発走時刻コース変更-jv_tc_info--jv_cc_info)
   - [17. スナップショット生成ポリシー](#17-スナップショット生成ポリシー)
   - [18. 地方・海外データの欠損対応](#18-地方海外データの欠損対応)
   - [関連ドキュメント](#関連ドキュメント)
@@ -62,14 +62,14 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 ### フェーズ別レコード種別マッピング
 
-|   フェーズ   | 処理対象レコード                                                | ハンドラ                   | バッファ                                      |
-| :----------: | :-------------------------------------------------------------- | :------------------------- | :-------------------------------------------- |
-| **masters**  | UM, KS, CH, BN, BR, RC                                          | `handle_master_record()`   | `MasterBuffer`                                |
-|  **races**   | RA, SE, CS, HC(skip), WC(skip), DM, TM, YS                      | `handle_race_record()` 等  | `RaceBuffer`, `CoursesBuffer`, `MiningBuffer` |
-|  **stats**   | CK                                                              | `handle_stats_record()`    | `StatsBuffer`                                 |
-|   **odds**   | O1-O4, HR, H1, DM/TM(option=2)                                   | `handle_odds_record()` 等  | `OddsBuffer`                                  |
-|  **mining**  | DM, TM                                                          | `handle_mining_record()`   | `MiningBuffer`                                |
-| **pedigree** | HN                                                              | `handle_breeding_record()` | `BreedingBuffer`                              |
+|   フェーズ   | 処理対象レコード                           | ハンドラ                   | バッファ                                      |
+| :----------: | :----------------------------------------- | :------------------------- | :-------------------------------------------- |
+| **masters**  | UM, KS, CH, BN, BR, RC                     | `handle_master_record()`   | `MasterBuffer`                                |
+|  **races**   | RA, SE, CS, HC(skip), WC(skip), DM, TM, YS | `handle_race_record()` 等  | `RaceBuffer`, `CoursesBuffer`, `MiningBuffer` |
+|  **stats**   | CK                                         | `handle_stats_record()`    | `StatsBuffer`                                 |
+|   **odds**   | O1-O4, HR, H1, DM/TM(option=2)             | `handle_odds_record()` 等  | `OddsBuffer`                                  |
+|  **mining**  | DM, TM                                     | `handle_mining_record()`   | `MiningBuffer`                                |
+| **pedigree** | HN                                         | `handle_breeding_record()` | `BreedingBuffer`                              |
 
 ### スキップリスト（read_loop.py）
 
@@ -81,21 +81,21 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 ### バッチサイズ定数（`orchestration/constants.py`）
 
-| 定数名                       | 値     | 用途                                                        |
-| :--------------------------- | :----- | :---------------------------------------------------------- |
-| `MASTER_BATCH_UPSERT_SIZE`   | 1000   | マスタ系バッチ UPSERT の1回あたり件数                       |
-| `MASTER_BATCH_COMMIT_SIZE`   | 3000   | マスタ系コミット間隔                                        |
-| `RACES_BATCH_COMMIT_SIZE`    | 20     | レースフェーズのコミット間隔（レース数）                    |
-| `ODDS_BATCH_SIZE`            | 10000  | オッズ一括投入のバッチサイズ                                |
-| `ODDS_COMMIT_EVERY_BATCHES`  | 10     | オッズコミット間隔（バッチ回数）                            |
-| `ODDS_USE_COPY_STRATEGY`     | True   | COPY 戦略の有効化フラグ（`loaders/odds.py` で定義）         |
-| `MINING_BATCH_UPSERT_SIZE`   | 2000   | マイニングバッチ UPSERT の1回あたり件数                     |
-| `MINING_BATCH_COMMIT_SIZE`   | 5000   | マイニングコミット間隔                                      |
-| `BREEDING_BATCH_UPSERT_SIZE` | 1000   | 血統バッチ UPSERT の1回あたり件数                           |
-| `BREEDING_BATCH_COMMIT_SIZE` | 5000   | 血統コミット間隔                                            |
-| `STATS_BATCH_UPSERT_SIZE`    | 10000  | 出走別着度数バッチ UPSERT の1回あたり件数（COPY 戦略）      |
-| `STATS_BATCH_COMMIT_SIZE`    | 50000  | 出走別着度数コミット間隔                                    |
-| `JV_READ_BUFFER_SIZE`        | 110000 | JVRead バッファサイズ（H6対応）                             |
+| 定数名                       | 値     | 用途                                                   |
+| :--------------------------- | :----- | :----------------------------------------------------- |
+| `MASTER_BATCH_UPSERT_SIZE`   | 1000   | マスタ系バッチ UPSERT の1回あたり件数                  |
+| `MASTER_BATCH_COMMIT_SIZE`   | 3000   | マスタ系コミット間隔                                   |
+| `RACES_BATCH_COMMIT_SIZE`    | 20     | レースフェーズのコミット間隔（レース数）               |
+| `ODDS_BATCH_SIZE`            | 10000  | オッズ一括投入のバッチサイズ                           |
+| `ODDS_COMMIT_EVERY_BATCHES`  | 10     | オッズコミット間隔（バッチ回数）                       |
+| `ODDS_USE_COPY_STRATEGY`     | True   | COPY 戦略の有効化フラグ（`loaders/odds.py` で定義）    |
+| `MINING_BATCH_UPSERT_SIZE`   | 2000   | マイニングバッチ UPSERT の1回あたり件数                |
+| `MINING_BATCH_COMMIT_SIZE`   | 5000   | マイニングコミット間隔                                 |
+| `BREEDING_BATCH_UPSERT_SIZE` | 1000   | 血統バッチ UPSERT の1回あたり件数                      |
+| `BREEDING_BATCH_COMMIT_SIZE` | 5000   | 血統コミット間隔                                       |
+| `STATS_BATCH_UPSERT_SIZE`    | 10000  | 出走別着度数バッチ UPSERT の1回あたり件数（COPY 戦略） |
+| `STATS_BATCH_COMMIT_SIZE`    | 50000  | 出走別着度数コミット間隔                               |
+| `JV_READ_BUFFER_SIZE`        | 110000 | JVRead バッファサイズ（H6対応）                        |
 
 ---
 
@@ -698,20 +698,20 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 **投入先テーブル**: `race_entry_stats`
 
-| パース元フィールド               | DBカラム                              | 備考                             |
-| :------------------------------- | :------------------------------------ | :------------------------------- |
-| race_id                          | `race_id`                             | レースID（12桁）                 |
-| horse_cd                         | `horse_cd`                            | 馬コード                         |
-| race_date                        | `race_date`                           | レース日付（パーティションキー） |
-| horse*finish*\*                  | `horse_finish_*`                      | 馬の着度数統計（JSONB）          |
-| jockey_cd                        | `jockey_cd`                           | 騎手コード                       |
-| jockey*year*_/ jockey*career*_   | `jockey_year_*` / `jockey_career_*`   | 騎手年度・通算成績（JSONB）      |
-| trainer_cd                       | `trainer_cd`                          | 調教師コード                     |
-| trainer*year*_/ trainer*career*_ | `trainer_year_*` / `trainer_career_*` | 調教師年度・通算成績（JSONB）    |
-| owner_cd                         | `owner_cd`                            | 馬主コード                       |
-| owner*year*_/ owner*career*_     | `owner_year_*` / `owner_career_*`     | 馬主年度・通算成績（JSONB）      |
-| breeder_cd                       | `breeder_cd`                          | 生産者コード                     |
-| breeder*year*_/ breeder*career*_ | `breeder_year_*` / `breeder_career_*` | 生産者年度・通算成績（JSONB）    |
+| パース元フィールド                    | DBカラム                              | 備考                             |
+| :------------------------------------ | :------------------------------------ | :------------------------------- |
+| race_id                               | `race_id`                             | レースID（12桁）                 |
+| horse_cd                              | `horse_cd`                            | 馬コード                         |
+| race_date                             | `race_date`                           | レース日付（パーティションキー） |
+| `horse_finish_*`                      | `horse_finish_*`                      | 馬の着度数統計（JSONB）          |
+| jockey_cd                             | `jockey_cd`                           | 騎手コード                       |
+| `jockey_year_*` / `jockey_career_*`   | `jockey_year_*` / `jockey_career_*`   | 騎手年度・通算成績（JSONB）      |
+| trainer_cd                            | `trainer_cd`                          | 調教師コード                     |
+| `trainer_year_*` / `trainer_career_*` | `trainer_year_*` / `trainer_career_*` | 調教師年度・通算成績（JSONB）    |
+| owner_cd                              | `owner_cd`                            | 馬主コード                       |
+| `owner_year_*` / `owner_career_*`     | `owner_year_*` / `owner_career_*`     | 馬主年度・通算成績（JSONB）      |
+| breeder_cd                            | `breeder_cd`                          | 生産者コード                     |
+| `breeder_year_*` / `breeder_career_*` | `breeder_year_*` / `breeder_career_*` | 生産者年度・通算成績（JSONB）    |
 
 ---
 

@@ -17,10 +17,12 @@ from jvstable.cli.scrape import (
     _get_keibabook_targets,
     _get_netkeiba_target_dates,
     _get_nishida_targets,
+    _run_scraping,
     _save_danwa_to_db,
     _save_race_names_to_db,
     _save_speed_figure_to_db,
     _save_training_to_db,
+    scrape,
 )
 from jvstable.scraping.sites.keibabook import DanwaEntry
 
@@ -734,3 +736,95 @@ class TestCollectNishidaSpeedFigure:
         result = asyncio.run(_collect_nishida_speed_figure(scraper, targets))
 
         assert len(result) == 1
+
+
+class TestScrapeNoResume:
+    """--no-resume のテスト."""
+
+    def test_scrape_passes_no_resume_to_run_scraping(
+        self, mocker: MockerFixture
+    ) -> None:
+        """scrape() が no_resume を _run_scraping に伝搬する."""
+        mocker.patch("jvstable.cli.scrape.add_log_file_handler")
+        mock_run_scraping = mocker.patch(
+            "jvstable.cli.scrape._run_scraping",
+            new=AsyncMock(return_value=0),
+        )
+
+        rc = scrape(
+            source="all",
+            start_date="2024-01-01",
+            end_date="2024-01-02",
+            no_force=False,
+            skip_vpn=True,
+            no_resume=True,
+            log_file=None,
+            headless=True,
+        )
+
+        assert rc == 0
+        mock_run_scraping.assert_awaited_once()
+        call = mock_run_scraping.call_args
+        assert call is not None
+        assert call.args[-1] is True
+
+    def test_scrape_reads_no_resume_from_env(self, mocker: MockerFixture) -> None:
+        """CLI 引数未指定時は SCRAPE_NO_RESUME=1 を反映する."""
+        mocker.patch("jvstable.cli.scrape.add_log_file_handler")
+        mock_run_scraping = mocker.patch(
+            "jvstable.cli.scrape._run_scraping",
+            new=AsyncMock(return_value=0),
+        )
+        mocker.patch.dict("os.environ", {"SCRAPE_NO_RESUME": "1"})
+
+        rc = scrape(
+            source="all",
+            start_date="2024-01-01",
+            end_date="2024-01-02",
+            no_force=False,
+            skip_vpn=True,
+            no_resume=False,
+            log_file=None,
+            headless=True,
+        )
+
+        assert rc == 0
+        call = mock_run_scraping.call_args
+        assert call is not None
+        assert call.args[-1] is True
+
+    def test_run_scraping_no_resume_cleans_checkpoint(
+        self, mocker: MockerFixture
+    ) -> None:
+        """no_resume=True なら起動時にチェックポイントを削除する."""
+        checkpoint = MagicMock()
+        checkpoint.has_data.side_effect = [True, False]
+        checkpoint.counts.return_value = {"race_names.jsonl": 2}
+        mocker.patch(
+            "jvstable.scraping.checkpoint.ScrapeCheckpoint",
+            return_value=checkpoint,
+        )
+        flush_mock = mocker.patch("jvstable.cli.scrape._flush_checkpoint_to_db")
+        mocker.patch("jvstable.cli.scrape._get_netkeiba_target_dates", return_value=[])
+        mocker.patch("jvstable.cli.scrape._get_netkeiba_targets", return_value=[])
+        mocker.patch("jvstable.cli.scrape._get_keibabook_targets", return_value=[])
+        mocker.patch("jvstable.cli.scrape._get_nishida_targets", return_value=[])
+
+        rc = asyncio.run(
+            _run_scraping(
+                source="all",
+                rate_limit_sec=0.0,
+                skip_vpn=True,
+                headless=True,
+                session_dir=None,
+                start_date="2024-01-01",
+                end_date="2024-01-02",
+                force=True,
+                vpn_rotate_interval=20,
+                no_resume=True,
+            )
+        )
+
+        assert rc == 0
+        checkpoint.cleanup.assert_called_once()
+        flush_mock.assert_not_called()

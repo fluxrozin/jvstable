@@ -279,21 +279,21 @@ WHERE race_id = :race_id;
 
 `orchestration/constants.py` に定義されているバッチサイズ定数。
 
-| 定数名                       | 値     | 定義場所                      | 用途                                                                                  |
-| ---------------------------- | ------ | ----------------------------- | ------------------------------------------------------------------------------------- |
-| `MASTER_BATCH_UPSERT_SIZE`   | 1000   | `orchestration/constants.py`  | マスタ系バッチ UPSERT の1回あたり件数                                                 |
-| `MASTER_BATCH_COMMIT_SIZE`   | 3000   | `orchestration/constants.py`  | マスタ系コミット間隔                                                                  |
-| `RACES_BATCH_COMMIT_SIZE`    | 20     | `orchestration/constants.py`  | レースフェーズのコミット間隔（レース数）                                              |
-| `ODDS_BATCH_SIZE`            | 10000  | `orchestration/constants.py`  | オッズ一括投入のバッチサイズ                                                          |
-| `ODDS_COMMIT_EVERY_BATCHES`  | 10     | `orchestration/constants.py`  | オッズコミット間隔（バッチ回数）                                                      |
-| `ODDS_USE_COPY_STRATEGY`     | True   | `loaders/odds.py`             | COPY 戦略の有効化フラグ                                                               |
-| `MINING_BATCH_UPSERT_SIZE`   | 2000   | `orchestration/constants.py`  | マイニングバッチ UPSERT の1回あたり件数                                               |
-| `MINING_BATCH_COMMIT_SIZE`   | 5000   | `orchestration/constants.py`  | マイニングコミット間隔                                                                |
-| `BREEDING_BATCH_UPSERT_SIZE` | 1000   | `orchestration/constants.py`  | 血統バッチ UPSERT の1回あたり件数                                                     |
-| `BREEDING_BATCH_COMMIT_SIZE` | 5000   | `orchestration/constants.py`  | 血統コミット間隔                                                                      |
-| `STATS_BATCH_UPSERT_SIZE`    | 10000  | `orchestration/constants.py`  | CK バッチ UPSERT（COPY 戦略）                                                         |
-| `STATS_BATCH_COMMIT_SIZE`    | 50000  | `orchestration/constants.py`  | CK コミット間隔                                                                       |
-| `JV_READ_BUFFER_SIZE`        | 110000 | `orchestration/constants.py`  | JVRead バッファサイズ（H6 対応）                                                      |
+| 定数名                       | 値     | 定義場所                     | 用途                                     |
+| ---------------------------- | ------ | ---------------------------- | ---------------------------------------- |
+| `MASTER_BATCH_UPSERT_SIZE`   | 1000   | `orchestration/constants.py` | マスタ系バッチ UPSERT の1回あたり件数    |
+| `MASTER_BATCH_COMMIT_SIZE`   | 3000   | `orchestration/constants.py` | マスタ系コミット間隔                     |
+| `RACES_BATCH_COMMIT_SIZE`    | 20     | `orchestration/constants.py` | レースフェーズのコミット間隔（レース数） |
+| `ODDS_BATCH_SIZE`            | 10000  | `orchestration/constants.py` | オッズ一括投入のバッチサイズ             |
+| `ODDS_COMMIT_EVERY_BATCHES`  | 10     | `orchestration/constants.py` | オッズコミット間隔（バッチ回数）         |
+| `ODDS_USE_COPY_STRATEGY`     | True   | `loaders/odds.py`            | COPY 戦略の有効化フラグ                  |
+| `MINING_BATCH_UPSERT_SIZE`   | 2000   | `orchestration/constants.py` | マイニングバッチ UPSERT の1回あたり件数  |
+| `MINING_BATCH_COMMIT_SIZE`   | 5000   | `orchestration/constants.py` | マイニングコミット間隔                   |
+| `BREEDING_BATCH_UPSERT_SIZE` | 1000   | `orchestration/constants.py` | 血統バッチ UPSERT の1回あたり件数        |
+| `BREEDING_BATCH_COMMIT_SIZE` | 5000   | `orchestration/constants.py` | 血統コミット間隔                         |
+| `STATS_BATCH_UPSERT_SIZE`    | 10000  | `orchestration/constants.py` | CK バッチ UPSERT（COPY 戦略）            |
+| `STATS_BATCH_COMMIT_SIZE`    | 50000  | `orchestration/constants.py` | CK コミット間隔                          |
+| `JV_READ_BUFFER_SIZE`        | 110000 | `orchestration/constants.py` | JVRead バッファサイズ（H6 対応）         |
 
 ---
 

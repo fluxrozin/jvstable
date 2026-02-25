@@ -125,25 +125,25 @@ morning（load-data）は realtime の前に完了するため、JV-Link COM の
 
 ### 2.4 JVOpen と JVRTOpen の違い
 
-| 項目     | JVOpen（蓄積系）         | JVRTOpen（リアルタイム系）              |
-| -------- | ------------------------ | --------------------------------------- |
-| 用途     | 履歴・マスタ・確定データ | 速報データ（オッズ・馬体重等）          |
-| 取得単位 | 日付範囲                 | レース単位                              |
-| コマンド | `load-data`              | `realtime` / `load-timeseries-odds`     |
+| 項目     | JVOpen（蓄積系）         | JVRTOpen（リアルタイム系）          |
+| -------- | ------------------------ | ----------------------------------- |
+| 用途     | 履歴・マスタ・確定データ | 速報データ（オッズ・馬体重等）      |
+| 取得単位 | 日付範囲                 | レース単位                          |
+| コマンド | `load-data`              | `realtime` / `load-timeseries-odds` |
 
 ### 2.5 自動化
 
-| タスク名              | コマンド                          | 実行時刻   |
-| --------------------- | --------------------------------- | ---------- |
-| JVStable-Morning      | `load-data`                       | 毎日 7:00  |
-| JVStable-Realtime     | `realtime`                        | 毎日 8:00  |
-| JVStable-RealtimeOnce | `realtime --once`                 | 毎日 20:00 |
-| JVStable-Night        | `load-data`                       | 毎日 20:30 |
-| JVStable-Audit        | `check-integrity` + `check-stubs` | 毎日 21:30 |
-| scraper（NAS）        | `scrape`                          | 毎日 21:40 |
-| extract-comments（NAS）| `extract-comments`               | 毎日 22:10 |
-| analyze-comments（NAS）| `analyze-comments`               | 毎日 22:20 |
-| embed-comments（NAS） | `embed-comments`                  | 毎日 22:40 |
+| タスク名                | コマンド                          | 実行時刻   |
+| ----------------------- | --------------------------------- | ---------- |
+| JVStable-Morning        | `load-data`                       | 毎日 7:00  |
+| JVStable-Realtime       | `realtime`                        | 毎日 8:00  |
+| JVStable-RealtimeOnce   | `realtime --once`                 | 毎日 20:00 |
+| JVStable-Night          | `load-data`                       | 毎日 20:30 |
+| JVStable-Audit          | `check-integrity` + `check-stubs` | 毎日 21:30 |
+| scraper（NAS）          | `scrape`                          | 毎日 21:40 |
+| extract-comments（NAS） | `extract-comments`                | 毎日 22:10 |
+| analyze-comments（NAS） | `analyze-comments`                | 毎日 22:20 |
+| embed-comments（NAS）   | `embed-comments`                  | 毎日 22:40 |
 
 詳細な登録手順は [automation.md](automation.md) を参照する。
 
@@ -207,12 +207,12 @@ uv run jvstable seed-code-masters
 
 ### 5.1 典型的な利用シーン
 
-| シーン                                  | コマンド例                                                                               |
-| --------------------------------------- | ---------------------------------------------------------------------------------------- |
-| 初回構築後に時系列オッズを埋める        | `load-timeseries-odds --start-date 2020-01-01 --end-date 2025-12-31`                     |
-| 異常検知特徴量も含めて埋める            | `load-timeseries-odds --start-date 2020-01-01 --end-date 2025-12-31 --with-anomaly`      |
-| 特定月だけ再取得（データ破損時）        | `load-timeseries-odds --start-date 2024-06-01 --end-date 2024-06-30 --force`             |
-| JV-Link への負荷を減らしてゆっくり取得 | `load-timeseries-odds --start-date 2024-01-01 --end-date 2024-12-31 --interval 2.0`      |
+| シーン                                 | コマンド例                                                                          |
+| -------------------------------------- | ----------------------------------------------------------------------------------- |
+| 初回構築後に時系列オッズを埋める       | `load-timeseries-odds --start-date 2020-01-01 --end-date 2025-12-31`                |
+| 異常検知特徴量も含めて埋める           | `load-timeseries-odds --start-date 2020-01-01 --end-date 2025-12-31 --with-anomaly` |
+| 特定月だけ再取得（データ破損時）       | `load-timeseries-odds --start-date 2024-06-01 --end-date 2024-06-30 --force`        |
+| JV-Link への負荷を減らしてゆっくり取得 | `load-timeseries-odds --start-date 2024-01-01 --end-date 2024-12-31 --interval 2.0` |
 
 ### 5.2 前提条件
 

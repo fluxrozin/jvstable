@@ -103,12 +103,12 @@ nssm remove jvstable-admin-ui confirm
 
 `installer/install.ps1` で以下のタスクが一括登録される。
 
-| タスク名              | 実行時刻   | 制限時間 | 再試行        | コマンド                                                                         |
-| --------------------- | ---------- | -------- | ------------- | -------------------------------------------------------------------------------- |
-| JVStable-Morning      | 毎日 7:00  | 1 時間   | —             | `uv run jvstable load-data --log-file logs/morning.log`                          |
-| JVStable-Realtime     | 毎日 8:00  | 12 時間  | 5 分間隔×3 回 | `uv run jvstable realtime`                                                       |
-| JVStable-RealtimeOnce | 毎日 20:00 | 20 分    | —             | `uv run jvstable realtime --once --log-file logs/real-time-once.log`             |
-| JVStable-Night        | 毎日 20:30 | 1 時間   | —             | `uv run jvstable load-data --log-file logs/night.log`                            |
+| タスク名              | 実行時刻   | 制限時間 | 再試行        | コマンド                                                                                                                             |
+| --------------------- | ---------- | -------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| JVStable-Morning      | 毎日 7:00  | 1 時間   | —             | `uv run jvstable load-data --log-file logs/morning.log`                                                                              |
+| JVStable-Realtime     | 毎日 8:00  | 12 時間  | 5 分間隔×3 回 | `uv run jvstable realtime`                                                                                                           |
+| JVStable-RealtimeOnce | 毎日 20:00 | 20 分    | —             | `uv run jvstable realtime --once --log-file logs/real-time-once.log`                                                                 |
+| JVStable-Night        | 毎日 20:30 | 1 時間   | —             | `uv run jvstable load-data --log-file logs/night.log`                                                                                |
 | JVStable-Audit        | 毎日 21:30 | 10 分    | —             | `uv run jvstable check-integrity --log-file logs/audit.log && uv run jvstable check-stubs --log-file logs/audit.log`（cmd.exe 経由） |
 
 ### 3.2 各タスクの役割

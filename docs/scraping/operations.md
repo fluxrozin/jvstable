@@ -28,17 +28,20 @@
 
 `uv run jvstable scrape` で実行する。オプションは `src/jvstable/cli/__init__.py` の `scrape_parser` で定義されている。
 
-| オプション      | 型           | 既定値                                                     | 説明                                                  |
-| --------------- | ------------ | ---------------------------------------------------------- | ----------------------------------------------------- |
-| `--source`      | `choices`    | `all`（環境変数 `SCRAPE_SOURCE` で上書き可）               | 対象サイト: `all`, `netkeiba`, `keibabook`, `nishida` |
-| `--start-date`  | `str`        | `None`（省略時は実行日の 3 日前）                          | 開始日（YYYY-MM-DD 形式）                             |
-| `--end-date`    | `str`        | `None`（省略時は実行日の 3 日後）                          | 終了日（YYYY-MM-DD 形式）                             |
-| `--no-force`    | `store_true` | `false`（強制上書き）                                      | 未取得分のみ対象とする                                |
-| `--skip-vpn`    | `store_true` | `false`（VPN 接続）                                        | VPN 接続をスキップする（ローカル開発時向け）          |
-| `--no-headless` | `store_true` | `false`（ヘッドレス）                                      | ブラウザを表示する（目視確認用）                      |
-| `--log-file`    | `str`        | `logs/scrape.log`（環境変数 `SCRAPE_LOG_FILE` で上書き可） | ログ出力先ファイルパス                                |
+| オプション      | 型           | 既定値                                                     | 説明                                                                   |
+| --------------- | ------------ | ---------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `--source`      | `choices`    | `all`（環境変数 `SCRAPE_SOURCE` で上書き可）               | 対象サイト: `all`, `netkeiba`, `keibabook`, `nishida`                  |
+| `--start-date`  | `str`        | `None`（省略時は実行日の 3 日前）                          | 開始日（YYYY-MM-DD 形式）                                              |
+| `--end-date`    | `str`        | `None`（省略時は実行日の 3 日後）                          | 終了日（YYYY-MM-DD 形式）                                              |
+| `--no-force`    | `store_true` | `false`（強制上書き）                                      | 未取得分のみ対象とする                                                 |
+| `--skip-vpn`    | `store_true` | `false`（VPN 接続）                                        | VPN 接続をスキップする（ローカル開発時向け）                           |
+| `--no-resume`   | `store_true` | `false`（自動リカバリ有効）                                | 起動時の自動リカバリを無効化し、既存チェックポイントを削除して開始する |
+| `--no-headless` | `store_true` | `false`（ヘッドレス）                                      | ブラウザを表示する（目視確認用）                                       |
+| `--log-file`    | `str`        | `logs/scrape.log`（環境変数 `SCRAPE_LOG_FILE` で上書き可） | ログ出力先ファイルパス                                                 |
 
 **デフォルト動作（強制上書き）**: スクレイピングデータは外部サイト側で更新されることがあるため、デフォルトで強制上書きモードが有効である。対象範囲内の全レースを再取得し、最新の値で上書きする。DB 書き込みは UPSERT/UPDATE であるため、再取得は安全である。`--no-force` を指定すると未取得分のみに切り替わる。
+
+**チェックポイントの扱い**: 既定では `data/scrape` に残っている JSONL を起動時に自動リカバリ（Step 0）する。`--no-resume` を指定すると起動時に既存チェックポイントを削除して新規開始する。未反映データは破棄されるため、バッチで意図的に捨てたい場合のみ使用する。
 
 ---
 
@@ -46,28 +49,32 @@
 
 `cli/scrape.py` の `scrape()` 関数および `main()` 関数で参照される環境変数を以下に示す。
 
-| 環境変数                     | 説明                                                         | 既定値                  |
-| ---------------------------- | ------------------------------------------------------------ | ----------------------- |
-| `SCRAPE_SOURCE`              | 対象サイト（`all` / `netkeiba` / `keibabook` / `nishida`）   | `all`                   |
-| `SCRAPE_START_DATE`          | 開始日（YYYY-MM-DD）。Docker 環境で日付を指定する場合に使用  | なし（±3 日）           |
-| `SCRAPE_END_DATE`            | 終了日（YYYY-MM-DD）                                         | なし（±3 日）           |
-| `SCRAPE_NO_FORCE`            | `1` / `true` / `yes` で未取得分のみに限定する                | なし（強制上書き）      |
-| `SCRAPE_RATE_LIMIT_SEC`      | レート制限秒数（ランダムジッターの基本値）                   | `2`                     |
-| `SCRAPE_SKIP_VPN`            | `1` / `true` / `yes` で VPN 接続をスキップする               | なし（VPN 接続）        |
-| `SCRAPE_VPN_ROTATE_INTERVAL` | VPN ローテーション + DB フラッシュの有効化。`0` で無効       | `20`                    |
-| `SCRAPE_FLUSH_INTERVAL_SECS` | 定期フラッシュの間隔（秒）                                   | `120`                   |
-| `SCRAPE_MAX_CONCURRENT_NETKEIBA`  | netkeiba のサイト内同時リクエスト数                      | `2`                     |
-| `SCRAPE_MAX_CONCURRENT_KEIBABOOK` | keibabook のサイト内同時リクエスト数                     | `2`                     |
-| `SCRAPE_MAX_CONCURRENT_NISHIDA`   | nishida のサイト内同時リクエスト数                       | `3`                     |
-| `SCRAPE_LOG_FILE`            | ログ出力先ファイルパス                                       | `logs/scrape.log`       |
-| `BROWSER_HEADLESS`           | ヘッドレスモード（`true` / `false`）                         | `true`                  |
-| `BROWSER_SLOW_MO`            | ブラウザ操作の遅延（ミリ秒、デバッグ用）                     | `0`                     |
-| `BROWSER_STORAGE_STATE_DIR`  | セッション保存先ディレクトリ                                 | なし                    |
-| `NETKEIBA_USERNAME`          | netkeiba ログイン ID                                         | （必須）                |
-| `NETKEIBA_PASSWORD`          | netkeiba パスワード                                          | （必須）                |
-| `KEIBABOOK_USERNAME`         | 競馬ブック ログイン ID                                       | （必須）                |
-| `KEIBABOOK_PASSWORD`         | 競馬ブック パスワード                                        | （必須）                |
-| `NORDVPN_TOKEN`              | NordVPN アクセストークン                                     | （Docker 実行時は必須） |
+| 環境変数                          | 説明                                                        | 既定値                  |
+| --------------------------------- | ----------------------------------------------------------- | ----------------------- |
+| `SCRAPE_SOURCE`                   | 対象サイト（`all` / `netkeiba` / `keibabook` / `nishida`）  | `all`                   |
+| `SCRAPE_START_DATE`               | 開始日（YYYY-MM-DD）。Docker 環境で日付を指定する場合に使用 | なし（±3 日）           |
+| `SCRAPE_END_DATE`                 | 終了日（YYYY-MM-DD）                                        | なし（±3 日）           |
+| `SCRAPE_NO_FORCE`                 | `1` / `true` / `yes` で未取得分のみに限定する               | なし（強制上書き）      |
+| `SCRAPE_RATE_LIMIT_SEC`           | レート制限秒数（ランダムジッターの基本値）                  | `2`                     |
+| `SCRAPE_SKIP_VPN`                 | `1` / `true` / `yes` で VPN 接続をスキップする              | なし（VPN 接続）        |
+| `SCRAPE_VPN_ROTATE_INTERVAL`      | VPN ローテーション + DB フラッシュの有効化。`0` で無効      | `20`                    |
+| `SCRAPE_FLUSH_INTERVAL_SECS`      | 定期フラッシュの間隔（秒）                                  | `120`                   |
+| `SCRAPE_MAX_CONCURRENT_NETKEIBA`  | netkeiba のサイト内同時リクエスト数                         | `2`                     |
+| `SCRAPE_MAX_CONCURRENT_KEIBABOOK` | keibabook のサイト内同時リクエスト数                        | `2`                     |
+| `SCRAPE_MAX_CONCURRENT_NISHIDA`   | nishida のサイト内同時リクエスト数                          | `3`                     |
+| `SCRAPE_LOG_FILE`                 | ログ出力先ファイルパス                                      | `logs/scrape.log`       |
+| `BROWSER_HEADLESS`                | ヘッドレスモード（`true` / `false`）                        | `true`                  |
+| `BROWSER_SLOW_MO`                 | ブラウザ操作の遅延（ミリ秒、デバッグ用）                    | `0`                     |
+| `BROWSER_STORAGE_STATE_DIR`       | セッション保存先ディレクトリ                                | なし                    |
+| `NETKEIBA_USERNAME`               | netkeiba ログイン ID                                        | （必須）                |
+| `NETKEIBA_PASSWORD`               | netkeiba パスワード                                         | （必須）                |
+| `KEIBABOOK_USERNAME`              | 競馬ブック ログイン ID                                      | （必須）                |
+| `KEIBABOOK_PASSWORD`              | 競馬ブック パスワード                                       | （必須）                |
+| `NORDVPN_TOKEN`                   | NordVPN アクセストークン                                    | （Docker 実行時は必須） |
+
+`SCRAPE_NO_RESUME=1` を設定すると、`--no-resume` と同様に起動時の自動リカバリを無効化し、既存チェックポイントを削除して開始する。
+
+既定ログ（`logs/scrape.log`）を使用する場合、実行開始時に既存ファイルは `logs/archive/` へタイムスタンプ付き（`scrape_YYYYMMDD_HHMMSS_PID.log`）で自動退避される。
 
 ---
 
@@ -104,11 +111,14 @@ uv run jvstable scrape --skip-vpn --start-date 2021-06-01 --end-date 2021-06-30
 # 未取得分のみ
 uv run jvstable scrape --skip-vpn --no-force
 
+# 既存チェックポイントを破棄して新規開始（未反映データは破棄）
+uv run jvstable scrape --skip-vpn --no-resume
+
 # バックフィル（広い範囲を指定）
 uv run jvstable scrape --skip-vpn --start-date 2020-01-01 --end-date 2024-12-31
 ```
 
-セッション保存先は環境変数で設定する。`--skip-vpn` は環境変数 `SCRAPE_SKIP_VPN=1` でも有効化できる（Docker 環境向け）。
+セッション保存先は環境変数で設定する。`--skip-vpn` は環境変数 `SCRAPE_SKIP_VPN=1`、`--no-resume` は `SCRAPE_NO_RESUME=1` でも有効化できる（Docker 環境向け）。
 
 ```powershell
 $env:BROWSER_STORAGE_STATE_DIR = "./sessions"
@@ -168,6 +178,12 @@ docker-compose run --rm -e SCRAPE_RATE_LIMIT_SEC=3 scraper
 
 # VPN なし（テスト用）
 docker-compose run --rm -e SCRAPE_SKIP_VPN=1 scraper
+
+# 起動時リカバリを無効化して開始（引数で指定）
+docker-compose run --rm scraper --no-resume
+
+# 起動時リカバリを無効化して開始（環境変数で指定）
+docker-compose run --rm -e SCRAPE_NO_RESUME=1 scraper
 ```
 
 #### コンテナの設定
@@ -199,19 +215,11 @@ docker-compose run --rm -e SCRAPE_SKIP_VPN=1 scraper
 ./scrapes   → /app/data/scrape  （JSONL チェックポイント）
 ```
 
-`./scrapes` のマウントにより、コンテナが異常終了してもチェックポイント JSONL が保持される。次回実行時に自動リカバリ（Step 0）が残データを DB にフラッシュし、未取得分のみスクレイピングする。
+`./scrapes` のマウントにより、コンテナが異常終了してもチェックポイント JSONL が保持される。既定では次回実行時の自動リカバリ（Step 0）が残データを DB にフラッシュする。`--no-resume` 指定時は起動時に既存チェックポイントを削除して新規開始する。
 
-#### 開発用オーバーライド
+#### 開発時の追加設定
 
-`docker-compose.override.yml` で開発時の設定を上書きできる。
-
-| 設定                            | 説明                                   |
-| ------------------------------- | -------------------------------------- |
-| `volumes: ./src:/app/src:ro`    | ソースコードをマウント（再ビルド不要） |
-| `SCRAPE_SKIP_VPN`               | VPN をスキップ                         |
-| `BROWSER_HEADLESS`              | ブラウザ表示制御                       |
-| `LOG_LEVEL: DEBUG`              | デバッグログ                           |
-| `stdin_open: true`, `tty: true` | インタラクティブモード                 |
+既定では `docker-compose.yml` のみを使用する。開発時に追加設定が必要な場合は、`docker compose -f docker-compose.yml -f <任意の override ファイル> ...` で明示的に上書きする。
 
 ### 4.3 NAS タスクスケジューラでの定期実行
 

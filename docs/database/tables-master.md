@@ -9,7 +9,7 @@
 - [マスタテーブル定義](#マスタテーブル定義)
   - [目次](#目次)
   - [1. courses（コース情報）](#1-coursesコース情報)
-  - [2. course\_records（コースレコードマスタ）](#2-course_recordsコースレコードマスタ)
+  - [2. course_records（コースレコードマスタ）](#2-course_recordsコースレコードマスタ)
   - [3. horses（馬情報）](#3-horses馬情報)
     - [名称管理の方針](#名称管理の方針)
     - [テーブル定義](#テーブル定義)
@@ -20,10 +20,10 @@
   - [5. trainers（調教師情報）](#5-trainers調教師情報)
   - [6. breeders（生産者情報）](#6-breeders生産者情報)
   - [7. owners（馬主情報）](#7-owners馬主情報)
-  - [8. code\_masters（コードマスター）](#8-code_mastersコードマスター)
+  - [8. code_masters（コードマスター）](#8-code_mastersコードマスター)
     - [外部キー制約の方針](#外部キー制約の方針)
     - [初期データ投入手順](#初期データ投入手順)
-    - [code\_type・使用箇所・JVコード表との対応](#code_type使用箇所jvコード表との対応)
+    - [code_type・使用箇所・JVコード表との対応](#code_type使用箇所jvコード表との対応)
     - [使用例](#使用例)
 
 ---

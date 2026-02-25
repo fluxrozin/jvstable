@@ -34,7 +34,7 @@
    docker ps -a | grep postgres
    # またはコンテナ名で確認
    docker ps -a | grep jvstable-postgres
-   
+
    # 既存のコンテナを停止・削除
    docker stop jvstable-postgres
    docker rm jvstable-postgres

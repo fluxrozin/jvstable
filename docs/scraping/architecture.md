@@ -219,19 +219,19 @@ Step 3: 最終フラッシュ
 
 **並列化の3層構造**:
 
-| 層                     | 仕組み                                              | 制御                                                   |
-| ---------------------- | --------------------------------------------------- | ------------------------------------------------------ |
-| サイト間並列           | 各サイトが独立した Worker タスクとして同時実行       | `asyncio.Task` + `asyncio.wait`                        |
-| サイト内並列           | 1 チャンク内の複数レースを Semaphore 付きで同時処理 | `asyncio.Semaphore` + `asyncio.gather`                 |
-| VPN ローテーション同期 | Worker 一時停止 → フラッシュ → 再開                 | `asyncio.Event`（resume）+ `_ActiveCounter`            |
+| 層                     | 仕組み                                              | 制御                                        |
+| ---------------------- | --------------------------------------------------- | ------------------------------------------- |
+| サイト間並列           | 各サイトが独立した Worker タスクとして同時実行      | `asyncio.Task` + `asyncio.wait`             |
+| サイト内並列           | 1 チャンク内の複数レースを Semaphore 付きで同時処理 | `asyncio.Semaphore` + `asyncio.gather`      |
+| VPN ローテーション同期 | Worker 一時停止 → フラッシュ → 再開                 | `asyncio.Event`（resume）+ `_ActiveCounter` |
 
 **1 チャンクあたりの処理量**:
 
-| サイト    | チャンクサイズ（既定） | 同時実行数（既定） | 環境変数                         |
-| --------- | ---------------------- | ------------------ | -------------------------------- |
-| netkeiba  | 2                      | 2                  | `SCRAPE_MAX_CONCURRENT_NETKEIBA` |
-| keibabook | 2                      | 2                  | `SCRAPE_MAX_CONCURRENT_KEIBABOOK`|
-| nishida   | 3                      | 3                  | `SCRAPE_MAX_CONCURRENT_NISHIDA`  |
+| サイト    | チャンクサイズ（既定） | 同時実行数（既定） | 環境変数                          |
+| --------- | ---------------------- | ------------------ | --------------------------------- |
+| netkeiba  | 2                      | 2                  | `SCRAPE_MAX_CONCURRENT_NETKEIBA`  |
+| keibabook | 2                      | 2                  | `SCRAPE_MAX_CONCURRENT_KEIBABOOK` |
+| nishida   | 3                      | 3                  | `SCRAPE_MAX_CONCURRENT_NISHIDA`   |
 
 ログイン必須サイト（netkeiba / keibabook）は BAN リスクを考慮して控えめに設定し、公開サイト（nishida）はやや多めにしている。
 
@@ -249,10 +249,10 @@ Step 3: 最終フラッシュ
 7. Worker 再開（resume イベントをセット）
 ```
 
-| 設定                           | 既定値 | 説明                                                       |
-| ------------------------------ | ------ | ---------------------------------------------------------- |
-| `SCRAPE_VPN_ROTATE_INTERVAL`   | `20`   | `0` 以下で定期フラッシュを無効化する                       |
-| `SCRAPE_FLUSH_INTERVAL_SECS`   | `120`  | フラッシュ間隔（秒）。Worker の自律的な進行に基づく        |
+| 設定                         | 既定値 | 説明                                                |
+| ---------------------------- | ------ | --------------------------------------------------- |
+| `SCRAPE_VPN_ROTATE_INTERVAL` | `20`   | `0` 以下で定期フラッシュを無効化する                |
+| `SCRAPE_FLUSH_INTERVAL_SECS` | `120`  | フラッシュ間隔（秒）。Worker の自律的な進行に基づく |
 
 - `SCRAPE_SKIP_VPN` 時は VPN 操作なしで DB フラッシュのみ行う
 - DB 中間書き込みに失敗した場合は JSONL を保持しスクレイピングを継続する

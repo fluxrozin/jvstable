@@ -14,6 +14,8 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from bs4 import BeautifulSoup
+
 from ..browser import BrowserManager, goto_with_retry
 
 if TYPE_CHECKING:
@@ -35,6 +37,7 @@ NETKEIBA_COMMENT_URL = "https://race.netkeiba.com/race/comment.html?race_id={rac
 NETKEIBA_OIKIRI_URL = (
     "https://race.netkeiba.com/race/oikiri.html?race_id={race_id}&type=3"
 )
+NETKEIBA_COMMENT_UNAVAILABLE_TEXT = "厩舎コメント公開の対象は新馬戦と特別レースです。"
 
 # race_id 抽出用正規表現（href から race_id=XXXXXXXXXXXX を取得）
 _RE_RACE_ID = re.compile(r"race_id=(\d{12})")
@@ -590,8 +593,15 @@ class NetkeibaScraper:
                 RaceNameEntry(netkeiba_race_id=netkeiba_race_id, race_name=race_name)
             )
 
-        if not entries:
-            logger.warning("レース名が 0 件: date=%s, url=%s", date_str, url)
+        if not links:
+            logger.info("レースリンクが 0 件: date=%s, url=%s", date_str, url)
+        elif not entries:
+            logger.warning(
+                "レースリンクはあるがレース名が 0 件: date=%s, url=%s, links=%d",
+                date_str,
+                url,
+                len(links),
+            )
         else:
             logger.debug("レース名を %d 件取得: date=%s", len(entries), date_str)
 
@@ -643,10 +653,15 @@ class NetkeibaScraper:
             )
             return []
 
-        # コンテンツ未提供ページの早期検出（ローディング GIF のみのページ）
+        # コンテンツ未提供ページの早期検出（案内文ベース）
         html = await _page.content()
-        if 'class="FileLoader"' in html:
-            logger.info("厩舎コメント未提供（ローディング表示）: race_id=%s", race_id)
+        if NETKEIBA_COMMENT_UNAVAILABLE_TEXT in html:
+            logger.info(
+                "厩舎コメント未提供（公開対象外）: race_id=%s, url=%s, reason=%s",
+                race_id,
+                url,
+                NETKEIBA_COMMENT_UNAVAILABLE_TEXT,
+            )
             return []
 
         # テーブルの表示を待機（最大 5 秒）
@@ -827,12 +842,6 @@ class NetkeibaScraper:
             )
             return []
 
-        # コンテンツ未提供ページの早期検出（ローディング GIF のみのページ）
-        html = await _page.content()
-        if 'class="FileLoader"' in html:
-            logger.info("調教評価未提供（ローディング表示）: race_id=%s", race_id)
-            return []
-
         # テーブルの表示を待機（最大 5 秒）
         try:
             await _page.wait_for_selector("#All_Oikiri_Table", timeout=5000)
@@ -843,6 +852,15 @@ class NetkeibaScraper:
             )
 
         html = await _page.content()
+        soup = BeautifulSoup(html, "html.parser")
+        if soup.find("table", id="All_Oikiri_Table") is None:
+            logger.info(
+                "調教評価未提供（テーブルなし）: race_id=%s, url=%s",
+                race_id,
+                url,
+            )
+            return []
+
         return self._parse_oikiri_html(race_id, html)
 
     @staticmethod

@@ -1,0 +1,31 @@
+{
+  "name": "jvstable",
+  "version": "1.0.0",
+  "description": "JRA-VAN Data Lab. SDK（JV-Link）および Web スクレイピングで競馬データを取得し、PostgreSQL に保存する ETL ツール。出馬表中心設計のデータベースに過去数十年分の蓄積データとリアルタイムの速報データを格納し、分析・予測基盤として機能する。",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs",
+    "test": "tests"
+  },
+  "scripts": {
+    "format:md": "prettier --write \"**/*.md\" && prettier --parser markdown --write \".cursor/rules/**/*.mdc\"",
+    "lint:md": "markdownlint-cli2 \"**/*.md\" \".cursor/rules/**/*.mdc\" \"#.venv\" \"#node_modules\"",
+    "check:md": "prettier --check \"**/*.md\" && prettier --parser markdown --check \".cursor/rules/**/*.mdc\""
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fluxrozin/jvstable.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/fluxrozin/jvstable/issues"
+  },
+  "homepage": "https://github.com/fluxrozin/jvstable#readme",
+  "devDependencies": {
+    "markdownlint-cli2": "^0.21.0",
+    "prettier": "^3.8.1"
+  }
+}

@@ -490,14 +490,14 @@ uv run jvstable realtime [オプション]
 uv run jvstable load-timeseries-odds [オプション]
 ```
 
-| オプション                | 説明                                                                         |
-| ------------------------- | ---------------------------------------------------------------------------- |
-| `--start-date YYYY-MM-DD` | 取得開始日。省略時は実行日の 3 日前                                          |
-| `--end-date YYYY-MM-DD`   | 取得終了日。省略時は実行日の 3 日後                                          |
-| `--with-anomaly`          | 取得後にオッズ異常検知（8 特徴量）も算出する                                 |
-| `--force`                 | 既に `odds_win_history` にデータがあるレースもスキップせず再取得する          |
-| `--interval SECONDS`      | レース間のスリープ秒数（既定: `1.0`）。JV-Link への負荷を抑制する            |
-| `--log-file PATH`         | ログ出力先ファイル（既定: `logs/load-timeseries-odds.log`）                  |
+| オプション                | 説明                                                                 |
+| ------------------------- | -------------------------------------------------------------------- |
+| `--start-date YYYY-MM-DD` | 取得開始日。省略時は実行日の 3 日前                                  |
+| `--end-date YYYY-MM-DD`   | 取得終了日。省略時は実行日の 3 日後                                  |
+| `--with-anomaly`          | 取得後にオッズ異常検知（8 特徴量）も算出する                         |
+| `--force`                 | 既に `odds_win_history` にデータがあるレースもスキップせず再取得する |
+| `--interval SECONDS`      | レース間のスリープ秒数（既定: `1.0`）。JV-Link への負荷を抑制する    |
+| `--log-file PATH`         | ログ出力先ファイル（既定: `logs/load-timeseries-odds.log`）          |
 
 ### 動作
 
@@ -511,10 +511,10 @@ uv run jvstable load-timeseries-odds [オプション]
 
 ### レート制限
 
-| 制御                   | 既定値 | 説明                                           |
-| ---------------------- | ------ | ---------------------------------------------- |
-| レース間スリープ       | 1.0 秒 | `--interval` で変更可。JV-Link への負荷を抑制  |
-| 日付切り替え時スリープ | 3.0 秒 | 日付が変わるタイミングで追加の休止を入れる      |
+| 制御                   | 既定値 | 説明                                          |
+| ---------------------- | ------ | --------------------------------------------- |
+| レース間スリープ       | 1.0 秒 | `--interval` で変更可。JV-Link への負荷を抑制 |
+| 日付切り替え時スリープ | 3.0 秒 | 日付が変わるタイミングで追加の休止を入れる    |
 
 ### 前提条件
 
@@ -541,11 +541,11 @@ uv run jvstable load-timeseries-odds --start-date 2024-01-01 --end-date 2024-12-
 
 ### 所要時間の目安
 
-| 期間      | レース数（目安） | 所要時間（interval=1.0s） |
-| --------- | ---------------- | ------------------------- |
-| 1 か月    | 約 300 レース    | 約 10 分                  |
-| 1 年      | 約 3,500 レース  | 約 2 時間                 |
-| 全期間    | 約 140,000 レース | 約 3〜4 日               |
+| 期間   | レース数（目安）  | 所要時間（interval=1.0s） |
+| ------ | ----------------- | ------------------------- |
+| 1 か月 | 約 300 レース     | 約 10 分                  |
+| 1 年   | 約 3,500 レース   | 約 2 時間                 |
+| 全期間 | 約 140,000 レース | 約 3〜4 日                |
 
 ---
 
@@ -559,12 +559,12 @@ DB 上の `odds_win_history` のデータから異常検知特徴量（8特徴�
 uv run jvstable compute-anomaly [オプション]
 ```
 
-| オプション                | 説明                                                         |
-| ------------------------- | ------------------------------------------------------------ |
-| `--start-date YYYY-MM-DD` | 開始日。省略時は実行日の 3 日前                              |
-| `--end-date YYYY-MM-DD`   | 終了日。省略時は実行日の 3 日後                              |
-| `--race-id YYYYMMDDJJRR`  | 特定レースのみ処理（日付範囲と併用可）                       |
-| `--log-file PATH`         | ログ出力先ファイル（既定: `logs/compute-anomaly.log`）        |
+| オプション                | 説明                                                   |
+| ------------------------- | ------------------------------------------------------ |
+| `--start-date YYYY-MM-DD` | 開始日。省略時は実行日の 3 日前                        |
+| `--end-date YYYY-MM-DD`   | 終了日。省略時は実行日の 3 日後                        |
+| `--race-id YYYYMMDDJJRR`  | 特定レースのみ処理（日付範囲と併用可）                 |
+| `--log-file PATH`         | ログ出力先ファイル（既定: `logs/compute-anomaly.log`） |
 
 ### 動作
 
@@ -600,15 +600,19 @@ Web サイトからデータをスクレイピングする。
 uv run jvstable scrape [オプション]
 ```
 
-| オプション                | 説明                                                                                                |
-| ------------------------- | --------------------------------------------------------------------------------------------------- |
-| `--source SOURCE`         | 対象サイト（`all` / `netkeiba` / `keibabook` / `nishida`）。既定: 環境変数 `SCRAPE_SOURCE` or `all` |
-| `--start-date YYYY-MM-DD` | 開始日。省略時は実行日の 3 日前                                                                     |
-| `--end-date YYYY-MM-DD`   | 終了日。省略時は実行日の 3 日後                                                                     |
-| `--no-force`              | 未取得分のみ対象とする（既定は強制上書き）                                                          |
-| `--skip-vpn`              | VPN 接続をスキップする（ローカル開発時向け。環境変数 `SCRAPE_SKIP_VPN=1` と同等）                   |
-| `--no-headless`           | ブラウザを表示する（目視確認用）                                                                    |
-| `--log-file PATH`         | ログ出力先ファイル（既定: 環境変数 `SCRAPE_LOG_FILE` or `logs/scrape.log`）                         |
+| オプション                | 説明                                                                                                                   |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `--source SOURCE`         | 対象サイト（`all` / `netkeiba` / `keibabook` / `nishida`）。既定: 環境変数 `SCRAPE_SOURCE` or `all`                    |
+| `--start-date YYYY-MM-DD` | 開始日。省略時は実行日の 3 日前                                                                                        |
+| `--end-date YYYY-MM-DD`   | 終了日。省略時は実行日の 3 日後                                                                                        |
+| `--no-force`              | 未取得分のみ対象とする（既定は強制上書き）                                                                             |
+| `--skip-vpn`              | VPN 接続をスキップする（ローカル開発時向け。環境変数 `SCRAPE_SKIP_VPN=1` と同等）                                      |
+| `--no-resume`             | 起動時の自動リカバリを無効化し、`data/scrape` の既存チェックポイントを削除して新規開始する（未反映データは破棄される） |
+| `--no-headless`           | ブラウザを表示する（目視確認用）                                                                                       |
+| `--log-file PATH`         | ログ出力先ファイル（既定: 環境変数 `SCRAPE_LOG_FILE` or `logs/scrape.log`）                                            |
+
+`--no-resume` は環境変数 `SCRAPE_NO_RESUME=1` でも有効化できる。
+既定ログ（`logs/scrape.log`）を使用する場合、実行開始時に既存ファイルは `logs/archive/` へタイムスタンプ付き（`scrape_YYYYMMDD_HHMMSS_PID.log`）で自動退避される。
 
 ### 取得データ
 
@@ -633,6 +637,9 @@ uv run jvstable scrape --source netkeiba --skip-vpn --no-headless
 # 未取得分のみ（リクエスト数を抑えたい場合）
 uv run jvstable scrape --no-force
 
+# 既存チェックポイントを破棄して新規開始（バッチ運用向け）
+uv run jvstable scrape --no-resume
+
 # バックフィル
 uv run jvstable scrape --start-date 2020-01-01 --end-date 2024-12-31
 ```
@@ -653,13 +660,15 @@ uv run jvstable scrape --start-date 2020-01-01 --end-date 2024-12-31
 uv run jvstable extract-comments [オプション]
 ```
 
-| オプション                | 説明                                                               |
-| ------------------------- | ------------------------------------------------------------------ |
-| `--race-id ID`            | 特定レースのみ処理（YYYYMMDDJJRR 形式）                            |
-| `--start-date YYYY-MM-DD` | 開始日（省略時は実行日の3日前）                                    |
-| `--end-date YYYY-MM-DD`   | 終了日（省略時は実行日の3日後）                                    |
-| `--force`                 | 処理済みレースも含めて強制再処理する（既存結果を上書き）           |
-| `--log-file PATH`         | ログ出力先ファイル（既定: `logs/extract-comments.log`）            |
+| オプション                | 説明                                                     |
+| ------------------------- | -------------------------------------------------------- |
+| `--race-id ID`            | 特定レースのみ処理（YYYYMMDDJJRR 形式）                  |
+| `--start-date YYYY-MM-DD` | 開始日（省略時は実行日の3日前）                          |
+| `--end-date YYYY-MM-DD`   | 終了日（省略時は実行日の3日後）                          |
+| `--force`                 | 処理済みレースも含めて強制再処理する（既存結果を上書き） |
+| `--log-file PATH`         | ログ出力先ファイル（既定: `logs/extract-comments.log`）  |
+
+既定ログ（`logs/extract-comments.log`）を使用する場合、実行開始時に既存ファイルは `logs/archive/` へタイムスタンプ付き（`extract-comments_YYYYMMDD_HHMMSS_PID.log`）で自動退避される。
 
 ### 動作
 
@@ -716,6 +725,8 @@ uv run jvstable analyze-comments [オプション]
 | `--prompt-version VER`    | プロンプトバージョン（省略時はデフォルト）                                                                 |
 | `--dry-run`               | API を呼ばずにプロンプトを確認する                                                                         |
 | `--log-file PATH`         | ログ出力先ファイル（既定: `logs/analyze-comments.log`）                                                    |
+
+既定ログ（`logs/analyze-comments.log`）を使用する場合、実行開始時に既存ファイルは `logs/archive/` へタイムスタンプ付き（`analyze-comments_YYYYMMDD_HHMMSS_PID.log`）で自動退避される。
 
 ### API モード
 
@@ -774,14 +785,16 @@ docker compose run --rm ml-pipeline analyze-comments --batch --start-date 2016-0
 uv run jvstable embed-comments [オプション]
 ```
 
-| オプション                | 説明                                                                                                                                                      |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--race-id ID`            | 特定レースのみ処理（YYYYMMDDJJRR 形式）                                                                                                                   |
+| オプション                | 説明                                                                                                                                                                          |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--race-id ID`            | 特定レースのみ処理（YYYYMMDDJJRR 形式）                                                                                                                                       |
 | `--target-column COL`     | 特定カラムのみ処理（`kb_stable_comment_extracted` / `nk_stable_comment_extracted` / `kb_training_analysis` / `kb_training_brief` / `nk_training_brief`）。省略時は全 5 カラム |
-| `--start-date YYYY-MM-DD` | 開始日（省略時は実行日の3日前）                                                                                                                           |
-| `--end-date YYYY-MM-DD`   | 終了日（省略時は実行日の3日後）                                                                                                                           |
-| `--force`                 | 処理済みレースも含めて強制再処理する（既存結果を上書き）                                                                                                  |
-| `--log-file PATH`         | ログ出力先ファイル（既定: `logs/embed-comments.log`）                                                                                                     |
+| `--start-date YYYY-MM-DD` | 開始日（省略時は実行日の3日前）                                                                                                                                               |
+| `--end-date YYYY-MM-DD`   | 終了日（省略時は実行日の3日後）                                                                                                                                               |
+| `--force`                 | 処理済みレースも含めて強制再処理する（既存結果を上書き）                                                                                                                      |
+| `--log-file PATH`         | ログ出力先ファイル（既定: `logs/embed-comments.log`）                                                                                                                         |
+
+既定ログ（`logs/embed-comments.log`）を使用する場合、実行開始時に既存ファイルは `logs/archive/` へタイムスタンプ付き（`embed-comments_YYYYMMDD_HHMMSS_PID.log`）で自動退避される。
 
 ### 処理方式
 

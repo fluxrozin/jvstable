@@ -30,12 +30,12 @@ def test_health(self, client: TestClient, mocker: MockerFixture) -> None:
 
 ### mocker の使い分け
 
-| パターン | 書き方 |
-| --- | --- |
-| 関数パッチ | `mock = mocker.patch("module.func")` |
-| オブジェクト属性 | `mock = mocker.patch.object(obj, "attr")` |
-| 辞書パッチ | `mocker.patch.dict("os.environ", {"KEY": "val"})` |
-| スパイ（実動作を保持） | `spy = mocker.spy(module, "func")` |
+| パターン               | 書き方                                            |
+| ---------------------- | ------------------------------------------------- |
+| 関数パッチ             | `mock = mocker.patch("module.func")`              |
+| オブジェクト属性       | `mock = mocker.patch.object(obj, "attr")`         |
+| 辞書パッチ             | `mocker.patch.dict("os.environ", {"KEY": "val"})` |
+| スパイ（実動作を保持） | `spy = mocker.spy(module, "func")`                |
 
 ### 許可されている unittest.mock の直接使用
 

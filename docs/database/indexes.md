@@ -280,25 +280,25 @@ ORDER BY t.id, re.race_date
 
 ### race_entry_stats
 
-| インデックス名                        | カラム                     | 用途                       |
-| ------------------------------------- | -------------------------- | -------------------------- |
-| `idx_race_entry_stats_horse_cd`       | `horse_cd`                 | 馬指定検索                 |
-| `idx_race_entry_stats_horse_date`     | `horse_cd, race_date DESC` | 馬の着度数時系列取得       |
+| インデックス名                    | カラム                     | 用途                 |
+| --------------------------------- | -------------------------- | -------------------- |
+| `idx_race_entry_stats_horse_cd`   | `horse_cd`                 | 馬指定検索           |
+| `idx_race_entry_stats_horse_date` | `horse_cd, race_date DESC` | 馬の着度数時系列取得 |
 
 ### race_comments_features
 
-| インデックス名                          | カラム                                    | 用途                               |
-| --------------------------------------- | ----------------------------------------- | ---------------------------------- |
-| `idx_race_comments_features_result`     | `analysis_result` GIN                     | 構造化結果のJSONB検索              |
-| `idx_race_comments_features_model`      | `llm_model, prompt_version, race_date DESC` | モデル・バージョン別の時系列検索 |
+| インデックス名                      | カラム                                      | 用途                             |
+| ----------------------------------- | ------------------------------------------- | -------------------------------- |
+| `idx_race_comments_features_result` | `analysis_result` GIN                       | 構造化結果のJSONB検索            |
+| `idx_race_comments_features_model`  | `llm_model, prompt_version, race_date DESC` | モデル・バージョン別の時系列検索 |
 
 ### race_comments_embeddings
 
-| インデックス名                           | カラム                             | 用途                                 |
-| ---------------------------------------- | ---------------------------------- | ------------------------------------ |
-| `idx_race_comments_embeddings_hnsw`      | `vector_data` HNSW (cosine)       | ベクトル近傍検索                     |
-| `idx_race_comments_embeddings_race`      | `race_id, target_column`          | レース+カラム指定検索                |
-| `idx_race_comments_embeddings_date`      | `race_date DESC`                  | 日付検索                             |
+| インデックス名                      | カラム                      | 用途                  |
+| ----------------------------------- | --------------------------- | --------------------- |
+| `idx_race_comments_embeddings_hnsw` | `vector_data` HNSW (cosine) | ベクトル近傍検索      |
+| `idx_race_comments_embeddings_race` | `race_id, target_column`    | レース+カラム指定検索 |
+| `idx_race_comments_embeddings_date` | `race_date DESC`            | 日付検索              |
 
 ### データマイニング予想
 

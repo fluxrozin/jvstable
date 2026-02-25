@@ -17,11 +17,11 @@
 
 ### テーブル定義
 
-| ファイル                                   | テーブル数 | 内容                                                                                                                                                    |
-| ------------------------------------------ | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [tables-master.md](tables-master.md)       | 8          | マスタテーブル（courses, course_records, horses, jockeys, trainers, breeders, owners, code_masters）                                                    |
-| [tables-races.md](tables-races.md)         | 5          | レース系テーブル（races, race_entries, race_entries_extra, race_events, race_entry_snapshots）                                                          |
-| [tables-odds.md](tables-odds.md)           | 3          | オッズ・払戻テーブル（odds, odds_win_history, payouts）                                                                                                 |
+| ファイル                                   | テーブル数 | 内容                                                                                                                                                                                                      |
+| ------------------------------------------ | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [tables-master.md](tables-master.md)       | 8          | マスタテーブル（courses, course_records, horses, jockeys, trainers, breeders, owners, code_masters）                                                                                                      |
+| [tables-races.md](tables-races.md)         | 5          | レース系テーブル（races, race_entries, race_entries_extra, race_events, race_entry_snapshots）                                                                                                            |
+| [tables-odds.md](tables-odds.md)           | 3          | オッズ・払戻テーブル（odds, odds_win_history, payouts）                                                                                                                                                   |
 | [tables-auxiliary.md](tables-auxiliary.md) | 11         | 補助テーブル（race_entry_stats, training_records, breeding_horses, pedigree_closure, dm/tm_mining_predictions, error_logs, audit_logs, etl_watermarks, race_comments_features, race_comments_embeddings） |
 
 ### リレーション・インデックス・パーティション

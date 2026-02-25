@@ -20,7 +20,6 @@ from jvstable.orchestration.check_stubs import (
 from .analyze_comments import analyze_comments
 from .audit import check_integrity_cmd, link_postponed_cmd
 from .check_stubs import check_stubs_cmd
-from .compute_anomaly import compute_anomaly
 from .embed_comments import embed_comments
 from .extract_comments import extract_comments
 from .init_db import init_db
@@ -79,6 +78,23 @@ __all__ = [
 # Windows専用シンボルを__all__に追加
 if _IS_WINDOWS:
     __all__ += ["load_data", "load_timeseries_odds", "realtime", "DataLoader"]
+
+
+def compute_anomaly(
+    start_date: str | None = None,
+    end_date: str | None = None,
+    race_id: str | None = None,
+    log_file: str | None = None,
+) -> None:
+    """compute_anomaly 実装を遅延 import で呼び出す."""
+    from .compute_anomaly import compute_anomaly as _compute_anomaly
+
+    _compute_anomaly(
+        start_date=start_date,
+        end_date=end_date,
+        race_id=race_id,
+        log_file=log_file,
+    )
 
 
 def _run_admin_ui(*, port: int | None, reload: bool) -> None:
@@ -745,6 +761,11 @@ def main() -> None:
         help="VPN 接続をスキップする（ローカル開発時向け。環境変数 SCRAPE_SKIP_VPN=1 と同等）",
     )
     scrape_parser.add_argument(
+        "--no-resume",
+        action="store_true",
+        help="起動時の自動リカバリを無効化し、既存チェックポイントを削除して新規開始する",
+    )
+    scrape_parser.add_argument(
         "--no-headless",
         action="store_true",
         help="ブラウザを表示する（ローカル開発時に目視確認用）",
@@ -761,6 +782,7 @@ def main() -> None:
             end_date=getattr(args, "end_date", None),
             no_force=getattr(args, "no_force", False),
             skip_vpn=getattr(args, "skip_vpn", False),
+            no_resume=getattr(args, "no_resume", False),
             log_file=getattr(args, "log_file", None),
             headless=not getattr(args, "no_headless", False),
         ),

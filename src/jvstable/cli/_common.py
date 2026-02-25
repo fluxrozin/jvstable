@@ -13,6 +13,7 @@ CLI エントリポイント（``cli/__init__.py``）で先にインポートさ
 import logging
 import os
 import re
+from datetime import datetime
 from pathlib import Path
 
 import structlog
@@ -218,8 +219,53 @@ _root_logger.addHandler(_console_handler)
 
 # ログファイルの既定値（--log-file 未指定時に使用）
 DEFAULT_LOG_FILE = PROJECT_ROOT / "logs" / "jvstable.log"
+_LOGS_DIR = PROJECT_ROOT / "logs"
+_ARCHIVE_TARGET_NAMES = {
+    "scrape.log",
+    "extract-comments.log",
+    "analyze-comments.log",
+    "embed-comments.log",
+}
 
 logger = logging.getLogger(__name__)
+
+
+def _is_startup_archive_target(path: Path) -> bool:
+    """起動時アーカイブ対象か判定する.
+
+    既定の 4 ログのみを対象とし、``logs/`` 直下の固定ファイルに限定する。
+    """
+    if path.name not in _ARCHIVE_TARGET_NAMES:
+        return False
+    try:
+        rel = path.relative_to(_LOGS_DIR.resolve())
+    except ValueError:
+        return False
+    return len(rel.parts) == 1
+
+
+def _archive_existing_log_file(path: Path) -> Path | None:
+    """既存ログファイルを ``logs/archive`` に退避する.
+
+    Returns:
+        退避先パス。退避しなかった場合は ``None`` を返す。
+    """
+    if not path.exists() or not path.is_file():
+        return None
+
+    archive_dir = path.parent / "archive"
+    archive_dir.mkdir(parents=True, exist_ok=True)
+
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    pid = os.getpid()
+    candidate = archive_dir / f"{path.stem}_{stamp}_{pid}{path.suffix}"
+    seq = 1
+    while candidate.exists():
+        candidate = archive_dir / f"{path.stem}_{stamp}_{pid}_{seq}{path.suffix}"
+        seq += 1
+
+    path.replace(candidate)
+    return candidate
 
 
 def add_log_file_handler(log_file: str | Path | None) -> None:
@@ -242,6 +288,19 @@ def add_log_file_handler(log_file: str | Path | None) -> None:
             and Path(h.baseFilename).resolve() == path
         ):
             return
+
+    if _is_startup_archive_target(path):
+        try:
+            archived_to = _archive_existing_log_file(path)
+            if archived_to is not None:
+                logger.info("既存ログをアーカイブ: %s -> %s", path, archived_to)
+        except OSError as exc:
+            logger.warning(
+                "既存ログのアーカイブに失敗（追記で継続）: %s (%s)",
+                path,
+                exc,
+            )
+
     path.parent.mkdir(parents=True, exist_ok=True)
     handler = logging.FileHandler(path, encoding="utf-8")
     handler.setLevel(_FILE_LEVEL)

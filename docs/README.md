@@ -26,7 +26,7 @@ docs/
 | [operations/](operations/)   | セットアップ・CLI コマンド・運用シナリオ・バックアップ・Docker・マイグレーション    | [README.md](operations/README.md)    |
 | [scraping/](scraping/)       | Playwright ベースの Web スクレイピング（3 サイト対応・VPN 連携・Docker 実行）       | [README.md](scraping/README.md)      |
 | [admin-ui/](admin-ui/)       | ブラウザベースの管理画面（DB 監視・コマンド実行・ログ閲覧）                         | [README.md](admin-ui/README.md)      |
-| [development/](development/) | テスト戦略・品質基準・ML 特徴量定義・コメント構造化パイプライン                      | [testing.md](development/testing.md) |
+| [development/](development/) | テスト戦略・品質基準・ML 特徴量定義・コメント構造化パイプライン                     | [testing.md](development/testing.md) |
 | [reference/](reference/)     | コード値リファレンス（29 種別）・データ辞書                                         | [codes.md](reference/codes.md)       |
 
 ---

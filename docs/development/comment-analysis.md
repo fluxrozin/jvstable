@@ -28,11 +28,11 @@
 
 ### 3つのパイプライン
 
-| パイプライン                  | 入力               | 出力                         | 格納先                          | 用途            |
-| ----------------------------- | ------------------ | ---------------------------- | ------------------------------- | --------------- |
-| **抽出**（正規表現）          | `kb_stable_comment`| ノイズ除去済みテキスト       | `kb_stable_comment_extracted`   | 前処理          |
-| **構造化**（LLM）             | テキスト           | JSON（スコア・分類）         | `race_comments_features`        | LightGBM 特徴量 |
-| **ベクトル化**（Embedding）   | テキスト           | 384次元ベクトル              | `race_comments_embeddings`      | 類似検索・RAG   |
+| パイプライン                | 入力                | 出力                   | 格納先                        | 用途            |
+| --------------------------- | ------------------- | ---------------------- | ----------------------------- | --------------- |
+| **抽出**（正規表現）        | `kb_stable_comment` | ノイズ除去済みテキスト | `kb_stable_comment_extracted` | 前処理          |
+| **構造化**（LLM）           | テキスト            | JSON（スコア・分類）   | `race_comments_features`      | LightGBM 特徴量 |
+| **ベクトル化**（Embedding） | テキスト            | 384次元ベクトル        | `race_comments_embeddings`    | 類似検索・RAG   |
 
 ### アーキテクチャ図
 
@@ -173,13 +173,13 @@ netkeiba の厩舎コメントは HTML 構造を利用してスクレイピン�
 
 `embed-comments` は以下のカラムを入力として使用する。
 
-| カラム名                       | フォールバック先         | 説明                       |
-| ------------------------------ | ------------------------ | -------------------------- |
-| `kb_stable_comment_extracted`  | `kb_stable_comment`      | 正規表現で抽出済みテキスト |
-| `nk_stable_comment_extracted`  | `nk_stable_comment`      | スクレイピング時に抽出済み |
-| `kb_training_analysis`         | —                        | そのまま使用               |
-| `kb_training_brief`            | —                        | そのまま使用               |
-| `nk_training_brief`            | —                        | そのまま使用               |
+| カラム名                      | フォールバック先    | 説明                       |
+| ----------------------------- | ------------------- | -------------------------- |
+| `kb_stable_comment_extracted` | `kb_stable_comment` | 正規表現で抽出済みテキスト |
+| `nk_stable_comment_extracted` | `nk_stable_comment` | スクレイピング時に抽出済み |
+| `kb_training_analysis`        | —                   | そのまま使用               |
+| `kb_training_brief`           | —                   | そのまま使用               |
+| `nk_training_brief`           | —                   | そのまま使用               |
 
 `_extracted` カラムが NULL の場合は自動的に元カラムにフォールバックする（SQL の `COALESCE` で実装）。
 
@@ -735,24 +735,24 @@ API コストなし（NAS ローカル推論）。電気代のみ。
 
 ## 9. CLI コマンド
 
-| コマンド                                                                 | 説明                                                                   |
-| ------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
-| `extract-comments`                                                       | 実行日 ± 3日の kb_stable_comment から抽出してextracted に格納する       |
-| `extract-comments --race-id 202602151012`                                | 特定レースのみ抽出                                                     |
-| `extract-comments --start-date 2016-01-01 --end-date 2016-12-31`         | 期間指定で未処理分を抽出                                               |
-| `extract-comments --force --start-date 2024-01-01 --end-date 2024-12-31` | 処理済みも含めて強制再抽出                                             |
-| `analyze-comments`                                                       | 実行日 ± 3日の未処理コメントを通常 API で構造化する                    |
-| `analyze-comments --batch`                                               | Batch API で構造化する（初回バックフィル / 再生成用）                  |
-| `analyze-comments --race-id 202602151012`                                | 特定レースのみ処理（強制上書き）                                       |
-| `analyze-comments --target-column kb_stable_comment`                     | 特定カラムのみ処理                                                     |
-| `analyze-comments --start-date 2016-01-01 --end-date 2016-12-31`         | 期間指定で未処理分を対象                                               |
-| `analyze-comments --force --start-date 2024-01-01 --end-date 2024-12-31` | 処理済みも含めて強制再処理                                             |
-| `analyze-comments --dry-run`                                             | API を呼ばずにプロンプトを確認                                         |
-| `embed-comments`                                                         | 実行日 ± 3日の未処理コメントをベクトル化する                           |
-| `embed-comments --race-id 202602151012`                                  | 特定レースのみベクトル化                                               |
-| `embed-comments --target-column kb_stable_comment_extracted`             | 特定カラムのみベクトル化                                               |
-| `embed-comments --start-date 2016-01-01 --end-date 2016-12-31`           | 期間指定でベクトル化                                                   |
-| `embed-comments --force --start-date 2024-01-01 --end-date 2024-12-31`   | 処理済みも含めて強制再ベクトル化                                       |
+| コマンド                                                                 | 説明                                                              |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------------- |
+| `extract-comments`                                                       | 実行日 ± 3日の kb_stable_comment から抽出してextracted に格納する |
+| `extract-comments --race-id 202602151012`                                | 特定レースのみ抽出                                                |
+| `extract-comments --start-date 2016-01-01 --end-date 2016-12-31`         | 期間指定で未処理分を抽出                                          |
+| `extract-comments --force --start-date 2024-01-01 --end-date 2024-12-31` | 処理済みも含めて強制再抽出                                        |
+| `analyze-comments`                                                       | 実行日 ± 3日の未処理コメントを通常 API で構造化する               |
+| `analyze-comments --batch`                                               | Batch API で構造化する（初回バックフィル / 再生成用）             |
+| `analyze-comments --race-id 202602151012`                                | 特定レースのみ処理（強制上書き）                                  |
+| `analyze-comments --target-column kb_stable_comment`                     | 特定カラムのみ処理                                                |
+| `analyze-comments --start-date 2016-01-01 --end-date 2016-12-31`         | 期間指定で未処理分を対象                                          |
+| `analyze-comments --force --start-date 2024-01-01 --end-date 2024-12-31` | 処理済みも含めて強制再処理                                        |
+| `analyze-comments --dry-run`                                             | API を呼ばずにプロンプトを確認                                    |
+| `embed-comments`                                                         | 実行日 ± 3日の未処理コメントをベクトル化する                      |
+| `embed-comments --race-id 202602151012`                                  | 特定レースのみベクトル化                                          |
+| `embed-comments --target-column kb_stable_comment_extracted`             | 特定カラムのみベクトル化                                          |
+| `embed-comments --start-date 2016-01-01 --end-date 2016-12-31`           | 期間指定でベクトル化                                              |
+| `embed-comments --force --start-date 2024-01-01 --end-date 2024-12-31`   | 処理済みも含めて強制再ベクトル化                                  |
 
 ### Docker 実行
 
