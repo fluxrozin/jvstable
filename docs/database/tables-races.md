@@ -40,9 +40,6 @@ CREATE TABLE races (
     -- 識別・開催情報（RACE_ID / レコードヘッダー）
     -- ============================================
     race_date DATE NOT NULL,           -- レース開催日（KaisaiNengappi）
-    status VARCHAR(10) DEFAULT 'SCHEDULED', -- レースステータス（SCHEDULED/COMPLETED/CANCELLED）
-    postponed_to_date DATE,            -- 順延先の日付（中止レコードにのみ設定）
-    original_date DATE,                -- 元の日付（順延先レコードにのみ設定）
     year VARCHAR(4) GENERATED ALWAYS AS (LPAD((EXTRACT(YEAR FROM race_date)::INTEGER)::TEXT, 4, '0')) STORED,
     month_day VARCHAR(4) GENERATED ALWAYS AS (LPAD((EXTRACT(MONTH FROM race_date)::INTEGER)::TEXT, 2, '0') || LPAD((EXTRACT(DAY FROM race_date)::INTEGER)::TEXT, 2, '0')) STORED,
     course_cd VARCHAR(2) NOT NULL,     -- 競馬場コード
@@ -50,6 +47,9 @@ CREATE TABLE races (
     day_number VARCHAR(2) NOT NULL,    -- 日次
     race_number INTEGER NOT NULL,     -- レース番号
     data_division VARCHAR(1),              -- データ区分（1:出走馬名表 2:出馬表 3-7:速報〜成績 9:中止 0:削除）
+    status VARCHAR(10) DEFAULT 'SCHEDULED', -- レースステータス（SCHEDULED/COMPLETED/CANCELLED）
+    postponed_to_date DATE,            -- 順延先の日付（中止レコードにのみ設定）
+    original_date DATE,                -- 元の日付（順延先レコードにのみ設定）
     weekday_cd VARCHAR(1),             -- 曜日コード
     qualification_cd VARCHAR(3),       -- 競走記号コード（RACE_JYOKEN.KigoCD）
     weight_class_cd VARCHAR(1),        -- 重量種別コード（RACE_JYOKEN.JyuryoCD）

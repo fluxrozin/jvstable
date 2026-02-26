@@ -71,15 +71,19 @@ def test_with_retry_waits_before_retry(mocker: MockerFixture) -> None:
 
 
 def test_with_retry_default_delays(mocker: MockerFixture) -> None:
-    """with_retry: delays 未指定時は (1.0, 2.0, 4.0) で 4 回まで試行する."""
+    """with_retry: delays 未指定時は 6 回リトライ（合計 7 回試行）する."""
+    call_count = 0
 
     def fn() -> tuple[int, str]:
+        nonlocal call_count
+        call_count += 1
         return (1, "err")
 
     mocker.patch("jvstable.core.retry.time.sleep")
     with pytest.raises(RuntimeError, match="リトライ上限"):
         with_retry(fn, should_retry=lambda r: r[0] != 0)
-    # デフォルト delays は (1.0, 2.0, 4.0) → 最大 4 回試行
+    # デフォルト delays は 6 要素 → 合計 7 回試行
+    assert call_count == 7
 
 
 def test_with_retry_attempt_count_equals_len_delays_plus_one(

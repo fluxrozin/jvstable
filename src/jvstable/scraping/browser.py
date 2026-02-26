@@ -326,8 +326,8 @@ async def wait_and_fill(
     await page.fill(selector, value)
 
 
-# デフォルトのリトライ待機秒数（指数バックオフ: 5s, 10s, 20s）
-_DEFAULT_RETRY_DELAYS: tuple[float, ...] = (5.0, 10.0, 20.0)
+# デフォルトのリトライ待機秒数（指数バックオフ: 5s, 10s, 20s, 40s, 80s, 160s）
+_DEFAULT_RETRY_DELAYS: tuple[float, ...] = (5.0, 10.0, 20.0, 40.0, 80.0, 160.0)
 
 
 async def goto_with_retry(
@@ -350,7 +350,7 @@ async def goto_with_retry(
         wait_until: ページ読み込みの待機条件（``"load"``, ``"domcontentloaded"`` 等）
         timeout: 1 回あたりのタイムアウト（ミリ秒）
         referer: Referer ヘッダー
-        delays: 各試行失敗後の待機秒数（デフォルト: 5s, 10s, 20s）
+        delays: 各試行失敗後の待機秒数（デフォルト: 5s, 10s, 20s, 40s, 80s, 160s）
 
     Returns:
         ``page.goto()`` の Response オブジェクト（またはNone）
