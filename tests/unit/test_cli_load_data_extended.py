@@ -189,3 +189,47 @@ class TestLoadDataSequentialPhases:
         load_data("2024-01-01", "2024-01-31", setup=True, force=True)
         # force=True なので races/stats/odds/mining の 4 フェーズすべて実行
         assert mock_loader.load_race_data.call_count == 4
+
+    def test_skip_post_mining_tasks_true(
+        self, mock_loader: MagicMock, mocker: MockerFixture
+    ) -> None:
+        """skip_post_mining_tasks=True の場合は mining 後処理を実行しない."""
+        from jvstable.cli.load_data import load_data
+
+        mocker.patch("jvstable.cli.load_data.is_phase_completed", return_value=False)
+        mocker.patch("jvstable.cli.load_data._count_races_in_period", return_value=10)
+        mock_loader.load_race_data.return_value = {
+            "event": "phase_metrics",
+            "phase": "mining",
+            "record_count_by_spec": {"DM": 10},
+        }
+        mock_post = mocker.patch("jvstable.cli.load_data._run_post_mining_tasks")
+        load_data(
+            "2024-01-01",
+            "2024-01-31",
+            phase="mining",
+            skip_post_mining_tasks=True,
+        )
+        mock_post.assert_not_called()
+
+    def test_skip_post_mining_tasks_false(
+        self, mock_loader: MagicMock, mocker: MockerFixture
+    ) -> None:
+        """skip_post_mining_tasks=False の場合は mining 後処理を実行する."""
+        from jvstable.cli.load_data import load_data
+
+        mocker.patch("jvstable.cli.load_data.is_phase_completed", return_value=False)
+        mocker.patch("jvstable.cli.load_data._count_races_in_period", return_value=10)
+        mock_loader.load_race_data.return_value = {
+            "event": "phase_metrics",
+            "phase": "mining",
+            "record_count_by_spec": {"DM": 10},
+        }
+        mock_post = mocker.patch("jvstable.cli.load_data._run_post_mining_tasks")
+        load_data(
+            "2024-01-01",
+            "2024-01-31",
+            phase="mining",
+            skip_post_mining_tasks=False,
+        )
+        mock_post.assert_called_once()

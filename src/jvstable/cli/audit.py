@@ -44,7 +44,7 @@ def check_integrity_cmd(
     result = check_integrity(engine, start_date=parsed_start, end_date=parsed_end)
     output = format_integrity_output(result)
     print(output)
-    logger.info("check-integrity 結果:\n%s", output)
+    logger.info("check-integrity 実行完了 all_ok=%s", result["all_ok"])
 
     if not result["all_ok"]:
         raise SystemExit(1)

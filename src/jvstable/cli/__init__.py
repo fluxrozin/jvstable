@@ -183,6 +183,11 @@ def main() -> None:
             action="store_true",
             help="完了済みフェーズもスキップせず再実行する",
         )
+        load_parser.add_argument(
+            "--skip-post-mining-tasks",
+            action="store_true",
+            help="mining フェーズ完了後の自動後処理（インデックス/ビュー適用、MV更新、派生カラム更新）を省略する",
+        )
         load_parser.set_defaults(
             func=lambda args: load_data(  # ty: ignore[call-non-callable]
                 args.start_date,
@@ -192,6 +197,7 @@ def main() -> None:
                 phase=getattr(args, "phase", None),
                 setup=getattr(args, "setup", False),
                 force=getattr(args, "force", False),
+                skip_post_mining_tasks=getattr(args, "skip_post_mining_tasks", False),
             )
         )
 

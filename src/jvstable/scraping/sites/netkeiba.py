@@ -657,7 +657,7 @@ class NetkeibaScraper:
         html = await _page.content()
         if NETKEIBA_COMMENT_UNAVAILABLE_TEXT in html:
             logger.info(
-                "厩舎コメント未提供（公開対象外）: race_id=%s, url=%s, reason=%s",
+                "厩舎コメント未提供: race_id=%s, url=%s, reason=%s",
                 race_id,
                 url,
                 NETKEIBA_COMMENT_UNAVAILABLE_TEXT,

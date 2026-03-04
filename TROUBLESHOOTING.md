@@ -21,19 +21,16 @@
 
 2. **既存のPostgreSQLプロセスを確認**:
 
-   ```bash
-   # ポート5432を使用しているプロセスを確認
-   lsof -i :5432  # Linux/Mac
-   netstat -ano | findstr :5432  # Windows
+   ```powershell
+   # ポート5432を使用しているプロセスを確認（Windows）
+   netstat -ano | findstr :5432
    ```
 
 3. **既存のコンテナを停止・削除**:
 
-   ```bash
+   ```powershell
    # 既存のPostgreSQLコンテナを確認
-   docker ps -a | grep postgres
-   # またはコンテナ名で確認
-   docker ps -a | grep jvstable-postgres
+   docker ps -a --filter "name=jvstable-postgres"
 
    # 既存のコンテナを停止・削除
    docker stop jvstable-postgres
@@ -58,7 +55,7 @@
 
 **解決方法**: スキーマを再作成する。`init-db` を実行すると既存データは消えるため、続けて `load-data` で再投入する。
 
-```bash
+```powershell
 uv run jvstable init-db
 uv run jvstable load-data --start-date YYYY-MM-DD --end-date YYYY-MM-DD
 ```
@@ -81,7 +78,7 @@ uv run jvstable load-data --start-date YYYY-MM-DD --end-date YYYY-MM-DD
 
 2. **新規構築**: `schemas/init.sql` は既に 800–5000m に更新済みのため、`init-db` で新規作成する場合はそのままでよい。
 
-## Synology NASでのボリュームマウントエラー
+## Synology NAS でのボリュームマウントエラー
 
 **エラー**:
 
@@ -91,34 +88,20 @@ uv run jvstable load-data --start-date YYYY-MM-DD --end-date YYYY-MM-DD
 
 **原因**:
 
-- **PostgreSQL 18+の変更**: PostgreSQL 18以降では、データディレクトリのマウント方法が変更されました。`/var/lib/postgresql/data`ではなく、`/var/lib/postgresql`をマウントする必要があります（PostgreSQLが自動的にサブディレクトリにデータを配置します）
-- Synology NASでは、Btrfsファイルシステムとの互換性の問題により、bind mount（`./pgdata`のような相対パス）が正常に動作しない場合があります
-- **Alpine Linux ベースのイメージ**は Synology NAS の Docker 実装と相性が悪く、ボリュームマウントやファイルシステム操作でエラーが発生することがある。現在は通常版（`postgres:18.2`）ベースのカスタムイメージ（`Dockerfile.postgres`）を使用している
+- Synology NAS の Docker 実装や Btrfs 環境では、bind mount（`./pgdata:/var/lib/postgresql/data`）でマウントエラーが発生する場合がある
+- 既存コンテナ・既存ボリューム・権限不整合が残っていると、再作成時に初期化へ失敗しやすい
+- 現在の標準構成は `docker-compose.yml` の `./pgdata:/var/lib/postgresql/data` を使用している（Named volume 前提ではない）
 
 **解決方法**:
 
-`docker-compose.yml`では以下の対策を実施しています：
-
-1. **Named volume**を使用（bind mountの問題を回避）
-2. **Alpine 版ではなく通常版**（`postgres:18.2` ベースのカスタムイメージ）を使用（Synology NAS との互換性向上）
-3. **PostgreSQL 18+対応**: `/var/lib/postgresql`をマウント（PostgreSQL 18+の新しいデータディレクトリ構造に対応）
-
-Synology NASでは追加の対処が必要な場合があります。
+`docker-compose.yml` では PostgreSQL 用にカスタムイメージ（`Dockerfile.postgres`）を利用している。Synology NAS では追加の対処が必要な場合がある。
 
 **手順1: 完全なクリーンアップ**:
 
-```bash
+```powershell
 # 既存のコンテナを停止・削除
-docker-compose down
-
-# 既存のボリュームを削除（データが失われることに注意）
-docker volume rm jvstable_pgdata 2>/dev/null || true
-
-# または、すべての未使用ボリュームを削除
-docker volume prune -f
-
-# 既存のコンテナを完全に削除
-docker rm -f jvstable-postgres 2>/dev/null || true
+docker compose down
+docker rm -f jvstable-postgres
 ```
 
 **手順2: Synology DSMのDockerアプリケーションから確認**:
@@ -126,47 +109,47 @@ docker rm -f jvstable-postgres 2>/dev/null || true
 1. Synology DSMにログイン
 2. 「Docker」アプリケーションを開く
 3. 「コンテナ」タブで `jvstable-postgres` が存在する場合は削除
-4. 「ボリューム」タブで `jvstable_pgdata` が存在する場合は削除
+4. `pgdata` に対応するマウント先を確認し、不要な古いマウント設定があれば削除
 
 **手順3: 再度起動**:
 
-```bash
+```powershell
 # プロジェクトディレクトリに移動
 cd /volume1/docker/jvstable
 
 # 再度起動
-docker-compose up -d
+docker compose up -d
 ```
 
 **手順4: ログを確認**:
 
-```bash
+```powershell
 # コンテナのログを確認
-docker-compose logs db
+docker compose logs db
 
 # コンテナの状態を確認
-docker ps -a | grep jvstable-postgres
+docker ps -a --filter "name=jvstable-postgres"
 ```
 
 **それでもエラーが発生する場合**:
 
-Synology NASのDocker実装に問題がある可能性があります。以下の代替方法を試してください：
+Synology NAS の Docker 実装に問題がある可能性がある。以下の代替方法を試す。
 
-1. **Synology DSMのDockerアプリケーションから直接作成**:
+1. **Synology DSM の Docker アプリケーションから直接作成**:
    - Docker アプリケーションの「イメージ」からカスタムビルドした `jvstable-postgres:18.2` を選択
    - 「コンテナを作成」をクリック
    - 環境変数とポート設定を手動で設定
-   - ボリュームは「ボリューム」タブで作成したNamed volumeを使用
+   - ボリュームは `./pgdata:/var/lib/postgresql/data` と同等になるように設定する
 
 2. **Dockerのバージョンを確認**:
 
-   ```bash
+   ```powershell
    docker version
    ```
 
    Synology DSMのDockerパッケージを最新版に更新してください。
 
-**注意**: Named volumeを使用すると、データはDockerが管理する場所（通常は`/var/lib/docker/volumes/`）に保存されます。Synology DSMのDockerアプリケーションからもボリュームを確認・管理できます。
+**補足**: Synology 環境で bind mount が安定しない場合のみ、`docker-compose` の override ファイルで Named volume へ切り替える運用が有効である。
 
 ## ロケール設定について
 
@@ -285,7 +268,7 @@ JV-Link は 32bit 専用の COM オブジェクトであるが、**Python から
 
 **使い方**:
 
-```bash
+```powershell
 uv run jvstable init-db --log-file logs/init-db.log
 uv run jvstable load-data --start-date 2025-01-01 --end-date 2025-12-31 --log-file logs/load-data.log
 ```
@@ -378,7 +361,7 @@ uv run jvstable load-data --start-date 2025-01-01 --end-date 2025-12-31 --log-fi
    - 各 RA ごとに `RA record length: NNNN` が DEBUG で出力される。985 未満の件数や最小・最大を目視で確認できる。
    - 例:
 
-     ```bash
+     ```powershell
      set LOG_LEVEL=DEBUG
      uv run jvstable load-data --start-date 2025-01-01 --end-date 2025-01-07
      ```

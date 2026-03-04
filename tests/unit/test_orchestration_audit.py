@@ -203,12 +203,26 @@ class TestCheckDuplicateEntries:
     def test_returns_duplicates(self) -> None:
         conn = MagicMock()
         conn.execute.return_value.fetchall.return_value = [
-            ("R1", 5, "2022-01-01", 2),
+            ("R1", 5, None, "2022-01-01", 2),
         ]
         result = _check_duplicate_entries(conn)
         assert len(result) == 1
         assert result[0]["horse_number"] == 5
+        assert result[0]["horse_cd"] is None
+        assert result[0]["race_date"] == "2022-01-01"
         assert result[0]["count"] == 2
+
+    def test_returns_tentative_duplicates_grouped_by_horse_cd(self) -> None:
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = [
+            ("R2", None, "H000000001", "2022-01-02", 3),
+        ]
+        result = _check_duplicate_entries(conn)
+        assert len(result) == 1
+        assert result[0]["horse_number"] is None
+        assert result[0]["horse_cd"] == "H000000001"
+        assert result[0]["race_date"] == "2022-01-02"
+        assert result[0]["count"] == 3
 
 
 class TestCheckRedundantFieldMismatches:
@@ -608,3 +622,31 @@ class TestFormatIntegrityOutput:
         output = format_integrity_output(result)
         assert "exception_cd=1" in output
         assert "post_final_position=5" in output
+
+    def test_duplicate_entries_tentative_detail_format(self) -> None:
+        """重複詳細: 馬番未確定時は horse_cd と horse_number=None を表示する."""
+        result = {
+            "all_ok": False,
+            "has_warnings": False,
+            "checks": [
+                {
+                    "key": "duplicate_entries",
+                    "label": "race_entries の重複",
+                    "level": "error",
+                    "count": 1,
+                    "details": [
+                        {
+                            "race_id": "R2",
+                            "horse_number": None,
+                            "horse_cd": "H000000001",
+                            "race_date": "2022-01-02",
+                            "count": 3,
+                        }
+                    ],
+                },
+            ],
+            "count_summary": None,
+        }
+        output = format_integrity_output(result)
+        assert "horse_cd=H000000001" in output
+        assert "horse_number=None" in output

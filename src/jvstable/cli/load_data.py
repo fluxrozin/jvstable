@@ -182,6 +182,7 @@ def load_data(
     | None = None,
     setup: bool = False,
     force: bool = False,
+    skip_post_mining_tasks: bool = False,
 ) -> None:
     """
     データを取得して保存.
@@ -201,6 +202,8 @@ def load_data(
         setup: True の場合、RACE およびマスタ（DIFF/DIFN）をセットアップデータ（option=4）で取得する。
                初回構築時に推奨。全履歴を一括ストリームし、保持期間制限を避けつつ整合性を確保できる。
         force: True の場合、完了済みフェーズもスキップせず再実行する。
+        skip_post_mining_tasks: True の場合、mining フェーズ完了後の自動後処理
+                                 （インデックス/ビュー適用、MV更新、派生カラム更新）を省略する。
     """
     add_log_file_handler(log_file)
 
@@ -276,7 +279,7 @@ def load_data(
             if ph in ("stats", "odds", "mining"):
                 race_count = _count_races_in_period(loader.engine, start, end)
                 if race_count == 0:
-                    logger.error(
+                    logger.warning(
                         "フェーズスキップ: 依存先races 0件。先に --phase races を実行すること",
                         phase=ph,
                         start=str(start),
@@ -326,7 +329,13 @@ def load_data(
         # mining フェーズ完了後の自動後処理
         executed_phases = {p["phase"] for p in phase_results}
         if "mining" in executed_phases:
-            _run_post_mining_tasks(loader.engine, use_setup=setup, since_date=start)
+            if skip_post_mining_tasks:
+                logger.info(
+                    "mining フェーズ後の自動後処理をスキップ",
+                    reason="--skip-post-mining-tasks",
+                )
+            else:
+                _run_post_mining_tasks(loader.engine, use_setup=setup, since_date=start)
     except DatabaseConnectionError as e:
         logger.error("DB接続エラー", error=str(e))
         raise SystemExit(1) from e

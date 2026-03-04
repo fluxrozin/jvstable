@@ -820,7 +820,7 @@ class TestScrapeNoResume:
                 start_date="2024-01-01",
                 end_date="2024-01-02",
                 force=True,
-                vpn_rotate_interval=20,
+                enable_periodic_flush=True,
                 no_resume=True,
             )
         )

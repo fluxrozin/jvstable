@@ -11,6 +11,7 @@ import logging
 import os
 import sys
 import time
+import uuid
 from collections import defaultdict
 from datetime import date
 from typing import TYPE_CHECKING
@@ -35,6 +36,87 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 _FETCH_CUMULATIVE_COUNTS: dict[str, int] = defaultdict(int)
+_FETCH_STATUS_COUNTS_BY_SITE: dict[str, dict[str, int]] = defaultdict(
+    lambda: defaultdict(int)
+)
+_FETCH_STATUS_COUNTS_BY_CATEGORY: dict[str, dict[str, int]] = defaultdict(
+    lambda: defaultdict(int)
+)
+_CURRENT_RUN_ID: str = ""
+
+
+def _create_run_id() -> str:
+    """スクレイピング実行単位の ID を生成する."""
+    timestamp = time.strftime("%Y%m%d%H%M%S")
+    return f"{timestamp}-{uuid.uuid4().hex[:8]}"
+
+
+def _reset_fetch_metrics(run_id: str) -> None:
+    """fetch ログ向けの累計メトリクスを初期化する."""
+    global _CURRENT_RUN_ID
+    _CURRENT_RUN_ID = run_id
+    _FETCH_CUMULATIVE_COUNTS.clear()
+    _FETCH_STATUS_COUNTS_BY_SITE.clear()
+    _FETCH_STATUS_COUNTS_BY_CATEGORY.clear()
+
+
+def _normalize_fetch_status(status: str) -> str:
+    """fetch ステータスを集計用ラベルへ正規化する."""
+    if status == "ok":
+        return "ok"
+    if status == "zero":
+        return "zero"
+    if status.startswith("error:"):
+        return "error"
+    return "other"
+
+
+def _build_metrics_line(
+    scope: str, name: str, counts: dict[str, int], stage: str
+) -> str:
+    """ログ出力用のメトリクス行を生成する."""
+    ok = counts.get("ok", 0)
+    zero = counts.get("zero", 0)
+    error = counts.get("error", 0)
+    other = counts.get("other", 0)
+    total = ok + zero + error + other
+    if total == 0:
+        return (
+            f"[metrics][{stage}] run_id={_CURRENT_RUN_ID} "
+            f"scope={scope} name={name} total=0"
+        )
+    error_rate = error * 100.0 / total
+    zero_rate = zero * 100.0 / total
+    return (
+        f"[metrics][{stage}] run_id={_CURRENT_RUN_ID} scope={scope} name={name} "
+        f"ok={ok} zero={zero} error={error} other={other} total={total} "
+        f"error_rate={error_rate:.2f}% zero_rate={zero_rate:.2f}%"
+    )
+
+
+def _log_fetch_metrics_summary(stage: str) -> None:
+    """fetch 結果の集計サマリをログ出力する."""
+    if not _FETCH_STATUS_COUNTS_BY_SITE and not _FETCH_STATUS_COUNTS_BY_CATEGORY:
+        logger.info("[metrics][%s] run_id=%s no_fetch_data", stage, _CURRENT_RUN_ID)
+        return
+    for site in sorted(_FETCH_STATUS_COUNTS_BY_SITE):
+        logger.info(
+            _build_metrics_line(
+                "site",
+                site,
+                _FETCH_STATUS_COUNTS_BY_SITE[site],
+                stage,
+            )
+        )
+    for category in sorted(_FETCH_STATUS_COUNTS_BY_CATEGORY):
+        logger.info(
+            _build_metrics_line(
+                "category",
+                category,
+                _FETCH_STATUS_COUNTS_BY_CATEGORY[category],
+                stage,
+            )
+        )
 
 
 def _is_target_closed_error(exc: BaseException) -> bool:
@@ -56,12 +138,17 @@ def _log_fetch_result(
     elapsed_ms: int,
 ) -> None:
     """fetch 単位の結果を記録する."""
+    site = category.split("/", 1)[0]
+    status_key = _normalize_fetch_status(status)
     if fetched_count > 0:
         _FETCH_CUMULATIVE_COUNTS[category] += fetched_count
+    _FETCH_STATUS_COUNTS_BY_SITE[site][status_key] += 1
+    _FETCH_STATUS_COUNTS_BY_CATEGORY[category][status_key] += 1
     cumulative = _FETCH_CUMULATIVE_COUNTS[category]
     logger.info(
-        "[fetch][%s] status=%s url=%s fetched=%d件 累計=%d件 elapsed_ms=%d",
+        "[fetch][%s] run_id=%s status=%s url=%s fetched=%d件 累計=%d件 elapsed_ms=%d",
         category,
+        _CURRENT_RUN_ID,
         status,
         url,
         fetched_count,
@@ -1259,7 +1346,7 @@ async def _worker_netkeiba(
     targets: list[tuple[str, str]],
     resume: asyncio.Event,
     active: _ActiveCounter,
-    max_concurrent: int,
+    concurrent_by_site: dict[str, int],
 ) -> None:
     """netkeiba の全対象を処理するワーカー.
 
@@ -1274,15 +1361,19 @@ async def _worker_netkeiba(
         targets: (race_id, netkeiba_race_id) のタプルリスト
         resume: 一時停止/再開制御イベント
         active: アクティブチャンクカウンター
-        max_concurrent: 同時スクレイピング数（= チャンクサイズ）
+        concurrent_by_site: サイト別の現在同時スクレイピング数
     """
-    for i in range(0, len(dates), max_concurrent):
+    i = 0
+    while i < len(dates):
         await resume.wait()
+        current_concurrent = max(1, concurrent_by_site["netkeiba"])
+        chunk = dates[i : i + current_concurrent]
+        if not chunk:
+            break
         active.increment()
         try:
-            chunk = dates[i : i + max_concurrent]
             entries = await _collect_netkeiba_race_names(
-                scraper, chunk, max_concurrent=max_concurrent
+                scraper, chunk, max_concurrent=current_concurrent
             )
             checkpoint.append_race_names(entries)
         except Exception as e:
@@ -1292,20 +1383,25 @@ async def _worker_netkeiba(
             logger.exception("netkeiba レース名処理でエラー（チャンク %d）", i)
         finally:
             active.decrement()
-        done = min(i + max_concurrent, len(dates))
+        i += len(chunk)
+        done = min(i, len(dates))
         logger.info("[netkeiba] レース名: %d/%d 日処理済", done, len(dates))
 
-    for i in range(0, len(targets), max_concurrent):
+    i = 0
+    while i < len(targets):
         await resume.wait()
+        current_concurrent = max(1, concurrent_by_site["netkeiba"])
+        chunk = targets[i : i + current_concurrent]
+        if not chunk:
+            break
         active.increment()
         try:
-            chunk = targets[i : i + max_concurrent]
             c = await _collect_netkeiba_comments(
-                scraper, chunk, max_concurrent=max_concurrent
+                scraper, chunk, max_concurrent=current_concurrent
             )
             checkpoint.append_nk_comments(c)
             t = await _collect_netkeiba_training(
-                scraper, chunk, max_concurrent=max_concurrent
+                scraper, chunk, max_concurrent=current_concurrent
             )
             checkpoint.append_nk_training(t)
         except Exception as e:
@@ -1315,7 +1411,8 @@ async def _worker_netkeiba(
             logger.exception("netkeiba コメント・調教処理でエラー（チャンク %d）", i)
         finally:
             active.decrement()
-        done = min(i + max_concurrent, len(targets))
+        i += len(chunk)
+        done = min(i, len(targets))
         logger.info("[netkeiba] コメント・調教: %d/%d レース処理済", done, len(targets))
 
 
@@ -1325,7 +1422,7 @@ async def _worker_keibabook(
     targets: list[tuple[str, str]],
     resume: asyncio.Event,
     active: _ActiveCounter,
-    max_concurrent: int,
+    concurrent_by_site: dict[str, int],
 ) -> None:
     """keibabook の全対象を処理するワーカー.
 
@@ -1335,19 +1432,23 @@ async def _worker_keibabook(
         targets: (race_id, keibabook_race_id) のタプルリスト
         resume: 一時停止/再開制御イベント
         active: アクティブチャンクカウンター
-        max_concurrent: 同時スクレイピング数（= チャンクサイズ）
+        concurrent_by_site: サイト別の現在同時スクレイピング数
     """
-    for i in range(0, len(targets), max_concurrent):
+    i = 0
+    while i < len(targets):
         await resume.wait()
+        current_concurrent = max(1, concurrent_by_site["keibabook"])
+        chunk = targets[i : i + current_concurrent]
+        if not chunk:
+            break
         active.increment()
         try:
-            chunk = targets[i : i + max_concurrent]
             d = await _collect_keibabook_danwa(
-                scraper, chunk, max_concurrent=max_concurrent
+                scraper, chunk, max_concurrent=current_concurrent
             )
             checkpoint.append_danwa(d)
             t = await _collect_keibabook_training(
-                scraper, chunk, max_concurrent=max_concurrent
+                scraper, chunk, max_concurrent=current_concurrent
             )
             checkpoint.append_training(t)
         except Exception as e:
@@ -1357,7 +1458,8 @@ async def _worker_keibabook(
             logger.exception("keibabook 処理でエラー（チャンク %d）", i)
         finally:
             active.decrement()
-        done = min(i + max_concurrent, len(targets))
+        i += len(chunk)
+        done = min(i, len(targets))
         logger.info("[keibabook] %d/%d レース処理済", done, len(targets))
 
 
@@ -1367,7 +1469,7 @@ async def _worker_nishida(
     targets: list[tuple[str, str]],
     resume: asyncio.Event,
     active: _ActiveCounter,
-    max_concurrent: int,
+    concurrent_by_site: dict[str, int],
 ) -> None:
     """nishida の全対象を処理するワーカー.
 
@@ -1377,15 +1479,19 @@ async def _worker_nishida(
         targets: (race_id, nishida_race_id) のタプルリスト
         resume: 一時停止/再開制御イベント
         active: アクティブチャンクカウンター
-        max_concurrent: 同時スクレイピング数（= チャンクサイズ）
+        concurrent_by_site: サイト別の現在同時スクレイピング数
     """
-    for i in range(0, len(targets), max_concurrent):
+    i = 0
+    while i < len(targets):
         await resume.wait()
+        current_concurrent = max(1, concurrent_by_site["nishida"])
+        chunk = targets[i : i + current_concurrent]
+        if not chunk:
+            break
         active.increment()
         try:
-            chunk = targets[i : i + max_concurrent]
             entries = await _collect_nishida_speed_figure(
-                scraper, chunk, max_concurrent=max_concurrent
+                scraper, chunk, max_concurrent=current_concurrent
             )
             checkpoint.append_speed_figure(entries)
         except Exception as e:
@@ -1395,7 +1501,8 @@ async def _worker_nishida(
             logger.exception("nishida 処理でエラー（チャンク %d）", i)
         finally:
             active.decrement()
-        done = min(i + max_concurrent, len(targets))
+        i += len(chunk)
+        done = min(i, len(targets))
         logger.info("[nishida] %d/%d レース処理済", done, len(targets))
 
 
@@ -1408,7 +1515,7 @@ async def _run_scraping(
     start_date: str,
     end_date: str,
     force: bool,
-    vpn_rotate_interval: int,
+    enable_periodic_flush: bool,
     no_resume: bool,
 ) -> int:
     """スクレイピングを非同期で実行する.
@@ -1439,8 +1546,8 @@ async def _run_scraping(
         end_date: 終了日（YYYY-MM-DD 形式）
         force: True の場合は既取得分も含めて再取得し上書きする。
                False にすると未取得分のみ対象とする。
-        vpn_rotate_interval: VPN ローテーション（= DB フラッシュ）のラウンド間隔。
-                             0 以下の場合はローテーションもフラッシュもしない。
+        enable_periodic_flush: 定期フラッシュ（+ VPN ローテーション）を有効化する。
+                               False の場合は定期フラッシュを行わない。
         no_resume: True の場合は起動時に既存チェックポイントを削除し、
                    自動リカバリを行わず新規開始する。
 
@@ -1557,9 +1664,8 @@ async def _run_scraping(
 
     # checkpoint は Step 0 で生成済み
     vpn = None
-    flush_interval = (
-        vpn_rotate_interval  # DB フラッシュ間隔（VPN ローテーション間隔と同一）
-    )
+    flush_interval_enabled = enable_periodic_flush
+    flush_secs = float(os.environ.get("SCRAPE_FLUSH_INTERVAL_SECS", "600"))
 
     if not skip_vpn:
         from jvstable.scraping import NordVPNManager
@@ -1582,11 +1688,11 @@ async def _run_scraping(
         parts.append(f"keibabook={len(keibabook_targets)}レース")
     if nishida_targets:
         parts.append(f"nishida={len(nishida_targets)}レース")
-    if flush_interval > 0:
+    if flush_interval_enabled:
         if vpn is not None:
-            parts.append(f"VPNローテーション+DBフラッシュ={flush_interval}ラウンド毎")
+            parts.append(f"VPNローテーション+DBフラッシュ={flush_secs:.0f}秒毎")
         else:
-            parts.append(f"DBフラッシュ={flush_interval}ラウンド毎")
+            parts.append(f"DBフラッシュ={flush_secs:.0f}秒毎")
     logger.info("スクレイピング開始（サイト並列）: %s", ", ".join(parts))
 
     try:
@@ -1649,59 +1755,88 @@ async def _run_scraping(
                 await stack.enter_async_context(nishida_scraper)
 
             # --- Worker パイプライン ---
-            mc_nk = int(os.environ.get("SCRAPE_MAX_CONCURRENT_NETKEIBA", "2"))
+            mc_nk = int(os.environ.get("SCRAPE_MAX_CONCURRENT_NETKEIBA", "3"))
             mc_kb = int(os.environ.get("SCRAPE_MAX_CONCURRENT_KEIBABOOK", "2"))
             mc_nd = int(os.environ.get("SCRAPE_MAX_CONCURRENT_NISHIDA", "3"))
-            flush_secs = float(os.environ.get("SCRAPE_FLUSH_INTERVAL_SECS", "120"))
+            # 最後の 1 ワーカーだけになった場合の同時実行数ブースト上限。
+            # 過負荷回避のため 8 を絶対上限とする。
+            mc_last_worker = min(
+                8, max(1, int(os.environ.get("SCRAPE_MAX_CONCURRENT_LAST_WORKER", "4")))
+            )
+            concurrent_by_site: dict[str, int] = {
+                "netkeiba": max(1, mc_nk),
+                "keibabook": max(1, mc_kb),
+                "nishida": max(1, mc_nd),
+            }
+            logger.info(
+                "スクレイピング起動設定",
+                extra={
+                    "source": source,
+                    "start_date": start_date,
+                    "end_date": end_date,
+                    "force": force,
+                    "headless": headless,
+                    "skip_vpn": skip_vpn,
+                    "no_resume": no_resume,
+                    "rate_limit_sec": rate_limit_sec,
+                    "enable_periodic_flush": enable_periodic_flush,
+                    "flush_interval_secs": flush_secs,
+                    "max_concurrent_netkeiba": concurrent_by_site["netkeiba"],
+                    "max_concurrent_keibabook": concurrent_by_site["keibabook"],
+                    "max_concurrent_nishida": concurrent_by_site["nishida"],
+                    "max_concurrent_last_worker": mc_last_worker,
+                },
+            )
 
             resume = asyncio.Event()
             resume.set()
             active = _ActiveCounter()
 
             worker_tasks: list[asyncio.Task[None]] = []
+            task_site: dict[asyncio.Task[None], str] = {}
             if netkeiba_scraper:
-                worker_tasks.append(
-                    asyncio.create_task(
-                        _worker_netkeiba(
-                            netkeiba_scraper,
-                            checkpoint,
-                            netkeiba_dates,
-                            netkeiba_targets,
-                            resume,
-                            active,
-                            mc_nk,
-                        ),
-                        name="worker-netkeiba",
-                    )
+                task = asyncio.create_task(
+                    _worker_netkeiba(
+                        netkeiba_scraper,
+                        checkpoint,
+                        netkeiba_dates,
+                        netkeiba_targets,
+                        resume,
+                        active,
+                        concurrent_by_site,
+                    ),
+                    name="worker-netkeiba",
                 )
+                worker_tasks.append(task)
+                task_site[task] = "netkeiba"
             if keibabook_scraper:
-                worker_tasks.append(
-                    asyncio.create_task(
-                        _worker_keibabook(
-                            keibabook_scraper,
-                            checkpoint,
-                            keibabook_targets,
-                            resume,
-                            active,
-                            mc_kb,
-                        ),
-                        name="worker-keibabook",
-                    )
+                task = asyncio.create_task(
+                    _worker_keibabook(
+                        keibabook_scraper,
+                        checkpoint,
+                        keibabook_targets,
+                        resume,
+                        active,
+                        concurrent_by_site,
+                    ),
+                    name="worker-keibabook",
                 )
+                worker_tasks.append(task)
+                task_site[task] = "keibabook"
             if nishida_scraper:
-                worker_tasks.append(
-                    asyncio.create_task(
-                        _worker_nishida(
-                            nishida_scraper,
-                            checkpoint,
-                            nishida_targets,
-                            resume,
-                            active,
-                            mc_nd,
-                        ),
-                        name="worker-nishida",
-                    )
+                task = asyncio.create_task(
+                    _worker_nishida(
+                        nishida_scraper,
+                        checkpoint,
+                        nishida_targets,
+                        resume,
+                        active,
+                        concurrent_by_site,
+                    ),
+                    name="worker-nishida",
                 )
+                worker_tasks.append(task)
+                task_site[task] = "nishida"
 
             logger.info(
                 "ワーカー起動: %s",
@@ -1709,8 +1844,9 @@ async def _run_scraping(
             )
 
             # --- オーケストレーター: Worker 監視 + 定期フラッシュ ---
-            flush_timeout: float | None = flush_secs if flush_interval > 0 else None
+            flush_timeout: float | None = flush_secs if flush_interval_enabled else None
             pending: set[asyncio.Task[None]] = set(worker_tasks)
+            boosted_last_worker = False
 
             while pending:
                 done, pending = await asyncio.wait(pending, timeout=flush_timeout)
@@ -1729,6 +1865,24 @@ async def _run_scraping(
 
                 if not pending:
                     break
+
+                # 最後の 1 ワーカーが残ったら、そのサイトの同時実行数を引き上げる。
+                if not boosted_last_worker and len(pending) == 1:
+                    remaining_task = next(iter(pending))
+                    remaining_site = task_site.get(remaining_task)
+                    if remaining_site is not None:
+                        current = concurrent_by_site[remaining_site]
+                        boosted = max(current, mc_last_worker)
+                        if boosted > current:
+                            concurrent_by_site[remaining_site] = boosted
+                            logger.info(
+                                "最終ワーカー加速: site=%s, concurrent=%d -> %d (上限=%d)",
+                                remaining_site,
+                                current,
+                                boosted,
+                                mc_last_worker,
+                            )
+                    boosted_last_worker = True
 
                 # --- 定期フラッシュ ---
                 resume.clear()
@@ -1778,6 +1932,7 @@ async def _run_scraping(
                         counts_str,
                         ", ".join(t.get_name() for t in pending),
                     )
+                _log_fetch_metrics_summary("progress")
 
     except Exception as e:
         logger.exception("スクレイピング中にエラー: %s", e)
@@ -1802,6 +1957,7 @@ async def _run_scraping(
         )
         return 1
 
+    _log_fetch_metrics_summary("final")
     logger.info("スクレイピング完了")
     return 0
 
@@ -1837,8 +1993,12 @@ def scrape(
     from datetime import timedelta
 
     add_log_file_handler(log_file)
+    run_id = _create_run_id()
+    _reset_fetch_metrics(run_id)
     rate_limit_sec = float(os.environ.get("SCRAPE_RATE_LIMIT_SEC", "2"))
-    vpn_rotate_interval = int(os.environ.get("SCRAPE_VPN_ROTATE_INTERVAL", "20"))
+    enable_periodic_flush = os.environ.get(
+        "SCRAPE_ENABLE_PERIODIC_FLUSH", "1"
+    ).lower() in ("1", "true", "yes")
     # CLI 引数（--skip-vpn）が True なら優先、そうでなければ環境変数を参照
     if not skip_vpn:
         skip_vpn = os.environ.get("SCRAPE_SKIP_VPN", "").lower() in (
@@ -1865,7 +2025,8 @@ def scrape(
         mode_parts.append("force（強制上書き）")
     mode = ", ".join(mode_parts)
     logger.info(
-        "スクレイピング開始: source=%s, mode=%s, rate_limit=%ss, headless=%s",
+        "スクレイピング開始: run_id=%s, source=%s, mode=%s, rate_limit=%ss, headless=%s",
+        run_id,
         source,
         mode,
         rate_limit_sec,
@@ -1883,7 +2044,7 @@ def scrape(
                 resolved_start,
                 resolved_end,
                 force,
-                vpn_rotate_interval,
+                enable_periodic_flush,
                 no_resume,
             )
         )

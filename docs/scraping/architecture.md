@@ -78,6 +78,14 @@
    └─> JV-Link処理・スクレイピングの両方のデータを参照可能
 ```
 
+### 2.3 NAS 環境での CPU 制御
+
+Synology NAS 環境では、Docker の `cpus`（NanoCPUs/CFS）制限がカーネル・cgroup 構成により利用できない場合がある。そのため、スクレイピングコンテナの CPU 制御は `cpuset` を採用する。
+
+- `docker-compose.yml` の `scraper` に `cpuset: "0"` を設定し、使用 CPU コアを固定する
+- 細かな負荷制御は `SCRAPE_RATE_LIMIT_SEC` と `SCRAPE_MAX_CONCURRENT_*` で調整する
+- `cpus` / `--cpus` は環境依存エラーが発生する場合があるため、標準運用では使用しない
+
 ---
 
 ## 3. モジュール構成
@@ -103,15 +111,15 @@ src/jvstable/
 
 各モジュールの役割:
 
-| モジュール           | クラス / 関数                      | 役割                                               |
-| -------------------- | ---------------------------------- | -------------------------------------------------- |
-| `browser.py`         | `BrowserManager`, `BrowserConfig`  | Playwright ブラウザの起動・停止・セッション管理    |
-| `vpn.py`             | `NordVPNManager`, `VPNStatus`      | NordVPN CLI のラップ（接続・切断・ローテーション） |
-| `profiles.py`        | `SiteProfile`, `DeviceFingerprint` | サイト別 UA・viewport・Referrer プロファイル       |
-| `checkpoint.py`      | `ScrapeCheckpoint`                 | JSONL ファイルへの逐次書き出しと DB フラッシュ     |
-| `sites/netkeiba.py`  | `NetkeibaScraper`                  | netkeiba からレース名をスクレイピング              |
-| `sites/keibabook.py` | `KeibabookScraper`                 | 競馬ブックから談話・調教をスクレイピング           |
-| `sites/nishida.py`   | `NishidaScraper`                   | 西田式スピード指数をスクレイピング                 |
+| モジュール           | クラス / 関数                      | 役割                                                |
+| -------------------- | ---------------------------------- | --------------------------------------------------- |
+| `browser.py`         | `BrowserManager`, `BrowserConfig`  | Playwright ブラウザの起動・停止・セッション管理     |
+| `vpn.py`             | `NordVPNManager`, `VPNStatus`      | NordVPN CLI のラップ（接続・切断・ローテーション）  |
+| `profiles.py`        | `SiteProfile`, `DeviceFingerprint` | サイト別 UA・viewport・Referrer プロファイル        |
+| `checkpoint.py`      | `ScrapeCheckpoint`                 | JSONL ファイルへの逐次書き出しと DB フラッシュ      |
+| `sites/netkeiba.py`  | `NetkeibaScraper`                  | netkeiba からレース名・厩舎コメント・調教評価を取得 |
+| `sites/keibabook.py` | `KeibabookScraper`                 | 競馬ブックから談話・調教をスクレイピング            |
+| `sites/nishida.py`   | `NishidaScraper`                   | 西田式スピード指数をスクレイピング                  |
 
 ---
 
@@ -166,12 +174,14 @@ Referrer ヘッダーを偽装し、自然なユーザー遷移パターンを�
 
 チェックポイントディレクトリ（既定: `data/scrape/`）に以下のファイルを生成する。
 
-| ファイル名           | 内容               | 対応メソッド                                    |
-| -------------------- | ------------------ | ----------------------------------------------- |
-| `race_names.jsonl`   | netkeiba レース名  | `append_race_names()` / `load_race_names()`     |
-| `danwa.jsonl`        | 競馬ブック談話     | `append_danwa()` / `load_danwa()`               |
-| `training.jsonl`     | 競馬ブック調教     | `append_training()` / `load_training()`         |
-| `speed_figure.jsonl` | 西田式スピード指数 | `append_speed_figure()` / `load_speed_figure()` |
+| ファイル名           | 内容                  | 対応メソッド                                    |
+| -------------------- | --------------------- | ----------------------------------------------- |
+| `race_names.jsonl`   | netkeiba レース名     | `append_race_names()` / `load_race_names()`     |
+| `danwa.jsonl`        | 競馬ブック談話        | `append_danwa()` / `load_danwa()`               |
+| `training.jsonl`     | 競馬ブック調教        | `append_training()` / `load_training()`         |
+| `speed_figure.jsonl` | 西田式スピード指数    | `append_speed_figure()` / `load_speed_figure()` |
+| `nk_comments.jsonl`  | netkeiba 厩舎コメント | `append_nk_comments()` / `load_nk_comments()`   |
+| `nk_training.jsonl`  | netkeiba 調教評価     | `append_nk_training()` / `load_nk_training()`   |
 
 ファイルは append モードで書き出すため、プロセスが途中で落ちても書き込み済みの行は保持される。
 
@@ -229,11 +239,12 @@ Step 3: 最終フラッシュ
 
 | サイト    | チャンクサイズ（既定） | 同時実行数（既定） | 環境変数                          |
 | --------- | ---------------------- | ------------------ | --------------------------------- |
-| netkeiba  | 2                      | 2                  | `SCRAPE_MAX_CONCURRENT_NETKEIBA`  |
+| netkeiba  | 3                      | 3                  | `SCRAPE_MAX_CONCURRENT_NETKEIBA`  |
 | keibabook | 2                      | 2                  | `SCRAPE_MAX_CONCURRENT_KEIBABOOK` |
 | nishida   | 3                      | 3                  | `SCRAPE_MAX_CONCURRENT_NISHIDA`   |
 
 ログイン必須サイト（netkeiba / keibabook）は BAN リスクを考慮して控えめに設定し、公開サイト（nishida）はやや多めにしている。
+また、残りワーカーが 1 つになったタイミングでは、該当サイトの同時実行数を `SCRAPE_MAX_CONCURRENT_LAST_WORKER`（既定 `4`、内部上限 `8`）まで一時的に引き上げる。
 
 ### 6.3 定期フラッシュと VPN ローテーション
 
@@ -249,10 +260,10 @@ Step 3: 最終フラッシュ
 7. Worker 再開（resume イベントをセット）
 ```
 
-| 設定                         | 既定値 | 説明                                                |
-| ---------------------------- | ------ | --------------------------------------------------- |
-| `SCRAPE_VPN_ROTATE_INTERVAL` | `20`   | `0` 以下で定期フラッシュを無効化する                |
-| `SCRAPE_FLUSH_INTERVAL_SECS` | `120`  | フラッシュ間隔（秒）。Worker の自律的な進行に基づく |
+| 設定                           | 既定値 | 説明                                                |
+| ------------------------------ | ------ | --------------------------------------------------- |
+| `SCRAPE_ENABLE_PERIODIC_FLUSH` | `1`    | `1` / `true` / `yes` で定期フラッシュを有効化する   |
+| `SCRAPE_FLUSH_INTERVAL_SECS`   | `600`  | フラッシュ間隔（秒）。Worker の自律的な進行に基づく |
 
 - `SCRAPE_SKIP_VPN` 時は VPN 操作なしで DB フラッシュのみ行う
 - DB 中間書き込みに失敗した場合は JSONL を保持しスクレイピングを継続する
@@ -260,10 +271,11 @@ Step 3: 最終フラッシュ
 
 ### 6.4 進捗ログ
 
-定期フラッシュごとに JSONL の蓄積件数と残り Worker をログ出力する。
+定期フラッシュごとに JSONL の蓄積件数と残り Worker をログ出力する。あわせて、`run_id` 単位の fetch 集計（サイト別・カテゴリ別）を中間出力する。
 
 ```text
 進捗 [JSONL: race_names.jsonl=120, danwa.jsonl=10, training.jsonl=10, speed_figure.jsonl=10] 残ワーカー: worker-netkeiba, worker-keibabook
+[metrics][progress] run_id=20260226... scope=site name=netkeiba ok=120 zero=8 error=3 other=0 total=131 error_rate=2.29% zero_rate=6.11%
 ```
 
 Worker 完了時にも個別にログを出力する。
@@ -271,6 +283,8 @@ Worker 完了時にも個別にログを出力する。
 ```text
 ワーカー 'worker-nishida' が完了
 ```
+
+全 Worker 完了後の最終フラッシュ後には `"[metrics][final]"` を出力し、同一 `run_id` の最終値を記録する。`status=zero` は失敗ではなく「取得件数 0 件」として `error` と分離して扱う。
 
 ---
 
@@ -298,18 +312,27 @@ Worker 完了時にも個別にログを出力する。
 
 ## 8. サイト別スクレイピング詳細
 
-### 8.1 netkeiba — レース名
+### 8.1 netkeiba — レース名・厩舎コメント・調教評価
 
-netkeiba のレース一覧ページ（公開ページ）からレース名を取得し、`races.race_name_netkeiba` を UPDATE する。
+netkeiba から 3 種類のデータを取得する。
+
+| 種別         | URL パターン                                          | 取得項目                                  | 保存先                                                                                                                              |
+| ------------ | ----------------------------------------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| レース名     | `/top/race_list.html?kaisai_date=YYYYMMDD`            | レース名                                  | `races.race_name_netkeiba`                                                                                                          |
+| 厩舎コメント | `/race/comment.html?race_id={netkeiba_race_id}`       | コメント本文、抽出コメント、評価（◎/○/△） | `race_entries_extra.nk_stable_comment`, `race_entries_extra.nk_stable_comment_extracted`, `race_entries_extra.nk_stable_evaluation` |
+| 調教評価     | `/race/oikiri.html?race_id={netkeiba_race_id}&type=3` | 調教短評、評価（A〜D）                    | `race_entries_extra.nk_training_brief`, `race_entries_extra.nk_training_evaluation`                                                 |
 
 **処理フロー**:
 
-1. DB から対象日付を取得（`force` 時: 全日付、`no-force` 時: `race_name_netkeiba IS NULL` の日付のみ）
-2. 日付ごとに `race_list.html?kaisai_date=YYYYMMDD` をスクレイピング
-3. `v_race_external_ids` で netkeiba 形式 → JV-Link 形式に変換
-4. `races.race_name_netkeiba` を UPDATE
+1. レース名対象日付を `races` から取得（`force` 時: 全日付、`no-force` 時: `race_name_netkeiba IS NULL` の日付のみ）
+2. コメント・調教対象レースを `v_race_external_ids` から取得（`force` 時: 全レース、`no-force` 時: `race_entries_extra.nk_stable_comment` 未取得レースのみ）
+3. レース名を日付単位で取得し `races.race_name_netkeiba` を UPDATE
+4. コメント・調教評価をレース単位で取得し `race_entries_extra` に UPSERT
 
-**冪等性**: UPDATE による上書きのため、同一レースへの再実行は安全である。
+**冪等性**:
+
+- レース名: UPDATE による上書きで再実行可能
+- 厩舎コメント・調教評価: `ON CONFLICT (race_id, horse_number, race_date) DO UPDATE` で再実行可能
 
 ### 8.2 競馬ブック — 談話・調教
 
@@ -317,16 +340,18 @@ netkeiba のレース一覧ページ（公開ページ）からレース名を�
 
 **取得ページ**:
 
-| ページ   | URL パターン                          | 取得項目                                     |
-| -------- | ------------------------------------- | -------------------------------------------- |
-| 厩舎の話 | `/cyuou/danwa/0/{keibabook_race_id}`  | 談話評価、コメント出典、コメント本文、取得日 |
-| 調教     | `/cyuou/cyokyo/0/{keibabook_race_id}` | 調教短評、攻め解説                           |
+| ページ   | URL パターン                          | 取得項目                             |
+| -------- | ------------------------------------- | ------------------------------------ |
+| 厩舎の話 | `/cyuou/danwa/0/{keibabook_race_id}`  | 談話評価、コメント出典、コメント本文 |
+| 調教     | `/cyuou/cyokyo/0/{keibabook_race_id}` | 調教短評、攻め解説                   |
 
 **処理フロー**:
 
 1. `v_race_external_ids` から `(race_id, keibabook_race_id)` を取得
 2. レースごとに談話ページ + 調教ページの 2 ページをスクレイピング
 3. `race_entries_extra` に UPSERT（`ON CONFLICT (race_id, horse_number, race_date) DO UPDATE`）
+   - 談話: `kb_discourse_evaluation`, `kb_stable_comment_source`, `kb_stable_comment`
+   - 調教: `kb_training_brief`, `kb_training_analysis`
 
 **冪等性**: UPSERT により同一 `(race_id, horse_number, race_date)` への再実行は上書き更新になる。
 
@@ -338,7 +363,7 @@ netkeiba のレース一覧ページ（公開ページ）からレース名を�
 
 1. `v_race_external_ids` から `(race_id, nishida_race_id)` を取得
 2. レースごとに `index.php?code={nishida_race_id}` をスクレイピング
-3. `table.c1` の 2 行目（馬番）と 17 行目（スピード指数）を位置で対応付けて取得
+3. `table.c1` をラベルベースで解析して馬番行（`馬番`）とスピード指数行（`レース結果` セクション末尾）を対応付けて取得
 4. `race_entries.post_speed_figure_nishida` を UPDATE
 
 **フォールバック検出**: 存在しない `nishida_race_id` を指定した場合、サイトは別レースのページを表示する（404 を返さない）。HTML 内のレース識別情報と `nishida_race_id` を照合し、不一致の場合はスキップする。

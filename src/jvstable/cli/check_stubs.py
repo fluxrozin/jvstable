@@ -24,4 +24,4 @@ def check_stubs_cmd(log_file: str | None = None) -> None:
     data = run_check_stubs(engine)
     output = format_check_stubs_output(data)
     print(output)
-    logger.info("check-stubs 結果:\n%s", output)
+    logger.info("check-stubs 実行完了 tables=%d", len(data))

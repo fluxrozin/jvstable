@@ -49,28 +49,29 @@
 
 `cli/scrape.py` の `scrape()` 関数および `main()` 関数で参照される環境変数を以下に示す。
 
-| 環境変数                          | 説明                                                        | 既定値                  |
-| --------------------------------- | ----------------------------------------------------------- | ----------------------- |
-| `SCRAPE_SOURCE`                   | 対象サイト（`all` / `netkeiba` / `keibabook` / `nishida`）  | `all`                   |
-| `SCRAPE_START_DATE`               | 開始日（YYYY-MM-DD）。Docker 環境で日付を指定する場合に使用 | なし（±3 日）           |
-| `SCRAPE_END_DATE`                 | 終了日（YYYY-MM-DD）                                        | なし（±3 日）           |
-| `SCRAPE_NO_FORCE`                 | `1` / `true` / `yes` で未取得分のみに限定する               | なし（強制上書き）      |
-| `SCRAPE_RATE_LIMIT_SEC`           | レート制限秒数（ランダムジッターの基本値）                  | `2`                     |
-| `SCRAPE_SKIP_VPN`                 | `1` / `true` / `yes` で VPN 接続をスキップする              | なし（VPN 接続）        |
-| `SCRAPE_VPN_ROTATE_INTERVAL`      | VPN ローテーション + DB フラッシュの有効化。`0` で無効      | `20`                    |
-| `SCRAPE_FLUSH_INTERVAL_SECS`      | 定期フラッシュの間隔（秒）                                  | `120`                   |
-| `SCRAPE_MAX_CONCURRENT_NETKEIBA`  | netkeiba のサイト内同時リクエスト数                         | `2`                     |
-| `SCRAPE_MAX_CONCURRENT_KEIBABOOK` | keibabook のサイト内同時リクエスト数                        | `2`                     |
-| `SCRAPE_MAX_CONCURRENT_NISHIDA`   | nishida のサイト内同時リクエスト数                          | `3`                     |
-| `SCRAPE_LOG_FILE`                 | ログ出力先ファイルパス                                      | `logs/scrape.log`       |
-| `BROWSER_HEADLESS`                | ヘッドレスモード（`true` / `false`）                        | `true`                  |
-| `BROWSER_SLOW_MO`                 | ブラウザ操作の遅延（ミリ秒、デバッグ用）                    | `0`                     |
-| `BROWSER_STORAGE_STATE_DIR`       | セッション保存先ディレクトリ                                | なし                    |
-| `NETKEIBA_USERNAME`               | netkeiba ログイン ID                                        | （必須）                |
-| `NETKEIBA_PASSWORD`               | netkeiba パスワード                                         | （必須）                |
-| `KEIBABOOK_USERNAME`              | 競馬ブック ログイン ID                                      | （必須）                |
-| `KEIBABOOK_PASSWORD`              | 競馬ブック パスワード                                       | （必須）                |
-| `NORDVPN_TOKEN`                   | NordVPN アクセストークン                                    | （Docker 実行時は必須） |
+| 環境変数                            | 説明                                                                  | 既定値                  |
+| ----------------------------------- | --------------------------------------------------------------------- | ----------------------- |
+| `SCRAPE_SOURCE`                     | 対象サイト（`all` / `netkeiba` / `keibabook` / `nishida`）            | `all`                   |
+| `SCRAPE_START_DATE`                 | 開始日（YYYY-MM-DD）。Docker 環境で日付を指定する場合に使用           | なし（±3 日）           |
+| `SCRAPE_END_DATE`                   | 終了日（YYYY-MM-DD）                                                  | なし（±3 日）           |
+| `SCRAPE_NO_FORCE`                   | `1` / `true` / `yes` で未取得分のみに限定する                         | なし（強制上書き）      |
+| `SCRAPE_RATE_LIMIT_SEC`             | レート制限秒数（ランダムジッターの基本値）                            | `2`                     |
+| `SCRAPE_SKIP_VPN`                   | `1` / `true` / `yes` で VPN 接続をスキップする                        | なし（VPN 接続）        |
+| `SCRAPE_ENABLE_PERIODIC_FLUSH`      | `1` / `true` / `yes` で定期フラッシュ（+ VPN ローテーション）を有効化 | `1`                     |
+| `SCRAPE_FLUSH_INTERVAL_SECS`        | 定期フラッシュの間隔（秒）                                            | `600`                   |
+| `SCRAPE_MAX_CONCURRENT_NETKEIBA`    | netkeiba のサイト内同時リクエスト数                                   | `3`                     |
+| `SCRAPE_MAX_CONCURRENT_KEIBABOOK`   | keibabook のサイト内同時リクエスト数                                  | `2`                     |
+| `SCRAPE_MAX_CONCURRENT_NISHIDA`     | nishida のサイト内同時リクエスト数                                    | `3`                     |
+| `SCRAPE_MAX_CONCURRENT_LAST_WORKER` | 最後の 1 ワーカー時の同時実行数上限（内部上限は `8`）                 | `4`                     |
+| `SCRAPE_LOG_FILE`                   | ログ出力先ファイルパス                                                | `logs/scrape.log`       |
+| `BROWSER_HEADLESS`                  | ヘッドレスモード（`true` / `false`）                                  | `true`                  |
+| `BROWSER_SLOW_MO`                   | ブラウザ操作の遅延（ミリ秒、デバッグ用）                              | `0`                     |
+| `BROWSER_STORAGE_STATE_DIR`         | セッション保存先ディレクトリ                                          | なし                    |
+| `NETKEIBA_USERNAME`                 | netkeiba ログイン ID                                                  | （必須）                |
+| `NETKEIBA_PASSWORD`                 | netkeiba パスワード                                                   | （必須）                |
+| `KEIBABOOK_USERNAME`                | 競馬ブック ログイン ID                                                | （必須）                |
+| `KEIBABOOK_PASSWORD`                | 競馬ブック パスワード                                                 | （必須）                |
+| `NORDVPN_TOKEN`                     | NordVPN アクセストークン                                              | （Docker 実行時は必須） |
 
 `SCRAPE_NO_RESUME=1` を設定すると、`--no-resume` と同様に起動時の自動リカバリを無効化し、既存チェックポイントを削除して開始する。
 
@@ -313,6 +314,25 @@ INFO - netkeibaログイン成功（セッション保存済み）
 INFO - セッション永続化有効: ログアウトをスキップ
 INFO - セッション状態を保存: ./sessions/netkeiba.json
 ```
+
+### 6.3 fetch メトリクスログ
+
+スクレイピング開始時に `run_id` を発行し、fetch 単位ログと集計ログの両方に出力する。定期フラッシュ時は中間集計（`[metrics][progress]`）、最終フラッシュ後は最終集計（`[metrics][final]`）を出力する。
+
+```text
+# fetch 単位ログ
+INFO - [fetch][keibabook/danwa] run_id=20260226... status=ok url=... fetched=12件 累計=120件 elapsed_ms=842
+INFO - [fetch][nishida/speed] run_id=20260226... status=zero url=... fetched=0件 累計=88件 elapsed_ms=513
+INFO - [fetch][netkeiba/comments] run_id=20260226... status=error:TimeoutError url=... fetched=0件 累計=54件 elapsed_ms=30001
+
+# 中間集計（定期フラッシュ時）
+INFO - [metrics][progress] run_id=20260226... scope=site name=netkeiba ok=120 zero=8 error=3 other=0 total=131 error_rate=2.29% zero_rate=6.11%
+
+# 最終集計（最終フラッシュ後）
+INFO - [metrics][final] run_id=20260226... scope=category name=keibabook/danwa ok=40 zero=2 error=1 other=0 total=43 error_rate=2.33% zero_rate=4.65%
+```
+
+`status=zero` は「取得件数 0 件」を示すステータスであり、失敗（`error:*`）とは区別して集計する。
 
 ---
 

@@ -98,15 +98,16 @@ uv run jvstable init-db -y
 uv run jvstable load-data [オプション]
 ```
 
-| オプション                | 説明                                                                                             |
-| ------------------------- | ------------------------------------------------------------------------------------------------ |
-| `--start-date YYYY-MM-DD` | 取得開始日。省略時は実行日の 3 日前                                                              |
-| `--end-date YYYY-MM-DD`   | 取得終了日。省略時は実行日の 3 日後                                                              |
-| `--phase PHASE`           | 実行フェーズ（`masters` / `pedigree` / `races` / `stats` / `odds` / `mining`）。省略時は一連実行 |
-| `--setup`                 | option=4（セットアップ）で取得。初回構築時に使用                                                 |
-| `--force`                 | 完了済みフェーズもスキップせず再実行する                                                         |
-| `--courses CODES`         | 競馬場コードをカンマ区切りで指定（例: `01,05`）                                                  |
-| `--log-file PATH`         | ログ出力先ファイル（既定: `logs/load-data.log`）                                                 |
+| オプション                 | 説明                                                                                             |
+| -------------------------- | ------------------------------------------------------------------------------------------------ |
+| `--start-date YYYY-MM-DD`  | 取得開始日。省略時は実行日の 3 日前                                                              |
+| `--end-date YYYY-MM-DD`    | 取得終了日。省略時は実行日の 3 日後                                                              |
+| `--phase PHASE`            | 実行フェーズ（`masters` / `pedigree` / `races` / `stats` / `odds` / `mining`）。省略時は一連実行 |
+| `--setup`                  | option=4（セットアップ）で取得。初回構築時に使用                                                 |
+| `--force`                  | 完了済みフェーズもスキップせず再実行する                                                         |
+| `--skip-post-mining-tasks` | mining フェーズ後の自動後処理（インデックス/ビュー適用、MV更新、派生カラム更新）を省略する       |
+| `--courses CODES`          | 競馬場コードをカンマ区切りで指定（例: `01,05`）                                                  |
+| `--log-file PATH`          | ログ出力先ファイル（既定: `logs/load-data.log`）                                                 |
 
 ### フェーズの実行順序
 
@@ -118,6 +119,8 @@ uv run jvstable load-data [オプション]
 個別指定時は `masters → pedigree → races → stats → odds → mining` の順序を守ること。stats / odds / mining は races テーブルの race_id を前提とする。
 
 ### mining フェーズ後の自動後処理
+
+`--skip-post-mining-tasks` を指定した場合は、以下の自動後処理をすべて省略する。
 
 mining フェーズ完了後、`--setup` の有無で自動実行される内容が異なる。
 
@@ -156,6 +159,9 @@ uv run jvstable load-data --start-date 1986-01-01 --end-date 2099-12-31 --phase 
 
 # 出走別着度数のみ（CK → race_entry_stats。2004年以降）
 uv run jvstable load-data --start-date 2004-01-01 --end-date 2025-12-31 --phase stats --setup
+
+# mining のみ実行し、後処理は手動運用のため省略
+uv run jvstable load-data --start-date 2025-01-01 --end-date 2025-01-31 --phase mining --skip-post-mining-tasks
 ```
 
 詳細な運用手順は [scenarios.md](scenarios.md) を参照する。

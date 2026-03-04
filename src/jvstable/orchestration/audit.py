@@ -68,14 +68,39 @@ def _check_race_date_mismatches(conn: Any) -> list[dict[str, Any]]:
 
 
 def _check_duplicate_entries(conn: Any) -> list[dict[str, Any]]:
-    """race_entries の重複（同一 race_id, horse_number, race_date）を検出する."""
+    """race_entries の重複を検出する.
+
+    - horse_number が確定している行: (race_id, horse_number, race_date) 単位
+    - horse_number が未確定（NULL）の行: (race_id, horse_cd, race_date) 単位
+    """
     rows = conn.execute(
         text("""
-            SELECT race_id, horse_number, race_date::text, COUNT(*) AS cnt
-            FROM race_entries
-            GROUP BY race_id, horse_number, race_date
-            HAVING COUNT(*) > 1
-            ORDER BY race_id, horse_number
+            WITH duplicates AS (
+                SELECT race_id,
+                       horse_number,
+                       NULL::text AS horse_cd,
+                       race_date::text AS race_date,
+                       COUNT(*) AS cnt
+                FROM race_entries
+                WHERE horse_number IS NOT NULL
+                GROUP BY race_id, horse_number, race_date
+                HAVING COUNT(*) > 1
+
+                UNION ALL
+
+                SELECT race_id,
+                       NULL::integer AS horse_number,
+                       horse_cd,
+                       race_date::text AS race_date,
+                       COUNT(*) AS cnt
+                FROM race_entries
+                WHERE horse_number IS NULL
+                GROUP BY race_id, horse_cd, race_date
+                HAVING COUNT(*) > 1
+            )
+            SELECT race_id, horse_number, horse_cd, race_date, cnt
+            FROM duplicates
+            ORDER BY race_id, horse_number NULLS LAST, horse_cd
             LIMIT :lim
         """),
         {"lim": _DETAIL_LIMIT},
@@ -84,8 +109,9 @@ def _check_duplicate_entries(conn: Any) -> list[dict[str, Any]]:
         {
             "race_id": row[0],
             "horse_number": row[1],
-            "race_date": str(row[2]),
-            "count": row[3],
+            "horse_cd": row[2],
+            "race_date": str(row[3]),
+            "count": row[4],
         }
         for row in rows
     ]
@@ -461,7 +487,8 @@ def check_integrity(
     """
     checks: list[dict[str, Any]] = []
 
-    with engine.connect() as conn:
+    # error_logs への INSERT を確実に永続化するためトランザクションを開始する。
+    with engine.begin() as conn:
         # --- エラー ---
         for key, label, fn in _ERROR_CHECKS:
             details = _safe_run(fn, conn)
@@ -709,8 +736,13 @@ def _append_details(lines: list[str], check: dict[str, Any]) -> None:
                 f"  races={d['races_date']}  ({d['count']} 行)"
             )
         elif key == "duplicate_entries":
+            target = (
+                f"horse_number={d['horse_number']}"
+                if d.get("horse_number") is not None
+                else f"horse_cd={d.get('horse_cd')}  horse_number=None"
+            )
             lines.append(
-                f"  - race_id={d['race_id']}  horse_number={d['horse_number']}"
+                f"  - race_id={d['race_id']}  {target}"
                 f"  race_date={d['race_date']}  ({d['count']} 行)"
             )
         elif key == "redundant_field_mismatches":

@@ -433,6 +433,32 @@ def test_main_load_data_parses_args(mocker: MockerFixture) -> None:
     assert call_kw.get("phase") == "masters"
 
 
+def test_main_load_data_skip_post_mining_tasks_option(mocker: MockerFixture) -> None:
+    """main load-data: --skip-post-mining-tasks を load_data に渡す."""
+    mocker.patch.object(
+        sys,
+        "argv",
+        [
+            "jvstable",
+            "load-data",
+            "--start-date",
+            "2025-01-01",
+            "--end-date",
+            "2025-01-31",
+            "--phase",
+            "mining",
+            "--skip-post-mining-tasks",
+            "--log-file",
+            "logs/test_load-data.log",
+        ],
+    )
+    mock_load_data = mocker.patch("jvstable.cli.load_data")
+    cli.main()
+    mock_load_data.assert_called_once()
+    call_kw = mock_load_data.call_args[1]
+    assert call_kw.get("skip_post_mining_tasks") is True
+
+
 def test_main_load_data_default_dates(
     caplog: pytest.LogCaptureFixture, mocker: MockerFixture
 ) -> None:

@@ -93,6 +93,7 @@ services:
     container_name: jvstable-scraper
     hostname: jvstable-scraper
     restart: "no"
+    cpuset: "0,1"
     cap_add:
       - NET_ADMIN
       - NET_RAW
