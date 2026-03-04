@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 from bs4 import BeautifulSoup
 
-from ..browser import BrowserManager, goto_with_retry
+from ..browser import BrowserManager, goto_with_retry, is_redirected_to_different_url
 
 if TYPE_CHECKING:
     from datetime import date
@@ -38,6 +38,7 @@ NETKEIBA_OIKIRI_URL = (
     "https://race.netkeiba.com/race/oikiri.html?race_id={race_id}&type=3"
 )
 NETKEIBA_COMMENT_UNAVAILABLE_TEXT = "厩舎コメント公開の対象は新馬戦と特別レースです。"
+NETKEIBA_OIKIRI_UNAVAILABLE_TEXT = "レース前日 13時 公開予定です。"
 
 # race_id 抽出用正規表現（href から race_id=XXXXXXXXXXXX を取得）
 _RE_RACE_ID = re.compile(r"race_id=(\d{12})")
@@ -542,6 +543,21 @@ class NetkeibaScraper:
         )
         await self._wait_rate_limit()
 
+        actual_url = (
+            getattr(response, "url", None)
+            if response is not None
+            else getattr(_page, "url", None)
+        )
+        if is_redirected_to_different_url(url, actual_url):
+            logger.info(
+                "レース一覧ページがリダイレクトされたため未提供として扱う: "
+                "date=%s, requested=%s, actual=%s",
+                date_str,
+                url,
+                actual_url,
+            )
+            return []
+
         # HTTP ステータスチェック
         if response is not None and response.status >= 400:
             logger.warning(
@@ -644,6 +660,21 @@ class NetkeibaScraper:
             _page, url, wait_until="load", referer=self._internal_referrer
         )
         await self._wait_rate_limit()
+
+        actual_url = (
+            getattr(response, "url", None)
+            if response is not None
+            else getattr(_page, "url", None)
+        )
+        if is_redirected_to_different_url(url, actual_url):
+            logger.info(
+                "厩舎コメントページがリダイレクトされたため未提供として扱う: "
+                "race_id=%s, requested=%s, actual=%s",
+                race_id,
+                url,
+                actual_url,
+            )
+            return []
 
         if response is not None and response.status >= 400:
             logger.warning(
@@ -834,11 +865,37 @@ class NetkeibaScraper:
         )
         await self._wait_rate_limit()
 
+        actual_url = (
+            getattr(response, "url", None)
+            if response is not None
+            else getattr(_page, "url", None)
+        )
+        if is_redirected_to_different_url(url, actual_url):
+            logger.info(
+                "調教評価ページがリダイレクトされたため未提供として扱う: "
+                "race_id=%s, requested=%s, actual=%s",
+                race_id,
+                url,
+                actual_url,
+            )
+            return []
+
         if response is not None and response.status >= 400:
             logger.warning(
                 "調教評価ページが取得できない (HTTP %d): race_id=%s",
                 response.status,
                 race_id,
+            )
+            return []
+
+        # コンテンツ未提供ページの早期検出（公開予定メッセージ）
+        html = await _page.content()
+        if NETKEIBA_OIKIRI_UNAVAILABLE_TEXT in html:
+            logger.info(
+                "調教評価未提供（公開予定メッセージ）: race_id=%s, url=%s, message=%s",
+                race_id,
+                url,
+                NETKEIBA_OIKIRI_UNAVAILABLE_TEXT,
             )
             return []
 

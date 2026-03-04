@@ -673,7 +673,8 @@ def _get_keibabook_targets(
         start_date: 開始日（YYYY-MM-DD 形式）
         end_date: 終了日（YYYY-MM-DD 形式）
         force: True の場合は全レースを対象とする（強制上書き用）。
-               False の場合は談話が不完全なレースのみ返す。
+               False の場合は談話・調教の必須4項目が未取得の馬を含む
+               レースのみ返す。
 
     Returns:
         (race_id, keibabook_race_id) のタプルリスト（降順）
@@ -695,16 +696,21 @@ def _get_keibabook_targets(
         )
     else:
         query = (
-            "SELECT r.race_id, v.keibabook_race_id "
-            "FROM races r "
-            "JOIN v_race_external_ids v ON v.race_id = r.race_id "
-            "JOIN race_entries re ON re.race_id = r.race_id "
-            "LEFT JOIN race_entries_extra ex ON ex.race_id = r.race_id "
+            "SELECT v.race_id, v.keibabook_race_id "
+            "FROM v_race_external_ids v "
+            "JOIN race_entries re ON re.race_id = v.race_id "
+            "LEFT JOIN race_entries_extra ex "
+            "  ON ex.race_id = re.race_id AND ex.horse_number = re.horse_number "
             "WHERE v.race_date BETWEEN :start_date AND :end_date "
-            "GROUP BY r.race_id, v.keibabook_race_id "
+            "GROUP BY v.race_id, v.keibabook_race_id "
             "HAVING COUNT(DISTINCT re.horse_number) "
-            "     > COUNT(DISTINCT ex.horse_number) "
-            "ORDER BY r.race_id DESC"
+            "     > COUNT(DISTINCT CASE "
+            "                    WHEN ex.kb_discourse_evaluation IS NOT NULL "
+            "                     AND ex.kb_stable_comment IS NOT NULL "
+            "                     AND ex.kb_training_brief IS NOT NULL "
+            "                     AND ex.kb_training_analysis IS NOT NULL "
+            "                    THEN re.horse_number END) "
+            "ORDER BY v.race_id DESC"
         )
 
     try:

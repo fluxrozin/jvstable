@@ -319,6 +319,22 @@ class TestNishidaScraperAsync:
         browser.new_page.assert_not_called()
 
     @pytest.mark.anyio
+    async def test_scrape_speed_figure_redirected_treated_as_unavailable(self) -> None:
+        """遷移先が別URLへリダイレクトされた場合は未提供として空リストを返す."""
+        browser = MagicMock()
+        page = AsyncMock()
+        response = AsyncMock()
+        response.status = 200
+        response.url = "https://jiro8.sakura.ne.jp/error/not_found"
+        page.goto = AsyncMock(return_value=response)
+        browser.new_page = AsyncMock(return_value=page)
+        scraper = NishidaScraper(browser, rate_limit_sec=0)
+
+        entries = await scraper.scrape_speed_figure("202506050511", "2505030211")
+        assert entries == []
+        page.content.assert_not_awaited()
+
+    @pytest.mark.anyio
     async def test_close(self) -> None:
         browser = MagicMock()
         scraper = NishidaScraper(browser, rate_limit_sec=0)

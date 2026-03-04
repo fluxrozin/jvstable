@@ -22,6 +22,7 @@ from jvstable.scraping.browser import (
     BrowserConfig,
     BrowserManager,
     goto_with_retry,
+    is_redirected_to_different_url,
     take_screenshot,
     wait_and_click,
     wait_and_fill,
@@ -430,6 +431,55 @@ class TestGotoWithRetry:
                 page, "https://example.com", delays=(0.01, 0.01, 0.01)
             )
         assert page.goto.call_count == 1
+
+
+class TestRedirectUrlJudge:
+    """リダイレクト判定ユーティリティのテスト."""
+
+    def test_same_url_returns_false(self) -> None:
+        assert (
+            is_redirected_to_different_url(
+                "https://example.com/race?id=1",
+                "https://example.com/race?id=1",
+            )
+            is False
+        )
+
+    def test_fragment_only_difference_returns_false(self) -> None:
+        assert (
+            is_redirected_to_different_url(
+                "https://example.com/race?id=1#top",
+                "https://example.com/race?id=1#detail",
+            )
+            is False
+        )
+
+    def test_trailing_slash_difference_returns_false(self) -> None:
+        assert (
+            is_redirected_to_different_url(
+                "https://example.com/race?id=1",
+                "https://example.com/race/?id=1",
+            )
+            is False
+        )
+
+    def test_different_path_returns_true(self) -> None:
+        assert (
+            is_redirected_to_different_url(
+                "https://example.com/race/comment.html?race_id=123",
+                "https://example.com/error/not_found.html",
+            )
+            is True
+        )
+
+    def test_none_actual_url_returns_false(self) -> None:
+        assert (
+            is_redirected_to_different_url(
+                "https://example.com/race?id=1",
+                None,
+            )
+            is False
+        )
 
 
 class TestUtilityFunctions:

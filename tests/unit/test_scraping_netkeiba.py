@@ -742,6 +742,23 @@ class TestNetkeibaScraperAsync:
         page.wait_for_selector.assert_not_awaited()
 
     @pytest.mark.anyio
+    async def test_scrape_comments_redirected_treated_as_unavailable(self) -> None:
+        """遷移先が別URLへリダイレクトされた場合は未提供として空リストを返す."""
+        browser = MagicMock()
+        page = AsyncMock()
+        response = AsyncMock()
+        response.status = 200
+        response.url = "https://race.netkeiba.com/error/not_available.html"
+        page.goto = AsyncMock(return_value=response)
+        browser.new_page = AsyncMock(return_value=page)
+
+        scraper = NetkeibaScraper(browser, rate_limit_sec=0)
+        entries = await scraper.scrape_comments("202602100511", "202605010511")
+        assert entries == []
+        page.content.assert_not_awaited()
+        page.wait_for_selector.assert_not_awaited()
+
+    @pytest.mark.anyio
     async def test_scrape_training_no_oikiri_table_skips(self) -> None:
         """All_Oikiri_Table が無い場合は空リストを返す."""
         browser = MagicMock()
@@ -763,6 +780,32 @@ class TestNetkeibaScraperAsync:
         entries = await scraper.scrape_training("202602100511", "202605010511")
         assert entries == []
         page.wait_for_selector.assert_awaited_once()
+
+    @pytest.mark.anyio
+    async def test_scrape_training_pre_open_notice_skips_wait(self) -> None:
+        """公開予定メッセージがある場合は待機せず未提供として返す."""
+        browser = MagicMock()
+        page = AsyncMock()
+        response = AsyncMock()
+        response.status = 200
+        response.url = (
+            "https://race.netkeiba.com/race/oikiri.html?race_id=202605010511&type=3"
+        )
+        page.goto = AsyncMock(return_value=response)
+        page.content = AsyncMock(
+            return_value=(
+                "<html><body>"
+                '<div class="Race_Infomation_Box">レース前日 13時 公開予定です。</div>'
+                "</body></html>"
+            )
+        )
+        browser.new_page = AsyncMock(return_value=page)
+
+        scraper = NetkeibaScraper(browser, rate_limit_sec=0)
+        entries = await scraper.scrape_training("202602100511", "202605010511")
+        assert entries == []
+        page.wait_for_selector.assert_not_awaited()
+        page.content.assert_awaited_once()
 
     @pytest.mark.anyio
     async def test_context_manager_enter(self) -> None:

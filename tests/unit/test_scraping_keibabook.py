@@ -137,6 +137,20 @@ class TestParseDanwaText:
         assert src == "山田助手"
         assert comment == text
 
+    def test_with_jockey_source(self) -> None:
+        text = "○テスト馬【田中騎手】折り合い重視で調整した"
+        ev, src, comment = _parse_danwa_text(text)
+        assert ev == "○"
+        assert src == "田中騎手"
+        assert comment == text
+
+    def test_with_groom_source(self) -> None:
+        text = "○テスト馬【佐藤厩務員】落ち着きがあり状態は上向き"
+        ev, src, comment = _parse_danwa_text(text)
+        assert ev == "○"
+        assert src == "佐藤厩務員"
+        assert comment == text
+
     def test_no_source(self) -> None:
         text = "○テスト馬 普通のコメント"
         ev, src, comment = _parse_danwa_text(text)
@@ -750,6 +764,23 @@ class TestKeibabookScraperAsync:
         scraper = KeibabookScraper(browser, rate_limit_sec=0)
         entries = await scraper.scrape_danwa("202602100511", "202603010211")
         assert entries == []
+        page.wait_for_selector.assert_not_awaited()
+
+    @pytest.mark.anyio
+    async def test_scrape_danwa_redirected_treated_as_unavailable(self) -> None:
+        """遷移先が別URLへリダイレクトされた場合は未提供として空リストを返す."""
+        browser = MagicMock()
+        page = AsyncMock()
+        response = AsyncMock()
+        response.status = 200
+        response.url = "https://s.keibabook.co.jp/error/not_found"
+        page.goto = AsyncMock(return_value=response)
+        browser.new_page = AsyncMock(return_value=page)
+
+        scraper = KeibabookScraper(browser, rate_limit_sec=0)
+        entries = await scraper.scrape_danwa("202602100511", "202603010211")
+        assert entries == []
+        page.content.assert_not_awaited()
         page.wait_for_selector.assert_not_awaited()
 
     @pytest.mark.anyio

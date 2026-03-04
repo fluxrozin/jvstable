@@ -371,10 +371,13 @@ class TestGetKeibabookTargets:
         sql_text = str(conn.execute.call_args[0][0])
         assert "v_race_external_ids" in sql_text
         assert "HAVING" not in sql_text
+        assert "kb_discourse_evaluation" not in sql_text
         mock_logger.info.assert_called_once()
 
-    def test_force_false_filters_incomplete(self, mocker: MockerFixture) -> None:
-        """force=False の場合は談話が不完全なレースのみ返す（HAVING 句あり）."""
+    def test_force_false_uses_strict_kb_completion_condition(
+        self, mocker: MockerFixture
+    ) -> None:
+        """force=False では kb_* 4項目の厳密判定SQLを使う."""
         engine = MagicMock()
         conn = MagicMock()
         cm = MagicMock()
@@ -397,7 +400,45 @@ class TestGetKeibabookTargets:
         sql_text = str(conn.execute.call_args[0][0])
         assert "HAVING" in sql_text
         assert "v_race_external_ids" in sql_text
+        assert (
+            "ON ex.race_id = re.race_id AND ex.horse_number = re.horse_number"
+            in sql_text
+        )
+        assert "CASE " in sql_text
+        assert "WHEN ex.kb_discourse_evaluation IS NOT NULL " in sql_text
+        assert "AND ex.kb_stable_comment IS NOT NULL " in sql_text
+        assert "AND ex.kb_training_brief IS NOT NULL " in sql_text
+        assert "AND ex.kb_training_analysis IS NOT NULL " in sql_text
+        assert "THEN re.horse_number END" in sql_text
+        assert "COUNT(DISTINCT re.horse_number)" in sql_text
+        assert "COUNT(DISTINCT CASE " in sql_text
         mock_logger.info.assert_called_once()
+
+    def test_force_false_does_not_fall_back_to_row_existence_count(
+        self, mocker: MockerFixture
+    ) -> None:
+        """force=False では ex.horse_number の存在数だけで判定しない."""
+        engine = MagicMock()
+        conn = MagicMock()
+        cm = MagicMock()
+        cm.__enter__ = MagicMock(return_value=conn)
+        cm.__exit__ = MagicMock(return_value=False)
+        engine.connect.return_value = cm
+
+        result = MagicMock()
+        result.fetchall.return_value = []
+        conn.execute.return_value = result
+
+        mocker.patch(
+            "jvstable.infra.database.create_engine_from_env", return_value=engine
+        )
+
+        targets = _get_keibabook_targets("2024-05-01", "2024-05-02", force=False)
+
+        assert targets == []
+        sql_text = str(conn.execute.call_args[0][0])
+        assert "COUNT(DISTINCT ex.horse_number)" not in sql_text
+        assert "WHEN ex.kb_discourse_evaluation IS NOT NULL " in sql_text
 
     def test_empty_result(self, mocker: MockerFixture) -> None:
         """データがない場合は空リストを返す."""

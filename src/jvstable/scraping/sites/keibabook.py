@@ -16,7 +16,13 @@ from typing import TYPE_CHECKING
 
 from bs4 import BeautifulSoup
 
-from ..browser import BrowserManager, goto_with_retry, wait_and_click, wait_and_fill
+from ..browser import (
+    BrowserManager,
+    goto_with_retry,
+    is_redirected_to_different_url,
+    wait_and_click,
+    wait_and_fill,
+)
 
 if TYPE_CHECKING:
     from bs4 import Tag
@@ -101,9 +107,9 @@ def race_id_to_keibabook(
     return f"{yyyy}{round_number}{kb_place}{day_number}{race_no}"
 
 
-# 出典抽出用正規表現（「師」「助手」で終わる単語）
-# 【矢野助手】形式と「斎藤誠師――」形式の両方に対応する
-_RE_SOURCE = re.compile(r"([^\s\u3000\u3010\u3011]+?(?:師|助手))")
+# 出典抽出用正規表現（「師」「助手」「騎手」「厩務員」で終わる単語）
+# 【矢野助手】形式と「斎藤誠師――」形式などに対応する
+_RE_SOURCE = re.compile(r"([^\s\u3000\u3010\u3011]+?(?:師|助手|騎手|厩務員))")
 
 # 先頭評価記号の文字セット
 # 競馬紙で使用される記号と、見た目が同一の Unicode バリアントを網羅する
@@ -369,7 +375,7 @@ def _parse_danwa_text(text: str) -> tuple[str | None, str | None, str | None]:
     評価記号は馬の **仕上がり・状態** に対する評価であり、
     レース予想の印（本命・対抗等）ではない点に注意する。
 
-    出典は「師」「助手」で終わる単語から抽出する。
+    出典は「師」「助手」「騎手」「厩務員」で終わる単語から抽出する。
     コメント本文は元のテキスト全体を変更せずに保持する。
 
     例1（【】形式）::
@@ -756,6 +762,21 @@ class KeibabookScraper:
         )
         await self._wait_rate_limit()
 
+        actual_url = (
+            getattr(response, "url", None)
+            if response is not None
+            else getattr(_page, "url", None)
+        )
+        if is_redirected_to_different_url(url, actual_url):
+            logger.info(
+                "談話ページがリダイレクトされたため未提供として扱う: "
+                "race_id=%s, requested=%s, actual=%s",
+                race_id,
+                url,
+                actual_url,
+            )
+            return []
+
         # HTTP ステータスチェック
         if response is not None and response.status >= 400:
             logger.warning(
@@ -827,6 +848,21 @@ class KeibabookScraper:
             _page, url, wait_until="load", referer=self._internal_referrer
         )
         await self._wait_rate_limit()
+
+        actual_url = (
+            getattr(response, "url", None)
+            if response is not None
+            else getattr(_page, "url", None)
+        )
+        if is_redirected_to_different_url(url, actual_url):
+            logger.info(
+                "調教ページがリダイレクトされたため未提供として扱う: "
+                "race_id=%s, requested=%s, actual=%s",
+                race_id,
+                url,
+                actual_url,
+            )
+            return []
 
         if response is not None and response.status >= 400:
             logger.warning(

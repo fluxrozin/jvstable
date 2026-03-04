@@ -33,13 +33,21 @@
 | `--source`      | `choices`    | `all`（環境変数 `SCRAPE_SOURCE` で上書き可）               | 対象サイト: `all`, `netkeiba`, `keibabook`, `nishida`                  |
 | `--start-date`  | `str`        | `None`（省略時は実行日の 3 日前）                          | 開始日（YYYY-MM-DD 形式）                                              |
 | `--end-date`    | `str`        | `None`（省略時は実行日の 3 日後）                          | 終了日（YYYY-MM-DD 形式）                                              |
-| `--no-force`    | `store_true` | `false`（強制上書き）                                      | 未取得分のみ対象とする                                                 |
+| `--no-force`    | `store_true` | `false`（強制上書き）                                      | 未取得分のみ対象とする（判定条件はソースごとに異なる）                 |
 | `--skip-vpn`    | `store_true` | `false`（VPN 接続）                                        | VPN 接続をスキップする（ローカル開発時向け）                           |
 | `--no-resume`   | `store_true` | `false`（自動リカバリ有効）                                | 起動時の自動リカバリを無効化し、既存チェックポイントを削除して開始する |
 | `--no-headless` | `store_true` | `false`（ヘッドレス）                                      | ブラウザを表示する（目視確認用）                                       |
 | `--log-file`    | `str`        | `logs/scrape.log`（環境変数 `SCRAPE_LOG_FILE` で上書き可） | ログ出力先ファイルパス                                                 |
 
 **デフォルト動作（強制上書き）**: スクレイピングデータは外部サイト側で更新されることがあるため、デフォルトで強制上書きモードが有効である。対象範囲内の全レースを再取得し、最新の値で上書きする。DB 書き込みは UPSERT/UPDATE であるため、再取得は安全である。`--no-force` を指定すると未取得分のみに切り替わる。
+
+**`--no-force` の判定条件**:
+
+この節を `--no-force` 判定仕様の正本とする。
+
+- `netkeiba` のコメント・調教: `race_entries_extra.nk_stable_comment` が未取得の馬を含むレースを対象とする
+- `keibabook` の談話・調教: `race_entries_extra` の `kb_discourse_evaluation` / `kb_stable_comment` / `kb_training_brief` / `kb_training_analysis` の必須4項目が未取得の馬を含むレースを対象とする
+- `nishida`: `race_entries.post_speed_figure_nishida` が未取得の馬を含むレースを対象とする
 
 **チェックポイントの扱い**: 既定では `data/scrape` に残っている JSONL を起動時に自動リカバリ（Step 0）する。`--no-resume` を指定すると起動時に既存チェックポイントを削除して新規開始する。未反映データは破棄されるため、バッチで意図的に捨てたい場合のみ使用する。
 
@@ -333,6 +341,21 @@ INFO - [metrics][final] run_id=20260226... scope=category name=keibabook/danwa o
 ```
 
 `status=zero` は「取得件数 0 件」を示すステータスであり、失敗（`error:*`）とは区別して集計する。
+
+### 6.4 データ未提供の判定（リダイレクト）
+
+対象 URL へアクセスした結果、最終到達 URL が要求 URL と異なる場合は、データ未提供として扱う。これは「存在しないレース」「提供対象外ページ」「エラーページ」へ自動遷移されるケースを取得失敗と区別するためである。
+
+- 判定タイミング: `goto_with_retry()` 直後
+- 判定方法: 要求 URL と最終 URL を比較し、不一致なら未提供と判定
+- 比較時の正規化: スキーム/ホストの大小文字、末尾 `/`、`#fragment` の差分は無視
+- 動作: その fetch は空配列を返し、`status=zero` として集計する
+
+```text
+INFO - 厩舎コメントページがリダイレクトされたため未提供として扱う:
+       race_id=202602100511, requested=https://race.netkeiba.com/race/comment.html?race_id=...,
+       actual=https://race.netkeiba.com/error/not_available.html
+```
 
 ---
 

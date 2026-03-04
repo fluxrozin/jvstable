@@ -347,7 +347,7 @@ netkeiba から 3 種類のデータを取得する。
 
 **処理フロー**:
 
-1. `v_race_external_ids` から `(race_id, keibabook_race_id)` を取得
+1. `v_race_external_ids` から `(race_id, keibabook_race_id)` を取得（`no-force` の厳密な未取得判定は `operations.md` に定義）
 2. レースごとに談話ページ + 調教ページの 2 ページをスクレイピング
 3. `race_entries_extra` に UPSERT（`ON CONFLICT (race_id, horse_number, race_date) DO UPDATE`）
    - 談話: `kb_discourse_evaluation`, `kb_stable_comment_source`, `kb_stable_comment`
@@ -367,6 +367,10 @@ netkeiba から 3 種類のデータを取得する。
 4. `race_entries.post_speed_figure_nishida` を UPDATE
 
 **フォールバック検出**: 存在しない `nishida_race_id` を指定した場合、サイトは別レースのページを表示する（404 を返さない）。HTML 内のレース識別情報と `nishida_race_id` を照合し、不一致の場合はスキップする。
+
+### 8.4 データ未提供判定（共通）
+
+データ未提供（リダイレクト）判定の仕様は `operations.md` に一本化する。本章では判定の存在のみを示し、運用手順・判定条件・ログ例の詳細は運用ドキュメントを参照すること。
 
 ---
 

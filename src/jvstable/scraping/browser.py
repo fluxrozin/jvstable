@@ -15,6 +15,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, AsyncGenerator, Literal
+from urllib.parse import ParseResult, urlparse, urlunparse
 
 from playwright.async_api import (
     Browser,
@@ -45,6 +46,44 @@ def _is_shutdown_related_playwright_error(exc: BaseException) -> bool:
         or "Failed to find browser context" in message
         or "Connection closed while reading from the driver" in message
         or "Protocol error (Target.createTarget): Not supported" in message
+    )
+
+
+def _normalize_url_for_compare(url: str) -> str:
+    """URL比較用に正規化した文字列を返す.
+
+    比較時にノイズとなる差分（大文字小文字、末尾スラッシュ、fragment）を除外する。
+    """
+    parsed = urlparse(url.strip())
+    normalized_path = parsed.path.rstrip("/") or "/"
+    normalized = ParseResult(
+        scheme=parsed.scheme.lower(),
+        netloc=parsed.netloc.lower(),
+        path=normalized_path,
+        params=parsed.params,
+        query=parsed.query,
+        fragment="",
+    )
+    return urlunparse(normalized)
+
+
+def is_redirected_to_different_url(requested_url: str, actual_url: str | None) -> bool:
+    """要求URLと実際URLが異なるか判定する.
+
+    Args:
+        requested_url: アクセス要求したURL
+        actual_url: 最終的に遷移したURL。取得できない場合は ``None``。
+
+    Returns:
+        URLが取得できず判定不能、または同一URLの場合は ``False``。
+        URLが異なる場合は ``True``。
+    """
+    if not isinstance(actual_url, str):
+        return False
+    if not actual_url.strip():
+        return False
+    return _normalize_url_for_compare(requested_url) != _normalize_url_for_compare(
+        actual_url
     )
 
 

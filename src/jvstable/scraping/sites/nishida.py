@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 from bs4 import BeautifulSoup, Tag
 
-from ..browser import BrowserManager, goto_with_retry
+from ..browser import BrowserManager, goto_with_retry, is_redirected_to_different_url
 
 if TYPE_CHECKING:
     from playwright.async_api import Page
@@ -160,6 +160,21 @@ class NishidaScraper:
                 return []
             raise
         await self._wait_rate_limit()
+
+        actual_url = (
+            getattr(response, "url", None)
+            if response is not None
+            else getattr(_page, "url", None)
+        )
+        if is_redirected_to_different_url(url, actual_url):
+            logger.info(
+                "スピード指数ページがリダイレクトされたため未提供として扱う: "
+                "race_id=%s, requested=%s, actual=%s",
+                race_id,
+                url,
+                actual_url,
+            )
+            return []
 
         if response is not None and response.status >= 400:
             logger.warning(

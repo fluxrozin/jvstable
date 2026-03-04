@@ -611,7 +611,7 @@ uv run jvstable scrape [オプション]
 | `--source SOURCE`         | 対象サイト（`all` / `netkeiba` / `keibabook` / `nishida`）。既定: 環境変数 `SCRAPE_SOURCE` or `all`                    |
 | `--start-date YYYY-MM-DD` | 開始日。省略時は実行日の 3 日前                                                                                        |
 | `--end-date YYYY-MM-DD`   | 終了日。省略時は実行日の 3 日後                                                                                        |
-| `--no-force`              | 未取得分のみ対象とする（既定は強制上書き）                                                                             |
+| `--no-force`              | 未取得分のみ対象とする（既定は強制上書き。詳細は運用ドキュメント参照）                                                 |
 | `--skip-vpn`              | VPN 接続をスキップする（ローカル開発時向け。環境変数 `SCRAPE_SKIP_VPN=1` と同等）                                      |
 | `--no-resume`             | 起動時の自動リカバリを無効化し、`data/scrape` の既存チェックポイントを削除して新規開始する（未反映データは破棄される） |
 | `--no-headless`           | ブラウザを表示する（目視確認用）                                                                                       |
@@ -619,6 +619,8 @@ uv run jvstable scrape [オプション]
 
 `--no-resume` は環境変数 `SCRAPE_NO_RESUME=1` でも有効化できる。
 既定ログ（`logs/scrape.log`）を使用する場合、実行開始時に既存ファイルは `logs/archive/` へタイムスタンプ付き（`scrape_YYYYMMDD_HHMMSS_PID.log`）で自動退避される。
+
+`--no-force` の未取得判定とデータ未提供（リダイレクト）判定の詳細は `docs/scraping/operations.md` を参照すること。
 
 ### 取得データ
 
