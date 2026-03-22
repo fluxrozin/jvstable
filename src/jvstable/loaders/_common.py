@@ -67,7 +67,7 @@ def odds_from_jv_data(raw: Any) -> Optional[float]:
         else:
             return None
         result = round(float(num) / 10.0, 2)
-        if result < 0 or not float("-inf") < result < float("inf"):
+        if result <= 0 or not float("-inf") < result < float("inf"):
             return None
         return result
     except (ValueError, TypeError, OverflowError):

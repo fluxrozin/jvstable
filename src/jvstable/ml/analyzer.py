@@ -76,6 +76,14 @@ def _extract_text_from_response_body(response_body: dict[str, Any]) -> str | Non
     return None
 
 
+def _is_insufficient_quota_error(exc: Exception) -> bool:
+    """OpenAI の quota 超過エラーかどうかを判定する."""
+    code = getattr(exc, "code", None)
+    if code == "insufficient_quota":
+        return True
+    return "insufficient_quota" in str(exc).lower()
+
+
 class CommentAnalyzer:
     """コメント構造化エンジン.
 
@@ -611,7 +619,15 @@ class CommentAnalyzer:
             race_id, target_column = cid.rsplit("-", 1)
             try:
                 total += self.process_race(race_id, target_column)
-            except Exception:
+            except Exception as exc:
+                if _is_insufficient_quota_error(exc):
+                    logger.error(
+                        "OpenAI API の quota 不足を検知したため、"
+                        "バッチ失敗分の通常 API リトライを中断: race_id=%s, column=%s",
+                        race_id,
+                        target_column,
+                    )
+                    break
                 logger.exception(
                     "リトライ失敗: race_id=%s, column=%s", race_id, target_column
                 )

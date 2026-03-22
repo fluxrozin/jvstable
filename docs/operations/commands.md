@@ -429,7 +429,27 @@ uv run jvstable check-integrity [オプション]
 | 8   | 孤立レコード（`race_events` / `race_entry_snapshots` の参照先なし） |
 | 9   | 順延リンク未設定の CANCELLED レース（`link-postponed` で解消可能）  |
 
-検出された不整合は `error_logs` テーブルにも自動記録される。
+検出された不整合は `error_logs` テーブルに **追記（INSERT）** で自動記録される。
+
+`error_logs` は監査証跡として履歴を保持するため、同じ不整合が継続して発生すると行数は増加する。現在の未解決状況は集約ビュー `v_error_log_issue_summary` で確認できる。
+
+```sql
+SELECT *
+FROM v_error_log_issue_summary
+ORDER BY unresolved_count DESC, last_occurred_at DESC;
+```
+
+保持期間ポリシーを適用して古いログを削除する場合は、`prune-error-logs` を実行する。
+
+既存 DB で `v_error_log_issue_summary` が未作成の場合は、`uv run jvstable apply-views` を 1 回実行して作成する。
+
+```powershell
+# 既定: 90日より古い「解決済み」ログを削除
+uv run jvstable prune-error-logs
+
+# 180日保持、未解決ログも削除対象に含める
+uv run jvstable prune-error-logs --retention-days 180 --include-unresolved
+```
 
 詳細は [data-quality.md](data-quality.md) を参照する。
 
@@ -668,13 +688,13 @@ uv run jvstable scrape --start-date 2020-01-01 --end-date 2024-12-31
 uv run jvstable extract-comments [オプション]
 ```
 
-| オプション                | 説明                                                     |
-| ------------------------- | -------------------------------------------------------- |
-| `--race-id ID`            | 特定レースのみ処理（YYYYMMDDJJRR 形式）                  |
-| `--start-date YYYY-MM-DD` | 開始日（省略時は実行日の3日前）                          |
-| `--end-date YYYY-MM-DD`   | 終了日（省略時は実行日の3日後）                          |
-| `--force`                 | 処理済みレースも含めて強制再処理する（既存結果を上書き） |
-| `--log-file PATH`         | ログ出力先ファイル（既定: `logs/extract-comments.log`）  |
+| オプション                | 説明                                                           |
+| ------------------------- | -------------------------------------------------------------- |
+| `--race-id ID`            | 特定レースのみ処理（YYYYMMDDJJRR 形式）                        |
+| `--start-date YYYY-MM-DD` | 開始日（`--end-date` と対で指定。両方省略時は実行日の3日前）   |
+| `--end-date YYYY-MM-DD`   | 終了日（`--start-date` と対で指定。両方省略時は実行日の3日後） |
+| `--force`                 | 処理済みレースも含めて強制再処理する（既存結果を上書き）       |
+| `--log-file PATH`         | ログ出力先ファイル（既定: `logs/extract-comments.log`）        |
 
 既定ログ（`logs/extract-comments.log`）を使用する場合、実行開始時に既存ファイルは `logs/archive/` へタイムスタンプ付き（`extract-comments_YYYYMMDD_HHMMSS_PID.log`）で自動退避される。
 
@@ -727,8 +747,8 @@ uv run jvstable analyze-comments [オプション]
 | `--batch`                 | Batch API で処理する（初回バックフィル / 再生成用、コスト 50% OFF）。`--race-id` とは併用不可              |
 | `--race-id ID`            | 特定レースのみ処理（YYYYMMDDJJRR 形式）。通常 API で即時処理する                                           |
 | `--target-column COL`     | 特定カラムのみ処理（`kb_stable_comment` / `nk_stable_comment` / `kb_training_analysis`）。省略時は全カラム |
-| `--start-date YYYY-MM-DD` | 開始日（省略時は実行日の3日前）                                                                            |
-| `--end-date YYYY-MM-DD`   | 終了日（省略時は実行日の3日後）                                                                            |
+| `--start-date YYYY-MM-DD` | 開始日（`--end-date` と対で指定。両方省略時は実行日の3日前）                                               |
+| `--end-date YYYY-MM-DD`   | 終了日（`--start-date` と対で指定。両方省略時は実行日の3日後）                                             |
 | `--force`                 | 処理済みレースも含めて強制再処理する（既存結果を上書き）                                                   |
 | `--prompt-version VER`    | プロンプトバージョン（省略時はデフォルト）                                                                 |
 | `--dry-run`               | API を呼ばずにプロンプトを確認する                                                                         |
@@ -742,6 +762,11 @@ uv run jvstable analyze-comments [オプション]
 | ------------------ | --------- | ------------------------- | ----------- | ------------ |
 | 通常（デフォルト） | なし      | 日次更新                  | 通常料金    | 即時         |
 | バッチ             | `--batch` | 初回バックフィル / 再生成 | **50% OFF** | 最大 24 時間 |
+
+**注意**:
+
+- OpenAI Batch API の入力ファイル（JSONL）にはモデルごとのサイズ上限（例: `gpt-5-nano-2025-08-07` は 200MB）がある
+- 長期間バックフィルは年単位で分割して実行すること（必要に応じて半年単位・カラム単位に分割する）
 
 ### 処理単位
 
@@ -759,8 +784,8 @@ uv run jvstable analyze-comments --race-id 202602151012
 # 特定カラムのみ
 uv run jvstable analyze-comments --target-column kb_stable_comment
 
-# バックフィル（Batch API で 10年分一括、コスト 50% OFF）
-uv run jvstable analyze-comments --batch --start-date 2016-01-01
+# バックフィル（Batch API、年単位で分割実行）
+uv run jvstable analyze-comments --batch --start-date 2016-01-01 --end-date 2016-12-31
 
 # ドライラン（API を呼ばずにプロンプトを確認）
 uv run jvstable analyze-comments --dry-run
@@ -772,8 +797,8 @@ uv run jvstable analyze-comments --dry-run
 # 日次更新（通常 API）
 docker compose run --rm ml-pipeline analyze-comments
 
-# バックフィル（Batch API）
-docker compose run --rm ml-pipeline analyze-comments --batch --start-date 2016-01-01
+# バックフィル（Batch API、年単位で分割実行）
+docker compose run --rm ml-pipeline analyze-comments --batch --start-date 2016-01-01 --end-date 2016-12-31
 ```
 
 ### 前提条件
@@ -797,8 +822,8 @@ uv run jvstable embed-comments [オプション]
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--race-id ID`            | 特定レースのみ処理（YYYYMMDDJJRR 形式）                                                                                                                                       |
 | `--target-column COL`     | 特定カラムのみ処理（`kb_stable_comment_extracted` / `nk_stable_comment_extracted` / `kb_training_analysis` / `kb_training_brief` / `nk_training_brief`）。省略時は全 5 カラム |
-| `--start-date YYYY-MM-DD` | 開始日（省略時は実行日の3日前）                                                                                                                                               |
-| `--end-date YYYY-MM-DD`   | 終了日（省略時は実行日の3日後）                                                                                                                                               |
+| `--start-date YYYY-MM-DD` | 開始日（`--end-date` と対で指定。両方省略時は実行日の3日前）                                                                                                                  |
+| `--end-date YYYY-MM-DD`   | 終了日（`--start-date` と対で指定。両方省略時は実行日の3日後）                                                                                                                |
 | `--force`                 | 処理済みレースも含めて強制再処理する（既存結果を上書き）                                                                                                                      |
 | `--log-file PATH`         | ログ出力先ファイル（既定: `logs/embed-comments.log`）                                                                                                                         |
 
@@ -815,7 +840,7 @@ Ruri v3-70m（384 次元）を NAS 上でローカル CPU 推論する。API コ
 uv run jvstable embed-comments
 
 # バックフィル（10年分、約 7 時間）
-uv run jvstable embed-comments --start-date 2016-01-01
+uv run jvstable embed-comments --start-date 2016-01-01 --end-date 2025-12-31
 
 # 特定カラムのみ
 uv run jvstable embed-comments --target-column kb_stable_comment_extracted
@@ -825,7 +850,7 @@ uv run jvstable embed-comments --target-column kb_stable_comment_extracted
 
 ```bash
 docker compose run --rm ml-pipeline embed-comments
-docker compose run --rm ml-pipeline embed-comments --start-date 2016-01-01
+docker compose run --rm ml-pipeline embed-comments --start-date 2016-01-01 --end-date 2025-12-31
 ```
 
 ### 前提条件

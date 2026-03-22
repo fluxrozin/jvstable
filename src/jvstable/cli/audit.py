@@ -6,6 +6,8 @@ import logging
 from datetime import datetime
 
 from jvstable.cli._common import add_log_file_handler
+from sqlalchemy import text
+
 from jvstable.infra.database import create_engine_from_env
 from jvstable.loaders.races import link_postponed_races
 from jvstable.orchestration.audit import check_integrity, format_integrity_output
@@ -63,3 +65,58 @@ def link_postponed_cmd(log_file: str | None = None) -> None:
         print(f"順延リンクを {count} ペア設定した。")
     else:
         print("順延リンクの対象ペアなし。")
+
+
+def prune_error_logs_cmd(
+    log_file: str | None = None,
+    *,
+    retention_days: int = 90,
+    include_unresolved: bool = False,
+) -> None:
+    """error_logs の保持期間ポリシーを適用し、古い行を削除する.
+
+    既定では「解決済み」の古い行のみを削除する。
+
+    Args:
+        log_file: ログ出力先ファイルパス（省略時は既定の logs/jvstable.log）
+        retention_days: 保持日数（n 日より古い行を削除）
+        include_unresolved: True のとき未解決行も削除対象に含める
+    """
+    if retention_days < 1:
+        print(f"--retention-days は 1 以上を指定すること: {retention_days}")
+        raise SystemExit(1)
+
+    add_log_file_handler(log_file)
+    engine = create_engine_from_env()
+
+    with engine.begin() as conn:
+        deleted = conn.execute(
+            text(
+                """
+                WITH deleted AS (
+                    DELETE FROM error_logs
+                    WHERE occurred_at < CURRENT_TIMESTAMP - make_interval(days => :retention_days)
+                      AND (:include_unresolved OR resolved_at IS NOT NULL)
+                    RETURNING 1
+                )
+                SELECT COUNT(*) AS deleted_count
+                FROM deleted
+                """
+            ),
+            {
+                "retention_days": retention_days,
+                "include_unresolved": include_unresolved,
+            },
+        ).scalar_one()
+
+    scope = "未解決を含む全件" if include_unresolved else "解決済みのみ"
+    print(
+        "error_logs をクリーンアップした。"
+        f"削除件数: {deleted} 件（保持: {retention_days} 日 / 対象: {scope}）"
+    )
+    logger.info(
+        "prune-error-logs 実行完了 deleted=%s retention_days=%s include_unresolved=%s",
+        deleted,
+        retention_days,
+        include_unresolved,
+    )

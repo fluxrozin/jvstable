@@ -103,7 +103,9 @@ Get-Content logs\jvstable.log -Tail 50
 
 ### 5.3 error_logs テーブル
 
-ETL 中のパースエラー・ロードエラーは `error_logs` テーブルに記録される。admin-ui ダッシュボードの「エラーログ」画面で確認・解決済みマークが可能である。
+ETL 中のパースエラー・ロードエラーは `error_logs` テーブルに記録される。`error_logs` は履歴保持（追記）を前提とし、同一種別のエラーが再発した場合も新規行として記録する。admin-ui ダッシュボードの「エラーログ」画面で確認・解決済みマークが可能である。
+
+現在の未解決状況は集約ビュー `v_error_log_issue_summary` で確認できる。保持期間ポリシーを適用して古いログを削除する場合は、`uv run jvstable prune-error-logs` を実行する。
 
 ---
 

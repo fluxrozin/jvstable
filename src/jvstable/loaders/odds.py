@@ -254,6 +254,7 @@ def _upsert_odds_insertmanyvalues(
     stmt = pg_insert(_odds_table).values(valid_rows)
     stmt = stmt.on_conflict_do_update(
         index_elements=["race_id", "odds_type", "horse_numbers", "race_date"],
+        # created_at は初回 INSERT 時刻を保持するため更新対象に含めない。
         set_={
             "horse_number_1": stmt.excluded.horse_number_1,
             "horse_number_2": stmt.excluded.horse_number_2,
@@ -355,6 +356,7 @@ def _upsert_odds_copy(
                jv_created_date
         FROM _odds_staging
         ON CONFLICT (race_id, odds_type, horse_numbers, race_date) DO UPDATE SET
+            -- created_at は初回 INSERT 時刻を保持するため更新しない
             horse_number_1 = EXCLUDED.horse_number_1,
             horse_number_2 = EXCLUDED.horse_number_2,
             horse_number_3 = EXCLUDED.horse_number_3,
@@ -483,6 +485,7 @@ def _upsert_odds_win_history_insertmanyvalues(
             "announcement_timestamp",
             "race_date",
         ],
+        # created_at は初回 INSERT 時刻を保持するため更新対象に含めない。
         set_={
             "odds_value": stmt.excluded.odds_value,
             "popularity": stmt.excluded.popularity,
@@ -562,6 +565,7 @@ def _upsert_odds_win_history_copy(
         FROM _owh_staging
         ON CONFLICT (race_id, horse_number, announcement_timestamp, race_date)
         DO UPDATE SET
+            -- created_at は初回 INSERT 時刻を保持するため更新しない
             odds_value = EXCLUDED.odds_value,
             popularity = EXCLUDED.popularity,
             data_kbn = EXCLUDED.data_kbn,
@@ -673,6 +677,7 @@ def _upsert_payout_insertmanyvalues(
     stmt = pg_insert(_payouts_table).values(valid_rows)
     stmt = stmt.on_conflict_do_update(
         index_elements=["race_id", "payout_type", "horse_numbers", "race_date"],
+        # created_at は初回 INSERT 時刻を保持するため更新対象に含めない。
         set_={
             "payout_amount": stmt.excluded.payout_amount,
             "popularity": stmt.excluded.popularity,
@@ -748,6 +753,7 @@ def _upsert_payout_copy(
         FROM _payouts_staging
         ON CONFLICT (race_id, payout_type, horse_numbers, race_date)
         DO UPDATE SET
+            -- created_at は初回 INSERT 時刻を保持するため更新しない
             payout_amount = EXCLUDED.payout_amount,
             popularity = EXCLUDED.popularity,
             jv_created_date = EXCLUDED.jv_created_date

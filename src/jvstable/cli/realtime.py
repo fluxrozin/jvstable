@@ -461,23 +461,24 @@ def save_realtime_records(
 
 
 def _update_race_entries_odds(conn: Connection, rows: list[dict[str, Any]]) -> None:
-    """O1 単勝オッズを race_entries.odds にバルク反映する.
+    """O1 単勝オッズ・人気を race_entries.odds / popularity にバルク反映する.
 
     Args:
         conn: DBコネクション
-        rows: O1 win の行リスト（race_id, horse_numbers=[n], odds_value）
+        rows: O1 win の行リスト（race_id, horse_numbers=[n], odds_value, popularity）
     """
-    # バリデーション済みの更新対象を収集
-    updates: list[tuple[str, int, float]] = []
+    updates: list[tuple[str, int, float, int | None]] = []
     for row in rows:
         race_id = row.get("race_id")
         horse_numbers = row.get("horse_numbers")
         odds_value = row.get("odds_value")
+        popularity = row.get("popularity")
 
         if not race_id or not horse_numbers or odds_value is None:
             continue
 
-        updates.append((race_id, horse_numbers[0], float(odds_value)))
+        pop = int(popularity) if popularity is not None and popularity > 0 else None
+        updates.append((race_id, horse_numbers[0], float(odds_value), pop))
 
     if not updates:
         return
@@ -485,12 +486,14 @@ def _update_race_entries_odds(conn: Connection, rows: list[dict[str, Any]]) -> N
     conn.execute(
         text("""
             UPDATE race_entries re
-            SET odds = v.odds_value
+            SET odds = v.odds_value,
+                popularity = COALESCE(v.popularity, re.popularity)
             FROM (
                 SELECT
-                    unnest(:race_ids) AS race_id,
-                    unnest(:horse_numbers) AS horse_number,
-                    unnest(:odds_values) AS odds_value
+                    unnest(CAST(:race_ids AS varchar[])) AS race_id,
+                    unnest(CAST(:horse_numbers AS integer[])) AS horse_number,
+                    unnest(CAST(:odds_values AS double precision[])) AS odds_value,
+                    unnest(CAST(:popularities AS integer[])) AS popularity
             ) v
             WHERE re.race_id = v.race_id AND re.horse_number = v.horse_number
         """),
@@ -498,6 +501,7 @@ def _update_race_entries_odds(conn: Connection, rows: list[dict[str, Any]]) -> N
             "race_ids": [u[0] for u in updates],
             "horse_numbers": [u[1] for u in updates],
             "odds_values": [u[2] for u in updates],
+            "popularities": [u[3] for u in updates],
         },
     )
 
@@ -918,9 +922,6 @@ def _compute_odds_features(
     """
     features: dict[str, Any] = {"data_points": len(odds_series)}
 
-    if len(odds_series) < 2:
-        return features
-
     # T2-T6: (目標時刻, 許容乖離) — 隣接時点との最小間隔の 1/2
     t_config: dict[str, tuple[datetime, timedelta]] = {
         "T2": (race_start - timedelta(minutes=240), timedelta(minutes=60)),
@@ -1105,9 +1106,6 @@ def _detect_and_save_anomalies_v2(conn: Connection, race_id: str) -> None:
         bulk_horse_numbers: list[int] = []
         bulk_anomaly_jsons: list[str] = []
         for horse_num, odds_series in horse_data.items():
-            if len(odds_series) < 2:
-                continue
-
             features = _compute_odds_features(odds_series, race_start)
 
             # 既存互換: type フィールドを算出
@@ -1154,6 +1152,43 @@ def _detect_and_save_anomalies_v2(conn: Connection, race_id: str) -> None:
 
     except Exception as e:
         logger.warning("拡張異常検知に失敗: race_id=%s, %s", race_id, e)
+
+
+def _is_result_reflected(conn: Connection, race_id: str) -> bool:
+    """result フェーズの反映完了判定を行う.
+
+    result タイミングで取得自体は成功しても、JV 側の確定更新が遅延して
+    race_entries にオッズ/着順がまだ反映されないケースがある。
+    その場合は fetched_result に登録せず、次のポーリングで再試行する。
+    """
+    row = conn.execute(
+        text("""
+            SELECT
+                COUNT(*) AS entry_count,
+                COUNT(*) FILTER (WHERE odds IS NOT NULL) AS odds_count,
+                COUNT(*) FILTER (WHERE post_final_position IS NOT NULL) AS final_pos_count,
+                COUNT(*) FILTER (
+                    WHERE exception_cd IN ('1', '2', '3') OR is_cancelled = TRUE
+                ) AS cancelled_count
+            FROM race_entries
+            WHERE race_id = :race_id
+        """),
+        {"race_id": race_id},
+    ).fetchone()
+    if row is None:
+        return False
+
+    entry_count = int(row[0] or 0)
+    odds_count = int(row[1] or 0)
+    final_pos_count = int(row[2] or 0)
+    cancelled_count = int(row[3] or 0)
+
+    if entry_count <= 0 or odds_count <= 0:
+        return False
+    if final_pos_count > 0:
+        return True
+    # 全頭取消レースは着順が入らないため、取消完了を反映完了とみなす。
+    return cancelled_count == entry_count
 
 
 def netkeiba_to_jvlink_key(conn: Connection, netkeiba_id: str) -> str | None:
@@ -1499,6 +1534,10 @@ def process_race_realtime(
             # 全リトライ失敗
             success = False
 
+    if fetch_type == "first" and success:
+        # first（発走60分前）時点でも、O1 履歴から算出可能な特徴量（例: t5）を即時反映する。
+        _detect_and_save_anomalies_v2(conn, race_id)
+
     # second フェーズ、または fetch_all の場合は 0B41（時系列オッズ）を
     # 専用パスで取得し、拡張異常検知（8特徴量）を実行する。
     # T6（発走30分前）が最も遅い時点であり、second フェーズ（発走25〜35分前）
@@ -1593,8 +1632,14 @@ def run_polling_loop(
                             conn.commit()  # レースごとにコミット
                     elif fetch_type == "result" and race_id not in fetched_result:
                         if process_race_realtime(conn, api, race, "result"):
-                            fetched_result.add(race_id)
-                            conn.commit()  # レースごとにコミット
+                            if _is_result_reflected(conn, race_id):
+                                fetched_result.add(race_id)
+                                conn.commit()  # レースごとにコミット
+                            else:
+                                logger.info(
+                                    "result反映待ちのため再試行対象に維持: race_id=%s",
+                                    race_id,
+                                )
 
                 conn.commit()
         except SQLAlchemyError:
@@ -1613,7 +1658,11 @@ def run_polling_loop(
         last_start = last_race["start_time"]
         if last_start:
             if not isinstance(last_start, datetime):
-                last_start = datetime.combine(target_date, last_start)
+                last_start = datetime.combine(target_date, last_start, tzinfo=_JST)
+            elif last_start.tzinfo is None:
+                last_start = last_start.replace(tzinfo=_JST)
+            else:
+                last_start = last_start.astimezone(_JST)
             if now > last_start + timedelta(minutes=60):
                 logger.info("最終レース発走後60分経過、終了")
                 break

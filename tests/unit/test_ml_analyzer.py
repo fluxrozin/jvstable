@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 from dirty_equals import IsPositiveInt
 from pytest_mock import MockerFixture
 
-from jvstable.ml.analyzer import CommentAnalyzer
+from jvstable.ml.analyzer import CommentAnalyzer, _is_insufficient_quota_error
 from jvstable.ml.prompts import (
     PROMPT_VERSION,
     RaceStableCommentResult,
@@ -478,3 +478,69 @@ class TestRunModeSelection:
         total = analyzer.run(target_column="kb_stable_comment")
         assert total == 100
         mock_batch.assert_called_once()
+
+
+class TestRetryFailedOnline:
+    """_retry_failed_online のテスト."""
+
+    def test_quota_error_stops_retry_loop(self, mocker: MockerFixture) -> None:
+        """insufficient_quota を検知したら残件リトライを中断する."""
+        analyzer = CommentAnalyzer()
+
+        class DummyQuotaError(Exception):
+            def __init__(self) -> None:
+                super().__init__("insufficient_quota")
+                self.code = "insufficient_quota"
+
+        mock_process = mocker.patch.object(
+            analyzer,
+            "process_race",
+            side_effect=DummyQuotaError(),
+        )
+
+        total = analyzer._retry_failed_online(
+            ["202601010101-kb_stable_comment", "202601010102-kb_stable_comment"],
+            {},
+        )
+
+        assert total == 0
+        assert mock_process.call_count == 1
+
+    def test_non_quota_error_continues_retry(self, mocker: MockerFixture) -> None:
+        """quota 以外の例外はログ出力して次のリトライに進む."""
+        analyzer = CommentAnalyzer()
+        mock_process = mocker.patch.object(
+            analyzer,
+            "process_race",
+            side_effect=[RuntimeError("temporary"), 3],
+        )
+
+        total = analyzer._retry_failed_online(
+            ["202601010101-kb_stable_comment", "202601010102-kb_stable_comment"],
+            {},
+        )
+
+        assert total == 3
+        assert mock_process.call_count == 2
+
+
+class TestInsufficientQuotaDetection:
+    """_is_insufficient_quota_error のテスト."""
+
+    def test_detect_by_code_attribute(self) -> None:
+        """例外の code 属性が insufficient_quota なら True."""
+
+        class DummyQuotaError(Exception):
+            def __init__(self) -> None:
+                super().__init__("rate limited")
+                self.code = "insufficient_quota"
+
+        assert _is_insufficient_quota_error(DummyQuotaError()) is True
+
+    def test_detect_by_error_message(self) -> None:
+        """例外メッセージに insufficient_quota があれば True."""
+        assert _is_insufficient_quota_error(RuntimeError("INSUFFICIENT_QUOTA")) is True
+
+    def test_non_quota_error(self) -> None:
+        """quota 以外は False."""
+        assert _is_insufficient_quota_error(RuntimeError("timeout")) is False

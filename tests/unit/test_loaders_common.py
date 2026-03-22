@@ -86,7 +86,7 @@ def test_odds_from_jv_data_none() -> None:
 def test_odds_from_jv_data_int() -> None:
     """odds_from_jv_data: 整数は ÷10 で倍率に変換する."""
     assert odds_from_jv_data(3521) == 352.1
-    assert odds_from_jv_data(0) == 0.0
+    assert odds_from_jv_data(0) is None
     assert odds_from_jv_data(105) == 10.5
 
 
@@ -148,10 +148,11 @@ def test_odds_from_jv_data_large_value() -> None:
 
 
 def test_odds_from_jv_data_zero() -> None:
-    """odds_from_jv_data: 0 は 0.0 を返す."""
-    assert odds_from_jv_data(0) == 0.0
-    assert odds_from_jv_data("0") == 0.0
-    assert odds_from_jv_data("000") == 0.0
+    """odds_from_jv_data: 0 は未発表を意味するため None を返す."""
+    assert odds_from_jv_data(0) is None
+    assert odds_from_jv_data("0") is None
+    assert odds_from_jv_data("000") is None
+    assert odds_from_jv_data("0000") is None
 
 
 def test_odds_from_jv_data_float_input() -> None:

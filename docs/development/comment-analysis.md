@@ -828,17 +828,20 @@ docker compose run --rm ml-pipeline embed-comments
 
 ### 初回セットアップ（バックフィル）— Batch API
 
-Batch API を使用してコストを 50% に抑える。結果の取得まで最大 24 時間かかるため、時間に余裕を持って実行する。
+Batch API を使用してコストを 50% に抑える。結果の取得まで最大 24 時間かかるため、時間に余裕を持って実行する。  
+また、Batch API の入力 JSONL にはサイズ上限（`gpt-5-nano-2025-08-07` は 200MB）があるため、バックフィルは年単位で分割実行する。
 
 ```bash
-# 10年分の kb_stable_comment から抽出（数分で完了）
-docker compose run --rm ml-pipeline extract-comments --start-date 2016-01-01 --end-date 2026-02-17
+# 2016年分の kb_stable_comment から抽出
+docker compose run --rm ml-pipeline extract-comments --start-date 2016-01-01 --end-date 2016-12-31
 
-# 10年分のコメントを Batch API で一括構造化（約 $43、最大 24 時間）
-docker compose run --rm ml-pipeline analyze-comments --batch --start-date 2016-01-01 --end-date 2026-02-17
+# 2016年分のコメントを Batch API で構造化
+docker compose run --rm ml-pipeline analyze-comments --batch --start-date 2016-01-01 --end-date 2016-12-31
 
-# 10年分のコメントを一括ベクトル化（約 7 時間、NAS 夜間実行）
-docker compose run --rm ml-pipeline embed-comments --start-date 2016-01-01 --end-date 2026-02-17
+# 2016年分のコメントをベクトル化
+docker compose run --rm ml-pipeline embed-comments --start-date 2016-01-01 --end-date 2016-12-31
+
+# 2017年以降も同様に年単位で繰り返す
 ```
 
 ### プロンプト改訂時 — Batch API

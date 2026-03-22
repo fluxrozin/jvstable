@@ -56,6 +56,74 @@ class TestUpsertOddsInsertmanyvalues:
         assert hasattr(call_args, "table") or str(call_args).startswith("INSERT")
 
 
+class TestUpsertOddsCreatedAt:
+    """odds 更新時の created_at 非更新を保証するテスト."""
+
+    def test_insertmanyvalues_does_not_update_created_at(self, odds_mod) -> None:
+        """ON CONFLICT DO UPDATE に created_at を含めないこと."""
+        conn = MagicMock()
+        valid_rows = [
+            {
+                "race_id": "R1",
+                "race_date": date(2025, 6, 15),
+                "odds_type": "win",
+                "horse_number_1": 1,
+                "horse_number_2": None,
+                "horse_number_3": None,
+                "horse_numbers": [1],
+                "odds_value": 3.5,
+                "odds_low": None,
+                "odds_high": None,
+                "popularity": 1,
+                "announcement_time": "06151430",
+                "jv_created_date": None,
+            }
+        ]
+
+        odds_mod._upsert_odds_insertmanyvalues(conn, valid_rows)
+        stmt = conn.execute.call_args[0][0]
+        sql_text = str(stmt).lower()
+
+        assert "do update set" in sql_text
+        assert "created_at =" not in sql_text
+
+    def test_copy_does_not_update_created_at(self, odds_mod) -> None:
+        """COPY 経路の UPSERT SQL でも created_at を更新しないこと."""
+        conn = MagicMock()
+        mock_cursor = MagicMock()
+        mock_cursor.copy_expert = MagicMock()
+        mock_raw_conn = MagicMock()
+        mock_raw_conn.cursor.return_value.__enter__ = MagicMock(
+            return_value=mock_cursor
+        )
+        mock_raw_conn.cursor.return_value.__exit__ = MagicMock(return_value=False)
+        conn.connection.dbapi_connection = mock_raw_conn
+
+        valid_rows = [
+            {
+                "race_id": "R1",
+                "race_date": date(2025, 6, 15),
+                "odds_type": "win",
+                "horse_number_1": 1,
+                "horse_number_2": None,
+                "horse_number_3": None,
+                "horse_numbers": [1],
+                "odds_value": 3.5,
+                "odds_low": None,
+                "odds_high": None,
+                "popularity": 1,
+                "announcement_time": "06151430",
+                "jv_created_date": None,
+            }
+        ]
+
+        odds_mod._upsert_odds_copy(conn, valid_rows)
+        upsert_sql = str(conn.execute.call_args_list[-1][0][0]).lower()
+
+        assert "do update set" in upsert_sql
+        assert "created_at =" not in upsert_sql
+
+
 # =============================================================================
 # _upsert_odds_copy
 # =============================================================================
@@ -295,6 +363,67 @@ class TestUpsertOddsWinHistoryImpl:
 
 
 # =============================================================================
+# _upsert_odds_win_history_insertmanyvalues / _upsert_odds_win_history_copy
+# =============================================================================
+class TestUpsertOddsWinHistoryCreatedAt:
+    """odds_win_history 更新時の created_at 非更新を保証するテスト."""
+
+    def test_insertmanyvalues_does_not_update_created_at(self, odds_mod) -> None:
+        """ON CONFLICT DO UPDATE に created_at を含めないこと."""
+        conn = MagicMock()
+        valid_rows = [
+            {
+                "race_id": "R1",
+                "horse_number": 1,
+                "odds_value": 3.5,
+                "popularity": 1,
+                "data_kbn": "1",
+                "announcement_timestamp": "2025-06-15T14:30:00+09:00",
+                "race_date": date(2025, 6, 15),
+                "jv_created_date": None,
+            }
+        ]
+
+        odds_mod._upsert_odds_win_history_insertmanyvalues(conn, valid_rows)
+        stmt = conn.execute.call_args[0][0]
+        sql_text = str(stmt).lower()
+
+        assert "do update set" in sql_text
+        assert "created_at =" not in sql_text
+
+    def test_copy_does_not_update_created_at(self, odds_mod) -> None:
+        """COPY 経路の UPSERT SQL でも created_at を更新しないこと."""
+        conn = MagicMock()
+        mock_cursor = MagicMock()
+        mock_cursor.copy_expert = MagicMock()
+        mock_raw_conn = MagicMock()
+        mock_raw_conn.cursor.return_value.__enter__ = MagicMock(
+            return_value=mock_cursor
+        )
+        mock_raw_conn.cursor.return_value.__exit__ = MagicMock(return_value=False)
+        conn.connection.dbapi_connection = mock_raw_conn
+
+        valid_rows = [
+            {
+                "race_id": "R1",
+                "horse_number": 1,
+                "odds_value": 3.5,
+                "popularity": 1,
+                "data_kbn": "1",
+                "announcement_timestamp": "2025-06-15T14:30:00+09:00",
+                "race_date": date(2025, 6, 15),
+                "jv_created_date": None,
+            }
+        ]
+
+        odds_mod._upsert_odds_win_history_copy(conn, valid_rows)
+        upsert_sql = str(conn.execute.call_args_list[-1][0][0]).lower()
+
+        assert "do update set" in upsert_sql
+        assert "created_at =" not in upsert_sql
+
+
+# =============================================================================
 # upsert_odds_win_history_batch
 # =============================================================================
 class TestUpsertOddsWinHistoryBatch:
@@ -361,6 +490,62 @@ class TestUpsertPayoutImpl:
         ]
         odds_mod._upsert_payout_impl(conn, rows)
         conn.execute.assert_called_once()
+
+
+class TestUpsertPayoutCreatedAt:
+    """payouts 更新時の created_at 非更新を保証するテスト."""
+
+    def test_insertmanyvalues_does_not_update_created_at(self, odds_mod) -> None:
+        """ON CONFLICT DO UPDATE に created_at を含めないこと."""
+        conn = MagicMock()
+        valid_rows = [
+            {
+                "race_id": "R1",
+                "race_date": date(2025, 6, 15),
+                "payout_type": "win",
+                "horse_numbers": [1],
+                "payout_amount": 350,
+                "popularity": 1,
+                "jv_created_date": None,
+            }
+        ]
+
+        odds_mod._upsert_payout_insertmanyvalues(conn, valid_rows)
+        stmt = conn.execute.call_args[0][0]
+        sql_text = str(stmt).lower()
+
+        assert "do update set" in sql_text
+        assert "created_at =" not in sql_text
+
+    def test_copy_does_not_update_created_at(self, odds_mod) -> None:
+        """COPY 経路の UPSERT SQL でも created_at を更新しないこと."""
+        conn = MagicMock()
+        mock_cursor = MagicMock()
+        mock_cursor.copy_expert = MagicMock()
+        mock_raw_conn = MagicMock()
+        mock_raw_conn.cursor.return_value.__enter__ = MagicMock(
+            return_value=mock_cursor
+        )
+        mock_raw_conn.cursor.return_value.__exit__ = MagicMock(return_value=False)
+        conn.connection.dbapi_connection = mock_raw_conn
+
+        valid_rows = [
+            {
+                "race_id": "R1",
+                "race_date": date(2025, 6, 15),
+                "payout_type": "win",
+                "horse_numbers": [1],
+                "payout_amount": 350,
+                "popularity": 1,
+                "jv_created_date": None,
+            }
+        ]
+
+        odds_mod._upsert_payout_copy(conn, valid_rows)
+        upsert_sql = str(conn.execute.call_args_list[-1][0][0]).lower()
+
+        assert "do update set" in upsert_sql
+        assert "created_at =" not in upsert_sql
 
 
 # =============================================================================

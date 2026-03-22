@@ -10,6 +10,7 @@ from pytest_mock import MockerFixture
 
 
 from jvstable.cli.realtime import (
+    _is_result_reflected,
     _insert_race_event,
     _race_exists_cb,
     _save_snapshot,
@@ -382,3 +383,37 @@ class TestRaceExistsCb:
         exists = _race_exists_cb(conn, race_id)
 
         assert exists is False
+
+
+class TestIsResultReflected:
+    """_is_result_reflected のテスト."""
+
+    def test_true_when_odds_and_final_position_exist(self) -> None:
+        """odds と着順が反映済みなら True を返す."""
+        conn = MagicMock()
+        result = MagicMock()
+        result.fetchone.return_value = (16, 16, 14, 2)
+        conn.execute.return_value = result
+
+        reflected = _is_result_reflected(conn, "202405010511")
+        assert reflected is True
+
+    def test_true_when_all_cancelled(self) -> None:
+        """全頭取消で着順がなくても反映済みと判定する."""
+        conn = MagicMock()
+        result = MagicMock()
+        result.fetchone.return_value = (10, 10, 0, 10)
+        conn.execute.return_value = result
+
+        reflected = _is_result_reflected(conn, "202405010512")
+        assert reflected is True
+
+    def test_false_when_final_not_reflected(self) -> None:
+        """odds はあっても着順未反映なら False を返す."""
+        conn = MagicMock()
+        result = MagicMock()
+        result.fetchone.return_value = (16, 16, 0, 1)
+        conn.execute.return_value = result
+
+        reflected = _is_result_reflected(conn, "202405010513")
+        assert reflected is False

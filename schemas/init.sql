@@ -751,6 +751,105 @@ CREATE TABLE IF NOT EXISTS error_logs (
     resolution_note TEXT
 );
 
+-- 4.7.1 v_error_log_issue_summary（error_logs 集約ビュー）
+-- 同一の論理課題（process_name + error_type + source_table + source_record_id + severity_level）を集約し、
+-- 発生回数・初回/最終発生時刻・最新メッセージを参照できるようにする。
+CREATE OR REPLACE VIEW v_error_log_issue_summary AS
+WITH grouped AS (
+    SELECT
+        process_name,
+        error_type,
+        severity_level,
+        COALESCE(source_table, '') AS source_table_key,
+        COALESCE(source_record_id, '') AS source_record_id_key,
+        COUNT(*) AS occurrence_count,
+        MIN(occurred_at) AS first_occurred_at,
+        MAX(occurred_at) AS last_occurred_at,
+        COUNT(*) FILTER (WHERE resolved_at IS NULL) AS unresolved_count
+    FROM error_logs
+    GROUP BY
+        process_name,
+        error_type,
+        severity_level,
+        COALESCE(source_table, ''),
+        COALESCE(source_record_id, '')
+),
+latest AS (
+    SELECT
+        process_name,
+        error_type,
+        severity_level,
+        COALESCE(source_table, '') AS source_table_key,
+        COALESCE(source_record_id, '') AS source_record_id_key,
+        error_message AS latest_error_message,
+        error_data AS latest_error_data
+    FROM (
+        SELECT
+            process_name,
+            error_type,
+            severity_level,
+            source_table,
+            source_record_id,
+            error_message,
+            error_data,
+            ROW_NUMBER() OVER (
+                PARTITION BY
+                    process_name,
+                    error_type,
+                    severity_level,
+                    COALESCE(source_table, ''),
+                    COALESCE(source_record_id, '')
+                ORDER BY occurred_at DESC, id DESC
+            ) AS rn
+        FROM error_logs
+    ) ranked
+    WHERE rn = 1
+)
+SELECT
+    g.process_name,
+    g.error_type,
+    g.severity_level,
+    NULLIF(g.source_table_key, '') AS source_table,
+    NULLIF(g.source_record_id_key, '') AS source_record_id,
+    g.occurrence_count,
+    g.first_occurred_at,
+    g.last_occurred_at,
+    g.unresolved_count,
+    l.latest_error_message,
+    l.latest_error_data
+FROM grouped g
+JOIN latest l
+  ON l.process_name = g.process_name
+ AND l.error_type = g.error_type
+ AND l.severity_level = g.severity_level
+ AND l.source_table_key = g.source_table_key
+ AND l.source_record_id_key = g.source_record_id_key;
+
+-- 4.7.2 prune_error_logs（保持期間ポリシー）
+-- retention_days より古い行を削除する。既定では unresolved は保持する。
+CREATE OR REPLACE FUNCTION prune_error_logs(
+    retention_days INTEGER DEFAULT 90,
+    include_unresolved BOOLEAN DEFAULT FALSE
+)
+RETURNS INTEGER
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    deleted_count INTEGER;
+BEGIN
+    IF retention_days < 1 THEN
+        RAISE EXCEPTION 'retention_days must be >= 1';
+    END IF;
+
+    DELETE FROM error_logs
+    WHERE occurred_at < CURRENT_TIMESTAMP - make_interval(days => retention_days)
+      AND (include_unresolved OR resolved_at IS NOT NULL);
+
+    GET DIAGNOSTICS deleted_count = ROW_COUNT;
+    RETURN deleted_count;
+END;
+$$;
+
 -- 4.8 audit_logs（データ監査ログ）
 CREATE TABLE IF NOT EXISTS audit_logs (
     id BIGSERIAL PRIMARY KEY,

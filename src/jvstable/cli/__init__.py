@@ -18,7 +18,7 @@ from jvstable.orchestration.check_stubs import (
 )
 
 from .analyze_comments import analyze_comments
-from .audit import check_integrity_cmd, link_postponed_cmd
+from .audit import check_integrity_cmd, link_postponed_cmd, prune_error_logs_cmd
 from .check_stubs import check_stubs_cmd
 from .embed_comments import embed_comments
 from .extract_comments import extract_comments
@@ -67,6 +67,7 @@ __all__ = [
     "check_stubs_cmd",
     "check_integrity_cmd",
     "link_postponed_cmd",
+    "prune_error_logs_cmd",
     # テスト互換性のための再エクスポート
     "create_engine_from_env",
     "init_database_schema",
@@ -433,6 +434,34 @@ def main() -> None:
     link_parser.set_defaults(
         func=lambda args: link_postponed_cmd(
             log_file=getattr(args, "log_file", None),
+        ),
+    )
+
+    # prune-error-logsコマンド
+    prune_error_logs_parser = subparsers.add_parser(
+        "prune-error-logs",
+        help="error_logs の保持期間ポリシーを適用し、古い行を削除する（既定: 解決済みのみ・90日保持）",
+    )
+    prune_error_logs_parser.add_argument(
+        "--retention-days",
+        type=int,
+        default=90,
+        help="保持日数（n 日より古い行を削除、既定: 90）",
+    )
+    prune_error_logs_parser.add_argument(
+        "--include-unresolved",
+        action="store_true",
+        help="未解決行も削除対象に含める（通常は推奨しない）",
+    )
+    prune_error_logs_parser.add_argument(
+        "--log-file",
+        help="ログ出力先ファイルパス",
+    )
+    prune_error_logs_parser.set_defaults(
+        func=lambda args: prune_error_logs_cmd(
+            log_file=getattr(args, "log_file", None),
+            retention_days=getattr(args, "retention_days", 90),
+            include_unresolved=getattr(args, "include_unresolved", False),
         ),
     )
 

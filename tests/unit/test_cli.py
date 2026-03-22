@@ -743,6 +743,43 @@ def test_check_integrity_cmd_invalid_date_exits(
     assert "日付の形式が不正" in out
 
 
+def test_prune_error_logs_cmd_default(
+    capsys: pytest.CaptureFixture[str], mocker: MockerFixture
+) -> None:
+    """prune-error-logs: 既定パラメータで保持期間クリーンアップを実行する."""
+    mock_engine = mocker.patch("jvstable.cli.audit.create_engine_from_env")
+    mock_conn = MagicMock()
+    mock_scalar = MagicMock()
+    mock_scalar.scalar_one.return_value = 12
+    mock_conn.execute.return_value = mock_scalar
+
+    mock_begin_cm = MagicMock()
+    mock_begin_cm.__enter__.return_value = mock_conn
+    mock_begin_cm.__exit__.return_value = None
+
+    mock_engine_obj = MagicMock()
+    mock_engine_obj.begin.return_value = mock_begin_cm
+    mock_engine.return_value = mock_engine_obj
+
+    cli.prune_error_logs_cmd()
+
+    out, _ = capsys.readouterr()
+    assert "削除件数: 12 件" in out
+    params = mock_conn.execute.call_args[0][1]
+    assert params["retention_days"] == 90
+    assert params["include_unresolved"] is False
+
+
+def test_prune_error_logs_cmd_invalid_retention_exits(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """prune-error-logs: retention_days が 1 未満なら SystemExit(1)."""
+    with pytest.raises(SystemExit, match="1"):
+        cli.prune_error_logs_cmd(retention_days=0)
+    out, _ = capsys.readouterr()
+    assert "--retention-days は 1 以上" in out
+
+
 # --- refresh-derived コマンドのテスト ---
 
 

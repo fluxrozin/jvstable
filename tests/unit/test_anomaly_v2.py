@@ -136,13 +136,15 @@ class TestComputeOddsFeatures:
         assert "snapshots" in features
 
     def test_single_point_returns_data_points_only(self) -> None:
-        """データ点が1つの場合は data_points のみ返す."""
+        """データ点が1つでも snapshots を含む基本情報を返す."""
         start = datetime(2024, 5, 1, 15, 40)
         series = self._make_series(start, [-60], [10.0])
         features = _compute_odds_features(series, start)
         assert features["data_points"] == 1
         assert "change_rate_60_30" not in features
-        assert "snapshots" not in features
+        assert "snapshots" in features
+        assert features["snapshots"]["t1"] == 10.0
+        assert features["snapshots"]["t5"] == 10.0
 
     def test_change_rate_60_30_drop(self) -> None:
         """change_rate_60_30: T5→T6 で急落を検出する."""

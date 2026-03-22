@@ -13,7 +13,7 @@ def with_retry(
     fn: Callable[[], T],
     *,
     should_retry: Callable[[T], bool],
-    delays: tuple[float, ...] = (1.0, 2.0, 4.0, 8.0, 16.0, 32.0),
+    delays: tuple[float, ...] = (1.0, 2.0, 4.0),
 ) -> T:
     """
     一時エラー時に待機してから再試行する.
@@ -24,7 +24,7 @@ def with_retry(
     Args:
         fn: 引数なしで実行する呼び出し可能オブジェクト
         should_retry: 戻り値を受け取り、リトライすべきなら True を返す
-        delays: 各試行失敗後の待機秒数（デフォルト: 1s, 2s, 4s, 8s, 16s, 32s）
+        delays: 各試行失敗後の待機秒数（デフォルト: 1s, 2s, 4s）
 
     Returns:
         fn の戻り値（should_retry が False になった時点の結果）
