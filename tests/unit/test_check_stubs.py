@@ -36,12 +36,14 @@ def mock_engine():
 class TestRunCheckStubs:
     """run_check_stubs のテスト."""
 
-    def test_no_stubs_found(self, check_stubs_mod, mock_engine) -> None:
+    def test_no_stubs_found(
+        self, check_stubs_mod, mock_engine, mocker: MockerFixture
+    ) -> None:
         """ゴーストレコードが見つからない場合."""
         engine, mock_conn = mock_engine
-        # すべてのクエリが空の結果を返す
         mock_conn.execute.return_value.fetchall.return_value = []
 
+        mock_resolve = mocker.patch.object(check_stubs_mod, "_resolve_stubs_if_exists")
         result = check_stubs_mod.run_check_stubs(engine)
 
         assert result == {
@@ -51,15 +53,14 @@ class TestRunCheckStubs:
             "owners": [],
             "breeders": [],
         }
-        # 5つのテーブルに対してクエリが実行される
         assert mock_conn.execute.call_count == 5
+        assert mock_resolve.call_count == 5
 
     def test_stubs_found(
         self, check_stubs_mod, mock_engine, mocker: MockerFixture
     ) -> None:
         """ゴーストレコードが見つかった場合."""
         engine, mock_conn = mock_engine
-        # horses テーブルに1件、jockeys テーブルに2件のゴーストレコード
         mock_conn.execute.return_value.fetchall.side_effect = [
             [("H001", date(2025, 1, 1))],  # horses
             [("J001", date(2025, 1, 2)), ("J002", date(2025, 1, 3))],  # jockeys
@@ -68,58 +69,62 @@ class TestRunCheckStubs:
             [],  # breeders
         ]
 
-        mock_log_error = mocker.patch.object(check_stubs_mod, "log_etl_error")
+        mock_upsert = mocker.patch.object(check_stubs_mod, "upsert_etl_error")
+        mock_resolve = mocker.patch.object(check_stubs_mod, "_resolve_stubs_if_exists")
         result = check_stubs_mod.run_check_stubs(engine)
 
         assert len(result["horses"]) == 1
         assert result["horses"][0]["horse_cd"] == "H001"
         assert len(result["jockeys"]) == 2
         assert result["jockeys"][0]["jockey_cd"] == "J001"
-        # ゴーストレコードが見つかったテーブルに対してエラーログが記録される
-        assert mock_log_error.call_count == 2
+        assert mock_upsert.call_count == 2
+        assert mock_resolve.call_count == 3
 
     def test_all_tables_have_stubs(
         self, check_stubs_mod, mock_engine, mocker: MockerFixture
     ) -> None:
         """すべてのテーブルにゴーストレコードがある場合."""
         engine, mock_conn = mock_engine
-        # すべてのテーブルに1件ずつゴーストレコード
         mock_conn.execute.return_value.fetchall.return_value = [
             ("CODE001", date(2025, 1, 1))
         ]
 
-        mock_log_error = mocker.patch.object(check_stubs_mod, "log_etl_error")
+        mock_upsert = mocker.patch.object(check_stubs_mod, "upsert_etl_error")
+        mock_resolve = mocker.patch.object(check_stubs_mod, "_resolve_stubs_if_exists")
         result = check_stubs_mod.run_check_stubs(engine)
 
-        # すべてのテーブルにレコードがある
         for table_name in ["horses", "jockeys", "trainers", "owners", "breeders"]:
             assert len(result[table_name]) == 1
-        # 5つのテーブルすべてに対してエラーログが記録される
-        assert mock_log_error.call_count == 5
+        assert mock_upsert.call_count == 5
+        assert mock_resolve.call_count == 0
 
-    def test_threshold_date(self, check_stubs_mod, mock_engine) -> None:
+    def test_threshold_date(
+        self, check_stubs_mod, mock_engine, mocker: MockerFixture
+    ) -> None:
         """閾値日付が正しく使用される."""
         engine, mock_conn = mock_engine
         threshold = date.today() - timedelta(days=7)
         mock_conn.execute.return_value.fetchall.return_value = []
 
+        mocker.patch.object(check_stubs_mod, "_resolve_stubs_if_exists")
         check_stubs_mod.run_check_stubs(engine)
 
-        # 閾値日付がパラメータとして渡される
         calls = mock_conn.execute.call_args_list
+        threshold_found = False
         for call in calls:
-            # call は (args, kwargs) のタプル
-            # text() の呼び出しでは位置引数として (text(...), {"threshold": ...}) が渡される
             args, kwargs = call
-            if len(args) > 1 and isinstance(args[1], dict):
+            if len(args) > 1 and isinstance(args[1], dict) and "threshold" in args[1]:
                 assert args[1]["threshold"] == threshold.isoformat()
+                threshold_found = True
             elif "threshold" in kwargs:
                 assert kwargs["threshold"] == threshold.isoformat()
+                threshold_found = True
+        assert threshold_found, "閾値パラメータが見つからない"
 
     def test_error_logging(
         self, check_stubs_mod, mock_engine, mocker: MockerFixture
     ) -> None:
-        """エラーログが正しく記録される."""
+        """エラーログが upsert_etl_error で記録される."""
         engine, mock_conn = mock_engine
         mock_conn.execute.return_value.fetchall.side_effect = [
             [("H001", date(2025, 1, 1))],  # horses
@@ -129,12 +134,12 @@ class TestRunCheckStubs:
             [],  # breeders
         ]
 
-        mock_log_error = mocker.patch.object(check_stubs_mod, "log_etl_error")
+        mock_upsert = mocker.patch.object(check_stubs_mod, "upsert_etl_error")
+        mocker.patch.object(check_stubs_mod, "_resolve_stubs_if_exists")
         check_stubs_mod.run_check_stubs(engine)
 
-        # horses テーブルに対してエラーログが記録される
-        mock_log_error.assert_called_once()
-        call_args = mock_log_error.call_args
+        mock_upsert.assert_called_once()
+        call_args = mock_upsert.call_args
         assert call_args[1]["process_name"] == "run_check_stubs"
         assert call_args[1]["error_type"] == "StaleStubRecord"
         assert call_args[1]["source_table"] == "horses"

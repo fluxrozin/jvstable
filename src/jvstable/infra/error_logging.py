@@ -96,6 +96,102 @@ def log_etl_error(
         )
 
 
+def upsert_etl_error(
+    conn: Optional[Connection],
+    *,
+    process_name: str,
+    error_type: str,
+    error_message: str,
+    severity_level: str = "WARNING",
+    source_table: Optional[str] = None,
+    error_data: Optional[dict[str, Any]] = None,
+) -> None:
+    """同一キーの未解決行があれば UPDATE、なければ INSERT する.
+
+    定期実行される監査コマンド（check-integrity / check-stubs）向け。
+    同じ問題が毎日記録されてテーブルが肥大化するのを防ぐ。
+
+    重複排除キー: (process_name, error_type, source_table) かつ resolved_at IS NULL。
+    既存行が見つかった場合は error_message / error_data / occurred_at を最新に更新する。
+
+    Args:
+        conn: DB 接続。None の場合は logger のみに出力する。
+        process_name: エラー発生元の関数・モジュール名
+        error_type: エラー種別
+        error_message: 人が読めるエラーメッセージ
+        severity_level: "INFO", "WARNING", "ERROR" のいずれか
+        source_table: 関連テーブル名
+        error_data: 追加コンテキスト（JSONB として格納）
+    """
+    if conn is None:
+        _fallback_log(
+            process_name,
+            error_type,
+            error_message,
+            severity_level,
+            source_table,
+            None,
+            error_data,
+        )
+        return
+
+    error_data_json = json.dumps(error_data, ensure_ascii=False) if error_data else None
+
+    try:
+        updated = conn.execute(
+            text("""
+                UPDATE error_logs
+                SET error_message  = :error_message,
+                    error_data     = :error_data,
+                    severity_level = :severity_level,
+                    occurred_at    = CURRENT_TIMESTAMP
+                WHERE process_name = :process_name
+                  AND error_type   = :error_type
+                  AND COALESCE(source_table, '') = COALESCE(:source_table, '')
+                  AND resolved_at IS NULL
+            """),
+            {
+                "process_name": process_name,
+                "error_type": error_type,
+                "error_message": error_message,
+                "severity_level": severity_level,
+                "source_table": source_table,
+                "error_data": error_data_json,
+            },
+        ).rowcount
+
+        if not updated:
+            conn.execute(
+                text("""
+                    INSERT INTO error_logs
+                        (process_name, error_type, severity_level,
+                         error_message, source_table, error_data)
+                    VALUES
+                        (:process_name, :error_type, :severity_level,
+                         :error_message, :source_table, :error_data)
+                """),
+                {
+                    "process_name": process_name,
+                    "error_type": error_type,
+                    "severity_level": severity_level,
+                    "error_message": error_message,
+                    "source_table": source_table,
+                    "error_data": error_data_json,
+                },
+            )
+    except Exception:
+        logger.debug("error_logs への upsert に失敗: %s", traceback.format_exc())
+        _fallback_log(
+            process_name,
+            error_type,
+            error_message,
+            severity_level,
+            source_table,
+            None,
+            error_data,
+        )
+
+
 def log_etl_error_batch(
     conn: Optional[Connection],
     *,

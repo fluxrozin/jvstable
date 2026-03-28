@@ -5,7 +5,11 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 from pytest_mock import MockerFixture
 
-from jvstable.infra.error_logging import log_etl_error, log_etl_error_batch
+from jvstable.infra.error_logging import (
+    log_etl_error,
+    log_etl_error_batch,
+    upsert_etl_error,
+)
 
 
 def test_log_etl_error_inserts_into_db() -> None:
@@ -171,3 +175,83 @@ def test_build_race_context_logs_validation_failure(mocker: MockerFixture) -> No
     mock_log.assert_called()
     kwargs = mock_log.call_args
     assert kwargs[1]["error_type"] == "ValidationFailure"
+
+
+# --- upsert_etl_error ---
+
+
+class TestUpsertEtlError:
+    """upsert_etl_error のテスト."""
+
+    def test_inserts_when_no_existing_row(self) -> None:
+        """未解決行が存在しない場合は INSERT する."""
+        conn = MagicMock()
+        # UPDATE の rowcount = 0（既存行なし）
+        conn.execute.return_value.rowcount = 0
+
+        upsert_etl_error(
+            conn,
+            process_name="check_integrity",
+            error_type="RaceDateMismatch",
+            error_message="テスト: 3 件",
+            source_table="race_entries",
+        )
+
+        assert conn.execute.call_count == 2  # UPDATE + INSERT
+
+    def test_updates_when_existing_row(self) -> None:
+        """未解決行が存在する場合は UPDATE のみ行う."""
+        conn = MagicMock()
+        # UPDATE の rowcount = 1（既存行あり）
+        conn.execute.return_value.rowcount = 1
+
+        upsert_etl_error(
+            conn,
+            process_name="check_integrity",
+            error_type="RaceDateMismatch",
+            error_message="テスト: 5 件",
+            source_table="race_entries",
+        )
+
+        assert conn.execute.call_count == 1  # UPDATE のみ
+
+    def test_conn_none_falls_back_to_logger(self, mocker: MockerFixture) -> None:
+        """conn が None のとき logger にフォールバックする."""
+        mock_logger = mocker.patch("jvstable.infra.error_logging.logger")
+        upsert_etl_error(
+            None,
+            process_name="test",
+            error_type="TestError",
+            error_message="フォールバック",
+        )
+        mock_logger.warning.assert_called_once()
+
+    def test_db_failure_falls_back_to_logger(self, mocker: MockerFixture) -> None:
+        """DB 操作が例外を投げても logger にフォールバックし、例外を伝播しない."""
+        conn = MagicMock()
+        conn.execute.side_effect = Exception("DB error")
+        mock_logger = mocker.patch("jvstable.infra.error_logging.logger")
+        upsert_etl_error(
+            conn,
+            process_name="test",
+            error_type="TestError",
+            error_message="DB失敗時",
+        )
+        mock_logger.warning.assert_called()
+
+    def test_error_data_serialized_as_json(self) -> None:
+        """error_data が JSON 文字列としてシリアライズされる."""
+        conn = MagicMock()
+        conn.execute.return_value.rowcount = 0
+
+        upsert_etl_error(
+            conn,
+            process_name="test",
+            error_type="TestError",
+            error_message="テスト",
+            error_data={"sample": [{"race_id": "R1"}]},
+        )
+
+        # INSERT の呼び出し（2回目）のパラメータを確認
+        insert_params = conn.execute.call_args_list[1][0][1]
+        assert '"race_id": "R1"' in insert_params["error_data"]

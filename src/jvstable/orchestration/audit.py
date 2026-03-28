@@ -26,7 +26,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-from jvstable.infra.error_logging import log_etl_error
+from jvstable.infra.error_logging import upsert_etl_error
 
 logger = logging.getLogger(__name__)
 
@@ -578,37 +578,63 @@ def _log_integrity_errors(
     conn: Any,
     checks: list[dict[str, Any]],
 ) -> None:
-    """不整合を error_logs テーブルに記録する."""
+    """不整合を error_logs テーブルに記録する.
+
+    同一キーの未解決行が既に存在する場合は UPDATE で最新化し、
+    毎日の実行で同じ警告が蓄積されるのを防ぐ。
+    検出件数が 0 になった（解消された）チェックは resolved_at を設定する。
+    """
+    error_type_map: dict[str, str] = {
+        "race_date_mismatches": "RaceDateMismatch",
+        "duplicate_entries": "DuplicateRaceEntry",
+        "redundant_field_mismatches": "RedundantFieldMismatch",
+        "odds_race_date_mismatches": "OddsRaceDateMismatch",
+        "races_without_entries": "RacesWithoutEntries",
+        "post_data_missing": "PostDataMissing",
+        "state_conflicts": "StateConflict",
+        "orphaned_records": "OrphanedRecord",
+        "unlinked_postponed": "UnlinkedPostponed",
+    }
+
     for check in checks:
+        error_type = error_type_map.get(check["key"], check["key"])
+        source_table = _source_table(check["key"])
+
         if check["count"] == 0:
+            _resolve_if_exists(conn, error_type, source_table)
             continue
 
         severity = "ERROR" if check["level"] == "error" else "WARNING"
-        # エラーデータ: 先頭50件の要約
         sample = check["details"][:50]
 
-        # キーごとの error_type を決定
-        error_type_map: dict[str, str] = {
-            "race_date_mismatches": "RaceDateMismatch",
-            "duplicate_entries": "DuplicateRaceEntry",
-            "redundant_field_mismatches": "RedundantFieldMismatch",
-            "odds_race_date_mismatches": "OddsRaceDateMismatch",
-            "races_without_entries": "RacesWithoutEntries",
-            "post_data_missing": "PostDataMissing",
-            "state_conflicts": "StateConflict",
-            "orphaned_records": "OrphanedRecord",
-        }
-        error_type = error_type_map.get(check["key"], check["key"])
-
-        log_etl_error(
+        upsert_etl_error(
             conn,
             process_name="check_integrity",
             error_type=error_type,
             error_message=f"{check['label']}: {check['count']} 件",
             severity_level=severity,
-            source_table=_source_table(check["key"]),
+            source_table=source_table,
             error_data={"sample": sample},
         )
+
+
+def _resolve_if_exists(conn: Any, error_type: str, source_table: str) -> None:
+    """検出件数が 0 になったチェックの未解決行を自動解決する."""
+    try:
+        conn.execute(
+            text("""
+                UPDATE error_logs
+                SET resolved_at    = CURRENT_TIMESTAMP,
+                    resolution_note = '自動解決（check-integrity で検出件数 0）'
+                WHERE process_name = 'check_integrity'
+                  AND error_type   = :error_type
+                  AND COALESCE(source_table, '') = COALESCE(:source_table, '')
+                  AND resolved_at IS NULL
+            """),
+            {"error_type": error_type, "source_table": source_table},
+        )
+    except Exception:
+        logger.debug("error_logs の自動解決に失敗", exc_info=True)
 
 
 def _source_table(key: str) -> str:
@@ -622,6 +648,7 @@ def _source_table(key: str) -> str:
         "post_data_missing": "races",
         "state_conflicts": "race_entries",
         "orphaned_records": "race_events",
+        "unlinked_postponed": "races",
     }
     return table_map.get(key, "unknown")
 

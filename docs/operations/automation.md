@@ -15,7 +15,7 @@ JVStable の起動方式と、Windows サービス + タスクスケジューラ
 | JVStable-Realtime     | タスクスケジューラ       | 毎日 8:00  | リアルタイム速報取得（プロセス内ポーリング） |
 | JVStable-RealtimeOnce | タスクスケジューラ       | 毎日 20:00 | 速報データ一括取得（取得漏れ補完）           |
 | JVStable-Night        | タスクスケジューラ       | 毎日 20:30 | 確定データ取得                               |
-| JVStable-Audit        | タスクスケジューラ       | 毎日 21:30 | 整合性チェック + 残留ゴースト検知            |
+| JVStable-Audit        | タスクスケジューラ       | 毎日 21:30 | 整合性チェック + 残留ゴースト検知 + ログ整理 |
 | scraper（日次）       | NAS タスクスケジューラ   | 毎日 21:40 | ±3 日の全レースを強制上書きで補完            |
 | extract-comments      | NAS タスクスケジューラ   | 毎日 22:10 | コメント抽出（正規表現）                     |
 | analyze-comments      | NAS タスクスケジューラ   | 毎日 22:20 | コメント構造化（LLM）                        |
@@ -103,13 +103,13 @@ nssm remove jvstable-admin-ui confirm
 
 `installer/install.ps1` で以下のタスクが一括登録される。
 
-| タスク名              | 実行時刻   | 制限時間 | 再試行        | コマンド                                                                                                                             |
-| --------------------- | ---------- | -------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| JVStable-Morning      | 毎日 7:00  | 1 時間   | —             | `uv run jvstable load-data --log-file logs/morning.log`                                                                              |
-| JVStable-Realtime     | 毎日 8:00  | 12 時間  | 5 分間隔×3 回 | `uv run jvstable realtime`                                                                                                           |
-| JVStable-RealtimeOnce | 毎日 20:00 | 20 分    | —             | `uv run jvstable realtime --once --log-file logs/real-time-once.log`                                                                 |
-| JVStable-Night        | 毎日 20:30 | 1 時間   | —             | `uv run jvstable load-data --log-file logs/night.log`                                                                                |
-| JVStable-Audit        | 毎日 21:30 | 10 分    | —             | `uv run jvstable check-integrity --log-file logs/audit.log && uv run jvstable check-stubs --log-file logs/audit.log`（cmd.exe 経由） |
+| タスク名              | 実行時刻   | 制限時間 | 再試行        | コマンド                                                                                                                        |
+| --------------------- | ---------- | -------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| JVStable-Morning      | 毎日 7:00  | 1 時間   | —             | `uv run jvstable load-data --log-file logs/morning.log`                                                                         |
+| JVStable-Realtime     | 毎日 8:00  | 12 時間  | 5 分間隔×3 回 | `uv run jvstable realtime`                                                                                                      |
+| JVStable-RealtimeOnce | 毎日 20:00 | 20 分    | —             | `uv run jvstable realtime --once --log-file logs/real-time-once.log`                                                            |
+| JVStable-Night        | 毎日 20:30 | 1 時間   | —             | `uv run jvstable load-data --log-file logs/night.log`                                                                           |
+| JVStable-Audit        | 毎日 21:30 | 10 分    | —             | `uv run jvstable check-integrity ... && uv run jvstable check-stubs ... & uv run jvstable prune-error-logs ...`（cmd.exe 経由） |
 
 ### 3.2 各タスクの役割
 
@@ -127,7 +127,7 @@ nssm remove jvstable-admin-ui confirm
 
 **JVStable-Night**: 20:30 に確定データを取得する。`COALESCE` 保護により RealtimeOnce が書き込んだデータを消すことはない。
 
-**JVStable-Audit**: `check-integrity` と `check-stubs` を `&&` で連結実行する。`check-integrity` が不整合を検出して終了コード 1 を返した場合、`check-stubs` はスキップされる。
+**JVStable-Audit**: `check-integrity` と `check-stubs` を `&&` で連結実行する。`check-integrity` が不整合を検出して終了コード 1 を返した場合、`check-stubs` はスキップされる。`prune-error-logs` は `&`（無条件）で連結されるため、前段の結果に関わらず常に実行され、90 日より古い解決済みログを自動削除する。各チェックコマンドは error_logs への記録時に重複排除（Upsert）を行うため、毎日実行しても同じ警告が蓄積されることはない。
 
 ### 3.3 共通設定
 

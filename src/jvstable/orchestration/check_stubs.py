@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import date, timedelta
 from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-from jvstable.infra.error_logging import log_etl_error
+from jvstable.infra.error_logging import upsert_etl_error
+
+logger = logging.getLogger(__name__)
 
 # 7 日以上経過しても is_stub=TRUE のままのレコードを「残留ゴースト」とする
 _STUB_DAYS_THRESHOLD = 7
@@ -101,12 +104,11 @@ def run_check_stubs(engine: Engine) -> dict[str, list[dict[str, Any]]]:
             {"breeder_cd": r[0], "created_at": str(r[1]) if r[1] else None} for r in row
         ]
 
-        # 残留ゴーストが検出された場合 error_logs に記録する
         for table_name, records in result.items():
             if records:
                 key_col = next((k for k in records[0] if k != "created_at"), "unknown")
                 record_ids = [str(r.get(key_col, "")) for r in records]
-                log_etl_error(
+                upsert_etl_error(
                     conn,
                     process_name="run_check_stubs",
                     error_type="StaleStubRecord",
@@ -118,8 +120,29 @@ def run_check_stubs(engine: Engine) -> dict[str, list[dict[str, Any]]]:
                     source_table=table_name,
                     error_data={"record_ids": record_ids[:50]},
                 )
+            else:
+                _resolve_stubs_if_exists(conn, table_name)
 
     return result
+
+
+def _resolve_stubs_if_exists(conn: Any, table_name: str) -> None:
+    """残留ゴーストが解消されたテーブルの未解決行を自動解決する."""
+    try:
+        conn.execute(
+            text("""
+                UPDATE error_logs
+                SET resolved_at    = CURRENT_TIMESTAMP,
+                    resolution_note = '自動解決（check-stubs で検出件数 0）'
+                WHERE process_name = 'run_check_stubs'
+                  AND error_type   = 'StaleStubRecord'
+                  AND COALESCE(source_table, '') = :source_table
+                  AND resolved_at IS NULL
+            """),
+            {"source_table": table_name},
+        )
+    except Exception:
+        logger.debug("error_logs の自動解決に失敗（%s）", table_name, exc_info=True)
 
 
 def format_check_stubs_output(data: dict[str, list[dict[str, Any]]]) -> str:

@@ -56,7 +56,8 @@ def _run_with_overrides(
         return overrides.get(key, [])
 
     mocker.patch(f"{_PATCH_BASE}._safe_run", side_effect=mock_safe_run)
-    mocker.patch(f"{_PATCH_BASE}.log_etl_error")
+    mocker.patch(f"{_PATCH_BASE}.upsert_etl_error")
+    mocker.patch(f"{_PATCH_BASE}._resolve_if_exists")
     engine = _mock_engine()
     # count_summary 用のモック
     conn = engine.connect.return_value.__enter__.return_value
@@ -358,14 +359,13 @@ class TestErrorLogging:
     """error_logs への記録テスト."""
 
     def test_logs_errors(self, mocker: MockerFixture) -> None:
-        """エラーレベルの不整合が error_logs に記録される."""
+        """エラーレベルの不整合が upsert_etl_error で記録される."""
         mismatch = {
             "race_id": "R1",
             "entries_date": "2022-01-01",
             "races_date": "2022-01-02",
             "count": 1,
         }
-        # 直接 _log_integrity_errors を呼び出してテスト
         from jvstable.orchestration.audit import _log_integrity_errors
 
         conn = MagicMock()
@@ -378,11 +378,12 @@ class TestErrorLogging:
                 "details": [mismatch],
             }
         ]
-        mock_log = mocker.patch(f"{_PATCH_BASE}.log_etl_error")
+        mock_upsert = mocker.patch(f"{_PATCH_BASE}.upsert_etl_error")
+        mocker.patch(f"{_PATCH_BASE}._resolve_if_exists")
         _log_integrity_errors(conn, checks)
 
-        mock_log.assert_called_once()
-        kwargs = mock_log.call_args.kwargs
+        mock_upsert.assert_called_once()
+        kwargs = mock_upsert.call_args.kwargs
         assert kwargs["error_type"] == "RaceDateMismatch"
         assert kwargs["severity_level"] == "ERROR"
 
@@ -400,15 +401,16 @@ class TestErrorLogging:
                 "details": [{"race_id": "R1"}],
             }
         ]
-        mock_log = mocker.patch(f"{_PATCH_BASE}.log_etl_error")
+        mock_upsert = mocker.patch(f"{_PATCH_BASE}.upsert_etl_error")
+        mocker.patch(f"{_PATCH_BASE}._resolve_if_exists")
         _log_integrity_errors(conn, checks)
 
-        kwargs = mock_log.call_args.kwargs
+        kwargs = mock_upsert.call_args.kwargs
         assert kwargs["severity_level"] == "WARNING"
         assert kwargs["error_type"] == "RacesWithoutEntries"
 
     def test_no_logs_when_ok(self, mocker: MockerFixture) -> None:
-        """不整合なしの場合は error_logs に記録しない."""
+        """不整合なしの場合は upsert_etl_error を呼ばず、自動解決を試みる."""
         from jvstable.orchestration.audit import _log_integrity_errors
 
         conn = MagicMock()
@@ -421,10 +423,12 @@ class TestErrorLogging:
                 "details": [],
             }
         ]
-        mock_log = mocker.patch(f"{_PATCH_BASE}.log_etl_error")
+        mock_upsert = mocker.patch(f"{_PATCH_BASE}.upsert_etl_error")
+        mock_resolve = mocker.patch(f"{_PATCH_BASE}._resolve_if_exists")
         _log_integrity_errors(conn, checks)
 
-        mock_log.assert_not_called()
+        mock_upsert.assert_not_called()
+        mock_resolve.assert_called_once()
 
 
 # ---------------------------------------------------------------------------

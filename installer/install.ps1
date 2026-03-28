@@ -369,8 +369,9 @@ if ($existingTask) {
 
 if ($doRegisterAudit) {
     # check-integrity && check-stubs を連結実行（check-integrity 失敗時は check-stubs をスキップ）
+    # prune-error-logs は常に実行（& で連結）し、古い error_logs を定期削除する
     $AuditLog = Join-Path $ProjectRoot "logs\audit.log"
-    $auditCmd = "`"$UvExe`" run jvstable check-integrity --log-file `"$AuditLog`" && `"$UvExe`" run jvstable check-stubs --log-file `"$AuditLog`""
+    $auditCmd = "`"$UvExe`" run jvstable check-integrity --log-file `"$AuditLog`" && `"$UvExe`" run jvstable check-stubs --log-file `"$AuditLog`" & `"$UvExe`" run jvstable prune-error-logs --log-file `"$AuditLog`""
 
     $action = New-ScheduledTaskAction `
         -Execute "cmd.exe" `
