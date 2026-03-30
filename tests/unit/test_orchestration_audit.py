@@ -15,6 +15,7 @@ from jvstable.orchestration.audit import (
     _check_race_date_mismatches,
     _check_races_without_entries,
     _check_redundant_field_mismatches,
+    _check_stale_data_division,
     _check_state_conflicts,
     check_integrity,
     format_integrity_output,
@@ -153,9 +154,9 @@ class TestCheckIntegrityLevels:
         assert result["all_ok"] is False
 
     def test_checks_list_has_all_items(self, mocker: MockerFixture) -> None:
-        """checks リストに全チェック（9項目）が含まれる."""
+        """checks リストに全チェック（10項目）が含まれる."""
         result = _run_with_overrides(mocker)
-        assert len(result["checks"]) == 9
+        assert len(result["checks"]) == 10
         keys = {c["key"] for c in result["checks"]}
         assert "race_date_mismatches" in keys
         assert "duplicate_entries" in keys
@@ -163,8 +164,10 @@ class TestCheckIntegrityLevels:
         assert "odds_race_date_mismatches" in keys
         assert "races_without_entries" in keys
         assert "post_data_missing" in keys
+        assert "stale_data_division" in keys
         assert "state_conflicts" in keys
         assert "orphaned_records" in keys
+        assert "unlinked_postponed" in keys
 
 
 # ---------------------------------------------------------------------------
@@ -301,6 +304,27 @@ class TestCheckPostDataMissing:
         result = _check_post_data_missing(conn)
         assert len(result) == 1
         assert result[0]["total_entries"] == 16
+
+
+class TestCheckStaleDataDivision:
+    """_check_stale_data_division のテスト."""
+
+    def test_returns_empty_when_data_division_is_finalized(self) -> None:
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = []
+        assert _check_stale_data_division(conn) == []
+
+    def test_returns_stale_rows(self) -> None:
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = [
+            ("R1", "2022-01-01", "2", 16, 16, 0),
+        ]
+        result = _check_stale_data_division(conn)
+        assert len(result) == 1
+        assert result[0]["race_id"] == "R1"
+        assert result[0]["race_data_division"] == "2"
+        assert result[0]["entry_div2_count"] == 16
+        assert result[0]["entry_div7_count"] == 0
 
 
 class TestCheckStateConflicts:

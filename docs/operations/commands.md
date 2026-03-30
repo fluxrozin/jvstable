@@ -425,9 +425,10 @@ uv run jvstable check-integrity [オプション]
 | --- | ------------------------------------------------------------------- |
 | 5   | 出走馬 0 頭のレース                                                 |
 | 6   | 確定成績が未登録の過去レース                                        |
-| 7   | 状態遷移の矛盾（`exception_cd` と着順 / `is_cancelled` の不整合）   |
-| 8   | 孤立レコード（`race_events` / `race_entry_snapshots` の参照先なし） |
-| 9   | 順延リンク未設定の CANCELLED レース（`link-postponed` で解消可能）  |
+| 7   | `data_division=2`（速報）が確定 `7` に遷移していない過去レース      |
+| 8   | 状態遷移の矛盾（`exception_cd` と着順 / `is_cancelled` の不整合）   |
+| 9   | 孤立レコード（`race_events` / `race_entry_snapshots` の参照先なし） |
+| 10  | 順延リンク未設定の CANCELLED レース（`link-postponed` で解消可能）  |
 
 検出された不整合は `error_logs` テーブルに **追記（INSERT）** で自動記録される。
 

@@ -13,6 +13,7 @@ DB 内部の一貫性を検証する。
 6. 確定成績が未登録の過去レース
 7. 状態遷移の矛盾（exception_cd と着順/is_cancelled）
 8. 孤立レコード（FK なしテーブルの参照先不在）
+9. data_division の確定遷移停滞（速報=2のまま）
 
 不整合が検出された場合は error_logs テーブルに記録する。
 """
@@ -279,6 +280,62 @@ def _check_post_data_missing(conn: Any) -> list[dict[str, Any]]:
     ]
 
 
+def _check_stale_data_division(conn: Any) -> list[dict[str, Any]]:
+    """速報 data_division='2' が確定 '7' へ遷移していない過去レースを検出する.
+
+    対象:
+    - 当日より前のレース
+    - CANCELLED 以外
+    - races.data_division='2' または
+      race_entries 側に '2' が残存し、'7' が 1 件も存在しない
+    """
+    rows = conn.execute(
+        text("""
+            WITH entry_counts AS (
+                SELECT
+                    re.race_id,
+                    COUNT(*) AS total_entries,
+                    COUNT(*) FILTER (WHERE re.data_division = '2') AS entry_div2_count,
+                    COUNT(*) FILTER (WHERE re.data_division = '7') AS entry_div7_count
+                FROM race_entries re
+                GROUP BY re.race_id
+            )
+            SELECT
+                r.race_id,
+                r.race_date::text,
+                r.data_division AS race_data_division,
+                COALESCE(ec.total_entries, 0) AS total_entries,
+                COALESCE(ec.entry_div2_count, 0) AS entry_div2_count,
+                COALESCE(ec.entry_div7_count, 0) AS entry_div7_count
+            FROM races r
+            LEFT JOIN entry_counts ec ON ec.race_id = r.race_id
+            WHERE r.race_date < CURRENT_DATE
+              AND COALESCE(r.status, 'SCHEDULED') != 'CANCELLED'
+              AND (
+                    r.data_division = '2'
+                    OR (
+                        COALESCE(ec.entry_div2_count, 0) > 0
+                        AND COALESCE(ec.entry_div7_count, 0) = 0
+                    )
+              )
+            ORDER BY r.race_date DESC, r.race_id
+            LIMIT :lim
+        """),
+        {"lim": _DETAIL_LIMIT},
+    ).fetchall()
+    return [
+        {
+            "race_id": row[0],
+            "race_date": str(row[1]),
+            "race_data_division": row[2],
+            "total_entries": row[3],
+            "entry_div2_count": row[4],
+            "entry_div7_count": row[5],
+        }
+        for row in rows
+    ]
+
+
 def _check_state_conflicts(conn: Any) -> list[dict[str, Any]]:
     """状態遷移の矛盾を検出する.
 
@@ -432,6 +489,11 @@ _WARNING_CHECKS: list[tuple[str, str, Any]] = [
         _check_post_data_missing,
     ),
     (
+        "stale_data_division",
+        "data_division の確定遷移停滞（速報=2のまま）",
+        _check_stale_data_division,
+    ),
+    (
         "state_conflicts",
         "状態遷移の矛盾（exception_cd と着順/is_cancelled）",
         _check_state_conflicts,
@@ -471,11 +533,12 @@ def check_integrity(
         **警告（all_ok に影響しない）**:
         5. 出走馬 0 頭のレース
         6. 確定成績が未登録の過去レース
-        7. 状態遷移の矛盾（exception_cd と着順/is_cancelled）
-        8. 孤立レコード（FK なしテーブルの参照先不在）
+        7. data_division の確定遷移停滞（速報=2のまま）
+        8. 状態遷移の矛盾（exception_cd と着順/is_cancelled）
+        9. 孤立レコード（FK なしテーブルの参照先不在）
 
         **情報**:
-        9. 期間別件数サマリ（start_date / end_date 指定時のみ）
+        10. 期間別件数サマリ（start_date / end_date 指定時のみ）
 
     Args:
         engine: SQLAlchemy エンジン
@@ -591,6 +654,7 @@ def _log_integrity_errors(
         "odds_race_date_mismatches": "OddsRaceDateMismatch",
         "races_without_entries": "RacesWithoutEntries",
         "post_data_missing": "PostDataMissing",
+        "stale_data_division": "StaleDataDivision",
         "state_conflicts": "StateConflict",
         "orphaned_records": "OrphanedRecord",
         "unlinked_postponed": "UnlinkedPostponed",
@@ -646,6 +710,7 @@ def _source_table(key: str) -> str:
         "odds_race_date_mismatches": "odds",
         "races_without_entries": "races",
         "post_data_missing": "races",
+        "stale_data_division": "races",
         "state_conflicts": "race_entries",
         "orphaned_records": "race_events",
         "unlinked_postponed": "races",
@@ -801,6 +866,13 @@ def _append_details(lines: list[str], check: dict[str, Any]) -> None:
             lines.append(
                 f"  - race_id={d['race_id']}  race_date={d['race_date']}"
                 f"  出走馬={d['total_entries']}頭"
+            )
+        elif key == "stale_data_division":
+            lines.append(
+                f"  - race_id={d['race_id']}  race_date={d['race_date']}"
+                f"  race_div={d['race_data_division']}"
+                f"  entries={d['total_entries']}頭"
+                f"  div2={d['entry_div2_count']}  div7={d['entry_div7_count']}"
             )
         elif key == "state_conflicts":
             lines.append(

@@ -254,6 +254,8 @@ uv run jvstable check-stubs
 uv run jvstable check-integrity
 ```
 
+`check-integrity` の警告には、`data_division=2`（速報）のまま確定 `7` へ遷移していない過去レース検知も含まれる。
+
 ### 6.3 メトリクス確認
 
 ```powershell
