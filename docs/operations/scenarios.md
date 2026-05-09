@@ -113,17 +113,18 @@ uv run jvstable realtime --race-id 202501180511
 
 ### 2.3 実行タイミングの目安
 
-| 時刻  | コマンド                          | 目的                                |
-| ----- | --------------------------------- | ----------------------------------- |
-| 7:00  | `load-data`（morning）            | 蓄積系データ取得（DM/TM・出走表等） |
-| 8:00  | `realtime`                        | リアルタイム速報取得を開始          |
-| 20:00 | `realtime --once`                 | 速報データ一括回収（取得漏れ補完）  |
-| 20:30 | `load-data`（night）              | 確定成績・払戻・マスタ更新          |
-| 21:30 | `check-integrity` + `check-stubs` | 整合性チェック                      |
-| 21:40 | `scrape`（NAS）                   | ±3 日の全レースを強制上書きで補完   |
-| 22:10 | `extract-comments`（NAS）         | コメント抽出                        |
-| 22:20 | `analyze-comments`（NAS）         | コメント構造化（LLM）               |
-| 22:40 | `embed-comments`（NAS）           | コメントベクトル化                  |
+| 時刻  | コマンド                                  | 目的                                                         |
+| ----- | ----------------------------------------- | ------------------------------------------------------------ |
+| 7:00  | `load-data`（morning）                    | 蓄積系データ取得（DM/TM・出走表等）                          |
+| 8:00  | `realtime`                                | リアルタイム速報取得を開始                                   |
+| 18:00 | `realtime --once`（翌日 `--target-date`） | 翌開催日の速報系を先取り（任意・`install.ps1` がタスク登録） |
+| 20:00 | `realtime --once`（当日）                 | 速報データ一括回収（取得漏れ補完）                           |
+| 20:30 | `load-data`（night）                      | 確定成績・払戻・マスタ更新                                   |
+| 21:30 | `check-integrity` + `check-stubs`         | 整合性チェック                                               |
+| 21:40 | `scrape`（NAS）                           | ±3 日の全レースを強制上書きで補完                            |
+| 22:10 | `extract-comments`（NAS）                 | コメント抽出                                                 |
+| 22:20 | `analyze-comments`（NAS）                 | コメント構造化（LLM）                                        |
+| 22:40 | `embed-comments`（NAS）                   | コメントベクトル化                                           |
 
 morning（load-data）は realtime の前に完了するため、JV-Link COM の同時アクセスは発生しない。UPSERT の `COALESCE` 保護により、realtime で取得済みのデータを上書きしない。
 
@@ -137,17 +138,18 @@ morning（load-data）は realtime の前に完了するため、JV-Link COM の
 
 ### 2.5 自動化
 
-| タスク名                | コマンド                          | 実行時刻   |
-| ----------------------- | --------------------------------- | ---------- |
-| JVStable-Morning        | `load-data`                       | 毎日 7:00  |
-| JVStable-Realtime       | `realtime`                        | 毎日 8:00  |
-| JVStable-RealtimeOnce   | `realtime --once`                 | 毎日 20:00 |
-| JVStable-Night          | `load-data`                       | 毎日 20:30 |
-| JVStable-Audit          | `check-integrity` + `check-stubs` | 毎日 21:30 |
-| scraper（NAS）          | `scrape`                          | 毎日 21:40 |
-| extract-comments（NAS） | `extract-comments`                | 毎日 22:10 |
-| analyze-comments（NAS） | `analyze-comments`                | 毎日 22:20 |
-| embed-comments（NAS）   | `embed-comments`                  | 毎日 22:40 |
+| タスク名                     | コマンド                                  | 実行時刻   |
+| ---------------------------- | ----------------------------------------- | ---------- |
+| JVStable-Morning             | `load-data`                               | 毎日 7:00  |
+| JVStable-Realtime            | `realtime`                                | 毎日 8:00  |
+| JVStable-RealtimeOnceNextDay | `powershell` + `uv run … realtime --once` | 毎日 18:00 |
+| JVStable-RealtimeOnce        | `realtime --once`                         | 毎日 20:00 |
+| JVStable-Night               | `load-data`                               | 毎日 20:30 |
+| JVStable-Audit               | `check-integrity` + `check-stubs`         | 毎日 21:30 |
+| scraper（NAS）               | `scrape`                                  | 毎日 21:40 |
+| extract-comments（NAS）      | `extract-comments`                        | 毎日 22:10 |
+| analyze-comments（NAS）      | `analyze-comments`                        | 毎日 22:20 |
+| embed-comments（NAS）        | `embed-comments`                          | 毎日 22:40 |
 
 詳細な登録手順は [automation.md](automation.md) を参照する。
 

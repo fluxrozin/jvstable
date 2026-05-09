@@ -22,6 +22,7 @@ from playwright.async_api import (
     BrowserContext,
     Page,
     Response,
+    Route,
     async_playwright,
 )
 from playwright._impl._errors import Error as PlaywrightError
@@ -36,6 +37,105 @@ if TYPE_CHECKING:
 WaitUntilState = Literal["commit", "domcontentloaded", "load", "networkidle"]
 
 logger = logging.getLogger(__name__)
+
+
+# ----------------------------------------------------------------------
+# 広告 / トラッキング系ドメインのブロックリスト
+# ----------------------------------------------------------------------
+#
+# Playwright で ``wait_until="load"`` を使うと、ページ内に埋め込まれた
+# 広告 / 解析タグのリクエストがすべて完了するまで ``load`` イベントが
+# 発火しない。Google Ads の ``ga-audiences`` や ``1p-user-list`` 等の
+# トラッキングピクセルはデータセンター/VPN 出口 IP からのアクセス時に
+# レスポンスを返さずコネクションを保持し続けることがあり、この場合
+# ``page.goto(..., wait_until="load")`` がタイムアウトする。
+#
+# 通常ブラウザは uBlock 等の拡張機能でこれらをブロックするため事故化
+# しないが、Playwright（特にヘッドレス）では何の保護もない。
+# そのため ``BrowserManager`` で ``context.route`` を登録し、これらの
+# ドメインへのリクエストを ``route.abort()`` で打ち切る。
+#
+# 一致は URL の host または path への ``in`` 判定（部分一致）で行う。
+_DEFAULT_TRACKER_HOST_PATTERNS: tuple[str, ...] = (
+    # Google Ads / Analytics
+    "googletagmanager.com",
+    "googletagservices.com",
+    "googlesyndication.com",
+    "googleadservices.com",
+    "google-analytics.com",
+    "analytics.google.com",
+    "doubleclick.net",
+    "fundingchoicesmessages.google.com",
+    # Microsoft Clarity
+    "clarity.ms",
+    # Yahoo タグ
+    "yjtag.yahoo.co.jp",
+    "b92.yahoo.co.jp",
+    # 各種 DSP / ID 連携
+    "krxd.net",
+    "rubiconproject.com",
+    "teads.tv",
+    "creativecdn.com",
+    "rlcdn.com",
+    "adsrvr.org",
+    "criteo.com",
+    "criteo.net",
+    "scorecardresearch.com",
+    "adnxs.com",
+    "everesttech.net",
+    "adsymptotic.com",
+    "agkn.com",
+)
+
+# 広告系のパス（host 一致では拾いきれないものを path で補足する）
+_DEFAULT_TRACKER_PATH_PATTERNS: tuple[str, ...] = (
+    "/ads/ga-audiences",
+    "/pagead/1p-user-list",
+    "/pagead/ping",
+    "/pagead/landing",
+)
+
+
+def _is_tracker_url(url: str) -> bool:
+    """広告/トラッキング系 URL かどうかを判定する.
+
+    Args:
+        url: 判定対象の URL
+
+    Returns:
+        ブロック対象なら True
+    """
+    if not url:
+        return False
+    # 大小文字差を吸収するため lower で比較
+    lowered = url.lower()
+    for host in _DEFAULT_TRACKER_HOST_PATTERNS:
+        if host in lowered:
+            return True
+    for path in _DEFAULT_TRACKER_PATH_PATTERNS:
+        if path in lowered:
+            return True
+    return False
+
+
+async def _abort_trackers(route: Route) -> None:
+    """``context.route`` 用ハンドラ: 広告/トラッキングを ``abort`` する."""
+    request = route.request
+    if _is_tracker_url(request.url):
+        try:
+            await route.abort()
+        except PlaywrightError:
+            # 既にナビゲーションが進んだ等で abort できない場合は continue にフォールバック
+            try:
+                await route.continue_()
+            except PlaywrightError:
+                pass
+        return
+    try:
+        await route.continue_()
+    except PlaywrightError:
+        # ページ閉鎖などで continue できないケースは握り潰す
+        pass
 
 
 def _is_shutdown_related_playwright_error(exc: BaseException) -> bool:
@@ -118,6 +218,15 @@ class BrowserConfig:
     サイトごとに異なるセッションファイルを使い分けるために使用する。
     """
 
+    block_trackers: bool = True
+    """広告 / トラッキング系ドメインのリクエストをブロックするか.
+
+    True の場合、``context.route`` で Google Ads / Analytics や各種
+    DSP のリクエストを ``abort`` する。Playwright で ``wait_until="load"``
+    を使った際にトラッキングピクセルが応答せず ``load`` が発火しない
+    事故（特にデータセンター/VPN 出口 IP）を防ぐ。
+    """
+
     @classmethod
     def from_env(cls) -> "BrowserConfig":
         """環境変数から設定を読み込む."""
@@ -125,6 +234,8 @@ class BrowserConfig:
             headless=os.environ.get("BROWSER_HEADLESS", "true").lower() == "true",
             slow_mo=int(os.environ.get("BROWSER_SLOW_MO", "0")),
             storage_state_dir=os.environ.get("BROWSER_STORAGE_STATE_DIR"),
+            block_trackers=os.environ.get("BROWSER_BLOCK_TRACKERS", "true").lower()
+            != "false",
         )
 
 
@@ -238,6 +349,14 @@ class BrowserManager:
             has_touch=self.config.has_touch,
             device_scale_factor=self.config.device_scale_factor,
         )
+
+        if self.config.block_trackers:
+            await self._context.route("**/*", _abort_trackers)
+            logger.info(
+                "広告/トラッキング系リクエストをブロック（host=%d 件, path=%d 件）",
+                len(_DEFAULT_TRACKER_HOST_PATTERNS),
+                len(_DEFAULT_TRACKER_PATH_PATTERNS),
+            )
 
         logger.info("Playwrightブラウザ起動完了")
 

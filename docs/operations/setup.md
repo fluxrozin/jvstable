@@ -181,14 +181,15 @@ C# ブリッジの詳細な設計は [../etl/jvlink-bridge.md](../etl/jvlink-bri
 
 以下が一括登録される。
 
-| 対象                  | 方式               | 内容                            |
-| --------------------- | ------------------ | ------------------------------- |
-| admin-ui              | NSSM サービス      | 管理 UI の常駐実行              |
-| JVStable-Realtime     | タスクスケジューラ | 毎日 8:00 にリアルタイム取得    |
-| JVStable-Morning      | タスクスケジューラ | 毎日 9:00 に蓄積系データ取得    |
-| JVStable-RealtimeOnce | タスクスケジューラ | 毎日 20:00 に速報データ一括取得 |
-| JVStable-Night        | タスクスケジューラ | 毎日 20:25 に確定データ取得     |
-| JVStable-Audit        | タスクスケジューラ | 毎日 21:00 に整合性チェック     |
+| 対象                         | 方式               | 内容                                    |
+| ---------------------------- | ------------------ | --------------------------------------- |
+| admin-ui                     | NSSM サービス      | 管理 UI の常駐実行                      |
+| JVStable-Realtime            | タスクスケジューラ | 毎日 8:00 にリアルタイム取得            |
+| JVStable-Morning             | タスクスケジューラ | 毎日 9:00 に蓄積系データ取得            |
+| JVStable-RealtimeOnceNextDay | タスクスケジューラ | 毎日 18:00 に翌日向け `realtime --once` |
+| JVStable-RealtimeOnce        | タスクスケジューラ | 毎日 20:00 に速報データ一括取得（当日） |
+| JVStable-Night               | タスクスケジューラ | 毎日 20:25 に確定データ取得             |
+| JVStable-Audit               | タスクスケジューラ | 毎日 21:00 に整合性チェック             |
 
 詳細は [automation.md](automation.md) を参照する。
 

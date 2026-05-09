@@ -542,7 +542,14 @@ class KeibabookScraper:
             self._page = await self.browser.new_page(stealth=True)
 
             # ログインページに移動
-            await self._page.goto(KEIBABOOK_LOGIN_URL, wait_until="load")
+            # ``wait_until="domcontentloaded"`` を使うのは、広告 / 解析タグの
+            # ロード完了を待つと VPN 出口 IP からのアクセスでトラッキング
+            # ピクセルが応答せず ``load`` がタイムアウトする事故を避けるため。
+            await self._page.goto(
+                KEIBABOOK_LOGIN_URL,
+                wait_until="domcontentloaded",
+                timeout=30000,
+            )
             await self._wait_rate_limit()
 
             # ログインフォームに入力
@@ -588,8 +595,8 @@ class KeibabookScraper:
                 'input[type="submit"], button[type="submit"], .login-btn, #login-btn',
             )
 
-            # ログイン完了を待機
-            await self._page.wait_for_load_state("load")
+            # ログイン完了を待機（``load`` ではなく ``domcontentloaded`` を待つ）
+            await self._page.wait_for_load_state("domcontentloaded")
             await self._wait_rate_limit()
 
             # ログイン成功の確認
@@ -669,7 +676,7 @@ class KeibabookScraper:
             )
             if logout_link:
                 await logout_link.click()
-                await self._page.wait_for_load_state("load")
+                await self._page.wait_for_load_state("domcontentloaded")
 
             self._logged_in = False
             logger.info("競馬ブックログアウト完了")

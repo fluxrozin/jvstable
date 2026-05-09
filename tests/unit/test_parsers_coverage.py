@@ -8,7 +8,6 @@ parsers/speed_report.py, parsers/training.py の未カバー分岐を網羅す�
 from __future__ import annotations
 
 from dirty_equals import IsPartialDict
-from tests.helpers import build_race_id_bytes, build_record_header, pad, sjis
 
 from jvstable.parsers import parse_record
 from jvstable.parsers._common import (
@@ -50,6 +49,7 @@ from jvstable.parsers.training import (
     parse_hc,
     parse_wc,
 )
+from tests.helpers import build_race_id_bytes, build_record_header, pad, sjis
 
 
 class TestExtractString:
@@ -130,7 +130,7 @@ class TestYmdToDate:
         assert ymd_to_date("2025xxxx") is None
 
     def test_none_input(self) -> None:
-        assert ymd_to_date(None) is None  # type: ignore[arg-type]
+        assert ymd_to_date(None) is None  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
 
 class TestRaceIdFromData:
@@ -225,7 +225,7 @@ class TestOddsJvToFloat:
 
     def test_int_input(self) -> None:
         """int 型入力."""
-        assert odds_jv_to_float(150) == 15.0  # type: ignore[arg-type]
+        assert odds_jv_to_float(150) == 15.0  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
 
 class TestParseInt:

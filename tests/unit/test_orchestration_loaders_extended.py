@@ -41,7 +41,7 @@ def _make_config(
         api=api or MagicMock(),
         start_date=date(2024, 1, 1),
         end_date=date(2024, 1, 31),
-        phase=phase,  # type: ignore[arg-type]
+        phase=phase,  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
         fromtime="20231231000000",
         race_fromtime="20231231000000-20240131235959",
         option=1,

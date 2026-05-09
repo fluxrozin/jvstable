@@ -231,7 +231,7 @@ CREATE TABLE race_entries (
     post_last_4f_time DECIMAL(4, 1),     -- 後4ハロンタイム（秒単位。JVは99.9秒形式で受信）
     post_winner_horse_cd VARCHAR(10),     -- 1着馬の血統登録番号（post_winner_info の先頭から冗長化）
     post_winner_info JSONB,              -- 1着馬(相手馬)情報（繰返し3回、同着を考慮。血統登録番号・馬名等）
-    post_time_diff_sec DECIMAL(4, 1),    -- 1着馬とのタイム差（秒。符号付き。自身1着時は2着馬との差）
+    post_time_diff_sec DECIMAL(4, 1),    -- 1着馬とのタイム差（秒。符号付き。自身1着時は2着馬との差）。未設定等は 999.9（元 9999÷10）が入る場合あり。分析用は v_horse_previous_races で NULL に正規化
     post_record_update_type VARCHAR(1),  -- レコード更新区分（0:初期値、1:基準タイム、2:コースレコード）
     post_speed_figure DECIMAL(5, 1),     -- 簡易スピード指数（派生・データロード時に Python で一括計算、50-ml-features）
     post_speed_figure_nishida DECIMAL(6, 2), -- 西田式スピード指数（外部取得・https://jiro8.sakura.ne.jp/ からスクレイピング）

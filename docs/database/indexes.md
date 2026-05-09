@@ -287,10 +287,11 @@ ORDER BY t.id, re.race_date
 
 ### race_comments_features
 
-| インデックス名                      | カラム                                      | 用途                             |
-| ----------------------------------- | ------------------------------------------- | -------------------------------- |
-| `idx_race_comments_features_result` | `analysis_result` GIN                       | 構造化結果のJSONB検索            |
-| `idx_race_comments_features_model`  | `llm_model, prompt_version, race_date DESC` | モデル・バージョン別の時系列検索 |
+| インデックス名                      | カラム                                            | 用途                             |
+| ----------------------------------- | ------------------------------------------------- | -------------------------------- |
+| `idx_race_comments_features_result` | `analysis_result` GIN                             | 構造化結果のJSONB検索            |
+| `idx_race_comments_features_model`  | `llm_model, prompt_version, race_date DESC`       | モデル・バージョン別の時系列検索 |
+| `idx_race_comments_features_lookup` | `race_id, horse_number, race_date, target_column` | 前走ビュー結合・馬単位検索       |
 
 ### race_comments_embeddings
 

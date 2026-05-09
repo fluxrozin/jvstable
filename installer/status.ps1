@@ -4,7 +4,7 @@
 .DESCRIPTION
     以下の状態を一覧表示する:
     - admin-ui サービス（NSSM）
-    - タスクスケジューラのタスク（realtime / morning / night / audit）
+    - タスクスケジューラのタスク（realtime / morning / realtime-once-next / night / audit）
     - 各ログファイルの最終更新日時
     管理者権限は不要。
 #>
@@ -21,6 +21,7 @@ $ServiceName   = "jvstable-admin-ui"
 $TaskRealtime      = "JVStable-Realtime"
 $TaskMorning       = "JVStable-Morning"
 $TaskRealtimeOnce  = "JVStable-RealtimeOnce"
+$TaskRealtimeOnceNext = "JVStable-RealtimeOnceNextDay"
 $TaskNight         = "JVStable-Night"
 $TaskAudit         = "JVStable-Audit"
 $LogDir        = Join-Path $ProjectRoot "logs"
@@ -72,7 +73,7 @@ if ($nssmCmd) {
 
 Write-Host "`n--- タスクスケジューラ ---" -ForegroundColor Yellow
 
-foreach ($taskName in @($TaskRealtime, $TaskMorning, $TaskRealtimeOnce, $TaskNight, $TaskAudit)) {
+foreach ($taskName in @($TaskMorning, $TaskRealtime, $TaskRealtimeOnceNext, $TaskRealtimeOnce, $TaskNight, $TaskAudit)) {
     $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     if ($task) {
         $info = Get-ScheduledTaskInfo -TaskName $taskName -ErrorAction SilentlyContinue
@@ -132,6 +133,7 @@ $logFiles = @(
     @{ Name = "realtime";          File = "real-time.log" },
     @{ Name = "morning";           File = "morning.log" },
     @{ Name = "realtime-once";     File = "real-time-once.log" },
+    @{ Name = "realtime-once-next"; File = "real-time-once-next.log" },
     @{ Name = "night";             File = "night.log" },
     @{ Name = "audit";             File = "audit.log" }
 )

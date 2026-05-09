@@ -22,9 +22,9 @@ async def index(request: Request) -> HTMLResponse:
     """出馬表画面."""
     today = datetime.now(_JST).strftime("%Y-%m-%d")
     return templates.TemplateResponse(
+        request,
         "entries.html",
         {
-            "request": request,
             "running_commands_count": request.state.running_commands_count,
             "today": today,
         },
@@ -41,8 +41,9 @@ async def api_races_by_date(request: Request, date: str = "") -> HTMLResponse:
         key = race["course_name"] or race["course_cd"]
         courses.setdefault(key, []).append(race)
     return templates.TemplateResponse(
+        request,
         "partials/race_list.html",
-        {"request": request, "courses": courses, "race_date": date},
+        {"courses": courses, "race_date": date},
     )
 
 
@@ -51,6 +52,7 @@ async def api_race_entries(request: Request, race_id: str) -> HTMLResponse:
     """指定レースの出走馬一覧（HTMX部分更新用）."""
     entries = get_race_entries(race_id)
     return templates.TemplateResponse(
+        request,
         "partials/race_entries.html",
-        {"request": request, "entries": entries, "race_id": race_id},
+        {"entries": entries, "race_id": race_id},
     )

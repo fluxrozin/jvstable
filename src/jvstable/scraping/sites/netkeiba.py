@@ -209,9 +209,14 @@ class NetkeibaScraper:
         page = None
         try:
             page = await self.browser.new_page(stealth=True)
+            # 注: ``wait_until="load"`` は広告 / 解析タグの完了を待ってしまい、
+            # データセンター/VPN 出口 IP からのアクセス時にトラッキング
+            # ピクセルが応答しないと 30 秒タイムアウトする事故が起きる。
+            # ログイン状態の判定には DOM さえあれば十分なため
+            # ``domcontentloaded`` で待機する。
             await page.goto(
                 NETKEIBA_BASE_URL,
-                wait_until="load",
+                wait_until="domcontentloaded",
                 timeout=15000,
             )
 
@@ -275,7 +280,15 @@ class NetkeibaScraper:
             self._page = await self.browser.new_page(stealth=True)
 
             # ログインページに移動
-            await self._page.goto(NETKEIBA_LOGIN_URL, wait_until="load")
+            # ``wait_until="domcontentloaded"`` を使い、フォーム DOM の到達を
+            # ``wait_for_selector`` で別途同期する。広告 / 解析タグの
+            # ``load`` 待ちで詰まる事故を避けるための措置である。
+            await self._page.goto(
+                NETKEIBA_LOGIN_URL,
+                wait_until="domcontentloaded",
+                timeout=30000,
+            )
+            await self._page.wait_for_selector('input[name="login_id"]', timeout=15000)
             await self._wait_rate_limit()
             logger.debug("ログインページ読み込み完了: URL=%s", self._page.url)
 
@@ -359,7 +372,13 @@ class NetkeibaScraper:
             # ページ上に複数の form が存在し、submit ボタンのセレクターが
             # 検索フォームのボタンを誤って拾う問題を回避するため、
             # フォーカス中のフィールドが属するフォームを直接送信する。
-            async with self._page.expect_navigation(wait_until="load", timeout=15000):
+            #
+            # ``wait_until="domcontentloaded"`` を使うのは、遷移後のページに
+            # 広告 / 解析タグが多数埋め込まれており、``load`` を待つと
+            # トラッキングピクセルの遅延でタイムアウトするためである。
+            async with self._page.expect_navigation(
+                wait_until="domcontentloaded", timeout=15000
+            ):
                 await pswd_field.press("Enter")
             logger.debug("ログインフォーム送信（Enter キー）")
 
@@ -434,7 +453,7 @@ class NetkeibaScraper:
             )
             if logout_link:
                 await logout_link.click()
-                await self._page.wait_for_load_state("load")
+                await self._page.wait_for_load_state("domcontentloaded")
 
             self._logged_in = False
             logger.info("netkeibaログアウト完了")

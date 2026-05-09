@@ -8,18 +8,19 @@ JVStable の起動方式と、Windows サービス + タスクスケジューラ
 
 ### 1.1 構成
 
-| アプリ                | 方式                     | 実行時刻   | 内容                                         |
-| --------------------- | ------------------------ | ---------- | -------------------------------------------- |
-| admin-ui              | NSSM（Windows サービス） | 常駐       | 管理 UI の常駐実行。OS 起動時に自動開始      |
-| JVStable-Morning      | タスクスケジューラ       | 毎日 7:00  | 蓄積系データ取得（DM/TM・出走表等）          |
-| JVStable-Realtime     | タスクスケジューラ       | 毎日 8:00  | リアルタイム速報取得（プロセス内ポーリング） |
-| JVStable-RealtimeOnce | タスクスケジューラ       | 毎日 20:00 | 速報データ一括取得（取得漏れ補完）           |
-| JVStable-Night        | タスクスケジューラ       | 毎日 20:30 | 確定データ取得                               |
-| JVStable-Audit        | タスクスケジューラ       | 毎日 21:30 | 整合性チェック + 残留ゴースト検知 + ログ整理 |
-| scraper（日次）       | NAS タスクスケジューラ   | 毎日 21:40 | ±3 日の全レースを強制上書きで補完            |
-| extract-comments      | NAS タスクスケジューラ   | 毎日 22:10 | コメント抽出（正規表現）                     |
-| analyze-comments      | NAS タスクスケジューラ   | 毎日 22:20 | コメント構造化（LLM）                        |
-| embed-comments        | NAS タスクスケジューラ   | 毎日 22:40 | コメントベクトル化（Ruri v3-70m）            |
+| アプリ                       | 方式                     | 実行時刻   | 内容                                                |
+| ---------------------------- | ------------------------ | ---------- | --------------------------------------------------- |
+| admin-ui                     | NSSM（Windows サービス） | 常駐       | 管理 UI の常駐実行。OS 起動時に自動開始             |
+| JVStable-Morning             | タスクスケジューラ       | 毎日 7:00  | 蓄積系データ取得（DM/TM・出走表等）                 |
+| JVStable-Realtime            | タスクスケジューラ       | 毎日 8:00  | リアルタイム速報取得（プロセス内ポーリング）        |
+| JVStable-RealtimeOnceNextDay | タスクスケジューラ       | 毎日 18:00 | 速報データ一括取得（**翌日**の `race_date` を対象） |
+| JVStable-RealtimeOnce        | タスクスケジューラ       | 毎日 20:00 | 速報データ一括取得（**当日**・取得漏れ補完）        |
+| JVStable-Night               | タスクスケジューラ       | 毎日 20:30 | 確定データ取得                                      |
+| JVStable-Audit               | タスクスケジューラ       | 毎日 21:30 | 整合性チェック + 残留ゴースト検知 + ログ整理        |
+| scraper（日次）              | NAS タスクスケジューラ   | 毎日 21:40 | ±3 日の全レースを強制上書きで補完                   |
+| extract-comments             | NAS タスクスケジューラ   | 毎日 22:10 | コメント抽出（正規表現）                            |
+| analyze-comments             | NAS タスクスケジューラ   | 毎日 22:20 | コメント構造化（LLM）                               |
+| embed-comments               | NAS タスクスケジューラ   | 毎日 22:40 | コメントベクトル化（Ruri v3-70m）                   |
 
 **注意**: scraper・extract-comments・analyze-comments・embed-comments は Synology NAS 上の Docker コンテナ（ml-pipeline）で動作するため、Windows タスクスケジューラではなく DSM のタスクスケジューラで管理する。
 
@@ -103,13 +104,14 @@ nssm remove jvstable-admin-ui confirm
 
 `installer/install.ps1` で以下のタスクが一括登録される。
 
-| タスク名              | 実行時刻   | 制限時間 | 再試行        | コマンド                                                                                                                        |
-| --------------------- | ---------- | -------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| JVStable-Morning      | 毎日 7:00  | 1 時間   | —             | `uv run jvstable load-data --log-file logs/morning.log`                                                                         |
-| JVStable-Realtime     | 毎日 8:00  | 12 時間  | 5 分間隔×3 回 | `uv run jvstable realtime`                                                                                                      |
-| JVStable-RealtimeOnce | 毎日 20:00 | 20 分    | —             | `uv run jvstable realtime --once --log-file logs/real-time-once.log`                                                            |
-| JVStable-Night        | 毎日 20:30 | 1 時間   | —             | `uv run jvstable load-data --log-file logs/night.log`                                                                           |
-| JVStable-Audit        | 毎日 21:30 | 10 分    | —             | `uv run jvstable check-integrity ... && uv run jvstable check-stubs ... & uv run jvstable prune-error-logs ...`（cmd.exe 経由） |
+| タスク名                     | 実行時刻   | 制限時間 | 再試行        | コマンド                                                                                                                        |
+| ---------------------------- | ---------- | -------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| JVStable-Morning             | 毎日 7:00  | 1 時間   | —             | `uv run jvstable load-data --log-file logs/morning.log`                                                                         |
+| JVStable-Realtime            | 毎日 8:00  | 12 時間  | 5 分間隔×3 回 | `uv run jvstable realtime`                                                                                                      |
+| JVStable-RealtimeOnceNextDay | 毎日 18:00 | 20 分    | —             | `powershell.exe -Command` で翌日の `--target-date` を付与して `uv run jvstable realtime --once`（`install.ps1` が登録）         |
+| JVStable-RealtimeOnce        | 毎日 20:00 | 20 分    | —             | `uv run jvstable realtime --once --log-file logs/real-time-once.log`                                                            |
+| JVStable-Night               | 毎日 20:30 | 1 時間   | —             | `uv run jvstable load-data --log-file logs/night.log`                                                                           |
+| JVStable-Audit               | 毎日 21:30 | 10 分    | —             | `uv run jvstable check-integrity ... && uv run jvstable check-stubs ... & uv run jvstable prune-error-logs ...`（cmd.exe 経由） |
 
 ### 3.2 各タスクの役割
 
@@ -117,7 +119,9 @@ nssm remove jvstable-admin-ui confirm
 
 **JVStable-Realtime**: 異常終了時に 5 分間隔で最大 3 回再試行する設定を持つ。正常終了（非開催日の即終了・最終レース後の終了）では再試行は発生しない。
 
-**JVStable-RealtimeOnce**: 20:00 に `realtime --once` を実行し、日中のポーリングで取得漏れした以下のデータを回収する。
+**JVStable-RealtimeOnceNextDay**: 18:00 に `powershell.exe` の `-Command` から、実行時点の翌日（ローカル日付）を `--target-date` として `uv run jvstable realtime --once` を実行する。登録内容の正本は `installer/install.ps1` である。`races` に翌日分が載っていることが前提である（通常は同日朝の `load-data` の ±3 日窓で取り込まれる）。JVRTOpen は発売前などで該当データなし（戻り値 -1）になり得るため、**前日夕方に速報が揃う保証はない**。週末の翌開催日向けの取りこぼし防止・早期反映を狙うオプションである。
+
+**JVStable-RealtimeOnce**: 20:00 に **当日**向けの `realtime --once` を実行し、日中のポーリングで取得漏れした以下のデータを回収する。
 
 - 時系列オッズ履歴（`odds_win_history` の中間 150+ 件）
 - オッズ異常検知特徴量（`race_entries.odds_anomaly`）
@@ -125,7 +129,7 @@ nssm remove jvstable-admin-ui confirm
 - スナップショット（`race_entry_snapshots`）
 - 変更前の値（`_before` カラム）
 
-**JVStable-Night**: 20:30 に確定データを取得する。`COALESCE` 保護により RealtimeOnce が書き込んだデータを消すことはない。
+**JVStable-Night**: 20:30 に確定データを取得する。`COALESCE` 保護により RealtimeOnce / RealtimeOnceNextDay が書き込んだデータを消すことはない。
 
 **JVStable-Audit**: `check-integrity` と `check-stubs` を `&&` で連結実行する。`check-integrity` が不整合を検出して終了コード 1 を返した場合、`check-stubs` はスキップされる。`prune-error-logs` は `&`（無条件）で連結されるため、前段の結果に関わらず常に実行され、90 日より古い解決済みログを自動削除する。各チェックコマンドは error_logs への記録時に重複排除（Upsert）を行うため、毎日実行しても同じ警告が蓄積されることはない。
 
@@ -151,6 +155,7 @@ schtasks /query /tn "JVStable-*" /fo table
 
 # 手動実行
 schtasks /run /tn "JVStable-Realtime"
+schtasks /run /tn "JVStable-RealtimeOnceNextDay" # 翌日分の realtime --once
 
 # 無効化・有効化
 schtasks /change /tn "JVStable-Realtime" /disable
@@ -166,17 +171,18 @@ schtasks /delete /tn "JVStable-Realtime" /f
 
 ### 5.1 ログファイル
 
-| アプリ           | ログファイル                                       |
-| ---------------- | -------------------------------------------------- |
-| admin-ui         | `logs/admin-ui-out.log`, `logs/admin-ui-error.log` |
-| morning          | `logs/morning.log`                                 |
-| realtime         | 標準出力はタスク履歴                               |
-| realtime-once    | `logs/real-time-once.log`                          |
-| night            | `logs/night.log`                                   |
-| audit            | `logs/audit.log`                                   |
-| extract-comments | `logs/extract-comments.log`（NAS）                 |
-| analyze-comments | `logs/analyze-comments.log`（NAS）                 |
-| embed-comments   | `logs/embed-comments.log`（NAS）                   |
+| アプリ             | ログファイル                                       |
+| ------------------ | -------------------------------------------------- |
+| admin-ui           | `logs/admin-ui-out.log`, `logs/admin-ui-error.log` |
+| morning            | `logs/morning.log`                                 |
+| realtime           | 標準出力はタスク履歴                               |
+| realtime-once      | `logs/real-time-once.log`                          |
+| realtime-once-next | `logs/real-time-once-next.log`                     |
+| night              | `logs/night.log`                                   |
+| audit              | `logs/audit.log`                                   |
+| extract-comments   | `logs/extract-comments.log`（NAS）                 |
+| analyze-comments   | `logs/analyze-comments.log`（NAS）                 |
+| embed-comments     | `logs/embed-comments.log`（NAS）                   |
 
 ### 5.2 タスク履歴の確認
 
@@ -242,6 +248,7 @@ nssm remove jvstable-admin-ui confirm
 # タスクスケジューラのタスク削除
 schtasks /delete /tn "JVStable-Realtime" /f
 schtasks /delete /tn "JVStable-Morning" /f
+schtasks /delete /tn "JVStable-RealtimeOnceNextDay" /f
 schtasks /delete /tn "JVStable-RealtimeOnce" /f
 schtasks /delete /tn "JVStable-Night" /f
 schtasks /delete /tn "JVStable-Audit" /f

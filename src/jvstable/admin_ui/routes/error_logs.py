@@ -17,9 +17,9 @@ router = APIRouter()
 async def index(request: Request) -> HTMLResponse:
     """エラーログ一覧画面."""
     return templates.TemplateResponse(
+        request,
         "error_logs.html",
         {
-            "request": request,
             "running_commands_count": request.state.running_commands_count,
         },
     )
@@ -47,8 +47,9 @@ async def api_error_logs(
 
     entries = get_error_logs(resolved=resolved_flag, severity=severity or None)
     return templates.TemplateResponse(
+        request,
         "partials/error_log_entries.html",
-        {"request": request, "entries": entries},
+        {"entries": entries},
     )
 
 
@@ -57,8 +58,9 @@ async def api_error_logs_summary(request: Request) -> HTMLResponse:
     """未解決エラーログのサマリ（HTMX部分更新用）."""
     summary = get_error_logs_summary()
     return templates.TemplateResponse(
+        request,
         "partials/error_log_summary.html",
-        {"request": request, "summary": summary},
+        {"summary": summary},
     )
 
 
@@ -82,6 +84,7 @@ async def api_resolve_error_log(
     # 解決後にリスト全体を再取得して返す
     entries = get_error_logs(resolved=False)
     return templates.TemplateResponse(
+        request,
         "partials/error_log_entries.html",
-        {"request": request, "entries": entries},
+        {"entries": entries},
     )

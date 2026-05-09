@@ -596,6 +596,8 @@ CREATE TABLE race_comments_features (
 
 LLM 構造化の対象は以下の 3 カラムである。`kb_training_brief` / `nk_training_brief` は短文（5〜10文字）のため LLM 構造化のコスパが悪く、キーワードマッチまたはベクトル類似度で活用する。
 
+前走分析用ビュー `v_horse_previous_races` は、上記 3 カラムに対応する `analysis_result` を `kb_stable_comment_features` / `nk_stable_comment_features` / `kb_training_analysis_features` として別名結合する（`schemas/views.sql` を参照）。
+
 | `target_column`        | データソース | 内容                                   | LLM 構造化 |
 | ---------------------- | ------------ | -------------------------------------- | ---------- |
 | `kb_stable_comment`    | 競馬ブック   | 厩舎コメント（調教コメント等の自由文） | **対象**   |

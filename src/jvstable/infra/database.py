@@ -584,7 +584,9 @@ def run_sql_file(
 
     sql = path.read_text(encoding="utf-8")
     with engine.begin() as conn:
-        conn.execute(text(sql))
+        # text() は %(name)s 形式をバインドとして解釈する。DDL コメント内の「%(増)s」等で
+        # InvalidRequestError になるため、ドライバへ生の SQL を渡す。
+        conn.exec_driver_sql(sql)
 
 
 def format_duration(seconds: float) -> str:

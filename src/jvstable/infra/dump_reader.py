@@ -538,10 +538,14 @@ class PipelinedDumpReader:
             raise StopIteration
         if event == _EVENT_ERROR:
             self._done = True
-            raise item[1]  # type: ignore[misc]
+            err = item[1]
+            assert isinstance(err, BaseException)
+            raise err
         if event == _EVENT_FILE_SWITCH:
             # FILE_SWITCH イベントの slot[1] にバイトオフセットが格納されている
-            self.checkpoint_byte_offset = item[1]  # type: ignore[assignment]
+            offset = item[1]
+            assert isinstance(offset, int)
+            self.checkpoint_byte_offset = offset
 
         return item
 

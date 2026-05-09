@@ -176,4 +176,4 @@ class TestUpdateDerivedColumn:
         """不正な target は ValueError."""
         engine = MagicMock()
         with pytest.raises(ValueError, match="不明な target"):
-            update_derived_column(engine, "invalid_target", force=False)  # type: ignore[arg-type]
+            update_derived_column(engine, "invalid_target", force=False)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]

@@ -614,7 +614,7 @@ class TestUpsertCopyDeduplication:
             for i in range(3)
         ]
         assert all(r is not None for r in rows)
-        _upsert_copy(conn, rows)  # type: ignore[arg-type]
+        _upsert_copy(conn, rows)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
         raw_cur = conn.connection.dbapi_connection.cursor.return_value
         buf = raw_cur.copy_expert.call_args[0][1]
@@ -654,7 +654,7 @@ class TestUpsertCopyDeduplication:
         row_b3 = _normalize_row(_make_parsed(horse_cd="HB", horse_prize_flat=500))
         rows = [row_a1, row_a2, row_b1, row_b2, row_b3]
         assert all(r is not None for r in rows)
-        _upsert_copy(conn, rows)  # type: ignore[arg-type]
+        _upsert_copy(conn, rows)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
         raw_cur = conn.connection.dbapi_connection.cursor.return_value
         buf = raw_cur.copy_expert.call_args[0][1]

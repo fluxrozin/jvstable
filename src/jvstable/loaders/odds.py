@@ -391,18 +391,23 @@ def _upsert_odds_impl(
 
 
 def upsert_odds_batch(
-    engine: Engine,
+    engine: Optional[Engine],
     rows: List[Dict[str, Any]],
     race_exists_cb: RaceExistsCb,
     conn: Optional[Any] = None,
 ) -> None:
-    """odds テーブルにバッチ UPSERT。"""
+    """odds テーブルにバッチ UPSERT。
+
+    engine か conn のいずれかが必要である。
+    """
     if not rows:
         return
     use_copy = ODDS_USE_COPY_STRATEGY
     if conn is not None:
         _upsert_odds_impl(conn, rows, race_exists_cb=race_exists_cb, use_copy=use_copy)
         return
+    if engine is None:
+        raise ValueError("engine か conn のいずれかが必要である")
     with engine.begin() as c:
         _upsert_odds_impl(c, rows, race_exists_cb=race_exists_cb, use_copy=use_copy)
 
@@ -595,12 +600,15 @@ def _upsert_odds_win_history_impl(
 
 
 def upsert_odds_win_history_batch(
-    engine: Engine,
+    engine: Optional[Engine],
     rows: List[Dict[str, Any]],
     race_exists_cb: RaceExistsCb,
     conn: Optional[Any] = None,
 ) -> None:
-    """odds_win_history にバッチ UPSERT。"""
+    """odds_win_history にバッチ UPSERT。
+
+    engine か conn のいずれかが必要である。
+    """
     if not rows:
         return
     use_copy = ODDS_USE_COPY_STRATEGY
@@ -609,6 +617,8 @@ def upsert_odds_win_history_batch(
             conn, rows, race_exists_cb=race_exists_cb, use_copy=use_copy
         )
         return
+    if engine is None:
+        raise ValueError("engine か conn のいずれかが必要である")
     with engine.begin() as c:
         _upsert_odds_win_history_impl(
             c, rows, race_exists_cb=race_exists_cb, use_copy=use_copy
@@ -782,12 +792,15 @@ def _upsert_payout_impl(
 
 
 def upsert_payout_batch(
-    engine: Engine,
+    engine: Optional[Engine],
     rows: List[Dict[str, Any]],
     race_exists_cb: RaceExistsCb,
     conn: Optional[Any] = None,
 ) -> None:
-    """payouts にバッチ UPSERT。"""
+    """payouts にバッチ UPSERT。
+
+    engine か conn のいずれかが必要である。
+    """
     if not rows:
         return
     use_copy = ODDS_USE_COPY_STRATEGY
@@ -796,6 +809,8 @@ def upsert_payout_batch(
             conn, rows, race_exists_cb=race_exists_cb, use_copy=use_copy
         )
         return
+    if engine is None:
+        raise ValueError("engine か conn のいずれかが必要である")
     with engine.begin() as c:
         _upsert_payout_impl(c, rows, race_exists_cb=race_exists_cb, use_copy=use_copy)
 

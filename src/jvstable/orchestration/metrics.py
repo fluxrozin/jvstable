@@ -204,7 +204,7 @@ def log_bottleneck_summary(
             "DB": db_elapsed,
             "その他": other,
         }
-        main_cause = max(components, key=components.get)  # type: ignore[arg-type]
+        main_cause = max(components, key=lambda k: components[k])
         logger.debug(
             "ボトルネック監査",
             phase=phase,

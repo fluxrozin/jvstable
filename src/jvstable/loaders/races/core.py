@@ -975,7 +975,7 @@ def upsert_race_from_ra(engine: Engine, race_data: Dict[str, Any]) -> None:
 
 
 def flush_race_and_entries(
-    engine: Engine,
+    engine: Optional[Engine],
     race_data: Dict[str, Any],
     se_list: List[Dict[str, Any]],
     *,
@@ -989,6 +989,7 @@ def flush_race_and_entries(
     conn が渡されたときは既存トランザクション内で実行し、コミットは呼び出し側が行う（複数レースのバッチ用）。
 
     Args:
+        engine: SQLAlchemy エンジン。conn を渡す場合は None でも構わない。
         skip_redundant_sync: True の場合、sync_race_entries_redundant をスキップする（バッチ化用）
 
     Returns:
@@ -1104,6 +1105,8 @@ def flush_race_and_entries(
         if conn is not None:
             _do_flush(conn)
         else:
+            if engine is None:
+                raise ValueError("engine か conn のいずれかが必要である")
             with engine.begin() as c:
                 _do_flush(c)
     except Exception as e:

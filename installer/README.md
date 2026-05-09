@@ -35,9 +35,10 @@ cd C:\Users\aoki\Dropbox\Projects\jvstable
 2. **admin-ui** の Windows サービス登録（OS 起動時に自動開始）
 3. **JVStable-Morning** タスク登録（毎日 7:00、ウィンドウ非表示）
 4. **JVStable-Realtime** タスク登録（毎日 8:00、ウィンドウ非表示）
-5. **JVStable-RealtimeOnce** タスク登録（毎日 20:00、ウィンドウ非表示）
-6. **JVStable-Night** タスク登録（毎日 20:30、ウィンドウ非表示）
-7. **JVStable-Audit** タスク登録（毎日 21:30、ウィンドウ非表示）
+5. **JVStable-RealtimeOnceNextDay** タスク登録（毎日 18:00、翌日の `race_date` を対象、ウィンドウ非表示）
+6. **JVStable-RealtimeOnce** タスク登録（毎日 20:00、当日、ウィンドウ非表示）
+7. **JVStable-Night** タスク登録（毎日 20:30、ウィンドウ非表示）
+8. **JVStable-Audit** タスク登録（毎日 21:30、ウィンドウ非表示）
 
 既に登録済みの項目がある場合は、再登録するかどうかを対話的に確認する。上書きインストールが可能であり、設定変更後に再実行すれば反映できる（事前のアンインストールは不要）。変更不要な項目は `N` でスキップできる。
 
@@ -67,7 +68,7 @@ cd C:\Users\aoki\Dropbox\Projects\jvstable
 以下がすべて削除される:
 
 - Windows サービス（jvstable-admin-ui）
-- タスクスケジューラ登録（JVStable-Realtime / JVStable-Morning / JVStable-RealtimeOnce / JVStable-Night / JVStable-Audit）
+- タスクスケジューラ登録（JVStable-Realtime / JVStable-Morning / JVStable-RealtimeOnceNextDay / JVStable-RealtimeOnce / JVStable-Night / JVStable-Audit）
 - NSSM 自体（オプション、確認あり）
 
 以下は **削除されない**（手動で削除する）:
@@ -81,15 +82,16 @@ cd C:\Users\aoki\Dropbox\Projects\jvstable
 
 インストール完了後は手動操作は不要である。以下が自動で行われる:
 
-| タイミング            | 動作                                                                                        |
-| --------------------- | ------------------------------------------------------------------------------------------- |
-| PC 起動時             | admin-ui が自動開始                                                                         |
-| 毎日 7:00             | morning が起動。蓄積系データ（DM/TM・調教等）を取得                                         |
-| 毎日 8:00             | realtime が起動。開催日なら速報取得、非開催日なら即終了。異常終了時は5分間隔で最大3回再試行 |
-| 毎日 20:00            | realtime-once が起動。時系列オッズ・異常検知等の取得漏れを一括回収                          |
-| 毎日 20:30            | night が起動。確定データを取得                                                              |
-| 毎日 21:30            | audit が起動。整合性チェックと残留ゴースト検知を実行                                        |
-| admin-ui クラッシュ時 | NSSM が自動再起動                                                                           |
+| タイミング            | 動作                                                                                                |
+| --------------------- | --------------------------------------------------------------------------------------------------- |
+| PC 起動時             | admin-ui が自動開始                                                                                 |
+| 毎日 7:00             | morning が起動。蓄積系データ（DM/TM・調教等）を取得                                                 |
+| 毎日 8:00             | realtime が起動。開催日なら速報取得、非開催日なら即終了。異常終了時は5分間隔で最大3回再試行         |
+| 毎日 18:00            | realtime-once-next が起動。翌日の `race_date` に対し `realtime --once`（JV 側にデータがあれば反映） |
+| 毎日 20:00            | realtime-once が起動。当日分の時系列オッズ・異常検知等の取得漏れを一括回収                          |
+| 毎日 20:30            | night が起動。確定データを取得                                                                      |
+| 毎日 21:30            | audit が起動。整合性チェックと残留ゴースト検知を実行                                                |
+| admin-ui クラッシュ時 | NSSM が自動再起動                                                                                   |
 
 ## 関連ドキュメント
 

@@ -100,7 +100,7 @@ class TestSaveRaceNamesToDb:
             "jvstable.infra.database.create_engine_from_env", return_value=engine
         )
         mock_logger = mocker.patch("jvstable.cli.scrape.logger")
-        updated = _save_race_names_to_db(entries)
+        updated = _save_race_names_to_db(entries)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
         assert updated == 2
         assert conn.execute.call_count == 2
@@ -134,7 +134,7 @@ class TestSaveRaceNamesToDb:
         mocker.patch(
             "jvstable.infra.database.create_engine_from_env", return_value=engine
         )
-        _save_race_names_to_db(entries)
+        _save_race_names_to_db(entries)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
         call_args = conn.execute.call_args
         sql_text = str(call_args[0][0])
@@ -166,7 +166,7 @@ class TestSaveRaceNamesToDb:
         mocker.patch(
             "jvstable.infra.database.create_engine_from_env", return_value=engine
         )
-        updated = _save_race_names_to_db(entries)
+        updated = _save_race_names_to_db(entries)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
         assert updated == 1
 
@@ -581,7 +581,7 @@ class TestSaveTrainingToDb:
         mocker.patch(
             "jvstable.infra.database.create_engine_from_env", return_value=engine
         )
-        upserted = _save_training_to_db(entries)
+        upserted = _save_training_to_db(entries)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
         assert upserted == 1
         call_args = conn.execute.call_args
@@ -618,7 +618,7 @@ class TestSaveSpeedFigureToDb:
         mocker.patch(
             "jvstable.infra.database.create_engine_from_env", return_value=engine
         )
-        updated = _save_speed_figure_to_db(entries)
+        updated = _save_speed_figure_to_db(entries)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
         assert updated == 1
         call_args = conn.execute.call_args

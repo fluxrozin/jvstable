@@ -242,14 +242,14 @@ class TestShouldFetch:
         now = datetime(2024, 5, 1, 10, 0, 0, tzinfo=self._JST)
         start_time = time(11, 0, 0)  # time型
 
-        result = should_fetch(start_time, now)  # type: ignore[arg-type]
+        result = should_fetch(start_time, now)
         assert result == "first"
 
     def test_should_fetch_none_start_time_none(self) -> None:
         """start_timeがNoneの場合はNoneを返す."""
         now = datetime(2024, 5, 1, 10, 0, 0, tzinfo=self._JST)
 
-        result = should_fetch(None, now)  # type: ignore[arg-type]
+        result = should_fetch(None, now)
         assert result is None
 
 

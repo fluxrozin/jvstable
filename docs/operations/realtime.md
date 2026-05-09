@@ -255,10 +255,15 @@ first フェーズ（発走 55〜65 分前）でも、0B31 由来の `odds_win_h
 
 そのため、毎日 20:00 に `realtime --once` を実行し、20:30 の `load-data` の前にこれらを回収する運用とする。once モードでは `fetch_all=True` で全 dataspec + 0B41 を取得し、§6 のオッズ異常検知（拡張検知 → フォールバック）も実行する。ポーリングモードで取得漏れしたレースの異常検知もここで補完される。
 
-> **過去レースの時系列オッズ**: `realtime --once` は当日分のみを取得する。過去レースの 0B41 を日付範囲指定で一括取得する場合は [`load-timeseries-odds`](commands.md#15-load-timeseries-odds) コマンドを使用する。データフロー（0B41 → パース → `odds_win_history` UPSERT）は同一である。
+> **過去レースの時系列オッズ**: `realtime --once` は `--target-date` を省略すると当日分を取得する。過去レースの 0B41 を日付範囲指定で一括取得する場合は [`load-timeseries-odds`](commands.md#15-load-timeseries-odds) コマンドを使用する。データフロー（0B41 → パース → `odds_win_history` UPSERT）は同一である。
 
 ```powershell
-# タスクスケジューラ JVStable-RealtimeOnce（毎日 20:00）
+# タスクスケジューラ JVStable-RealtimeOnceNextDay（毎日 18:00・翌日の race_date）
+# 登録は install.ps1（powershell -Command で翌日を算出）。手動の例:
+#   $d = (Get-Date).Date.AddDays(1).ToString('yyyy-MM-dd')
+#   uv run jvstable realtime --once --target-date $d --log-file logs/real-time-once-next.log
+
+# タスクスケジューラ JVStable-RealtimeOnce（毎日 20:00・当日）
 uv run jvstable realtime --once --log-file logs/real-time-once.log
 ```
 

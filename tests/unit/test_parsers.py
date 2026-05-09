@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dirty_equals import IsPartialDict
-from tests.helpers import pad, sjis
 
 from jvstable.parsers import (
     parse_bn,
@@ -31,6 +30,7 @@ from jvstable.parsers import (
     parse_um,
     parse_wc,
 )
+from tests.helpers import pad, sjis
 
 
 def test_parse_um_minimal() -> None:

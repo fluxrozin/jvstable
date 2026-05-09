@@ -29,9 +29,9 @@ router = APIRouter()
 async def index(request: Request) -> HTMLResponse:
     """データ運用画面."""
     return templates.TemplateResponse(
+        request,
         "operations.html",
         {
-            "request": request,
             "running_commands_count": request.state.running_commands_count,
         },
     )
@@ -47,8 +47,9 @@ async def api_running_commands(request: Request, mode: str = "unique") -> HTMLRe
     unique_only = mode != "all"
     commands = get_running_commands(unique_only=unique_only)
     return templates.TemplateResponse(
+        request,
         "partials/running_commands.html",
-        {"request": request, "commands": commands, "mode": mode},
+        {"commands": commands, "mode": mode},
     )
 
 
@@ -57,8 +58,9 @@ async def api_latest_run(request: Request) -> HTMLResponse:
     """最新ロード情報（HTMX部分更新用）."""
     latest = get_latest_run()
     return templates.TemplateResponse(
+        request,
         "partials/load_progress.html",
-        {"request": request, "latest": latest},
+        {"latest": latest},
     )
 
 
@@ -73,17 +75,18 @@ async def post_load_data(
     """load-dataを実行."""
     if not start_date or not end_date:
         return templates.TemplateResponse(
+            request,
             "partials/command_result.html",
             {
-                "request": request,
                 "result": {"success": False, "message": "開始日と終了日は必須である"},
             },
         )
 
     result = run_load_data(start_date, end_date, phase, use_setup)
     return templates.TemplateResponse(
+        request,
         "partials/command_result.html",
-        {"request": request, "result": result},
+        {"result": result},
     )
 
 
@@ -92,8 +95,9 @@ async def post_check_stubs(request: Request) -> HTMLResponse:
     """check-stubsを実行."""
     result = run_check_stubs()
     return templates.TemplateResponse(
+        request,
         "partials/command_result.html",
-        {"request": request, "result": result},
+        {"result": result},
     )
 
 
@@ -102,8 +106,9 @@ async def post_refresh_statistics(request: Request) -> HTMLResponse:
     """refresh-statisticsを実行."""
     result = run_refresh_statistics()
     return templates.TemplateResponse(
+        request,
         "partials/command_result.html",
-        {"request": request, "result": result},
+        {"result": result},
     )
 
 
@@ -116,8 +121,9 @@ async def post_refresh_derived(
     """refresh-derivedを実行."""
     result = run_refresh_derived(target, force)
     return templates.TemplateResponse(
+        request,
         "partials/command_result.html",
-        {"request": request, "result": result},
+        {"result": result},
     )
 
 
@@ -129,8 +135,9 @@ async def post_refresh_pedigree(
     """refresh-pedigreeを実行."""
     result = run_refresh_pedigree(generations)
     return templates.TemplateResponse(
+        request,
         "partials/command_result.html",
-        {"request": request, "result": result},
+        {"result": result},
     )
 
 
@@ -139,8 +146,9 @@ async def post_refresh_training_race_ids(request: Request) -> HTMLResponse:
     """refresh-training-race-idsを実行."""
     result = run_refresh_training_race_ids()
     return templates.TemplateResponse(
+        request,
         "partials/command_result.html",
-        {"request": request, "result": result},
+        {"result": result},
     )
 
 
@@ -149,8 +157,9 @@ async def post_seed_code_masters(request: Request) -> HTMLResponse:
     """seed-code-mastersを実行."""
     result = run_seed_code_masters()
     return templates.TemplateResponse(
+        request,
         "partials/command_result.html",
-        {"request": request, "result": result},
+        {"result": result},
     )
 
 
@@ -159,8 +168,9 @@ async def post_seed_courses(request: Request) -> HTMLResponse:
     """seed-coursesを実行."""
     result = run_seed_courses()
     return templates.TemplateResponse(
+        request,
         "partials/command_result.html",
-        {"request": request, "result": result},
+        {"result": result},
     )
 
 
@@ -176,8 +186,9 @@ async def post_check_integrity(
         end_date=integrity_end_date or None,
     )
     return templates.TemplateResponse(
+        request,
         "partials/command_result.html",
-        {"request": request, "result": result},
+        {"result": result},
     )
 
 
@@ -186,8 +197,9 @@ async def post_link_postponed(request: Request) -> HTMLResponse:
     """link-postponedを実行."""
     result = run_link_postponed()
     return templates.TemplateResponse(
+        request,
         "partials/command_result.html",
-        {"request": request, "result": result},
+        {"result": result},
     )
 
 
@@ -196,8 +208,9 @@ async def post_apply_views(request: Request) -> HTMLResponse:
     """apply-viewsを実行."""
     result = run_apply_views()
     return templates.TemplateResponse(
+        request,
         "partials/command_result.html",
-        {"request": request, "result": result},
+        {"result": result},
     )
 
 
@@ -206,8 +219,9 @@ async def post_apply_indexes(request: Request) -> HTMLResponse:
     """apply-indexesを実行."""
     result = run_apply_indexes()
     return templates.TemplateResponse(
+        request,
         "partials/command_result.html",
-        {"request": request, "result": result},
+        {"result": result},
     )
 
 
@@ -216,6 +230,7 @@ async def post_build_jvlink_bridge(request: Request) -> HTMLResponse:
     """jvlink-bridgeを一括ビルド."""
     result = run_build_jvlink_bridge()
     return templates.TemplateResponse(
+        request,
         "partials/command_result.html",
-        {"request": request, "result": result},
+        {"result": result},
     )

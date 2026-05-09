@@ -6,7 +6,9 @@ import json
 import logging
 import time
 from collections import defaultdict
+from collections.abc import Sequence
 from datetime import date, datetime, timedelta, timezone
+from datetime import time as datetime_time
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
@@ -20,8 +22,6 @@ from jvstable.orchestration.constants import JV_READ_BUFFER_SIZE
 from jvstable.parsers import parse_record
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     from sqlalchemy.engine import Connection, Engine
 
 logger = logging.getLogger(__name__)
@@ -340,7 +340,7 @@ def save_realtime_records(
         try:
             with conn.begin_nested():
                 flush_race_and_entries(
-                    engine=None,  # type: ignore[arg-type]
+                    engine=None,
                     race_data=race_data,
                     se_list=se_list,
                     conn=conn,
@@ -365,7 +365,7 @@ def save_realtime_records(
         try:
             with conn.begin_nested():
                 upsert_odds_batch(
-                    engine=None,  # type: ignore[arg-type]
+                    engine=None,
                     rows=all_odds_rows,
                     race_exists_cb=_race_exists_cb,
                     conn=conn,
@@ -379,7 +379,7 @@ def save_realtime_records(
         try:
             with conn.begin_nested():
                 upsert_odds_win_history_batch(
-                    engine=None,  # type: ignore[arg-type]
+                    engine=None,
                     rows=odds_win_history_rows,
                     race_exists_cb=_race_exists_cb,
                     conn=conn,
@@ -402,7 +402,7 @@ def save_realtime_records(
         try:
             with conn.begin_nested():
                 upsert_payout_batch(
-                    engine=None,  # type: ignore[arg-type]
+                    engine=None,
                     rows=payout_rows,
                     race_exists_cb=_race_exists_cb,
                     conn=conn,
@@ -877,7 +877,7 @@ def _detect_and_save_anomalies(conn: Connection, race_id: str) -> None:
 
 
 def _find_nearest_odds(
-    odds_series: list[tuple[float, datetime, int | None]],
+    odds_series: Sequence[tuple[float, datetime, int | None]],
     target_time: datetime,
     max_delta: timedelta | None = None,
 ) -> tuple[float, int | None, datetime] | None:
@@ -1258,11 +1258,13 @@ def get_races_for_date(conn: Connection, target_date: date) -> list[dict]:
     ]
 
 
-def should_fetch(start_time: datetime, now: datetime) -> str | None:
+def should_fetch(
+    start_time: datetime | datetime_time | None, now: datetime
+) -> str | None:
     """取得すべきタイミングか判定.
 
     Args:
-        start_time: レースの発走時刻
+        start_time: レースの発走時刻（datetime / time / None を許容）
         now: 現在時刻
 
     Returns:
@@ -1275,10 +1277,11 @@ def should_fetch(start_time: datetime, now: datetime) -> str | None:
         return None
 
     # start_time が time型の場合は datetime に変換
-    if not isinstance(start_time, datetime):
+    if isinstance(start_time, datetime):
+        if start_time.tzinfo is None:
+            start_time = start_time.replace(tzinfo=_JST)
+    else:
         start_time = datetime.combine(now.date(), start_time, tzinfo=_JST)
-    elif start_time.tzinfo is None:
-        start_time = start_time.replace(tzinfo=_JST)
 
     diff = (start_time - now).total_seconds() / 60
 
@@ -1432,7 +1435,7 @@ def _fetch_and_save_timeseries_odds(
     try:
         with conn.begin_nested():
             upsert_odds_win_history_batch(
-                engine=None,  # type: ignore[arg-type]
+                engine=None,
                 rows=win_history_rows,
                 race_exists_cb=_race_exists_cb,
                 conn=conn,

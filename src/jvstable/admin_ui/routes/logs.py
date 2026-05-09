@@ -22,9 +22,9 @@ async def index(request: Request) -> HTMLResponse:
     """ログ表示画面."""
     log_files = list_log_files()
     return templates.TemplateResponse(
+        request,
         "logs.html",
         {
-            "request": request,
             "running_commands_count": request.state.running_commands_count,
             "log_files": log_files,
         },
@@ -50,9 +50,9 @@ async def api_logs(
         page=page, page_size=lines, level_filter=level, filename=file
     )
     return templates.TemplateResponse(
+        request,
         "partials/log_entries.html",
         {
-            "request": request,
             "entries": result["entries"],
             "total_lines": result["total_lines"],
             "total_pages": result["total_pages"],
@@ -70,8 +70,9 @@ async def api_log_stats(
     """ログ統計（HTMX部分更新用）."""
     stats = get_log_stats(filename=file)
     return templates.TemplateResponse(
+        request,
         "partials/log_stats.html",
-        {"request": request, "stats": stats},
+        {"stats": stats},
     )
 
 
@@ -81,6 +82,7 @@ async def api_progress_json(request: Request) -> HTMLResponse:
     data = read_progress_json()
     json_str = json.dumps(data, indent=2, ensure_ascii=False)
     return templates.TemplateResponse(
+        request,
         "partials/progress_json.html",
-        {"request": request, "json_str": json_str},
+        {"json_str": json_str},
     )

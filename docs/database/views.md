@@ -91,22 +91,44 @@ SELECT
     re.race_date,                      -- 冗長化カラム（races から同期済み）
     re.race_id,
     re.horse_number,
+    re.bracket_number,
+    re.horse_sex_cd,
+    re.horse_age,
+    re.breed_cd,
+    re.coat_color_cd,
+    re.region_cd,
     r.race_name,                       -- races からのみ取得可能
     re.course_cd,                      -- 冗長化カラム
     re.distance,                       -- 冗長化カラム
     re.track_cd,                       -- 冗長化カラム
+    c.straight_distance,               -- courses（course_cd, track_cd, distance で結合）
+    c.elevation_diff,
+    c.rotation_direction,
+    c.full_gate,
     r.grade_cd,                        -- races からのみ取得可能
     r.weather_cd,                      -- races からのみ取得可能
     re.track_condition_cd,             -- 冗長化カラム
     re.jockey_cd,
+    re.trainer_cd,
+    re.blinker,
     re.impost_weight,
     re.body_weight,
-    re.weight_diff,
+    re.weight_diff_sign,               -- JV 正本（+:増 -:減 等）
+    re.weight_diff,                    -- JV 正本（kg 絶対値。999=計量不能）
+    CASE
+        WHEN re.weight_diff IS NULL OR re.weight_diff = 999 THEN NULL
+        WHEN re.weight_diff_sign = '-' THEN -re.weight_diff
+        ELSE re.weight_diff
+    END AS weight_diff_signed_kg,      -- 増減の符号付き（kg）。学習用
     re.odds,
     re.popularity,
+    re.odds_anomaly,
     re.interval_days,
     re.running_style_type,
     re.post_final_position,
+    re.post_is_dead_heat,
+    re.post_dead_heat_type,
+    re.post_dead_heat_count,
     re.post_time_sec,
     re.post_margin_length,
     re.post_position_3c,
@@ -114,17 +136,76 @@ SELECT
     re.post_last_3f_time,
     re.post_speed_figure,
     re.post_speed_figure_nishida,      -- 西田式スピード指数
+    NULLIF(re.post_time_diff_sec, 999.9) AS post_time_diff_sec,
+    CASE
+        WHEN re.post_final_position = 1 THEN 0::numeric(4, 1)
+        ELSE NULLIF(re.post_time_diff_sec, 999.9)
+    END AS post_time_behind_winner_sec, -- 勝ち馬からの遅れ（秒）。1着は0で統一
+    CASE
+        WHEN re.post_final_position = 1 THEN NULLIF(re.post_time_diff_sec, 999.9)
+        ELSE NULL
+    END AS margin_over_runner_up_sec,   -- 1着のみ: 2着とのタイム差（秒）
     re.post_pace_position_4c_ratio,
-    re.exception_cd
+    re.exception_cd,
+    ree.kb_discourse_evaluation,      -- race_entries_extra（スクレイピング）
+    ree.nk_stable_evaluation,
+    ree.nk_training_evaluation,
+    cfs_kb.kb_stable_comment_features,  -- race_comments_features（LLM 構造化 JSONB）
+    cfs_nk.nk_stable_comment_features,
+    cfs_ka.kb_training_analysis_features
 FROM race_entries re
 JOIN races r ON re.race_id = r.race_id  -- race_name, grade_cd, weather_cd のために必要
+LEFT JOIN courses c
+    ON re.course_cd = c.course_cd
+   AND re.track_cd = c.track_cd
+   AND re.distance = c.distance
+LEFT JOIN race_entries_extra ree
+    ON re.race_id = ree.race_id
+   AND re.horse_number = ree.horse_number
+   AND re.race_date = ree.race_date
+LEFT JOIN LATERAL (
+    SELECT cf.analysis_result AS kb_stable_comment_features
+    FROM race_comments_features cf
+    WHERE cf.race_id = re.race_id
+      AND cf.horse_number = re.horse_number
+      AND cf.race_date = re.race_date
+      AND cf.target_column = 'kb_stable_comment'
+    ORDER BY cf.updated_at DESC NULLS LAST, cf.id DESC
+    LIMIT 1
+) cfs_kb ON true
+LEFT JOIN LATERAL (
+    SELECT cf.analysis_result AS nk_stable_comment_features
+    FROM race_comments_features cf
+    WHERE cf.race_id = re.race_id
+      AND cf.horse_number = re.horse_number
+      AND cf.race_date = re.race_date
+      AND cf.target_column = 'nk_stable_comment'
+    ORDER BY cf.updated_at DESC NULLS LAST, cf.id DESC
+    LIMIT 1
+) cfs_nk ON true
+LEFT JOIN LATERAL (
+    SELECT cf.analysis_result AS kb_training_analysis_features
+    FROM race_comments_features cf
+    WHERE cf.race_id = re.race_id
+      AND cf.horse_number = re.horse_number
+      AND cf.race_date = re.race_date
+      AND cf.target_column = 'kb_training_analysis'
+    ORDER BY cf.updated_at DESC NULLS LAST, cf.id DESC
+    LIMIT 1
+) cfs_ka ON true
 WHERE re.data_division IN ('7', '6')    -- JRA 確定＋速報のみ
   AND re.is_cancelled = false
   AND (re.exception_cd IS NULL OR re.exception_cd IN ('0', '4', '5', '6', '7'))
 ORDER BY re.race_date DESC;
 ```
 
-> **設計注記**: `race_date`, `course_cd`, `distance`, `track_cd`, `track_condition_cd` は `race_entries` の冗長化カラムから取得している。`races` テーブルとの JOIN は `race_name`, `grade_cd`, `weather_cd` の取得のためにのみ必要である。`post_speed_figure_nishida`（西田式スピード指数）はスクレイピングで取得した外部指数であり、`post_speed_figure` と合わせて前走分析に使用する。
+> **設計注記**: `race_date`, `course_cd`, `distance`, `track_cd`, `track_condition_cd` は `race_entries` の冗長化カラムから取得している。`races` テーブルとの JOIN は `race_name`, `grade_cd`, `weather_cd` の取得のためにのみ必要である。`courses` は `LEFT JOIN` し、マスタ未登録時は直線距離などが NULL となる。`race_entries_extra` も `LEFT JOIN` し、スクレイピング未投入時は評価列が NULL となる。出走取消は WHERE の `is_cancelled = false` で除外するため、`is_cancelled` 列は出力しない（学習用ビューで常に定数となる冗長特徴を避ける）。取消を含めた分析が必要な場合は `race_entries` を直接参照する。
+>
+> **タイム差（`post_time_diff_sec` と派生列）**: JV の `post_time_diff_sec` は 1着のとき 2着との差、その他は 1着との差であり意味が切り替わる。生データでは `999.9`（元フィールド `9999`÷10）が未設定等のセンチネルとして現れるため、本 VIEW では `NULLIF(..., 999.9)` で `NULL` に正規化してから出力する（物理テーブル `race_entries` の生値は変えない）。学習・分析では `post_time_behind_winner_sec`（1着を 0、2着以下は勝ち馬からの遅れ秒）でスケールを統一し、勝ち切り幅が必要な場合は `margin_over_runner_up_sec`（1着のみ 2着との差、それ以外は NULL）を用いる。`post_speed_figure_nishida`（西田式スピード指数）はスクレイピングで取得した外部指数であり、`post_speed_figure` と合わせて前走分析に使用する。
+>
+> **馬体重増減**: `weight_diff_sign` と `weight_diff`（絶対値 kg、`999` は計量不能）は JV 正本として保持し、`weight_diff_signed_kg` で符号付き 1 列にまとめる（`weight_diff_sign = '-'` のとき負、それ以外は非負として `weight_diff` をそのまま使用。`cli/realtime.py` の正規化と同趣旨）。
+>
+> **コメント LLM 構造化（`race_comments_features`）**: `kb_stable_comment` / `nk_stable_comment` / `kb_training_analysis` それぞれについて、`target_column` が一致する行の `analysis_result`（JSONB）を `kb_stable_comment_features` 等として結合する。`llm_model`・`prompt_version` の組み合わせが複数ある場合は `updated_at` が最新の行を採用する。未分析の場合は NULL。`horse_number` が NULL の行は結合できない。
 
 ---
 

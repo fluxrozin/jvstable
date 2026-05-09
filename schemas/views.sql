@@ -39,6 +39,7 @@ WHERE data_division IN ('7', '6')
 --
 -- ⚠ カラム追加のため DROP → CREATE が必要（CREATE OR REPLACE ではカラム変更不可）
 -- CASCADE で v_horse_race_sequence も自動削除される（直後に再作成）
+-- is_cancelled は SELECT に含めない（WHERE で false のみのため常に定数となり学習特徴として無意味）
 
 DROP VIEW IF EXISTS v_horse_previous_races CASCADE;
 CREATE VIEW v_horse_previous_races AS
@@ -47,22 +48,44 @@ SELECT
     re.race_date,                      -- 冗長化カラム（races から同期済み）
     re.race_id,
     re.horse_number,
+    re.bracket_number,
+    re.horse_sex_cd,
+    re.horse_age,
+    re.breed_cd,
+    re.coat_color_cd,
+    re.region_cd,
     r.race_name,                       -- races からのみ取得可能
     re.course_cd,                      -- 冗長化カラム
     re.distance,                       -- 冗長化カラム
     re.track_cd,                       -- 冗長化カラム
+    c.straight_distance,               -- courses（course_cd, track_cd, distance で結合）
+    c.elevation_diff,
+    c.rotation_direction,
+    c.full_gate,
     r.grade_cd,                        -- races からのみ取得可能
     r.weather_cd,                      -- races からのみ取得可能
     re.track_condition_cd,             -- 冗長化カラム
     re.jockey_cd,
+    re.trainer_cd,
+    re.blinker,
     re.impost_weight,
     re.body_weight,
-    re.weight_diff,
+    re.weight_diff_sign,               -- JV 正本（+:増 -:減 等）
+    re.weight_diff,                    -- JV 正本（kg 絶対値。999=計量不能）
+    CASE
+        WHEN re.weight_diff IS NULL OR re.weight_diff = 999 THEN NULL
+        WHEN re.weight_diff_sign = '-' THEN -re.weight_diff
+        ELSE re.weight_diff
+    END AS weight_diff_signed_kg,      -- 増減の符号付き（kg）。学習用
     re.odds,
     re.popularity,
+    re.odds_anomaly,
     re.interval_days,
     re.running_style_type,
     re.post_final_position,
+    re.post_is_dead_heat,
+    re.post_dead_heat_type,
+    re.post_dead_heat_count,
     re.post_time_sec,
     re.post_margin_length,
     re.post_position_3c,
@@ -70,11 +93,64 @@ SELECT
     re.post_last_3f_time,
     re.post_speed_figure,
     re.post_speed_figure_nishida,      -- 再設計書 §2.4.2 で追加
-    re.post_time_diff_sec,             -- db-views-proposal.md §3.4 で追加
+    NULLIF(re.post_time_diff_sec, 999.9) AS post_time_diff_sec,
+    -- 上: テーブルは JV 生値のまま（999.9=未設定等）。ビューでは学習・分析用に NULL へ正規化
+    CASE
+        WHEN re.post_final_position = 1 THEN 0::numeric(4, 1)
+        ELSE NULLIF(re.post_time_diff_sec, 999.9)
+    END AS post_time_behind_winner_sec, -- 勝ち馬からの遅れ（秒）。1着は0で統一
+    CASE
+        WHEN re.post_final_position = 1 THEN NULLIF(re.post_time_diff_sec, 999.9)
+        ELSE NULL
+    END AS margin_over_runner_up_sec,   -- 1着のみ: 2着とのタイム差（秒）。学習用の勝ち切り幅
     re.post_pace_position_4c_ratio,
-    re.exception_cd
+    re.exception_cd,
+    ree.kb_discourse_evaluation,      -- race_entries_extra（スクレイピング）
+    ree.nk_stable_evaluation,
+    ree.nk_training_evaluation,
+    cfs_kb.kb_stable_comment_features,  -- race_comments_features.analysis_result（LLM）
+    cfs_nk.nk_stable_comment_features,
+    cfs_ka.kb_training_analysis_features
 FROM race_entries re
 JOIN races r ON re.race_id = r.race_id  -- race_name, grade_cd, weather_cd のために必要
+LEFT JOIN courses c
+    ON re.course_cd = c.course_cd
+   AND re.track_cd = c.track_cd
+   AND re.distance = c.distance
+LEFT JOIN race_entries_extra ree
+    ON re.race_id = ree.race_id
+   AND re.horse_number = ree.horse_number
+   AND re.race_date = ree.race_date
+LEFT JOIN LATERAL (
+    SELECT cf.analysis_result AS kb_stable_comment_features
+    FROM race_comments_features cf
+    WHERE cf.race_id = re.race_id
+      AND cf.horse_number = re.horse_number
+      AND cf.race_date = re.race_date
+      AND cf.target_column = 'kb_stable_comment'
+    ORDER BY cf.updated_at DESC NULLS LAST, cf.id DESC
+    LIMIT 1
+) cfs_kb ON true
+LEFT JOIN LATERAL (
+    SELECT cf.analysis_result AS nk_stable_comment_features
+    FROM race_comments_features cf
+    WHERE cf.race_id = re.race_id
+      AND cf.horse_number = re.horse_number
+      AND cf.race_date = re.race_date
+      AND cf.target_column = 'nk_stable_comment'
+    ORDER BY cf.updated_at DESC NULLS LAST, cf.id DESC
+    LIMIT 1
+) cfs_nk ON true
+LEFT JOIN LATERAL (
+    SELECT cf.analysis_result AS kb_training_analysis_features
+    FROM race_comments_features cf
+    WHERE cf.race_id = re.race_id
+      AND cf.horse_number = re.horse_number
+      AND cf.race_date = re.race_date
+      AND cf.target_column = 'kb_training_analysis'
+    ORDER BY cf.updated_at DESC NULLS LAST, cf.id DESC
+    LIMIT 1
+) cfs_ka ON true
 WHERE re.data_division IN ('7', '6')    -- JRA 確定＋速報のみ
   AND re.is_cancelled = false
   AND (re.exception_cd IS NULL OR re.exception_cd IN ('0', '4', '5', '6', '7'))

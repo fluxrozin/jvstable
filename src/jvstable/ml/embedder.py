@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import logging
 import os
+import time
+from collections.abc import Callable
 from datetime import date
-from typing import Any
+from typing import Any, TypeVar
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import OperationalError
 
 from jvstable.infra.database import create_engine_from_env
 
@@ -20,8 +23,63 @@ from .prompts import EMBEDDING_COLUMN_FALLBACKS, EMBEDDING_TARGET_COLUMNS
 
 logger = logging.getLogger(__name__)
 
+T = TypeVar("T")
+
 # SQL に埋め込む target_column の許可リスト
 _ALLOWED_COLUMNS = frozenset(EMBEDDING_TARGET_COLUMNS)
+
+# 一時切断とみなす PostgreSQL / クライアントメッセージ（小文字で照合）
+_TRANSIENT_PG_MARKERS = (
+    "server closed the connection unexpectedly",
+    "connection refused",
+    "the database system is shutting down",
+    "could not receive data",
+    "connection reset",
+    "broken pipe",
+)
+
+
+def _is_transient_postgresql_disconnect(exc: OperationalError) -> bool:
+    """再接続で回復し得る接続切断系の OperationalError かどうかを判定する."""
+    merged = str(exc).lower()
+    orig = getattr(exc, "orig", None)
+    if orig is not None:
+        merged += " " + str(orig).lower()
+    return any(m in merged for m in _TRANSIENT_PG_MARKERS)
+
+
+def _with_pg_transient_retry(
+    fn: Callable[[], T],
+    *,
+    log_context: str,
+    delays_s: tuple[float, ...] = (1.0, 5.0, 15.0),
+) -> T:
+    """PostgreSQL の一時切断時にバックオフしながら fn を再試行する.
+
+    Docker 再起動や短時間のシャットダウンで embed-comments が単発失敗しないようにする。
+    """
+    attempts = len(delays_s) + 1
+    last: OperationalError | None = None
+    for attempt in range(attempts):
+        try:
+            return fn()
+        except OperationalError as exc:
+            last = exc
+            if not _is_transient_postgresql_disconnect(exc) or attempt == len(delays_s):
+                raise
+            wait = delays_s[attempt]
+            logger.warning(
+                "PostgreSQL 接続が一時的に切れたため再試行する（%s）: %s。"
+                "%.0f 秒待機後 (%d/%d)",
+                log_context,
+                exc,
+                wait,
+                attempt + 2,
+                attempts,
+            )
+            time.sleep(wait)
+    assert last is not None
+    raise last
 
 
 def _validate_target_column(target_column: str) -> None:
@@ -79,29 +137,47 @@ class CommentEmbedder:
     def _get_model(self) -> Any:
         """sentence-transformers モデルを遅延ロードする.
 
-        HF_HUB_OFFLINE=1 でキャッシュが存在しない場合は、一時的に
-        オフラインモードを解除してダウンロードを試みる。
+        HF_HUB_OFFLINE / TRANSFORMERS_OFFLINE により Hub がオフライン扱いで、
+        かつローカルキャッシュにモデルがない場合は、一時的に Hub へ接続して
+        取得を試みる。
+
+        注意: ``huggingface_hub.constants.HF_HUB_OFFLINE`` はパッケージ
+        インポート時に環境変数から固定されるため、``os.environ`` だけを
+        変更してもオフライン状態は変わらない。オンラインへの切り替え時は
+        当該定数を一時的に偽にする必要がある。
         """
         if self._model is None:
+            import huggingface_hub.constants as hf_constants
             from sentence_transformers import SentenceTransformer
 
             logger.info("Embedding モデルをロード中: %s", self.embedding_model)
             try:
                 self._model = SentenceTransformer(self.embedding_model)
             except OSError:
-                if os.getenv("HF_HUB_OFFLINE") == "1":
-                    logger.warning(
-                        "オフラインモードでキャッシュが見つからないため、"
-                        "モデルをダウンロードする: %s",
-                        self.embedding_model,
-                    )
-                    saved = os.environ.pop("HF_HUB_OFFLINE")
-                    try:
-                        self._model = SentenceTransformer(self.embedding_model)
-                    finally:
-                        os.environ["HF_HUB_OFFLINE"] = saved
-                else:
+                want_online_fallback = (
+                    os.getenv("HF_HUB_OFFLINE") == "1"
+                    or os.getenv("TRANSFORMERS_OFFLINE") == "1"
+                    or hf_constants.HF_HUB_OFFLINE
+                )
+                if not want_online_fallback:
                     raise
+                logger.warning(
+                    "オフラインモードでキャッシュが見つからないため、"
+                    "一時的に Hub へ接続してモデルを取得する: %s",
+                    self.embedding_model,
+                )
+                saved_constant = hf_constants.HF_HUB_OFFLINE
+                saved_env: dict[str, str | None] = {}
+                for key in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE"):
+                    saved_env[key] = os.environ.pop(key, None)
+                try:
+                    hf_constants.HF_HUB_OFFLINE = False
+                    self._model = SentenceTransformer(self.embedding_model)
+                finally:
+                    hf_constants.HF_HUB_OFFLINE = saved_constant
+                    for key, val in saved_env.items():
+                        if val is not None:
+                            os.environ[key] = val
             logger.info("Embedding モデルのロード完了")
         return self._model
 
@@ -174,10 +250,15 @@ class CommentEmbedder:
             "ORDER BY r.race_id DESC"
         )
 
-        with self.engine.connect() as conn:
-            rows = conn.execute(text(query), params).fetchall()
+        def _load_race_ids() -> list[str]:
+            with self.engine.connect() as conn:
+                rows = conn.execute(text(query), params).fetchall()
+            return [row[0] for row in rows]
 
-        race_ids = [row[0] for row in rows]
+        race_ids = _with_pg_transient_retry(
+            _load_race_ids,
+            log_context=f"fetch_target_races column={target_column}",
+        )
         mode = "強制上書き" if force else "未処理のみ"
         logger.info(
             "対象レース（%s, %s, %s）: %d 件",
@@ -220,17 +301,22 @@ class CommentEmbedder:
             "ORDER BY horse_number"
         )
 
-        with self.engine.connect() as conn:
-            rows = conn.execute(text(query), {"race_id": race_id}).fetchall()
+        def _load_comments() -> list[dict[str, Any]]:
+            with self.engine.connect() as conn:
+                rows = conn.execute(text(query), {"race_id": race_id}).fetchall()
+            return [
+                {
+                    "horse_number": row[0],
+                    "comment": row[1],
+                    "race_date": row[2],
+                }
+                for row in rows
+            ]
 
-        return [
-            {
-                "horse_number": row[0],
-                "comment": row[1],
-                "race_date": row[2],
-            }
-            for row in rows
-        ]
+        return _with_pg_transient_retry(
+            _load_comments,
+            log_context=f"fetch_comments race_id={race_id} column={target_column}",
+        )
 
     def encode_texts(self, texts: list[str]) -> list[list[float]]:
         """テキストをベクトル化する.
@@ -266,36 +352,43 @@ class CommentEmbedder:
         Returns:
             保存した行数
         """
-        upserted = 0
-        with self.engine.begin() as conn:
-            for comment, vector in zip(comments, vectors):
-                vector_str = "[" + ",".join(str(v) for v in vector) + "]"
-                conn.execute(
-                    text(
-                        "INSERT INTO race_comments_embeddings "
-                        "  (race_id, horse_number, race_date, target_column, "
-                        "   embedding_model, vector_data, source_text) "
-                        "VALUES "
-                        "  (:race_id, :horse_number, :race_date, :target_column, "
-                        "   :embedding_model, :vector_data, :source_text) "
-                        "ON CONFLICT (race_id, horse_number, target_column, "
-                        "  embedding_model) "
-                        "DO UPDATE SET "
-                        "  vector_data = EXCLUDED.vector_data, "
-                        "  source_text = EXCLUDED.source_text"
-                    ),
-                    {
-                        "race_id": race_id,
-                        "horse_number": comment["horse_number"],
-                        "race_date": comment["race_date"],
-                        "target_column": target_column,
-                        "embedding_model": self.embedding_model,
-                        "vector_data": vector_str,
-                        "source_text": comment["comment"],
-                    },
-                )
-                upserted += 1
-        return upserted
+
+        def _upsert_all() -> int:
+            n = 0
+            with self.engine.begin() as conn:
+                for comment, vector in zip(comments, vectors):
+                    vector_str = "[" + ",".join(str(v) for v in vector) + "]"
+                    conn.execute(
+                        text(
+                            "INSERT INTO race_comments_embeddings "
+                            "  (race_id, horse_number, race_date, target_column, "
+                            "   embedding_model, vector_data, source_text) "
+                            "VALUES "
+                            "  (:race_id, :horse_number, :race_date, :target_column, "
+                            "   :embedding_model, :vector_data, :source_text) "
+                            "ON CONFLICT (race_id, horse_number, target_column, "
+                            "  embedding_model) "
+                            "DO UPDATE SET "
+                            "  vector_data = EXCLUDED.vector_data, "
+                            "  source_text = EXCLUDED.source_text"
+                        ),
+                        {
+                            "race_id": race_id,
+                            "horse_number": comment["horse_number"],
+                            "race_date": comment["race_date"],
+                            "target_column": target_column,
+                            "embedding_model": self.embedding_model,
+                            "vector_data": vector_str,
+                            "source_text": comment["comment"],
+                        },
+                    )
+                    n += 1
+            return n
+
+        return _with_pg_transient_retry(
+            _upsert_all,
+            log_context=f"save_results race_id={race_id} column={target_column}",
+        )
 
     def process_race(self, race_id: str, target_column: str) -> int:
         """1 レース × 1 カラムを処理する.
@@ -347,6 +440,19 @@ class CommentEmbedder:
         """
         columns = [target_column] if target_column else EMBEDDING_TARGET_COLUMNS
         total = 0
+
+        try:
+            self._get_model()
+        except OSError as exc:
+            logger.error(
+                "Embedding モデルをロードできない。"
+                "Hugging Face のキャッシュ（%%USERPROFILE%%\\.cache\\huggingface\\hub）"
+                "を用意するか、ネットワーク接続可能な状態で再実行する。"
+                "オフライン運用時は HF_HUB_OFFLINE を外すか、事前にモデルを取得する。"
+                " 詳細: %s",
+                exc,
+            )
+            raise
 
         for col in columns:
             race_ids = self.fetch_target_races(

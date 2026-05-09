@@ -9,10 +9,13 @@ import logging
 import os
 import time
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from jvstable.core.retry import with_retry
 from jvstable.infra.dump_reader import DumpResult
+
+if TYPE_CHECKING:
+    from jvstable.infra.jra_api import JRAVanAPI
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +76,7 @@ def is_dump_loaded(dump_path: Optional[str]) -> bool:
 
 
 def dump_with_retry(
-    api: object,
+    api: "JRAVanAPI",
     dataspec: str,
     fromtime: str,
     option: int,
@@ -92,7 +95,7 @@ def dump_with_retry(
         DumpResult: ダンプ結果メタデータ
     """
     return with_retry(
-        lambda: api.dump_data(  # type: ignore[union-attr]
+        lambda: api.dump_data(
             dataspec=dataspec,
             fromtime=fromtime,
             option=option,

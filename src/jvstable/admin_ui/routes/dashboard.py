@@ -21,9 +21,9 @@ router = APIRouter()
 async def index(request: Request) -> HTMLResponse:
     """ダッシュボード画面."""
     return templates.TemplateResponse(
+        request,
         "dashboard.html",
         {
-            "request": request,
             "running_commands_count": request.state.running_commands_count,
         },
     )
@@ -35,8 +35,9 @@ async def api_record_counts(request: Request) -> HTMLResponse:
     summary = get_database_summary()
     tables = get_all_table_stats()
     return templates.TemplateResponse(
+        request,
         "partials/record_counts.html",
-        {"request": request, "summary": summary, "tables": tables},
+        {"summary": summary, "tables": tables},
     )
 
 
@@ -46,8 +47,9 @@ async def api_ghost_stats(request: Request) -> HTMLResponse:
     counts = get_ghost_counts()
     total = sum(counts.values())
     return templates.TemplateResponse(
+        request,
         "partials/ghost_stats.html",
-        {"request": request, "counts": counts, "total": total},
+        {"counts": counts, "total": total},
     )
 
 
@@ -56,8 +58,9 @@ async def api_load_progress(request: Request) -> HTMLResponse:
     """最新ロード情報（HTMX部分更新用）."""
     latest = get_latest_run()
     return templates.TemplateResponse(
+        request,
         "partials/load_progress.html",
-        {"request": request, "latest": latest},
+        {"latest": latest},
     )
 
 
@@ -66,8 +69,9 @@ async def api_db_status_badge(request: Request) -> HTMLResponse:
     """DB接続ステータスバッジ（HTMX部分更新用）."""
     connected = check_db_connection()
     return templates.TemplateResponse(
+        request,
         "partials/db_status_badge.html",
-        {"request": request, "connected": connected},
+        {"connected": connected},
     )
 
 
@@ -76,8 +80,9 @@ async def api_db_health(request: Request) -> HTMLResponse:
     """DBヘルス情報（HTMX部分更新用）."""
     health = get_db_health()
     return templates.TemplateResponse(
+        request,
         "partials/db_health.html",
-        {"request": request, "health": health},
+        {"health": health},
     )
 
 
@@ -86,6 +91,7 @@ async def api_db_metrics(request: Request) -> HTMLResponse:
     """DBパフォーマンスメトリクス（HTMX部分更新用）."""
     metrics = get_db_metrics()
     return templates.TemplateResponse(
+        request,
         "partials/db_metrics.html",
-        {"request": request, "metrics": metrics},
+        {"metrics": metrics},
     )

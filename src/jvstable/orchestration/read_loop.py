@@ -344,17 +344,15 @@ def run_read_loop(
     prev_record_count_for_log = 0
     skipped_file_count = 0
 
-    # パイプラインモード判定
-    is_pipelined = isinstance(record_iter, PipelinedDumpReader)
-
     while True:
         try:
             # ── レコード取得 ──
-            if is_pipelined:
+            if isinstance(record_iter, PipelinedDumpReader):
                 # パイプラインモード: パース済みレコードをキューから取得
+                pipelined_iter: PipelinedDumpReader = record_iter
                 t_before_get = time.monotonic()
                 try:
-                    pitem = next(record_iter)  # type: ignore[arg-type]
+                    pitem = pipelined_iter.__next__()
                 except StopIteration:
                     # EOF: プロデューサが完了
                     read_elapsed_file += time.monotonic() - t_before_get
@@ -364,13 +362,20 @@ def run_read_loop(
                     read_elapsed_file += time.monotonic() - t_before_get
                     event = pitem[0]
                     if event == _EVENT_RECORD:
-                        _, record_spec, parsed, data, filename = pitem
+                        # event == "R" なので pitem は
+                        # tuple[Literal["R"], str, dict[str, Any], str | None, str | None]
+                        assert isinstance(pitem[1], str)
+                        record_spec = pitem[1]
+                        parsed = pitem[2]
+                        data = pitem[3]
+                        filename = pitem[4]
                         current_read_filename = filename
                         raw_records_from_stream += 1
                         raw_record_count_by_spec[record_spec] = (
                             raw_record_count_by_spec.get(record_spec, 0) + 1
                         )
-                        route_record(ctx, record_spec, parsed, raw_data=data)
+                        if isinstance(parsed, dict):
+                            route_record(ctx, record_spec, parsed, raw_data=data)
                         if raw_records_from_stream % 5000 == 0:
                             gc.collect()
                         continue
@@ -512,7 +517,7 @@ def run_read_loop(
             # ── EOF ──
             elif return_code == 0:
                 # パイプラインモード: プロデューサの計測値を反映
-                if is_pipelined and isinstance(record_iter, PipelinedDumpReader):
+                if isinstance(record_iter, PipelinedDumpReader):
                     ctx.add_parse_elapsed(record_iter.parse_elapsed_total)
                     raw_records_from_stream = record_iter.raw_records_from_stream
                     raw_record_count_by_head = record_iter.raw_record_count_by_head

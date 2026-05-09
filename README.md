@@ -182,14 +182,15 @@ docker compose run --rm scraper bash
 
 ### Windows タスク
 
-| タスク                | 方式               | スケジュール      |
-| --------------------- | ------------------ | ----------------- |
-| admin-ui              | NSSM サービス      | OS 起動時（常駐） |
-| JVStable-Morning      | タスクスケジューラ | 毎日 7:00         |
-| JVStable-Realtime     | タスクスケジューラ | 毎日 8:00         |
-| JVStable-RealtimeOnce | タスクスケジューラ | 毎日 20:00        |
-| JVStable-Night        | タスクスケジューラ | 毎日 20:30        |
-| JVStable-Audit        | タスクスケジューラ | 毎日 21:30        |
+| タスク                       | 方式               | スケジュール           |
+| ---------------------------- | ------------------ | ---------------------- |
+| admin-ui                     | NSSM サービス      | OS 起動時（常駐）      |
+| JVStable-Morning             | タスクスケジューラ | 毎日 7:00              |
+| JVStable-Realtime            | タスクスケジューラ | 毎日 8:00              |
+| JVStable-RealtimeOnceNextDay | タスクスケジューラ | 毎日 18:00（翌日対象） |
+| JVStable-RealtimeOnce        | タスクスケジューラ | 毎日 20:00             |
+| JVStable-Night               | タスクスケジューラ | 毎日 20:30             |
+| JVStable-Audit               | タスクスケジューラ | 毎日 21:30             |
 
 ### NAS タスク（Synology DSM タスクスケジューラ）
 

@@ -9,7 +9,70 @@ import numpy as np
 import pytest
 from pytest_mock import MockerFixture
 
-from jvstable.ml.embedder import CommentEmbedder
+from sqlalchemy.exc import OperationalError
+
+from jvstable.ml.embedder import (
+    CommentEmbedder,
+    _is_transient_postgresql_disconnect,
+    _with_pg_transient_retry,
+)
+
+
+class TestTransientPostgresqlDisconnect:
+    """PostgreSQL 一時切断の判定・リトライ."""
+
+    def test_shutdown_message_is_transient(self) -> None:
+        """シャットダウン中メッセージを一時エラーとみなす."""
+        exc = OperationalError(
+            "INSERT ...",
+            {},
+            Exception("FATAL:  the database system is shutting down\n"),
+        )
+        assert _is_transient_postgresql_disconnect(exc)
+
+    def test_syntax_error_not_transient(self) -> None:
+        """SQL の文法エラーは一時エラーとしない."""
+        exc = OperationalError(
+            "SELECT ...",
+            {},
+            Exception('syntax error at or near "from"'),
+        )
+        assert not _is_transient_postgresql_disconnect(exc)
+
+    def test_retry_succeeds_after_transient_failure(
+        self, mocker: MockerFixture
+    ) -> None:
+        """切断系 OperationalError のあとに成功したら結果を返す."""
+        mocker.patch("jvstable.ml.embedder.time.sleep")
+        calls = 0
+
+        def fn() -> int:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise OperationalError(
+                    "stmt",
+                    {},
+                    Exception("server closed the connection unexpectedly"),
+                )
+            return 42
+
+        assert _with_pg_transient_retry(fn, log_context="test") == 42
+        assert calls == 2
+
+    def test_retry_skips_when_not_transient(self, mocker: MockerFixture) -> None:
+        """切断以外の OperationalError は即座に伝播する."""
+        mocker.patch("jvstable.ml.embedder.time.sleep")
+
+        def fn() -> None:
+            raise OperationalError(
+                "stmt",
+                {},
+                Exception('relation "no_such_tbl" does not exist'),
+            )
+
+        with pytest.raises(OperationalError, match="no_such_tbl"):
+            _with_pg_transient_retry(fn, log_context="test")
 
 
 class TestCommentEmbedderInit:

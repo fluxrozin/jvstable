@@ -21,6 +21,8 @@ if TYPE_CHECKING:
 from jvstable.scraping.browser import (
     BrowserConfig,
     BrowserManager,
+    _abort_trackers,
+    _is_tracker_url,
     goto_with_retry,
     is_redirected_to_different_url,
     take_screenshot,
@@ -48,6 +50,7 @@ class TestBrowserConfig:
         assert config.has_touch is False
         assert config.device_scale_factor == 1.0
         assert config.session_name == "default"
+        assert config.block_trackers is True
 
     def test_browser_config_custom_values(self) -> None:
         """BrowserConfig にカスタム値を設定する."""
@@ -96,6 +99,8 @@ class TestBrowserConfig:
         assert config.headless is False
         assert config.slow_mo == 200
         assert config.storage_state_dir == "/tmp/test"
+        # BROWSER_BLOCK_TRACKERS 未設定時は True がデフォルト
+        assert config.block_trackers is True
 
     def test_browser_config_from_env_defaults(self, mocker: MockerFixture) -> None:
         """BrowserConfig.from_env が環境変数がない場合のデフォルト値."""
@@ -106,6 +111,29 @@ class TestBrowserConfig:
         assert config.headless is True
         assert config.slow_mo == 0
         assert config.storage_state_dir is None
+        assert config.block_trackers is True
+
+    def test_browser_config_from_env_block_trackers_disabled(
+        self, mocker: MockerFixture
+    ) -> None:
+        """BROWSER_BLOCK_TRACKERS=false でトラッカーブロックが無効化される."""
+        import os
+
+        mocker.patch.dict(os.environ, {"BROWSER_BLOCK_TRACKERS": "false"}, clear=True)
+        config = BrowserConfig.from_env()
+        assert config.block_trackers is False
+
+    def test_browser_config_from_env_block_trackers_case_insensitive(
+        self, mocker: MockerFixture
+    ) -> None:
+        """BROWSER_BLOCK_TRACKERS の値は大小文字を吸収する."""
+        import os
+
+        mocker.patch.dict(os.environ, {"BROWSER_BLOCK_TRACKERS": "FALSE"}, clear=True)
+        assert BrowserConfig.from_env().block_trackers is False
+
+        mocker.patch.dict(os.environ, {"BROWSER_BLOCK_TRACKERS": "True"}, clear=True)
+        assert BrowserConfig.from_env().block_trackers is True
 
 
 class TestBrowserManager:
@@ -264,6 +292,32 @@ class TestBrowserManager:
         assert manager._context == mock_context
         mock_playwright.chromium.launch.assert_called_once()
         mock_browser.new_context.assert_called_once()
+        # block_trackers がデフォルトで True のため context.route が呼ばれる
+        mock_context.route.assert_called_once()
+        route_args = mock_context.route.call_args
+        assert route_args[0][0] == "**/*"
+
+    @pytest.mark.anyio
+    async def test_start_block_trackers_disabled(self, mocker: MockerFixture) -> None:
+        """block_trackers=False の場合 context.route が呼ばれない."""
+        manager = BrowserManager(config=BrowserConfig(block_trackers=False))
+        mock_playwright = AsyncMock()
+        mock_browser = AsyncMock()
+        mock_context = AsyncMock()
+
+        mock_playwright_context = AsyncMock()
+        mock_playwright_context.start = AsyncMock(return_value=mock_playwright)
+
+        mocker.patch(
+            "jvstable.scraping.browser.async_playwright",
+            return_value=mock_playwright_context,
+        )
+        mock_playwright.chromium.launch = AsyncMock(return_value=mock_browser)
+        mock_browser.new_context = AsyncMock(return_value=mock_context)
+        mocker.patch.object(manager, "_load_storage_state", return_value=None)
+        await manager.start()
+
+        mock_context.route.assert_not_called()
 
     @pytest.mark.anyio
     async def test_start_already_started(self) -> None:
@@ -507,3 +561,130 @@ class TestUtilityFunctions:
         await wait_and_fill(mock_page, "#input", "test value", timeout=5000)
         mock_page.wait_for_selector.assert_called_once_with("#input", timeout=5000)
         mock_page.fill.assert_called_once_with("#input", "test value")
+
+
+class TestIsTrackerUrl:
+    """_is_tracker_url のテスト."""
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            # Google Ads / Analytics ホスト
+            "https://www.googletagmanager.com/gtm.js?id=GTM-XXXX",
+            "https://www.googletagservices.com/tag/js/gpt.js",
+            "https://stats.g.doubleclick.net/dc.js",
+            "https://securepubads.g.doubleclick.net/pagead/managed/dict",
+            "https://www.google-analytics.com/analytics.js",
+            "https://analytics.google.com/g/collect",
+            "https://googleadservices.com/pagead/conversion.js",
+            "https://pagead2.googlesyndication.com/pagead/ping",
+            "https://fundingchoicesmessages.google.com/f/abc",
+            # Microsoft Clarity
+            "https://www.clarity.ms/tag/abcd",
+            "https://k.clarity.ms/collect",
+            # Yahoo タグ
+            "https://yjtag.yahoo.co.jp/tag/x",
+            "https://b92.yahoo.co.jp/b/p",
+            # 各種 DSP
+            "https://usermatch.krxd.net/um/v2",
+            "https://pixel.rubiconproject.com/tap.php",
+            "https://sync.teads.tv/um",
+            "https://invstatic101.creativecdn.com/encrypted-signals/x.js",
+            "https://idsync.rlcdn.com/709149.gif",
+            "https://match.adsrvr.org/track/cmf",
+            # path で拾うパターン
+            "https://www.google.co.jp/ads/ga-audiences?v=1&t=sr",
+            "https://www.google.com/pagead/1p-user-list/1003105897/",
+            "https://pagead2.googlesyndication.com/pagead/ping?e=1",
+        ],
+    )
+    def test_tracker_urls_are_blocked(self, url: str) -> None:
+        """既知のトラッカー URL は True を返す."""
+        assert _is_tracker_url(url) is True
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            # netkeiba 自身のリソースはブロックしない
+            "https://www.netkeiba.com/",
+            "https://regist.netkeiba.com/account/?pid=login",
+            "https://race.netkeiba.com/race/comment.html?race_id=202605100812",
+            "https://cdn.netkeiba.com/img.www/style/x.png",
+            # 競馬ブック
+            "https://s.keibabook.co.jp/",
+            "https://p.keibabook.co.jp/login/login",
+            # 西田スピード指数
+            "https://jiro8.sakura.ne.jp/index.php?code=2608030612",
+            # 一般的な assets
+            "https://example.com/style.css",
+            "https://cdn.example.com/script.js",
+            # 空文字
+            "",
+        ],
+    )
+    def test_non_tracker_urls_are_allowed(self, url: str) -> None:
+        """非トラッカー URL は False を返す."""
+        assert _is_tracker_url(url) is False
+
+    def test_case_insensitive_match(self) -> None:
+        """大小文字に関係なくマッチする."""
+        assert _is_tracker_url("https://WWW.GOOGLE-ANALYTICS.COM/analytics.js") is True
+
+
+class TestAbortTrackers:
+    """_abort_trackers ハンドラのテスト."""
+
+    @pytest.mark.anyio
+    async def test_tracker_url_is_aborted(self) -> None:
+        """トラッカー URL に対して route.abort() が呼ばれる."""
+        route = AsyncMock()
+        route.request = MagicMock()
+        route.request.url = "https://www.google-analytics.com/g/collect"
+
+        await _abort_trackers(route)
+
+        route.abort.assert_called_once()
+        route.continue_.assert_not_called()
+
+    @pytest.mark.anyio
+    async def test_non_tracker_url_is_continued(self) -> None:
+        """非トラッカー URL に対して route.continue_() が呼ばれる."""
+        route = AsyncMock()
+        route.request = MagicMock()
+        route.request.url = "https://www.netkeiba.com/race/result.html"
+
+        await _abort_trackers(route)
+
+        route.continue_.assert_called_once()
+        route.abort.assert_not_called()
+
+    @pytest.mark.anyio
+    async def test_abort_failure_falls_back_to_continue(self) -> None:
+        """abort 失敗時は continue_ にフォールバックする."""
+        from playwright._impl._errors import Error as PlaywrightError
+
+        route = AsyncMock()
+        route.request = MagicMock()
+        route.request.url = "https://www.google-analytics.com/g/collect"
+        route.abort = AsyncMock(side_effect=PlaywrightError("already handled"))
+
+        # 例外が伝播しないこと
+        await _abort_trackers(route)
+
+        route.abort.assert_called_once()
+        route.continue_.assert_called_once()
+
+    @pytest.mark.anyio
+    async def test_continue_failure_is_swallowed(self) -> None:
+        """continue_ 失敗時も例外を握り潰す."""
+        from playwright._impl._errors import Error as PlaywrightError
+
+        route = AsyncMock()
+        route.request = MagicMock()
+        route.request.url = "https://www.netkeiba.com/"
+        route.continue_ = AsyncMock(side_effect=PlaywrightError("page closed"))
+
+        # 例外が伝播しないこと
+        await _abort_trackers(route)
+
+        route.continue_.assert_called_once()

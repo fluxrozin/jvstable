@@ -157,6 +157,7 @@ CREATE INDEX IF NOT EXISTS idx_tm_mining_predictions_made ON tm_mining_predictio
 -- 4.13 race_comments_features（コメント構造化特徴量）
 CREATE INDEX IF NOT EXISTS idx_race_comments_features_result ON race_comments_features USING GIN (analysis_result);
 CREATE INDEX IF NOT EXISTS idx_race_comments_features_model ON race_comments_features (llm_model, prompt_version, race_date DESC);
+CREATE INDEX IF NOT EXISTS idx_race_comments_features_lookup ON race_comments_features (race_id, horse_number, race_date, target_column);
 
 -- 4.14 race_comments_embeddings（コメントベクトル埋め込み）
 CREATE INDEX IF NOT EXISTS idx_race_comments_embeddings_hnsw ON race_comments_embeddings USING hnsw (vector_data vector_cosine_ops) WITH (m = 16, ef_construction = 64);

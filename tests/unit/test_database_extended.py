@@ -452,8 +452,26 @@ class TestRunSqlFile:
         sql_file = tmp_path / "views.sql"
         sql_file.write_text("CREATE VIEW v1 AS SELECT 1;", encoding="utf-8")
         run_sql_file(engine, str(sql_file))
-        conn.execute.assert_called_once()
-        assert "CREATE VIEW v1" in str(conn.execute.call_args[0][0])
+        conn.exec_driver_sql.assert_called_once()
+        assert "CREATE VIEW v1" in str(conn.exec_driver_sql.call_args[0][0])
+
+    def test_percent_in_comment_does_not_require_bind(self, tmp_path: Path) -> None:
+        """コメント内の %(…) 風文字列でも text() バインド解釈されない."""
+        engine = MagicMock()
+        conn = MagicMock()
+        cm = MagicMock()
+        cm.__enter__ = MagicMock(return_value=conn)
+        cm.__exit__ = MagicMock(return_value=False)
+        engine.begin.return_value = cm
+
+        sql_file = tmp_path / "pct.sql"
+        sql_file.write_text(
+            "SELECT 1; -- 例: %(増)s はバインドにしない\n",
+            encoding="utf-8",
+        )
+        run_sql_file(engine, str(sql_file))
+        conn.exec_driver_sql.assert_called_once()
+        assert "%(増)s" in conn.exec_driver_sql.call_args[0][0]
 
 
 # --- run_indexes_with_progress ---

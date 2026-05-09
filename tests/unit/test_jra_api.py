@@ -72,7 +72,7 @@ def _make_api_with_responses(responses: list[dict], mocker: MockerFixture) -> JR
     api = JRAVanAPI(app_id="TEST")
 
     # ブリッジプロセスが既に起動・初期化済みの状態を模擬
-    api._process = fake_proc  # type: ignore[assignment]
+    api._process = fake_proc  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
     api._stderr_thread = MagicMock()
     return api
 

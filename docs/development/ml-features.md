@@ -28,6 +28,8 @@ JV-Data の文字列型データを数値型に変換して保持する。
 
 **実装**: `parsers/races.py` でパース時に `float(raw) / 10.0` で変換し、ローダー経由で投入する。
 
+**分析用 VIEW（`v_horse_previous_races`）**: `post_time_diff_sec` は 1着のとき 2着との差、その他は 1着との差である。学習用にスケールを揃えるため、同 VIEW で `post_time_behind_winner_sec`（1着は 0、2着以下は勝ち馬からの遅れ秒）および `margin_over_runner_up_sec`（1着のみ 2着との差、それ以外は NULL）を定義している。`post_time_diff_sec` を列としても保持する。馬体重増減は `weight_diff_signed_kg`（`weight_diff_sign` と絶対値 `weight_diff` から構築、`999` は NULL）を用いる。
+
 ### 着差（post_margin_cd → post_margin_length）
 
 JV-Data の着差コードを馬身単位に変換する。実装は `loaders/races/entries.py` の `_POST_MARGIN_CD_TO_LENGTH` マッピングを参照すること。

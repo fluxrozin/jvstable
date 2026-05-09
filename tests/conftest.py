@@ -40,7 +40,7 @@ def pytest_configure(config: pytest.Config) -> None:
             with lock:
                 original_init(*args, **kwargs)
 
-        db_mod.init_database_schema = _serialized_init  # type: ignore[assignment]
+        setattr(db_mod, "init_database_schema", _serialized_init)
 
 
 # add_log_file_handler をインポートしている CLI モジュール一覧。
