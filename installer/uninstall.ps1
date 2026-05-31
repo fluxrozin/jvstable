@@ -5,7 +5,7 @@
 .DESCRIPTION
     以下をすべて削除し、手動実行の状態に戻す:
     1. admin-ui の Windows サービス（NSSM）
-    2. タスクスケジューラのタスク（realtime / morning / realtime-once / realtime-once-next / night / audit）
+    2. タスクスケジューラのタスク（realtime / morning / realtime-once-prev / realtime-once / realtime-once-next / night / audit）
     3. NSSM 自体（オプション）
     4. ログファイルの削除（オプション）
     アプリケーション本体・DB は削除しない。
@@ -21,10 +21,14 @@ $ErrorActionPreference = "Stop"
 # 設定値
 # ─────────────────────────────────────────────
 
+$ProjectRoot = (Resolve-Path "$PSScriptRoot\..").Path
+$LogDir      = Join-Path $ProjectRoot "logs"
+
 $ServiceName   = "jvstable-admin-ui"
 $TaskRealtime      = "JVStable-Realtime"
 $TaskMorning       = "JVStable-Morning"
 $TaskRealtimeOnce  = "JVStable-RealtimeOnce"
+$TaskRealtimeOncePrev = "JVStable-RealtimeOncePrevDay"
 $TaskRealtimeOnceNext = "JVStable-RealtimeOnceNextDay"
 $TaskNight         = "JVStable-Night"
 $TaskAudit         = "JVStable-Audit"
@@ -66,7 +70,7 @@ Write-Host "============================================" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "以下を削除する:" -ForegroundColor White
 Write-Host "  - Windows サービス: $ServiceName" -ForegroundColor White
-Write-Host "  - タスク: $TaskRealtime, $TaskMorning, $TaskRealtimeOnce, $TaskRealtimeOnceNext, $TaskNight, $TaskAudit" -ForegroundColor White
+Write-Host "  - タスク: $TaskRealtime, $TaskMorning, $TaskRealtimeOncePrev, $TaskRealtimeOnce, $TaskRealtimeOnceNext, $TaskNight, $TaskAudit" -ForegroundColor White
 Write-Host "  - NSSM 自体（オプション）" -ForegroundColor White
 Write-Host "  - ログファイル（オプション）" -ForegroundColor White
 Write-Host ""
@@ -99,7 +103,7 @@ if (Test-NssmServiceExists $ServiceName) {
 
 Write-Step "2/4" "タスクスケジューラのタスク削除..."
 
-foreach ($taskName in @($TaskRealtime, $TaskMorning, $TaskRealtimeOnce, $TaskRealtimeOnceNext, $TaskNight, $TaskAudit)) {
+foreach ($taskName in @($TaskRealtime, $TaskMorning, $TaskRealtimeOncePrev, $TaskRealtimeOnce, $TaskRealtimeOnceNext, $TaskNight, $TaskAudit)) {
     $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     if ($task) {
         Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
@@ -141,15 +145,17 @@ if ($nssmCmd) {
 Write-Step "4/4" "ログファイルの削除（オプション）..."
 
 $LogFiles = @(
-    "logs/admin-ui-out.log",
-    "logs/admin-ui-error.log",
-    "logs/real-time.log",
-    "logs/morning.log",
-    "logs/real-time-once.log",
-    "logs/real-time-once-next.log",
-    "logs/night.log",
-    "logs/audit.log"
+    (Join-Path $LogDir "admin-ui-out.log"),
+    (Join-Path $LogDir "admin-ui-error.log")
 )
+if (Test-Path $LogDir) {
+    $LogFiles += Get-ChildItem -Path $LogDir -File -ErrorAction SilentlyContinue |
+        Where-Object {
+            $_.Name -match '^(.+-month\d{2}\.log|real-time.*\.log|morning\.log|night\.log|audit\.log)$'
+        } |
+        ForEach-Object { $_.FullName }
+}
+$LogFiles = @($LogFiles | Select-Object -Unique)
 
 $existingLogs = @($LogFiles | Where-Object { Test-Path $_ })
 if ($existingLogs.Count -gt 0) {
@@ -204,7 +210,7 @@ if ($nssmCmd) {
 }
 
 # タスク確認
-foreach ($taskName in @($TaskRealtime, $TaskMorning, $TaskRealtimeOnce, $TaskRealtimeOnceNext, $TaskNight, $TaskAudit)) {
+foreach ($taskName in @($TaskRealtime, $TaskMorning, $TaskRealtimeOncePrev, $TaskRealtimeOnce, $TaskRealtimeOnceNext, $TaskNight, $TaskAudit)) {
     $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     if (-not $task) {
         Write-Ok "タスク $taskName : 削除済み"

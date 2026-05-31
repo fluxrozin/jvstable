@@ -7,6 +7,14 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy import text
 
 from jvstable.loaders import _common as loaders_common
+from jvstable.loaders.data_division import (
+    RACE_ENTRIES_POST_COLUMNS,
+    sql_merge_data_division_from_staging,
+    sql_merge_post_column_from_staging,
+    sql_race_entries_update_set_clause,
+    sql_race_entries_update_set_clause_with_horse_number,
+    sql_race_entries_upsert_set_clause,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -546,70 +554,9 @@ def upsert_race_entry(
     is_tentative = params["horse_number"] is None
     if is_tentative:
         result = conn.execute(
-            text("""
+            text(f"""
                 UPDATE race_entries SET
-                    data_division = :data_division,
-                    bracket_number = :bracket_number,
-                    horse_name = :horse_name,
-                    horse_sex_cd = :horse_sex_cd,
-                    horse_age = :horse_age,
-                    breed_cd = :breed_cd,
-                    coat_color_cd = :coat_color_cd,
-                    horse_symbol_cd = :horse_symbol_cd,
-                    region_cd = :region_cd,
-                    jockey_cd = :jockey_cd,
-                    jockey_name = :jockey_name,
-                    jockey_short_name = :jockey_short_name,
-                    apprentice_cd = :apprentice_cd,
-                    apprentice_cd_before = COALESCE(:apprentice_cd_before, race_entries.apprentice_cd_before),
-                    jockey_cd_before = COALESCE(:jockey_cd_before, race_entries.jockey_cd_before),
-                    jockey_name_before = COALESCE(:jockey_name_before, race_entries.jockey_name_before),
-                    trainer_cd = :trainer_cd,
-                    trainer_name = :trainer_name,
-                    trainer_short_name = :trainer_short_name,
-                    owner_cd = :owner_cd,
-                    owner_name = :owner_name,
-                    clothing_info = :clothing_info,
-                    blinker = :blinker,
-                    impost_weight = :impost_weight,
-                    impost_weight_before = :impost_weight_before,
-                    body_weight = COALESCE(:body_weight, race_entries.body_weight),
-                    weight_diff_sign = COALESCE(:weight_diff_sign, race_entries.weight_diff_sign),
-                    weight_diff = COALESCE(:weight_diff, race_entries.weight_diff),
-                    odds = COALESCE(:odds, race_entries.odds),
-                    popularity = :popularity,
-                    exception_cd = CASE WHEN :exception_cd IN ('1', '2', '3') THEN :exception_cd ELSE race_entries.exception_cd END,
-                    is_cancelled = CASE WHEN :exception_cd IN ('1', '2', '3') THEN :is_cancelled ELSE race_entries.is_cancelled END,
-                    post_finish_order = :post_finish_order,
-                    post_final_position = :post_final_position,
-                    post_is_dead_heat = :post_is_dead_heat,
-                    post_dead_heat_type = :post_dead_heat_type,
-                    post_dead_heat_count = :post_dead_heat_count,
-                    post_time = :post_time,
-                    post_time_sec = :post_time_sec,
-                    post_margin_cd = :post_margin_cd,
-                    post_margin_plus_cd = :post_margin_plus_cd,
-                    post_margin_plus_plus_cd = :post_margin_plus_plus_cd,
-                    post_margin_length = :post_margin_length,
-                    post_position_1c = :post_position_1c,
-                    post_position_2c = :post_position_2c,
-                    post_position_3c = :post_position_3c,
-                    post_position_4c = :post_position_4c,
-                    post_prize_money = :post_prize_money,
-                    post_prize_money_additional = :post_prize_money_additional,
-                    post_last_3f_time = :post_last_3f_time,
-                    post_last_4f_time = :post_last_4f_time,
-                    post_winner_info = CAST(:post_winner_info AS jsonb),
-                    post_winner_horse_cd = :post_winner_horse_cd,
-                    post_time_diff_sec = :post_time_diff_sec,
-                    post_record_update_type = :post_record_update_type,
-                    post_dm_type = :post_dm_type,
-                    post_dm_time = :post_dm_time,
-                    post_dm_rank = :post_dm_rank,
-                    post_dm_error_plus = :post_dm_error_plus,
-                    post_dm_error_minus = :post_dm_error_minus,
-                    running_style_type = :running_style_type,
-                    jv_created_date = :jv_created_date
+                    {sql_race_entries_update_set_clause("race_entries")}
                 WHERE race_id = :race_id AND horse_cd = :horse_cd AND race_date = :race_date
                   AND horse_number IS NULL
             """),
@@ -657,71 +604,9 @@ def upsert_race_entry(
         )
     else:
         result = conn.execute(
-            text("""
+            text(f"""
                 UPDATE race_entries SET
-                    data_division = :data_division,
-                    bracket_number = :bracket_number,
-                    horse_number = :horse_number,
-                    horse_name = :horse_name,
-                    horse_sex_cd = :horse_sex_cd,
-                    horse_age = :horse_age,
-                    breed_cd = :breed_cd,
-                    coat_color_cd = :coat_color_cd,
-                    horse_symbol_cd = :horse_symbol_cd,
-                    region_cd = :region_cd,
-                    jockey_cd = :jockey_cd,
-                    jockey_name = :jockey_name,
-                    jockey_short_name = :jockey_short_name,
-                    apprentice_cd = :apprentice_cd,
-                    apprentice_cd_before = COALESCE(:apprentice_cd_before, race_entries.apprentice_cd_before),
-                    jockey_cd_before = COALESCE(:jockey_cd_before, race_entries.jockey_cd_before),
-                    jockey_name_before = COALESCE(:jockey_name_before, race_entries.jockey_name_before),
-                    trainer_cd = :trainer_cd,
-                    trainer_name = :trainer_name,
-                    trainer_short_name = :trainer_short_name,
-                    owner_cd = :owner_cd,
-                    owner_name = :owner_name,
-                    clothing_info = :clothing_info,
-                    blinker = :blinker,
-                    impost_weight = :impost_weight,
-                    impost_weight_before = :impost_weight_before,
-                    body_weight = COALESCE(:body_weight, race_entries.body_weight),
-                    weight_diff_sign = COALESCE(:weight_diff_sign, race_entries.weight_diff_sign),
-                    weight_diff = COALESCE(:weight_diff, race_entries.weight_diff),
-                    odds = COALESCE(:odds, race_entries.odds),
-                    popularity = :popularity,
-                    exception_cd = CASE WHEN :exception_cd IN ('1', '2', '3') THEN :exception_cd ELSE race_entries.exception_cd END,
-                    is_cancelled = CASE WHEN :exception_cd IN ('1', '2', '3') THEN :is_cancelled ELSE race_entries.is_cancelled END,
-                    post_finish_order = :post_finish_order,
-                    post_final_position = :post_final_position,
-                    post_is_dead_heat = :post_is_dead_heat,
-                    post_dead_heat_type = :post_dead_heat_type,
-                    post_dead_heat_count = :post_dead_heat_count,
-                    post_time = :post_time,
-                    post_time_sec = :post_time_sec,
-                    post_margin_cd = :post_margin_cd,
-                    post_margin_plus_cd = :post_margin_plus_cd,
-                    post_margin_plus_plus_cd = :post_margin_plus_plus_cd,
-                    post_margin_length = :post_margin_length,
-                    post_position_1c = :post_position_1c,
-                    post_position_2c = :post_position_2c,
-                    post_position_3c = :post_position_3c,
-                    post_position_4c = :post_position_4c,
-                    post_prize_money = :post_prize_money,
-                    post_prize_money_additional = :post_prize_money_additional,
-                    post_last_3f_time = :post_last_3f_time,
-                    post_last_4f_time = :post_last_4f_time,
-                    post_winner_info = CAST(:post_winner_info AS jsonb),
-                    post_winner_horse_cd = :post_winner_horse_cd,
-                    post_time_diff_sec = :post_time_diff_sec,
-                    post_record_update_type = :post_record_update_type,
-                    post_dm_type = :post_dm_type,
-                    post_dm_time = :post_dm_time,
-                    post_dm_rank = :post_dm_rank,
-                    post_dm_error_plus = :post_dm_error_plus,
-                    post_dm_error_minus = :post_dm_error_minus,
-                    running_style_type = :running_style_type,
-                    jv_created_date = :jv_created_date
+                    {sql_race_entries_update_set_clause_with_horse_number("race_entries")}
                 WHERE race_id = :race_id AND horse_cd = :horse_cd AND race_date = :race_date
                   AND horse_number IS NULL
             """),
@@ -730,7 +615,7 @@ def upsert_race_entry(
         if result.rowcount and result.rowcount > 0:
             return
         conn.execute(
-            text("""
+            text(f"""
                 INSERT INTO race_entries (
                     race_id, horse_cd, race_date, course_cd, data_division, bracket_number, horse_number,
                     horse_name, horse_sex_cd, horse_age, breed_cd, coat_color_cd, horse_symbol_cd, region_cd,
@@ -765,66 +650,7 @@ def upsert_race_entry(
                     :jv_created_date
                 )
                 ON CONFLICT (race_id, horse_number, race_date) DO UPDATE SET
-                    data_division = EXCLUDED.data_division,
-                    horse_name = EXCLUDED.horse_name,
-                    horse_sex_cd = EXCLUDED.horse_sex_cd,
-                    horse_age = EXCLUDED.horse_age,
-                    breed_cd = EXCLUDED.breed_cd,
-                    coat_color_cd = EXCLUDED.coat_color_cd,
-                    horse_symbol_cd = EXCLUDED.horse_symbol_cd,
-                    region_cd = EXCLUDED.region_cd,
-                    jockey_cd = EXCLUDED.jockey_cd,
-                    jockey_name = EXCLUDED.jockey_name,
-                    jockey_short_name = EXCLUDED.jockey_short_name,
-                    apprentice_cd = EXCLUDED.apprentice_cd,
-                    apprentice_cd_before = COALESCE(EXCLUDED.apprentice_cd_before, race_entries.apprentice_cd_before),
-                    jockey_cd_before = COALESCE(EXCLUDED.jockey_cd_before, race_entries.jockey_cd_before),
-                    jockey_name_before = COALESCE(EXCLUDED.jockey_name_before, race_entries.jockey_name_before),
-                    trainer_cd = EXCLUDED.trainer_cd,
-                    trainer_name = EXCLUDED.trainer_name,
-                    trainer_short_name = EXCLUDED.trainer_short_name,
-                    owner_cd = EXCLUDED.owner_cd,
-                    owner_name = EXCLUDED.owner_name,
-                    clothing_info = EXCLUDED.clothing_info,
-                    blinker = EXCLUDED.blinker,
-                    impost_weight = EXCLUDED.impost_weight,
-                    impost_weight_before = EXCLUDED.impost_weight_before,
-                    body_weight = COALESCE(EXCLUDED.body_weight, race_entries.body_weight),
-                    weight_diff_sign = COALESCE(EXCLUDED.weight_diff_sign, race_entries.weight_diff_sign),
-                    weight_diff = COALESCE(EXCLUDED.weight_diff, race_entries.weight_diff),
-                    odds = COALESCE(EXCLUDED.odds, race_entries.odds),
-                    popularity = EXCLUDED.popularity,
-                    exception_cd = CASE WHEN EXCLUDED.exception_cd IN ('1', '2', '3') THEN EXCLUDED.exception_cd ELSE race_entries.exception_cd END,
-                    is_cancelled = CASE WHEN EXCLUDED.exception_cd IN ('1', '2', '3') THEN EXCLUDED.is_cancelled ELSE race_entries.is_cancelled END,
-                    post_finish_order = EXCLUDED.post_finish_order,
-                    post_final_position = EXCLUDED.post_final_position,
-                    post_is_dead_heat = EXCLUDED.post_is_dead_heat,
-                    post_dead_heat_type = EXCLUDED.post_dead_heat_type,
-                    post_dead_heat_count = EXCLUDED.post_dead_heat_count,
-                    post_time = EXCLUDED.post_time,
-                    post_time_sec = EXCLUDED.post_time_sec,
-                    post_margin_cd = EXCLUDED.post_margin_cd,
-                    post_margin_plus_cd = EXCLUDED.post_margin_plus_cd,
-                    post_margin_plus_plus_cd = EXCLUDED.post_margin_plus_plus_cd,
-                    post_margin_length = EXCLUDED.post_margin_length,
-                    post_position_1c = EXCLUDED.post_position_1c,
-                    post_position_2c = EXCLUDED.post_position_2c,
-                    post_position_3c = EXCLUDED.post_position_3c,
-                    post_position_4c = EXCLUDED.post_position_4c,
-                    post_prize_money = EXCLUDED.post_prize_money,
-                    post_prize_money_additional = EXCLUDED.post_prize_money_additional,
-                    post_last_3f_time = EXCLUDED.post_last_3f_time,
-                    post_last_4f_time = EXCLUDED.post_last_4f_time,
-                    post_winner_info = EXCLUDED.post_winner_info,
-                    post_winner_horse_cd = EXCLUDED.post_winner_horse_cd,
-                    post_time_diff_sec = EXCLUDED.post_time_diff_sec,
-                    post_record_update_type = EXCLUDED.post_record_update_type,
-                    post_dm_type = EXCLUDED.post_dm_type,
-                    post_dm_time = EXCLUDED.post_dm_time,
-                    post_dm_rank = EXCLUDED.post_dm_rank,
-                    post_dm_error_plus = EXCLUDED.post_dm_error_plus,
-                    post_dm_error_minus = EXCLUDED.post_dm_error_minus,
-                    running_style_type = EXCLUDED.running_style_type
+                    {sql_race_entries_upsert_set_clause("race_entries")}
             """),
             params,
         )
@@ -968,8 +794,55 @@ def upsert_race_entries_batch(
             "jockey_name_before",
             "apprentice_cd_before",
         }
+        _post_int_cols = {
+            "post_finish_order",
+            "post_final_position",
+            "post_dead_heat_count",
+            "post_position_1c",
+            "post_position_2c",
+            "post_position_3c",
+            "post_position_4c",
+            "post_prize_money",
+            "post_prize_money_additional",
+            "post_dm_rank",
+        }
+        _post_num_cols = {
+            "post_last_3f_time",
+            "post_last_4f_time",
+            "post_time_sec",
+            "post_margin_length",
+            "post_time_diff_sec",
+        }
         for col in _RACE_ENTRY_BULK_COLUMNS:
             if col == "race_id" or col == "horse_cd" or col == "race_date":
+                continue
+            if col == "data_division":
+                set_parts.append(
+                    f"{col} = {sql_merge_data_division_from_staging('e', 't')}"
+                )
+                continue
+            if col in RACE_ENTRIES_POST_COLUMNS:
+                if col in _post_int_cols:
+                    staging_expr = f"NULLIF(TRIM(t.{col}), '')::integer"
+                elif col in _post_num_cols:
+                    staging_expr = f"NULLIF(TRIM(t.{col}), '')::numeric"
+                elif col == "post_is_dead_heat":
+                    staging_expr = (
+                        f"(NULLIF(TRIM(t.{col}), '') = 't'"
+                        f" OR NULLIF(TRIM(t.{col}), '') = 'true')"
+                    )
+                elif col == "post_winner_info":
+                    staging_expr = (
+                        "CASE WHEN NULLIF(TRIM(t.post_winner_info), '') IS NOT NULL"
+                        " AND NULLIF(TRIM(t.post_winner_info), '') != ''"
+                        " THEN CAST(NULLIF(TRIM(t.post_winner_info), '') AS jsonb)"
+                        " ELSE NULL END"
+                    )
+                else:
+                    staging_expr = f"NULLIF(TRIM(t.{col}), '')"
+                set_parts.append(
+                    f"{col} = {sql_merge_post_column_from_staging(col, 'e', 't', staging_expr=staging_expr)}"
+                )
                 continue
             if col in _coalesce_int:
                 set_parts.append(
@@ -1124,68 +997,7 @@ def upsert_race_entries_batch(
         else:
             select_cols.append(f"NULLIF(TRIM(t.{col}), '')")
     select_list = ", ".join(select_cols)
-    upsert_set_clause = """\
-                data_division = EXCLUDED.data_division,
-                horse_name = EXCLUDED.horse_name,
-                horse_sex_cd = EXCLUDED.horse_sex_cd,
-                horse_age = EXCLUDED.horse_age,
-                breed_cd = EXCLUDED.breed_cd,
-                coat_color_cd = EXCLUDED.coat_color_cd,
-                horse_symbol_cd = EXCLUDED.horse_symbol_cd,
-                region_cd = EXCLUDED.region_cd,
-                jockey_cd = EXCLUDED.jockey_cd,
-                jockey_name = EXCLUDED.jockey_name,
-                jockey_short_name = EXCLUDED.jockey_short_name,
-                apprentice_cd = EXCLUDED.apprentice_cd,
-                apprentice_cd_before = COALESCE(EXCLUDED.apprentice_cd_before, race_entries.apprentice_cd_before),
-                jockey_cd_before = COALESCE(EXCLUDED.jockey_cd_before, race_entries.jockey_cd_before),
-                jockey_name_before = COALESCE(EXCLUDED.jockey_name_before, race_entries.jockey_name_before),
-                trainer_cd = EXCLUDED.trainer_cd,
-                trainer_name = EXCLUDED.trainer_name,
-                trainer_short_name = EXCLUDED.trainer_short_name,
-                owner_cd = EXCLUDED.owner_cd,
-                owner_name = EXCLUDED.owner_name,
-                clothing_info = EXCLUDED.clothing_info,
-                blinker = EXCLUDED.blinker,
-                impost_weight = EXCLUDED.impost_weight,
-                impost_weight_before = EXCLUDED.impost_weight_before,
-                body_weight = COALESCE(EXCLUDED.body_weight, race_entries.body_weight),
-                weight_diff_sign = COALESCE(EXCLUDED.weight_diff_sign, race_entries.weight_diff_sign),
-                weight_diff = COALESCE(EXCLUDED.weight_diff, race_entries.weight_diff),
-                odds = COALESCE(EXCLUDED.odds, race_entries.odds),
-                popularity = COALESCE(EXCLUDED.popularity, race_entries.popularity),
-                exception_cd = CASE WHEN EXCLUDED.exception_cd IN ('1', '2', '3') THEN EXCLUDED.exception_cd ELSE race_entries.exception_cd END,
-                is_cancelled = CASE WHEN EXCLUDED.exception_cd IN ('1', '2', '3') THEN EXCLUDED.is_cancelled ELSE race_entries.is_cancelled END,
-                post_finish_order = COALESCE(EXCLUDED.post_finish_order, race_entries.post_finish_order),
-                post_final_position = COALESCE(EXCLUDED.post_final_position, race_entries.post_final_position),
-                post_is_dead_heat = COALESCE(EXCLUDED.post_is_dead_heat, race_entries.post_is_dead_heat),
-                post_dead_heat_type = COALESCE(EXCLUDED.post_dead_heat_type, race_entries.post_dead_heat_type),
-                post_dead_heat_count = COALESCE(EXCLUDED.post_dead_heat_count, race_entries.post_dead_heat_count),
-                post_time = COALESCE(EXCLUDED.post_time, race_entries.post_time),
-                post_time_sec = COALESCE(EXCLUDED.post_time_sec, race_entries.post_time_sec),
-                post_margin_cd = COALESCE(EXCLUDED.post_margin_cd, race_entries.post_margin_cd),
-                post_margin_plus_cd = COALESCE(EXCLUDED.post_margin_plus_cd, race_entries.post_margin_plus_cd),
-                post_margin_plus_plus_cd = COALESCE(EXCLUDED.post_margin_plus_plus_cd, race_entries.post_margin_plus_plus_cd),
-                post_margin_length = COALESCE(EXCLUDED.post_margin_length, race_entries.post_margin_length),
-                post_position_1c = COALESCE(EXCLUDED.post_position_1c, race_entries.post_position_1c),
-                post_position_2c = COALESCE(EXCLUDED.post_position_2c, race_entries.post_position_2c),
-                post_position_3c = COALESCE(EXCLUDED.post_position_3c, race_entries.post_position_3c),
-                post_position_4c = COALESCE(EXCLUDED.post_position_4c, race_entries.post_position_4c),
-                post_prize_money = COALESCE(EXCLUDED.post_prize_money, race_entries.post_prize_money),
-                post_prize_money_additional = COALESCE(EXCLUDED.post_prize_money_additional, race_entries.post_prize_money_additional),
-                post_last_3f_time = COALESCE(EXCLUDED.post_last_3f_time, race_entries.post_last_3f_time),
-                post_last_4f_time = COALESCE(EXCLUDED.post_last_4f_time, race_entries.post_last_4f_time),
-                post_winner_info = COALESCE(EXCLUDED.post_winner_info, race_entries.post_winner_info),
-                post_winner_horse_cd = COALESCE(EXCLUDED.post_winner_horse_cd, race_entries.post_winner_horse_cd),
-                post_time_diff_sec = COALESCE(EXCLUDED.post_time_diff_sec, race_entries.post_time_diff_sec),
-                post_record_update_type = COALESCE(EXCLUDED.post_record_update_type, race_entries.post_record_update_type),
-                post_dm_type = COALESCE(EXCLUDED.post_dm_type, race_entries.post_dm_type),
-                post_dm_time = COALESCE(EXCLUDED.post_dm_time, race_entries.post_dm_time),
-                post_dm_rank = COALESCE(EXCLUDED.post_dm_rank, race_entries.post_dm_rank),
-                post_dm_error_plus = COALESCE(EXCLUDED.post_dm_error_plus, race_entries.post_dm_error_plus),
-                post_dm_error_minus = COALESCE(EXCLUDED.post_dm_error_minus, race_entries.post_dm_error_minus),
-                running_style_type = COALESCE(EXCLUDED.running_style_type, race_entries.running_style_type),
-                jv_created_date = EXCLUDED.jv_created_date"""
+    upsert_set_clause = sql_race_entries_upsert_set_clause("race_entries")
     insert_base = f"""
             INSERT INTO race_entries (
                 {cols}

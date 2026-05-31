@@ -48,7 +48,7 @@ JV-Data の O1〜O4 には**データ区分**（1バイト、位置3）があり
 
 **現実的な運用（推奨）**: **過去の日付のデータに対して、速報データによる更新をかけない。** option=2（速報系）で取得したデータは、対象の日付が「当日」または「今週の開催日」に限り DB に反映し、過去日付には適用しない。これにより、odds テーブルでデータ区分を投入せずとも上書き禁止を保証できる。詳細は [../etl/README.md](../etl/README.md) の「データ更新ルール」を参照する。
 
-**行単位の data_kbn が有効なテーブル**: odds*win_history / dm_mining_predictions / tm_mining_predictions は、**1 件の JV レコードが 1 DB 行（または同一データ区分の複数行）に対応する**ため、行ごとの data_kbn で「この行の値は速報か確定か」を一意に表せる。これに対し、**1 行が複数の JV レコード種別・複数回の更新の複合体**であるテーブル（races, race_entries）では、行単位の 1 個の data_kbn では「どの列が速報か確定か」を区別できず意味がない。複合体テーブルで上書き禁止を保証するには、列単位または論理グループ単位の制御（ETL で「確定成績の SE のときだけ post*\* を更新する」など）が必要である。詳細は [../etl/README.md](../etl/README.md) セクション 3 を参照する。
+**行単位の data_kbn が有効なテーブル**: odds*win_history / dm_mining_predictions / tm_mining_predictions は、**1 件の JV レコードが 1 DB 行（または同一データ区分の複数行）に対応する**ため、行ごとの data_kbn で「この行の値は速報か確定か」を一意に表せる。これに対し、**1 行が複数の JV レコード種別・複数回の更新の複合体**であるテーブル（races, race_entries）では、行単位の 1 個の data_kbn では「どの列が速報か確定か」を区別できない。\*\*ETL ローダー（`loaders/data_division.py`）が `data_division` の monotonic merge と `post*\*` 列の条件付き更新で上書き禁止を実装している。\*\* 詳細は [../etl/README.md](../etl/README.md) セクション 3.2 を参照する。
 
 **odds テーブルへの data_kbn 追加（将来拡張）**: 確定値のみでバックテストしたい、速報オッズの時点分析をしたい等の要件が生じた場合は、odds テーブルにも `data_kbn VARCHAR(1)` を追加し、UPSERT の DO UPDATE に「既存が確定かつ今回が速報のときは更新しない」条件（`WHERE existing.data_kbn IS NULL OR existing.data_kbn NOT IN ('4','5') OR excluded.data_kbn IN ('4','5')`）を付けることを検討する。
 

@@ -10,6 +10,7 @@ from pytest_mock import MockerFixture
 
 
 from jvstable.cli.realtime import (
+    POLL_END_TIME_DEFAULT,
     _is_result_reflected,
     _insert_race_event,
     _race_exists_cb,
@@ -17,8 +18,11 @@ from jvstable.cli.realtime import (
     detect_anomaly,
     get_races_for_date,
     get_today_courses,
+    is_at_or_past_poll_end,
     netkeiba_to_jvlink_key,
+    parse_poll_end_time,
     should_fetch,
+    should_stop_polling_before_sleep,
 )
 
 
@@ -417,3 +421,46 @@ class TestIsResultReflected:
 
         reflected = _is_result_reflected(conn, "202405010513")
         assert reflected is False
+
+
+_JST = timezone(timedelta(hours=9))
+
+
+class TestPollEndTime:
+    """ポーリング壁時計終了（16:45）のテスト."""
+
+    def test_default_poll_end_time(self) -> None:
+        """省略時は 16:45 である."""
+        assert parse_poll_end_time(None) == POLL_END_TIME_DEFAULT
+        assert parse_poll_end_time(None) == time(16, 45)
+
+    def test_parse_poll_end_time(self) -> None:
+        """HH:MM をパースできる."""
+        assert parse_poll_end_time("17:00") == time(17, 0)
+
+    def test_parse_poll_end_time_invalid(self) -> None:
+        """不正形式は ValueError である."""
+        import pytest
+
+        with pytest.raises(ValueError, match="poll-end-time"):
+            parse_poll_end_time("invalid")
+
+    def test_is_at_or_past_poll_end(self) -> None:
+        """16:45 以降は終了対象である."""
+        poll_end = time(16, 45)
+        before = datetime(2026, 5, 10, 16, 44, tzinfo=_JST)
+        at_end = datetime(2026, 5, 10, 16, 45, tzinfo=_JST)
+        assert is_at_or_past_poll_end(before, poll_end) is False
+        assert is_at_or_past_poll_end(at_end, poll_end) is True
+
+    def test_should_stop_before_sleep_when_wait_crosses_cutoff(self) -> None:
+        """5 分待機で 16:45 以降に醒める場合は sleep 前に止める."""
+        poll_end = time(16, 45)
+        at_1639 = datetime(2026, 5, 10, 16, 39, tzinfo=_JST)
+        at_1640 = datetime(2026, 5, 10, 16, 40, tzinfo=_JST)
+        at_1641 = datetime(2026, 5, 10, 16, 41, tzinfo=_JST)
+        at_1644 = datetime(2026, 5, 10, 16, 44, tzinfo=_JST)
+        assert should_stop_polling_before_sleep(at_1639, poll_end) is False
+        assert should_stop_polling_before_sleep(at_1640, poll_end) is True
+        assert should_stop_polling_before_sleep(at_1641, poll_end) is True
+        assert should_stop_polling_before_sleep(at_1644, poll_end) is True

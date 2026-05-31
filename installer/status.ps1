@@ -21,6 +21,7 @@ $ServiceName   = "jvstable-admin-ui"
 $TaskRealtime      = "JVStable-Realtime"
 $TaskMorning       = "JVStable-Morning"
 $TaskRealtimeOnce  = "JVStable-RealtimeOnce"
+$TaskRealtimeOncePrev = "JVStable-RealtimeOncePrevDay"
 $TaskRealtimeOnceNext = "JVStable-RealtimeOnceNextDay"
 $TaskNight         = "JVStable-Night"
 $TaskAudit         = "JVStable-Audit"
@@ -73,7 +74,16 @@ if ($nssmCmd) {
 
 Write-Host "`n--- タスクスケジューラ ---" -ForegroundColor Yellow
 
-foreach ($taskName in @($TaskMorning, $TaskRealtime, $TaskRealtimeOnceNext, $TaskRealtimeOnce, $TaskNight, $TaskAudit)) {
+# 実行時刻の昇順（推奨運用 automation.md §1.1）
+foreach ($taskName in @(
+        $TaskRealtimeOncePrev,
+        $TaskRealtimeOnce,
+        $TaskMorning,
+        $TaskRealtime,
+        $TaskRealtimeOnceNext,
+        $TaskNight,
+        $TaskAudit
+    )) {
     $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     if ($task) {
         $info = Get-ScheduledTaskInfo -TaskName $taskName -ErrorAction SilentlyContinue
@@ -88,11 +98,15 @@ foreach ($taskName in @($TaskMorning, $TaskRealtime, $TaskRealtimeOnceNext, $Tas
         Write-Host " $($task.State)" -ForegroundColor $stateColor
 
         # トリガー情報
-        foreach ($trigger in $task.Triggers) {
-            if ($trigger.StartBoundary) {
-                $time = ([datetime]$trigger.StartBoundary).ToString("HH:mm")
-                Write-Host "    スケジュール: 毎日 $time" -ForegroundColor White
+        $triggerTimes = @(
+            foreach ($trigger in $task.Triggers) {
+                if ($trigger.StartBoundary) {
+                    ([datetime]$trigger.StartBoundary).ToString("HH:mm")
+                }
             }
+        ) | Sort-Object
+        foreach ($time in $triggerTimes) {
+            Write-Host "    スケジュール: 毎日 $time" -ForegroundColor White
         }
 
         # 前回実行
@@ -127,15 +141,15 @@ foreach ($taskName in @($TaskMorning, $TaskRealtime, $TaskRealtimeOnceNext, $Tas
 
 Write-Host "`n--- ログファイル ---" -ForegroundColor Yellow
 
+$monthSuffix = (Get-Date).Month.ToString("00")
 $logFiles = @(
     @{ Name = "admin-ui (stdout)"; File = "admin-ui-out.log" },
     @{ Name = "admin-ui (stderr)"; File = "admin-ui-error.log" },
-    @{ Name = "realtime";          File = "real-time.log" },
-    @{ Name = "morning";           File = "morning.log" },
-    @{ Name = "realtime-once";     File = "real-time-once.log" },
-    @{ Name = "realtime-once-next"; File = "real-time-once-next.log" },
-    @{ Name = "night";             File = "night.log" },
-    @{ Name = "audit";             File = "audit.log" }
+    @{ Name = "realtime";          File = "realtime-month$monthSuffix.log" },
+    @{ Name = "load-data";         File = "load-data-month$monthSuffix.log" },
+    @{ Name = "realtime-once";     File = "realtime-once-month$monthSuffix.log" },
+    @{ Name = "check-integrity";   File = "check-integrity-month$monthSuffix.log" },
+    @{ Name = "check-stubs";       File = "check-stubs-month$monthSuffix.log" }
 )
 
 foreach ($log in $logFiles) {
@@ -153,7 +167,17 @@ foreach ($log in $logFiles) {
         Write-Host "  $($log.Name): $size (最終更新: $modified)" -ForegroundColor White
     } else {
         Write-Host "  $($log.Name): " -NoNewline
-        Write-Host "なし" -ForegroundColor Gray
+        Write-Host "なし ($($log.File))" -ForegroundColor Gray
+    }
+}
+
+# 旧ファイル名（移行前）が残っている場合のみ表示
+$legacyLogs = Get-ChildItem -Path $LogDir -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -match '^(real-time|morning|night|audit|real-time-once)' }
+if ($legacyLogs) {
+    Write-Host "  （旧ログ名）:" -ForegroundColor DarkGray
+    foreach ($legacy in $legacyLogs) {
+        Write-Host "    $($legacy.Name)" -ForegroundColor DarkGray
     }
 }
 

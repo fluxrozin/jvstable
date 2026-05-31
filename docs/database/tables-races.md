@@ -9,6 +9,7 @@
 - [レース系テーブル定義](#レース系テーブル定義)
   - [目次](#目次)
   - [1. races（レース情報）](#1-racesレース情報)
+    - [data_division と monotonic merge](#data_division-と-monotonic-merge)
   - [2. race_entries（出走馬情報）](#2-race_entries出走馬情報)
     - [post_ticket_pools（券種別プール情報）のデータ構造](#post_ticket_pools券種別プール情報のデータ構造)
     - [賞金の単位（post_prize_money 等）](#賞金の単位post_prize_money-等)
@@ -128,11 +129,32 @@ CREATE TABLE races (
 
 **インデックス定義**: `schemas/indexes.sql` を参照。
 
+### data_division と monotonic merge
+
+`data_division` は RA/SE レコードヘッダ（DataKubun）由来である。JRA 中央の典型値は次のとおり。
+
+| 値       | 意味（概要）                   |
+| -------- | ------------------------------ |
+| `1`      | 出走馬名表                     |
+| `2`      | 出馬表                         |
+| `3`〜`6` | 速報（レース進行に応じた段階） |
+| `7`      | 成績確定                       |
+| `9`      | 開催中止                       |
+| `0`      | 削除                           |
+
+**区分のダウングレード防止**: JV-Data は確定後に `data_division=2` を再送することがある（土曜日中に `7` まで到達したレースが、土曜夜の翌週向けバッチで `2` として再配信される等）。ETL は UPSERT 時に `effective_division = max(既存, 新規)` を適用し、**既存が `3`〜`7` のとき低区分での上書きを拒否**する。`post_*` 列も同 rank 以上の再送でのみ更新する。
+
+実装: `loaders/data_division.py` → [ETL概要](../etl/README.md) セクション 3.2
+
+**`status` との関係**: `status=COMPLETED` は区分が一時的に `2` に戻っても維持されるが、分析用 VIEW は `data_division IN ('7','6')` でフィルタするため、区分の monotonic 保護が VIEW 整合性に直結する。
+
 ---
 
 ## 2. race_entries（出走馬情報）
 
 JV_SE_RACE_UMA構造体（馬毎レース情報フォーマット仕様555バイト）にフル対応する。レースごとの出走馬情報を管理する。年単位でパーティショニングを行う。
+
+`data_division` と `post_*` 列の UPSERT ルールは [§1 data_division と monotonic merge](#data_division-と-monotonic-merge) と同一である（SE ヘッダの DataKubun を `races` と同様に merge する）。
 
 ```sql
 CREATE TABLE race_entries (

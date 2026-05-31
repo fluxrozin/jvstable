@@ -76,16 +76,48 @@ masters, pedigree, stats フェーズはウォーターマーク（`etl_watermar
 
 **原則: 最新の情報で上書き更新（Overwrite）する。ただし確定値を速報値で上書きしてはならない。**
 
-JV-Data は同一レースに対して時間経過とともに複数のレコード（速報系、確定系）を提供する。
+JV-Data は同一レースに対して時間経過とともに複数のレコード（速報系、確定系）を提供する。さらに、**翌週向けバッチ等で当日確定済みレースが `data_division=2`（出馬表）として再配信される**ことがある（土曜確定→土曜夜の再送など）。
 
-- **上書きしてよい**: 速報→速報、速報→確定、未登録→速報、未登録→確定
-- **上書きしてはならない**: 確定→速報
+- **上書きしてよい**: 速報→速報、速報→確定、未登録→速報、未登録→確定、同 rank の訂正（例: `7→7`）
+- **上書きしてはならない**: 確定→速報（区分のダウングレード）、確定成績列の低区分による上書き
 
-**行単位の data_kbn が有効なテーブル**: `odds`, `odds_win_history`, `dm_mining_predictions`, `tm_mining_predictions` では行ごとに `data_kbn` を投入し、DO UPDATE で「既存が確定かつ今回が速報のときは更新しない」条件を付ければ上書き禁止を保証できる。
+### 3.1 行単位の data_kbn（オッズ・マイニング）
 
-**複合体テーブル（races, race_entries）**: 1行が複数の JV レコード種別の複合体であるため、行単位の data_kbn では区別できない。列単位または論理グループ単位の制御が必要である。
+`odds`, `odds_win_history`, `dm_mining_predictions`, `tm_mining_predictions` では行ごとに `data_kbn` を投入し、DO UPDATE で「既存が確定かつ今回が速報のときは更新しない」条件を付ければ上書き禁止を保証できる。
 
-**現実的な運用（推奨）**: 過去日付（すでに確定値が option=1 で投入済み）には速報による UPSERT を適用しない。
+### 3.2 複合体テーブル（races, race_entries）の monotonic merge
+
+1 行が複数の JV レコード種別の複合体であるため、行単位の 1 個の `data_division` だけでは「どの列が速報か確定か」を区別できない。ETL ローダー（`loaders/data_division.py`）で以下を UPSERT SQL に組み込んでいる。
+
+**区分ランク（JRA 中央）**: `1 < 2 < 3 < 4 < 5 < 6 < 7`（地方 `A`・海外 `B` は別系列）
+
+**`data_division` の merge**:
+
+```text
+effective_division = max(既存, 新規)   // 7 > 6 > … > 2 > 1
+```
+
+- 新規 rank ≥ 既存 rank のときのみ `data_division` を更新する
+- **`0`（削除）・`9`（中止）** はランク外で常に反映する（YS スケジュール更新と同様）
+- **`status`** は従来どおり `COMPLETED` / `CANCELLED` を維持する（区分だけが `2` に戻っても完了状態は保持）
+
+**列グループ別の更新**:
+
+| 列グループ                                 | 更新条件                                            |
+| ------------------------------------------ | --------------------------------------------------- |
+| 事前情報（騎手・斤量・馬体重・レース名等） | 常に更新可                                          |
+| `post_*`（着順・タイム・賞金等）           | 新規 `data_division` の rank ≥ 既存 rank のときのみ |
+| `data_division`                            | monotonic max（上記）                               |
+
+**適用箇所**: `loaders/races/core.py`（`upsert_race` / `upsert_races_batch`）、`loaders/races/entries.py`（単体 UPSERT・一括 UPSERT・暫定→確定 UPDATE）
+
+**背景**: 分析用 VIEW（`v_race_entries_valid` 等）は `data_division IN ('7','6')` でフィルタする。区分だけが `2` に戻ると成績列が残っていても VIEW から除外されるため、DB 層での monotonic 保護が必須である。
+
+### 3.3 運用上の補足
+
+過去日付への速報系 UPSERT を避ける運用（option=2 の適用範囲限定）も有効であるが、**当日レースの土曜夜再送**には効かない。上記 monotonic merge が根本対策である。
+
+詳細なレコード別フローは [records.md](records.md) の RA/SE 節を参照する。
 
 ---
 

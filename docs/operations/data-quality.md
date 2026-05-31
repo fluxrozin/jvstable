@@ -36,14 +36,14 @@ uv run jvstable check-integrity --start-date 2025-01-01 --end-date 2025-12-31
 
 ### 2.2 警告（all_ok に影響しない）
 
-| #   | キー                    | チェック内容                                                        | 備考                        |
-| --- | ----------------------- | ------------------------------------------------------------------- | --------------------------- |
-| 5   | `races_without_entries` | 出走馬 0 頭のレース                                                 | CANCELLED レースは除外      |
-| 6   | `post_data_missing`     | 確定成績が未登録の過去レース                                        | CANCELLED レースは除外      |
-| 7   | `stale_data_division`   | `data_division=2`（速報）が確定 `7` に遷移していない過去レース      | 当日レースは除外            |
-| 8   | `state_conflicts`       | 状態遷移の矛盾（exception_cd と着順 / is_cancelled の不整合）       | 取消なのに着順あり等        |
-| 9   | `orphaned_records`      | FK なしテーブル（race_events / race_entry_snapshots）の孤立レコード | 参照先の races が存在しない |
-| 10  | `unlinked_postponed`    | CANCELLED レースで順延先候補が存在するにもかかわらずリンク未設定    | `link-postponed` で解消可能 |
+| #   | キー                    | チェック内容                                                                  | 備考                                                                                                                              |
+| --- | ----------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| 5   | `races_without_entries` | 出走馬 0 頭のレース                                                           | CANCELLED レースは除外                                                                                                            |
+| 6   | `post_data_missing`     | 確定成績が未登録の過去レース                                                  | CANCELLED レースは除外                                                                                                            |
+| 7   | `stale_data_division`   | 成績確定 `7` に到達していない過去レース（`data_division=2` 等の低区分のまま） | 当日レースは除外。monotonic merge 導入後は新規ダウングレードは防止されるが、**修正前に既に `2` に戻ったデータ**は本警告で検知する |
+| 8   | `state_conflicts`       | 状態遷移の矛盾（exception_cd と着順 / is_cancelled の不整合）                 | 取消なのに着順あり等                                                                                                              |
+| 9   | `orphaned_records`      | FK なしテーブル（race_events / race_entry_snapshots）の孤立レコード           | 参照先の races が存在しない                                                                                                       |
+| 10  | `unlinked_postponed`    | CANCELLED レースで順延先候補が存在するにもかかわらずリンク未設定              | `link-postponed` で解消可能                                                                                                       |
 
 ### 2.3 期間別件数サマリ
 
@@ -73,7 +73,7 @@ uv run jvstable check-stubs
 | **期間別サマリ**   | 週次・月次で `check-integrity --start-date ... --end-date ...` を実行 |
 | **残留ゴースト**   | 日次で `check-stubs` を実行                                           |
 
-タスクスケジューラに `JVStable-Audit` タスクを登録し、毎日 21:00（JVStable-Night 完了後）に `check-integrity` と `check-stubs` を順次実行する。詳細は [automation.md](automation.md) を参照する。
+タスクスケジューラに `JVStable-Audit` タスクを登録し、毎日 21:30（JVStable-Night 完了後）に `check-integrity` と `check-stubs` を順次実行する。ログは `logs/check-integrity-month{MM}.log` と `logs/check-stubs-month{MM}.log` に分離して出力する。詳細は [automation.md](automation.md) を参照する。
 
 ---
 
@@ -81,7 +81,7 @@ uv run jvstable check-stubs
 
 ### 5.1 ログ形式
 
-- 出力先: 標準出力および `--log-file` で指定したファイル
+- 出力先: 標準出力および `--log-file` で指定したファイル（タスクスケジューラ実行時は [automation.md §5.1](automation.md#51-ログファイル) の月次ログ）
 - 形式: `日時 - モジュール - レベル - メッセージ`
 - メトリクス: `METRICS` プレフィックスの JSON 行
 

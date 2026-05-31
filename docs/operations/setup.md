@@ -179,19 +179,20 @@ C# ブリッジの詳細な設計は [../etl/jvlink-bridge.md](../etl/jvlink-bri
 .\installer\install.ps1
 ```
 
-以下が一括登録される。
+以下が一括登録される（[automation.md §1.1](automation.md#11-構成推奨運用スケジュール) と同一。NAS タスクは DSM で別途設定）。
 
-| 対象                         | 方式               | 内容                                    |
-| ---------------------------- | ------------------ | --------------------------------------- |
-| admin-ui                     | NSSM サービス      | 管理 UI の常駐実行                      |
-| JVStable-Realtime            | タスクスケジューラ | 毎日 8:00 にリアルタイム取得            |
-| JVStable-Morning             | タスクスケジューラ | 毎日 9:00 に蓄積系データ取得            |
-| JVStable-RealtimeOnceNextDay | タスクスケジューラ | 毎日 18:00 に翌日向け `realtime --once` |
-| JVStable-RealtimeOnce        | タスクスケジューラ | 毎日 20:00 に速報データ一括取得（当日） |
-| JVStable-Night               | タスクスケジューラ | 毎日 20:25 に確定データ取得             |
-| JVStable-Audit               | タスクスケジューラ | 毎日 21:00 に整合性チェック             |
+| 対象                         | 方式               | `install.ps1` 登録時刻        | 内容                          |
+| ---------------------------- | ------------------ | ----------------------------- | ----------------------------- |
+| admin-ui                     | NSSM サービス      | 常駐                          | 管理 UI の常駐実行            |
+| JVStable-RealtimeOncePrevDay | タスクスケジューラ | 毎日 1:00                     | 前日向け `realtime --once`    |
+| JVStable-RealtimeOnce        | タスクスケジューラ | 毎日 3:00, 19:30              | 当日向け `realtime --once`    |
+| JVStable-Morning             | タスクスケジューラ | 毎日 7:00                     | 蓄積系データ取得              |
+| JVStable-Realtime            | タスクスケジューラ | 毎日 8:00（16:45 JST で終了） | リアルタイム速報取得          |
+| JVStable-RealtimeOnceNextDay | タスクスケジューラ | 毎日 17:00, 20:00, 23:20      | 翌日向け `realtime --once`    |
+| JVStable-Night               | タスクスケジューラ | 毎日 20:30                    | 確定データ取得                |
+| JVStable-Audit               | タスクスケジューラ | 毎日 21:30                    | 整合性チェック + ゴースト検知 |
 
-詳細は [automation.md](automation.md) を参照する。
+タスクログは実行月ごとに `logs/*-month{MM}.log` へ出力する（例: `logs/load-data-month10.log`）。詳細は [automation.md §5.1](automation.md#51-ログファイル) を参照する。
 
 ---
 

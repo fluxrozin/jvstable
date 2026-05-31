@@ -41,6 +41,8 @@ JVStable の全 CLI コマンドとオプションを説明する。正本は `s
 
 すべてのコマンドで `--log-file PATH` を指定できる。省略時のデフォルトはコマンドにより異なる。
 
+**タスクスケジューラ（`installer/install.ps1`）**: 実行時の月（`01`〜`12`）を付けた `logs/{stem}-month{MM}.log` に出力する。例: `logs/load-data-month10.log`、`logs/realtime-month12.log`、`logs/realtime-once-month05.log`、`logs/check-integrity-month01.log`、`logs/check-stubs-month09.log`。Morning / Night の `load-data` は同一 stem を共有する。一覧は [automation.md §5.1](automation.md#51-ログファイル) を参照する。
+
 環境変数 `LOG_LEVEL`（`DEBUG` / `INFO` / `WARNING` / `ERROR`）でコンソール出力のログレベルを切り替える。`LOG_FILE_LEVEL` でファイル出力のログレベルを個別に設定できる。
 
 ---
@@ -425,7 +427,7 @@ uv run jvstable check-integrity [オプション]
 | --- | ------------------------------------------------------------------- |
 | 5   | 出走馬 0 頭のレース                                                 |
 | 6   | 確定成績が未登録の過去レース                                        |
-| 7   | `data_division=2`（速報）が確定 `7` に遷移していない過去レース      |
+| 7   | 成績確定 `7` に到達していない過去レース（`data_division=2` 等）     |
 | 8   | 状態遷移の矛盾（`exception_cd` と着順 / `is_cancelled` の不整合）   |
 | 9   | 孤立レコード（`race_events` / `race_entry_snapshots` の参照先なし） |
 | 10  | 順延リンク未設定の CANCELLED レース（`link-postponed` で解消可能）  |
@@ -480,20 +482,21 @@ uv run jvstable link-postponed [--log-file PATH]
 uv run jvstable realtime [オプション]
 ```
 
-| オプション                 | 説明                                                                       |
-| -------------------------- | -------------------------------------------------------------------------- |
-| `--target-date YYYY-MM-DD` | 取得対象日。省略時は当日                                                   |
-| `--race-id ID`             | レース ID（YYYYMMDDJJRR 形式、カンマ区切りで複数指定可）でオンデマンド取得 |
-| `--once`                   | ポーリングせず 1 回だけ実行して終了                                        |
-| `--log-file PATH`          | ログ出力先ファイル（既定: `logs/real-time.log`）                           |
+| オプション                 | 説明                                                                                            |
+| -------------------------- | ----------------------------------------------------------------------------------------------- |
+| `--target-date YYYY-MM-DD` | 取得対象日。省略時は当日                                                                        |
+| `--race-id ID`             | レース ID（YYYYMMDDJJRR 形式、カンマ区切りで複数指定可）でオンデマンド取得                      |
+| `--once`                   | ポーリングせず 1 回だけ実行して終了                                                             |
+| `--poll-end-time HH:MM`    | ポーリングの壁時計終了（JST）。既定 `16:45`。`--once` 時は無視                                  |
+| `--log-file PATH`          | ログ出力先ファイル（CLI 既定: `logs/real-time.log`。タスクは `logs/realtime-month{MM}.log` 等） |
 
 ### 実行モード
 
-| モード       | コマンド例                                        | 説明                                                |
-| ------------ | ------------------------------------------------- | --------------------------------------------------- |
-| ポーリング   | `uv run jvstable realtime`                        | 5 分間隔で自動巡回。発走前 2 回 + 発走後 1 回を取得 |
-| 1 回実行     | `uv run jvstable realtime --once`                 | 全レースの速報を即時取得して終了                    |
-| オンデマンド | `uv run jvstable realtime --race-id 202602141011` | 指定レースのみ即時取得                              |
+| モード       | コマンド例                                        | 説明                                                                                    |
+| ------------ | ------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| ポーリング   | `uv run jvstable realtime`                        | 5 分間隔で自動巡回。16:45 JST で終了（待機前チェック）。発走前 2 回 + 発走後 1 回を取得 |
+| 1 回実行     | `uv run jvstable realtime --once`                 | 全レースの速報を即時取得して終了                                                        |
+| オンデマンド | `uv run jvstable realtime --race-id 202602141011` | 指定レースのみ即時取得                                                                  |
 
 ### 取得タイミング（ポーリングモード）
 

@@ -10,6 +10,10 @@ from sqlalchemy.engine import Engine
 from jvstable.infra.error_logging import log_etl_error
 from jvstable.loaders import _common as loaders_common
 from jvstable.loaders import masters as loaders_masters
+from jvstable.loaders.data_division import (
+    sql_merge_data_division,
+    sql_races_post_update_clauses,
+)
 from jvstable.loaders.races._common import _hhmm_to_time
 from jvstable.loaders.races.entries import (
     _fetch_jockey_trainer_names_batch,
@@ -424,7 +428,7 @@ def upsert_races_batch(conn: Conn, race_params_list: List[Dict[str, Any]]) -> No
             ) t
             ON CONFLICT (race_id) DO UPDATE SET
                 race_date = EXCLUDED.race_date,
-                data_division = COALESCE(EXCLUDED.data_division, races.data_division),
+                data_division = {sql_merge_data_division("races")},
                 status = CASE
                     WHEN EXCLUDED.status = 'CANCELLED' OR races.status = 'CANCELLED'
                         THEN 'CANCELLED'
@@ -465,21 +469,7 @@ def upsert_races_batch(conn: Conn, race_params_list: List[Dict[str, Any]]) -> No
                 weather_cd = COALESCE(EXCLUDED.weather_cd, races.weather_cd),
                 track_condition_cd = COALESCE(EXCLUDED.track_condition_cd, races.track_condition_cd),
                 track_moisture = COALESCE(EXCLUDED.track_moisture, races.track_moisture),
-                post_finisher_count = COALESCE(EXCLUDED.post_finisher_count, races.post_finisher_count),
-                post_lap_time = COALESCE(EXCLUDED.post_lap_time, races.post_lap_time),
-                post_steeplechase_mile_time = COALESCE(EXCLUDED.post_steeplechase_mile_time, races.post_steeplechase_mile_time),
-                post_first_3f_time = COALESCE(EXCLUDED.post_first_3f_time, races.post_first_3f_time),
-                post_first_4f_time = COALESCE(EXCLUDED.post_first_4f_time, races.post_first_4f_time),
-                post_last_3f_time = COALESCE(EXCLUDED.post_last_3f_time, races.post_last_3f_time),
-                post_last_4f_time = COALESCE(EXCLUDED.post_last_4f_time, races.post_last_4f_time),
-                post_prize_money = COALESCE(EXCLUDED.post_prize_money, races.post_prize_money),
-                post_prize_money_before = COALESCE(EXCLUDED.post_prize_money_before, races.post_prize_money_before),
-                post_prize_money_additional = COALESCE(EXCLUDED.post_prize_money_additional, races.post_prize_money_additional),
-                post_prize_money_additional_before = COALESCE(EXCLUDED.post_prize_money_additional_before, races.post_prize_money_additional_before),
-                post_corner_info = COALESCE(EXCLUDED.post_corner_info, races.post_corner_info),
-                post_record_update_type = COALESCE(EXCLUDED.post_record_update_type, races.post_record_update_type),
-                post_record_type = COALESCE(EXCLUDED.post_record_type, races.post_record_type),
-                post_record_time = COALESCE(EXCLUDED.post_record_time, races.post_record_time),
+                {sql_races_post_update_clauses("races")},
                 jv_created_date = COALESCE(EXCLUDED.jv_created_date, races.jv_created_date)
         """),
         arrays,
@@ -575,7 +565,7 @@ def upsert_race(
             post_lap_time_arr = "{" + ",".join(str(x) for x in valid) + "}"
     start_time_value = _hhmm_to_time(start_time)
     conn.execute(
-        text("""
+        text(f"""
             INSERT INTO races (
                 race_id, race_date, course_cd, round_number, day_number, race_number,
                 data_division, status, weekday_cd, race_name, race_name_sub, race_name_bracket,
@@ -612,7 +602,7 @@ def upsert_race(
             )
             ON CONFLICT (race_id) DO UPDATE SET
                 race_date = EXCLUDED.race_date,
-                data_division = COALESCE(EXCLUDED.data_division, races.data_division),
+                data_division = {sql_merge_data_division("races")},
                 status = CASE
                     WHEN EXCLUDED.status = 'CANCELLED' OR races.status = 'CANCELLED'
                         THEN 'CANCELLED'
@@ -653,21 +643,7 @@ def upsert_race(
                 weather_cd = COALESCE(EXCLUDED.weather_cd, races.weather_cd),
                 track_condition_cd = COALESCE(EXCLUDED.track_condition_cd, races.track_condition_cd),
                 track_moisture = COALESCE(EXCLUDED.track_moisture, races.track_moisture),
-                post_finisher_count = COALESCE(EXCLUDED.post_finisher_count, races.post_finisher_count),
-                post_lap_time = COALESCE(EXCLUDED.post_lap_time, races.post_lap_time),
-                post_steeplechase_mile_time = COALESCE(EXCLUDED.post_steeplechase_mile_time, races.post_steeplechase_mile_time),
-                post_first_3f_time = COALESCE(EXCLUDED.post_first_3f_time, races.post_first_3f_time),
-                post_first_4f_time = COALESCE(EXCLUDED.post_first_4f_time, races.post_first_4f_time),
-                post_last_3f_time = COALESCE(EXCLUDED.post_last_3f_time, races.post_last_3f_time),
-                post_last_4f_time = COALESCE(EXCLUDED.post_last_4f_time, races.post_last_4f_time),
-                post_prize_money = COALESCE(EXCLUDED.post_prize_money, races.post_prize_money),
-                post_prize_money_before = COALESCE(EXCLUDED.post_prize_money_before, races.post_prize_money_before),
-                post_prize_money_additional = COALESCE(EXCLUDED.post_prize_money_additional, races.post_prize_money_additional),
-                post_prize_money_additional_before = COALESCE(EXCLUDED.post_prize_money_additional_before, races.post_prize_money_additional_before),
-                post_corner_info = COALESCE(EXCLUDED.post_corner_info, races.post_corner_info),
-                post_record_update_type = COALESCE(EXCLUDED.post_record_update_type, races.post_record_update_type),
-                post_record_type = COALESCE(EXCLUDED.post_record_type, races.post_record_type),
-                post_record_time = COALESCE(EXCLUDED.post_record_time, races.post_record_time),
+                {sql_races_post_update_clauses("races")},
                 jv_created_date = COALESCE(EXCLUDED.jv_created_date, races.jv_created_date)
         """),
         {

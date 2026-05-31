@@ -113,20 +113,24 @@ uv run jvstable realtime --race-id 202501180511
 
 ### 2.3 実行タイミングの目安
 
-| 時刻  | コマンド                                  | 目的                                                         |
-| ----- | ----------------------------------------- | ------------------------------------------------------------ |
-| 7:00  | `load-data`（morning）                    | 蓄積系データ取得（DM/TM・出走表等）                          |
-| 8:00  | `realtime`                                | リアルタイム速報取得を開始                                   |
-| 18:00 | `realtime --once`（翌日 `--target-date`） | 翌開催日の速報系を先取り（任意・`install.ps1` がタスク登録） |
-| 20:00 | `realtime --once`（当日）                 | 速報データ一括回収（取得漏れ補完）                           |
-| 20:30 | `load-data`（night）                      | 確定成績・払戻・マスタ更新                                   |
-| 21:30 | `check-integrity` + `check-stubs`         | 整合性チェック                                               |
-| 21:40 | `scrape`（NAS）                           | ±3 日の全レースを強制上書きで補完                            |
-| 22:10 | `extract-comments`（NAS）                 | コメント抽出                                                 |
-| 22:20 | `analyze-comments`（NAS）                 | コメント構造化（LLM）                                        |
-| 22:40 | `embed-comments`（NAS）                   | コメントベクトル化                                           |
+| 時刻  | コマンド                                  | 目的                                               |
+| ----- | ----------------------------------------- | -------------------------------------------------- |
+| 1:00  | `realtime --once`（前日 `--target-date`） | 前日分の速報最終回収（ポーリング打ち切り後の補完） |
+| 3:00  | `realtime --once`（当日）                 | 早朝帯の速報回収・取りこぼし補完                   |
+| 7:00  | `load-data`（morning）                    | 蓄積系データ取得（DM/TM・出走表等）                |
+| 8:00  | `realtime`                                | リアルタイム速報取得を開始（16:45 JST で終了）     |
+| 17:00 | `realtime --once`（翌日 `--target-date`） | 翌開催日の速報系を先取り                           |
+| 19:30 | `realtime --once`（当日）                 | 夕方の速報データ一括回収（取得漏れ補完）           |
+| 20:00 | `realtime --once`（翌日 `--target-date`） | 翌開催日の速報系を再取得                           |
+| 20:30 | `load-data`（night）                      | 確定成績・払戻・マスタ更新                         |
+| 21:30 | `check-integrity` + `check-stubs`         | 整合性チェック                                     |
+| 21:50 | `scrape`（NAS）                           | ±3 日の全レースを強制上書きで補完                  |
+| 22:20 | `extract-comments`（NAS）                 | コメント抽出                                       |
+| 22:40 | `analyze-comments`（NAS）                 | コメント構造化（LLM）                              |
+| 23:00 | `embed-comments`（NAS）                   | コメントベクトル化                                 |
+| 23:20 | `realtime --once`（翌日 `--target-date`） | 翌日分の最終速報回収                               |
 
-morning（load-data）は realtime の前に完了するため、JV-Link COM の同時アクセスは発生しない。UPSERT の `COALESCE` 保護により、realtime で取得済みのデータを上書きしない。
+morning（load-data）は realtime の前に完了するため、JV-Link COM の同時アクセスは発生しない。UPSERT の `COALESCE` 保護（オッズ・馬体重等）と **`data_division` monotonic merge**（`races` / `race_entries`）により、realtime / night で取得済みの確定データを低区分再送で上書きしない。
 
 ### 2.4 JVOpen と JVRTOpen の違い
 
@@ -136,20 +140,30 @@ morning（load-data）は realtime の前に完了するため、JV-Link COM の
 | 取得単位 | 日付範囲                 | レース単位                          |
 | コマンド | `load-data`              | `realtime` / `load-timeseries-odds` |
 
-### 2.5 自動化
+### 2.5 土曜夜の data_division 再送
+
+JV-Data の仕様上、土曜日中に成績確定（`data_division=7`）したレースが、土曜夜の翌週向けバッチで `data_division=2`（出馬表）として再配信されることがある。ETL は `max(既存, 新規)` で区分ダウングレードを拒否する（[ETL概要](../etl/README.md) セクション 3.2）。`load-data` night 実行後も VIEW 用の `data_division` と `post_*` 成績が維持される。
+
+### 2.6 自動化
 
 | タスク名                     | コマンド                                  | 実行時刻   |
 | ---------------------------- | ----------------------------------------- | ---------- |
+| JVStable-RealtimeOncePrevDay | `powershell` + `uv run … realtime --once` | 毎日 1:00  |
+| JVStable-RealtimeOnce        | `realtime --once`                         | 毎日 3:00  |
 | JVStable-Morning             | `load-data`                               | 毎日 7:00  |
 | JVStable-Realtime            | `realtime`                                | 毎日 8:00  |
-| JVStable-RealtimeOnceNextDay | `powershell` + `uv run … realtime --once` | 毎日 18:00 |
-| JVStable-RealtimeOnce        | `realtime --once`                         | 毎日 20:00 |
+| JVStable-RealtimeOnceNextDay | `powershell` + `uv run … realtime --once` | 毎日 17:00 |
+| JVStable-RealtimeOnce        | `realtime --once`                         | 毎日 19:30 |
+| JVStable-RealtimeOnceNextDay | `powershell` + `uv run … realtime --once` | 毎日 20:00 |
 | JVStable-Night               | `load-data`                               | 毎日 20:30 |
 | JVStable-Audit               | `check-integrity` + `check-stubs`         | 毎日 21:30 |
-| scraper（NAS）               | `scrape`                                  | 毎日 21:40 |
-| extract-comments（NAS）      | `extract-comments`                        | 毎日 22:10 |
-| analyze-comments（NAS）      | `analyze-comments`                        | 毎日 22:20 |
-| embed-comments（NAS）        | `embed-comments`                          | 毎日 22:40 |
+| scraper（NAS）               | `scrape`                                  | 毎日 21:50 |
+| extract-comments（NAS）      | `extract-comments`                        | 毎日 22:20 |
+| analyze-comments（NAS）      | `analyze-comments`                        | 毎日 22:40 |
+| embed-comments（NAS）        | `embed-comments`                          | 毎日 23:00 |
+| JVStable-RealtimeOnceNextDay | `powershell` + `uv run … realtime --once` | 毎日 23:20 |
+
+ログはタスク実行時の月で `logs/*-month{MM}.log` に出力する（例: `logs/load-data-month10.log`）。Windows タスクの登録内容は `installer/install.ps1` が §1.1 と同一のトリガーを設定する。詳細は [automation.md §3](automation.md#31-タスク一覧) を参照する。
 
 詳細な登録手順は [automation.md](automation.md) を参照する。
 
@@ -256,7 +270,7 @@ uv run jvstable check-stubs
 uv run jvstable check-integrity
 ```
 
-`check-integrity` の警告には、`data_division=2`（速報）のまま確定 `7` へ遷移していない過去レース検知も含まれる。
+`check-integrity` の警告には、成績確定 `7` に到達していない過去レース（`stale_data_division`）の検知も含まれる。monotonic merge 導入後は新規の区分ダウングレードは防止されるが、過去に `2` へ戻ってしまったレースの修復は別途 `load-data` 再取得等が必要である。
 
 ### 6.3 メトリクス確認
 

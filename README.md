@@ -182,24 +182,25 @@ docker compose run --rm scraper bash
 
 ### Windows タスク
 
-| タスク                       | 方式               | スケジュール           |
-| ---------------------------- | ------------------ | ---------------------- |
-| admin-ui                     | NSSM サービス      | OS 起動時（常駐）      |
-| JVStable-Morning             | タスクスケジューラ | 毎日 7:00              |
-| JVStable-Realtime            | タスクスケジューラ | 毎日 8:00              |
-| JVStable-RealtimeOnceNextDay | タスクスケジューラ | 毎日 18:00（翌日対象） |
-| JVStable-RealtimeOnce        | タスクスケジューラ | 毎日 20:00             |
-| JVStable-Night               | タスクスケジューラ | 毎日 20:30             |
-| JVStable-Audit               | タスクスケジューラ | 毎日 21:30             |
+| タスク                       | 方式               | スケジュール                            |
+| ---------------------------- | ------------------ | --------------------------------------- |
+| admin-ui                     | NSSM サービス      | OS 起動時（常駐）                       |
+| JVStable-RealtimeOncePrevDay | タスクスケジューラ | 毎日 1:00（前日対象）                   |
+| JVStable-RealtimeOnce        | タスクスケジューラ | 毎日 3:00, 19:30                        |
+| JVStable-Morning             | タスクスケジューラ | 毎日 7:00                               |
+| JVStable-Realtime            | タスクスケジューラ | 毎日 8:00（16:45 JST でポーリング終了） |
+| JVStable-RealtimeOnceNextDay | タスクスケジューラ | 毎日 17:00, 20:00, 23:20（翌日対象）    |
+| JVStable-Night               | タスクスケジューラ | 毎日 20:30                              |
+| JVStable-Audit               | タスクスケジューラ | 毎日 21:30                              |
 
 ### NAS タスク（Synology DSM タスクスケジューラ）
 
 | タスク           | スケジュール | コンテナ    |
 | ---------------- | ------------ | ----------- |
-| scraper（日次）  | 毎日 21:40   | scraper     |
-| extract-comments | 毎日 22:10   | ml-pipeline |
-| analyze-comments | 毎日 22:20   | ml-pipeline |
-| embed-comments   | 毎日 22:40   | ml-pipeline |
+| scraper（日次）  | 毎日 21:50   | scraper     |
+| extract-comments | 毎日 22:20   | ml-pipeline |
+| analyze-comments | 毎日 22:40   | ml-pipeline |
+| embed-comments   | 毎日 23:00   | ml-pipeline |
 
 詳細は [docs/operations/automation.md](docs/operations/automation.md) を参照。
 

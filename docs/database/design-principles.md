@@ -347,10 +347,14 @@ GNN・Embedding 向けにリレーショナルデータからエッジリスト�
 
 ## 確定値と速報値の上書きルール
 
-確定値を速報値で上書きしてはならない。詳細なルール（許容する更新パターン、データ区分の扱い、現在の運用）は ETL 設計書を参照する。
+確定値を速報値で上書きしてはならない。
+
+**races / race_entries** では ETL ローダーが `data_division` の monotonic merge（`max(既存, 新規)`）と `post_*` 列の条件付き更新を行う。実装は `loaders/data_division.py` を参照する。
+
+**オッズ・マイニング** では行単位の `data_kbn` による上書き禁止を適用する（将来拡張含む）。
 
 → 詳細: [../etl/README.md](../etl/README.md) セクション 3「データ更新ルール」
-→ 将来課題（区別カラム導入）: [tables-odds.md](tables-odds.md)
+→ オッズテーブル: [tables-odds.md](tables-odds.md)
 
 ---
 

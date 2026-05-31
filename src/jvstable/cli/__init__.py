@@ -573,12 +573,18 @@ def main() -> None:
             action="store_true",
             help="ポーリングせず1回だけ実行して終了",
         )
+        realtime_parser.add_argument(
+            "--poll-end-time",
+            default="16:45",
+            help="ポーリング終了時刻（HH:MM・JST）。既定 16:45。--once 時は無視",
+        )
         realtime_parser.set_defaults(
             func=lambda args: realtime(  # ty: ignore[call-non-callable]
                 target_date=getattr(args, "target_date", None),
                 race_id=getattr(args, "race_id", None),
                 log_file=getattr(args, "log_file", None),
                 once=getattr(args, "once", False),
+                poll_end_time=getattr(args, "poll_end_time", None),
             ),
         )
 

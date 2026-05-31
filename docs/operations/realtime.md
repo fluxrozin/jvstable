@@ -61,20 +61,21 @@ JVRTOpen を使用したリアルタイム速報データ取得コマンド（`r
 uv run jvstable realtime [オプション]
 ```
 
-| オプション                 | 説明                                      | 既定値               |
-| -------------------------- | ----------------------------------------- | -------------------- |
-| `--target-date YYYY-MM-DD` | 取得対象日                                | 当日                 |
-| `--race-id ID`             | レース ID（YYYYMMDDJJRR、カンマ区切り可） | —                    |
-| `--once`                   | 1 回実行して終了                          | false                |
-| `--log-file PATH`          | ログ出力先                                | `logs/real-time.log` |
+| オプション                 | 説明                                      | 既定値                       |
+| -------------------------- | ----------------------------------------- | ---------------------------- |
+| `--target-date YYYY-MM-DD` | 取得対象日                                | 当日                         |
+| `--race-id ID`             | レース ID（YYYYMMDDJJRR、カンマ区切り可） | —                            |
+| `--once`                   | 1 回実行して終了                          | false                        |
+| `--poll-end-time HH:MM`    | ポーリングの壁時計終了（JST）             | `16:45`（`--once` 時は無視） |
+| `--log-file PATH`          | ログ出力先                                | `logs/real-time.log`         |
 
 ### 3.2 実行モード
 
-| モード       | コマンド例                                        | 説明                                                               |
-| ------------ | ------------------------------------------------- | ------------------------------------------------------------------ |
-| ポーリング   | `uv run jvstable realtime`                        | 5 分間隔で自動巡回。全レース完了または最終レース発走後 60 分で終了 |
-| 1 回実行     | `uv run jvstable realtime --once`                 | 全レースの速報を即時取得して終了                                   |
-| オンデマンド | `uv run jvstable realtime --race-id 202602141011` | 指定レースのみ即時取得                                             |
+| モード       | コマンド例                                        | 説明                                                                                                             |
+| ------------ | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| ポーリング   | `uv run jvstable realtime`                        | 5 分間隔で自動巡回。**16:45 JST** で終了（待機前チェックあり）。全レース完了または最終レース発走後 60 分でも終了 |
+| 1 回実行     | `uv run jvstable realtime --once`                 | 全レースの速報を即時取得して終了                                                                                 |
+| オンデマンド | `uv run jvstable realtime --race-id 202602141011` | 指定レースのみ即時取得                                                                                           |
 
 ### 3.3 動作フロー
 
@@ -98,6 +99,8 @@ uv run jvstable realtime [オプション]
                               ↓
 ┌─────────────────────────────────────────────────────────────┐
 │ 3. 終了判定                                                   │
+│    - 壁時計が 16:45 JST 以降 → 待機せず終了（17:00 OnceNext 前に COM 解放） │
+│    - 5 分待機で 16:45 を跨ぐ場合 → sleep 前に終了              │
 │    - 全レースの確定値取得完了 → プロセス終了                    │
 │    - 最終レース発走後60分経過 → 打ち切り終了                    │
 │    ※ --once 指定時は即時取得して終了                           │
@@ -129,7 +132,9 @@ uv run jvstable realtime [オプション]
 
 ### 4.2 確定値と速報値の上書き禁止
 
-確定値（data_kbn=4,5）を速報値（data_kbn=1,2,3）で上書きしてはならない。realtime コマンドは当日のレースのみを対象とし、過去日付への速報反映は行わない。
+**オッズ・マイニング（data_kbn）**: 確定値（data_kbn=4,5）を速報値（data_kbn=1,2,3）で上書きしてはならない。realtime コマンドは当日のレースのみを対象とし、過去日付への速報反映は行わない。
+
+**races / race_entries（data_division）**: RA/SE 保存時に `data_division` の monotonic merge（`max(既存, 新規)`）を適用する。確定済み（`3`〜`7`）レースに `2` が再送されても区分と `post_*` 成績を維持する。詳細は [../etl/README.md](../etl/README.md) セクション 3.2。
 
 ---
 
@@ -253,18 +258,23 @@ first フェーズ（発走 55〜65 分前）でも、0B31 由来の `odds_win_h
 | スナップショット     | `race_entry_snapshots`               | リアルタイム専用     |
 | 変更前の値           | `_before` カラム各種                 | 0B14（JC/WE 等）由来 |
 
-そのため、毎日 20:00 に `realtime --once` を実行し、20:30 の `load-data` の前にこれらを回収する運用とする。once モードでは `fetch_all=True` で全 dataspec + 0B41 を取得し、§6 のオッズ異常検知（拡張検知 → フォールバック）も実行する。ポーリングモードで取得漏れしたレースの異常検知もここで補完される。
+そのため、推奨運用では 1:00 に前日向け、3:00 / 19:30 に当日向け `realtime --once`、17:00 / 20:00 / 23:20 に翌日向け `realtime --once`（`--target-date`）を実行し、20:30 の `load-data`（Night）の前後でこれらを回収する。once モードでは `fetch_all=True` で全 dataspec + 0B41 を取得し、§6 のオッズ異常検知（拡張検知 → フォールバック）も実行する。ポーリングモードで取得漏れしたレースの異常検知もここで補完される。時刻一覧は [scenarios.md §2.3](scenarios.md#23-実行タイミングの目安) を参照する。
 
 > **過去レースの時系列オッズ**: `realtime --once` は `--target-date` を省略すると当日分を取得する。過去レースの 0B41 を日付範囲指定で一括取得する場合は [`load-timeseries-odds`](commands.md#15-load-timeseries-odds) コマンドを使用する。データフロー（0B41 → パース → `odds_win_history` UPSERT）は同一である。
 
 ```powershell
-# タスクスケジューラ JVStable-RealtimeOnceNextDay（毎日 18:00・翌日の race_date）
-# 登録は install.ps1（powershell -Command で翌日を算出）。手動の例:
-#   $d = (Get-Date).Date.AddDays(1).ToString('yyyy-MM-dd')
-#   uv run jvstable realtime --once --target-date $d --log-file logs/real-time-once-next.log
+# タスクスケジューラ JVStable-RealtimeOncePrevDay（推奨: 1:00・前日の race_date）
+# install.ps1 が登録。ログは実行月で logs/realtime-once-month{MM}.log
+$m = (Get-Date).Month.ToString('00')
+$dPrev = (Get-Date).Date.AddDays(-1).ToString('yyyy-MM-dd')
+uv run jvstable realtime --once --target-date $dPrev --log-file "logs/realtime-once-month$m.log"
 
-# タスクスケジューラ JVStable-RealtimeOnce（毎日 20:00・当日）
-uv run jvstable realtime --once --log-file logs/real-time-once.log
+# タスクスケジューラ JVStable-RealtimeOnceNextDay（推奨: 17:00 / 20:00 / 23:20・翌日）
+$dNext = (Get-Date).Date.AddDays(1).ToString('yyyy-MM-dd')
+uv run jvstable realtime --once --target-date $dNext --log-file "logs/realtime-once-month$m.log"
+
+# タスクスケジューラ JVStable-RealtimeOnce（推奨: 3:00 / 19:30・当日）
+uv run jvstable realtime --once --log-file "logs/realtime-once-month$m.log"
 ```
 
 ---

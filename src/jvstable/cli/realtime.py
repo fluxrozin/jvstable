@@ -28,6 +28,8 @@ logger = logging.getLogger(__name__)
 
 # 定数
 POLL_INTERVAL_MIN = 5
+# ポーリングの壁時計終了（JST）。17:00 の OnceNextDay と COM を共有しないため 16:45 で打ち切る。
+POLL_END_TIME_DEFAULT = datetime_time(16, 45)
 ANOMALY_DROP_THRESHOLD = -0.5
 ANOMALY_SURGE_THRESHOLD = 1.0
 RETRY_COUNT = 3
@@ -1556,10 +1558,43 @@ def process_race_realtime(
     return success
 
 
+def parse_poll_end_time(value: str | None) -> datetime_time:
+    """ポーリング終了時刻（HH:MM・ローカル/JST 想定）をパースする."""
+    if value is None:
+        return POLL_END_TIME_DEFAULT
+    try:
+        parsed = datetime.strptime(value.strip(), "%H:%M")
+    except ValueError as exc:
+        raise ValueError(
+            f"poll-end-time の形式が正しくない: {value!r}（HH:MM を指定すること）"
+        ) from exc
+    return parsed.time()
+
+
+def _poll_end_cutoff(now: datetime, poll_end: datetime_time) -> datetime:
+    """対象日の poll_end 時刻（JST aware）を返す."""
+    return datetime.combine(now.date(), poll_end, tzinfo=now.tzinfo)
+
+
+def is_at_or_past_poll_end(now: datetime, poll_end: datetime_time) -> bool:
+    """壁時計が poll_end 以降かどうかを判定する."""
+    return now >= _poll_end_cutoff(now, poll_end)
+
+
+def should_stop_polling_before_sleep(now: datetime, poll_end: datetime_time) -> bool:
+    """次の sleep 前にポーリングを止めるべきか（5 分待機で 17:00 以降に跨がない）."""
+    cutoff = _poll_end_cutoff(now, poll_end)
+    if now >= cutoff:
+        return True
+    return now + timedelta(minutes=POLL_INTERVAL_MIN) >= cutoff
+
+
 def run_polling_loop(
     engine: Engine,
     api: JRAVanAPI,
     target_date: date,
+    *,
+    poll_end_time: datetime_time | None = None,
 ) -> None:
     """ポーリングループを実行する.
 
@@ -1567,7 +1602,13 @@ def run_polling_loop(
         engine: DBエンジン
         api: JRAVanAPIインスタンス
         target_date: 対象日
+        poll_end_time: 壁時計の終了時刻（JST）。省略時は 16:45。
     """
+    poll_end = poll_end_time or POLL_END_TIME_DEFAULT
+    logger.info(
+        "ポーリング終了時刻: %s JST（待機前チェックあり）",
+        poll_end.strftime("%H:%M"),
+    )
     # レース一覧を取得（短命コネクション）
     with engine.connect() as conn:
         all_races = get_races_for_date(conn, target_date)
@@ -1585,6 +1626,13 @@ def run_polling_loop(
 
     while True:
         now = datetime.now(_JST)
+        if is_at_or_past_poll_end(now, poll_end):
+            logger.info(
+                "ポーリング終了時刻（%s JST）に達したため終了",
+                poll_end.strftime("%H:%M"),
+            )
+            break
+
         logger.info("ポーリング開始: %s", now.strftime("%Y-%m-%d %H:%M:%S"))
 
         # イテレーションごとにコネクションを取得（長時間保持を避ける）
@@ -1670,7 +1718,14 @@ def run_polling_loop(
                 logger.info("最終レース発走後60分経過、終了")
                 break
 
-        # 次のポーリングまで待機
+        # 次のポーリングまで待機（5 分 sleep で 17:00 以降に跨る場合は待たず終了）
+        if should_stop_polling_before_sleep(now, poll_end):
+            logger.info(
+                "ポーリング終了時刻（%s JST）前のため待機せず終了",
+                poll_end.strftime("%H:%M"),
+            )
+            break
+
         wait_sec = POLL_INTERVAL_MIN * 60
         logger.info("次のポーリングまで %d 分待機", POLL_INTERVAL_MIN)
         time.sleep(wait_sec)
@@ -1682,6 +1737,7 @@ def realtime(
     log_file: str | None = None,
     *,
     once: bool = False,
+    poll_end_time: str | None = None,
 ) -> None:
     """リアルタイム速報データを取得する.
 
@@ -1690,6 +1746,7 @@ def realtime(
         race_id: レースID（YYYYMMDDJJRR形式、カンマ区切りで複数指定可）
         log_file: ログ出力先ファイルパス
         once: Trueの場合、1回実行して終了
+        poll_end_time: ポーリング終了時刻（HH:MM、JST）。省略時は 16:45。--once 時は無視
     """
     add_log_file_handler(log_file)
 
@@ -1703,7 +1760,20 @@ def realtime(
             logger.error("日付の形式が正しくありません: %s", e)
             return
 
-    logger.info("realtime コマンド開始: date=%s, once=%s", dt, once)
+    parsed_poll_end: datetime_time | None = None
+    if not once and race_id is None:
+        try:
+            parsed_poll_end = parse_poll_end_time(poll_end_time)
+        except ValueError as e:
+            logger.error("%s", e)
+            return
+
+    logger.info(
+        "realtime コマンド開始: date=%s, once=%s, poll_end=%s",
+        dt,
+        once,
+        parsed_poll_end.strftime("%H:%M") if parsed_poll_end else "-",
+    )
 
     # JV-Link API 初期化
     try:
@@ -1790,7 +1860,12 @@ def realtime(
 
         else:
             # ポーリングモード
-            run_polling_loop(engine, api, dt)
+            run_polling_loop(
+                engine,
+                api,
+                dt,
+                poll_end_time=parsed_poll_end,
+            )
 
     except DatabaseConnectionError as e:
         logger.error("%s", e)

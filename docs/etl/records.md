@@ -116,6 +116,8 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
    - `races` テーブルに対して `UPSERT`（INSERT ON CONFLICT）を実行
    - キー: `race_id`（YYYYMMDDJJRR形式、VARCHAR(12)）
    - `COALESCE(EXCLUDED.field, races.field)` で既存値を保持（NULL での上書きを防止）
+   - **`data_division`**: monotonic merge（`max(既存, 新規)`）。詳細は [README.md](README.md) セクション 3.2
+   - **`post_*` 列**: 新規区分 rank ≥ 既存 rank のときのみ更新（低区分再送で成績を消さない）
    - `course_records` テーブルからコースレコード（`record_category='2'`）を参照し、`post_record_type`・`post_record_time` を設定
 
 3. **マッピング**:
@@ -199,78 +201,80 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
    - `horse_number` が NULL（暫定出走）の場合は既存の NULL 行を UPDATE し、なければ INSERT
    - ゴーストレコード（`is_stub=TRUE`）を事前にバッチ作成（`ensure_stub_masters_for_race_entries_batch()`）
    - 冗長フィールド（`jockey_name`, `trainer_name` 等）を同期
+   - **`data_division`**: monotonic merge（`loaders/data_division.py`）。`7` 確定後に `2` が再送されても区分は `7` を維持する
+   - **`post_*` 列**: 新規区分 rank ≥ 既存 rank のときのみ更新。事前情報（騎手・斤量等）は常に更新可
 
 3. **マッピング**:
 
-   | JV-Data フィールド    | DB カラム                     | 特記                                                  |
-   | :-------------------- | :---------------------------- | :---------------------------------------------------- |
-   | RACE_ID               | `race_id`                     | YYYYMMDDJJRR形式                                      |
-   | RACE_ID → race_date   | `race_date`                   | 冗長化フィールド                                      |
-   | RACE_ID → jyo_cd      | `course_cd`                   | 冗長化フィールド                                      |
-   | RECORD_ID.record_type | `data_division`               |                                                       |
-   | Wakuban               | `bracket_number`              | 1-8でバリデーション                                   |
-   | Umaban                | `horse_number`                | 1-18でバリデーション、範囲外は NULL（暫定）           |
-   | KettoNum              | `horse_cd`                    | **必須**                                              |
-   | Bamei                 | `horse_name`                  |                                                       |
-   | SymbolCd              | `horse_symbol_cd`             |                                                       |
-   | SexCd                 | `horse_sex_cd`                |                                                       |
-   | BreedCd               | `breed_cd`                    |                                                       |
-   | CoatColorCd           | `coat_color_cd`               |                                                       |
-   | Age                   | `horse_age`                   |                                                       |
-   | BelongingCd           | `region_cd`                   |                                                       |
-   | ChokyosiCode          | `trainer_cd`                  |                                                       |
-   | ChokyosiRyakusyo      | `trainer_short_name`          |                                                       |
-   | ─                     | `trainer_name`                | `trainers` テーブルから取得（冗長化）                 |
-   | BanusiCode            | `owner_cd`                    |                                                       |
-   | BanusiName            | `owner_name`                  |                                                       |
-   | Fukusyoku             | `clothing_info`               |                                                       |
-   | Futan                 | `impost_weight`               | ≥1000→÷100, ≥100→÷10、40.0-80.0 でクランプ            |
-   | FutanBefore           | `impost_weight_before`        | 同上の正規化                                          |
-   | Blinker               | `blinker`                     |                                                       |
-   | KisyuCode             | `jockey_cd`                   |                                                       |
-   | KisyuCodeBefore       | `jockey_cd_before`            |                                                       |
-   | KisyuRyakusyo         | `jockey_short_name`           |                                                       |
-   | KisyuNameBefore       | `jockey_name_before`          |                                                       |
-   | ─                     | `jockey_name`                 | `jockeys` テーブルから取得（冗長化）                  |
-   | MinaraiCD             | `apprentice_cd`               |                                                       |
-   | MinaraiCDBefore       | `apprentice_cd_before`        |                                                       |
-   | Bataiju               | `body_weight`                 | 300-700 の範囲外は NULL                               |
-   | ZogenSa（符号）       | `weight_diff_sign`            |                                                       |
-   | ZogenSa（差）         | `weight_diff`                 |                                                       |
-   | IjyoCD                | `exception_cd`                | 空なら "0"                                            |
-   | ─                     | `is_cancelled`                | `exception_cd` が "1","2","3" なら TRUE               |
-   | Odds                  | `odds`                        | ÷10（例: 3521 → 352.1）                               |
-   | Ninki                 | `popularity`                  |                                                       |
-   | ChakuJyuni（入線）    | `post_finish_order`           | 事後情報                                              |
-   | KakuteiJyuni          | `post_final_position`         | 1-18 でバリデーション                                 |
-   | DJType                | `post_dead_heat_type`         |                                                       |
-   | DJCount               | `post_dead_heat_count`        |                                                       |
-   | ─                     | `post_is_dead_heat`           | `post_dead_heat_count > 0` なら TRUE                  |
-   | Time                  | `post_time`                   | HHMM形式文字列                                        |
-   | ─                     | `post_time_sec`               | `post_time` から秒（float）に変換                     |
-   | ChakusaCD             | `post_margin_cd`              |                                                       |
-   | ─                     | `post_margin_length`          | `post_margin_cd` からコード変換（例: "1\_\_" → 1.00） |
-   | ChakusaCDPlus         | `post_margin_plus_cd`         |                                                       |
-   | ChakusaCDPlusPlus     | `post_margin_plus_plus_cd`    |                                                       |
-   | Jyuni1c               | `post_position_1c`            | 通過順位                                              |
-   | Jyuni2c               | `post_position_2c`            |                                                       |
-   | Jyuni3c               | `post_position_3c`            |                                                       |
-   | Jyuni4c               | `post_position_4c`            |                                                       |
-   | Honsyokin             | `post_prize_money`            | ×100（万円→円）                                       |
-   | Fukasyokin            | `post_prize_money_additional` | ×100                                                  |
-   | KohanS4F              | `post_last_4f_time`           | 事後情報                                              |
-   | KohanS3F              | `post_last_3f_time`           | 事後情報                                              |
-   | WinnerInfo[3]         | `post_winner_info`            | JSONB: `[{horse_cd, horse_name}]`                     |
-   | ─                     | `post_winner_horse_cd`        | `post_winner_info` の先頭 horse_cd                    |
-   | TimeDiff              | `post_time_diff_sec`          | ÷10、小数1桁                                          |
-   | RecordUpdateType      | `post_record_update_type`     |                                                       |
-   | DMType                | `post_dm_type`                | レース確定後の確定値（post\_ プレフィックス）         |
-   | DMTime                | `post_dm_time`                | レース確定後の確定値（post\_ プレフィックス）         |
-   | DMErrorPlus           | `post_dm_error_plus`          | レース確定後の確定値（post\_ プレフィックス）         |
-   | DMErrorMinus          | `post_dm_error_minus`         | レース確定後の確定値（post\_ プレフィックス）         |
-   | DMRank                | `post_dm_rank`                | レース確定後の確定値（post\_ プレフィックス）         |
-   | RunningStyleType      | `running_style_type`          |                                                       |
-   | RECORD_ID.MakeDate    | `jv_created_date`             | ISO日付に変換                                         |
+   | JV-Data フィールド    | DB カラム                     | 特記                                                           |
+   | :-------------------- | :---------------------------- | :------------------------------------------------------------- |
+   | RACE_ID               | `race_id`                     | YYYYMMDDJJRR形式                                               |
+   | RACE_ID → race_date   | `race_date`                   | 冗長化フィールド                                               |
+   | RACE_ID → jyo_cd      | `course_cd`                   | 冗長化フィールド                                               |
+   | RECORD_ID.record_type | `data_division`               | monotonic merge（`1`〜`7` は昇順のみ更新。`0`/`9` は常に反映） |
+   | Wakuban               | `bracket_number`              | 1-8でバリデーション                                            |
+   | Umaban                | `horse_number`                | 1-18でバリデーション、範囲外は NULL（暫定）                    |
+   | KettoNum              | `horse_cd`                    | **必須**                                                       |
+   | Bamei                 | `horse_name`                  |                                                                |
+   | SymbolCd              | `horse_symbol_cd`             |                                                                |
+   | SexCd                 | `horse_sex_cd`                |                                                                |
+   | BreedCd               | `breed_cd`                    |                                                                |
+   | CoatColorCd           | `coat_color_cd`               |                                                                |
+   | Age                   | `horse_age`                   |                                                                |
+   | BelongingCd           | `region_cd`                   |                                                                |
+   | ChokyosiCode          | `trainer_cd`                  |                                                                |
+   | ChokyosiRyakusyo      | `trainer_short_name`          |                                                                |
+   | ─                     | `trainer_name`                | `trainers` テーブルから取得（冗長化）                          |
+   | BanusiCode            | `owner_cd`                    |                                                                |
+   | BanusiName            | `owner_name`                  |                                                                |
+   | Fukusyoku             | `clothing_info`               |                                                                |
+   | Futan                 | `impost_weight`               | ≥1000→÷100, ≥100→÷10、40.0-80.0 でクランプ                     |
+   | FutanBefore           | `impost_weight_before`        | 同上の正規化                                                   |
+   | Blinker               | `blinker`                     |                                                                |
+   | KisyuCode             | `jockey_cd`                   |                                                                |
+   | KisyuCodeBefore       | `jockey_cd_before`            |                                                                |
+   | KisyuRyakusyo         | `jockey_short_name`           |                                                                |
+   | KisyuNameBefore       | `jockey_name_before`          |                                                                |
+   | ─                     | `jockey_name`                 | `jockeys` テーブルから取得（冗長化）                           |
+   | MinaraiCD             | `apprentice_cd`               |                                                                |
+   | MinaraiCDBefore       | `apprentice_cd_before`        |                                                                |
+   | Bataiju               | `body_weight`                 | 300-700 の範囲外は NULL                                        |
+   | ZogenSa（符号）       | `weight_diff_sign`            |                                                                |
+   | ZogenSa（差）         | `weight_diff`                 |                                                                |
+   | IjyoCD                | `exception_cd`                | 空なら "0"                                                     |
+   | ─                     | `is_cancelled`                | `exception_cd` が "1","2","3" なら TRUE                        |
+   | Odds                  | `odds`                        | ÷10（例: 3521 → 352.1）                                        |
+   | Ninki                 | `popularity`                  |                                                                |
+   | ChakuJyuni（入線）    | `post_finish_order`           | 事後情報                                                       |
+   | KakuteiJyuni          | `post_final_position`         | 1-18 でバリデーション                                          |
+   | DJType                | `post_dead_heat_type`         |                                                                |
+   | DJCount               | `post_dead_heat_count`        |                                                                |
+   | ─                     | `post_is_dead_heat`           | `post_dead_heat_count > 0` なら TRUE                           |
+   | Time                  | `post_time`                   | HHMM形式文字列                                                 |
+   | ─                     | `post_time_sec`               | `post_time` から秒（float）に変換                              |
+   | ChakusaCD             | `post_margin_cd`              |                                                                |
+   | ─                     | `post_margin_length`          | `post_margin_cd` からコード変換（例: "1\_\_" → 1.00）          |
+   | ChakusaCDPlus         | `post_margin_plus_cd`         |                                                                |
+   | ChakusaCDPlusPlus     | `post_margin_plus_plus_cd`    |                                                                |
+   | Jyuni1c               | `post_position_1c`            | 通過順位                                                       |
+   | Jyuni2c               | `post_position_2c`            |                                                                |
+   | Jyuni3c               | `post_position_3c`            |                                                                |
+   | Jyuni4c               | `post_position_4c`            |                                                                |
+   | Honsyokin             | `post_prize_money`            | ×100（万円→円）                                                |
+   | Fukasyokin            | `post_prize_money_additional` | ×100                                                           |
+   | KohanS4F              | `post_last_4f_time`           | 事後情報                                                       |
+   | KohanS3F              | `post_last_3f_time`           | 事後情報                                                       |
+   | WinnerInfo[3]         | `post_winner_info`            | JSONB: `[{horse_cd, horse_name}]`                              |
+   | ─                     | `post_winner_horse_cd`        | `post_winner_info` の先頭 horse_cd                             |
+   | TimeDiff              | `post_time_diff_sec`          | ÷10、小数1桁                                                   |
+   | RecordUpdateType      | `post_record_update_type`     |                                                                |
+   | DMType                | `post_dm_type`                | レース確定後の確定値（post\_ プレフィックス）                  |
+   | DMTime                | `post_dm_time`                | レース確定後の確定値（post\_ プレフィックス）                  |
+   | DMErrorPlus           | `post_dm_error_plus`          | レース確定後の確定値（post\_ プレフィックス）                  |
+   | DMErrorMinus          | `post_dm_error_minus`         | レース確定後の確定値（post\_ プレフィックス）                  |
+   | DMRank                | `post_dm_rank`                | レース確定後の確定値（post\_ プレフィックス）                  |
+   | RunningStyleType      | `running_style_type`          |                                                                |
+   | RECORD_ID.MakeDate    | `jv_created_date`             | ISO日付に変換                                                  |
 
 4. **冗長フィールドの同期**（`sync_race_entries_redundant_batch()`）:
    - `race_date`: `races.race_date` から取得（必須）
