@@ -87,6 +87,13 @@ WEATHER_NAME_MAP: dict[str, str] = {
     "6": "小雪",
 }
 
+# 異常区分（exception_cd）→ 出馬表表示用ラベル（レース前離脱のみ）
+EXCEPTION_LABEL_MAP: dict[str, str] = {
+    "1": "出走取消",
+    "2": "発走除外",
+    "3": "競走除外",
+}
+
 # 馬場状態コード → 名称（芝・ダート共通）
 CONDITION_NAME_MAP: dict[str, str] = {
     "1": "良",
@@ -104,6 +111,15 @@ def get_weather_name(weather_cd: str | None) -> str:
     if not weather_cd or weather_cd == "0":
         return ""
     return WEATHER_NAME_MAP.get(weather_cd, "")
+
+
+def get_exception_label(exception_cd: str | None, is_cancelled: bool | None) -> str:
+    """取消・除外の表示ラベルを返す（該当なしなら空文字）."""
+    if exception_cd and exception_cd in EXCEPTION_LABEL_MAP:
+        return EXCEPTION_LABEL_MAP[exception_cd]
+    if is_cancelled:
+        return "取消"
+    return ""
 
 
 def get_condition_name(
@@ -190,20 +206,31 @@ def get_races_by_date(race_date: str) -> list[dict[str, Any]]:
         return []
 
 
-def get_race_entries(race_id: str) -> list[dict[str, Any]]:
+def get_race_entries(
+    race_id: str,
+    *,
+    include_cancelled: bool = False,
+) -> list[dict[str, Any]]:
     """指定レースの出走馬一覧を取得.
 
     Args:
         race_id: レースID（12桁）
+        include_cancelled: True のとき出走取消・発走除外・競走除外も含める
 
     Returns:
         出走馬情報のリスト（horse_number順）
     """
+    cancelled_filter = ""
+    if not include_cancelled:
+        cancelled_filter = """
+                      AND COALESCE(re.is_cancelled, false) = false
+                      AND COALESCE(re.exception_cd, '0') NOT IN ('1', '2', '3')"""
+
     engine = create_engine_from_env()
     try:
         with engine.connect() as conn:
             rows = conn.execute(
-                text("""
+                text(f"""
                     SELECT
                         re.horse_number,
                         re.bracket_number,
@@ -222,7 +249,9 @@ def get_race_entries(race_id: str) -> list[dict[str, Any]]:
                         COALESCE(NULLIF(re.popularity, 0), o.popularity) AS popularity,
                         re.post_final_position,
                         re.post_time,
-                        re.post_margin_cd
+                        re.post_margin_cd,
+                        re.exception_cd,
+                        re.is_cancelled
                     FROM race_entries re
                     LEFT JOIN race_entries_extra rex
                         ON re.race_id = rex.race_id
@@ -233,12 +262,21 @@ def get_race_entries(race_id: str) -> list[dict[str, Any]]:
                         AND o.horse_number_1 = re.horse_number
                         AND o.race_date = re.race_date
                     WHERE re.race_id = :race_id
+                    {cancelled_filter}
                     ORDER BY re.horse_number
                 """),
                 {"race_id": race_id},
             ).fetchall()
 
-        return [dict(row._mapping) for row in rows]
+        entries: list[dict[str, Any]] = []
+        for row in rows:
+            entry = dict(row._mapping)
+            entry["exception_label"] = get_exception_label(
+                entry.get("exception_cd"),
+                entry.get("is_cancelled"),
+            )
+            entries.append(entry)
+        return entries
     except OperationalError as e:
         logger.warning("出走馬一覧取得エラー: DB接続不可 (%s)", e.orig)
         return []

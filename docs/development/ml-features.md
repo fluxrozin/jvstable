@@ -144,14 +144,16 @@ JV-Data の着差コードを馬身単位に変換する。実装は `loaders/ra
 | `v_race_entries_with_pedigree` | 出馬表＋3代血統データ                                    |
 | `v_horse_race_sequence`        | 馬の全レース履歴を JSON 配列で集約（Transformer/RNN 用） |
 
-### ML 用ビュー（3 層構造） **[未実装]**
+### ML 用ビュー（3 層構造）
 
-特徴量（レース前情報）とラベル（レース後情報）を分離した VIEW 構造の構想である。
+正本は `schemas/views.sql`。特徴量（レース前情報）とラベル（レース後情報）を分離する。
 
 | VIEW 名              | 目的                       |
 | -------------------- | -------------------------- |
 | `v_ml_features`      | レース前情報のみ（特徴量） |
 | `v_ml_train_dataset` | 特徴量＋ラベル             |
+
+**予測・学習の対象外（レース前離脱）**: `exception_cd IN ('1','2','3')`（出走取消・発走除外・競走除外）および `is_cancelled = true` の行は `v_ml_features` / `v_ml_train_dataset` / `v_race_entries_valid` から除外する。DB 行は残す。管理 UI 出馬表の既定表示も同趣旨（[../admin-ui/README.md](../admin-ui/README.md)）。競走中止（`4`）・失格（`5`）等は前走・一部 VIEW では対象に含めうる（[../database/views.md](../database/views.md) §2）。
 
 ### グラフ構造 VIEW（GNN 準備）
 

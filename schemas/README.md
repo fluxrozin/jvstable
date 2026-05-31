@@ -86,13 +86,13 @@ psql -f schemas/views.sql
 
 #### 分析用 VIEW
 
-| 名前                           | 用途                                       |
-| ------------------------------ | ------------------------------------------ |
-| `v_race_entries_valid`         | 正常出走のみ（exception_cd='0'）をフィルタ |
-| `v_horse_previous_races`       | 前走データ取得用（ML 学習データ作成向け）  |
-| `v_race_entries_with_pedigree` | 出馬表＋3 代血統データ統合                 |
-| `v_horse_race_sequence`        | Deep Learning 用時系列 JSON 配列           |
-| `v_race_external_ids`          | 外部サイト用レースID変換                   |
+| 名前                           | 用途                                                                           |
+| ------------------------------ | ------------------------------------------------------------------------------ |
+| `v_race_entries_valid`         | 正常出走のみ（`is_cancelled=false`, `exception_cd='0'`）                       |
+| `v_horse_previous_races`       | 前走データ（レース前離脱 `1`〜`3` 除外）                                       |
+| `v_race_entries_with_pedigree` | 出馬表＋血統（取消フィルタなし。UI は [admin-ui](../docs/admin-ui/README.md)） |
+| `v_horse_race_sequence`        | Deep Learning 用時系列 JSON 配列                                               |
+| `v_race_external_ids`          | 外部サイト用レースID変換                                                       |
 
 #### GNN 用 VIEW
 
@@ -105,10 +105,10 @@ psql -f schemas/views.sql
 
 #### ML 用 VIEW
 
-| 名前                 | 用途                            |
-| -------------------- | ------------------------------- |
-| `v_ml_features`      | ML 特徴量ビュー（中間層）       |
-| `v_ml_train_dataset` | ML 学習用データセット（最終層） |
+| 名前                 | 用途                                                                            |
+| -------------------- | ------------------------------------------------------------------------------- |
+| `v_ml_features`      | ML 特徴量（`is_cancelled=false`。詳細は [views.md](../docs/database/views.md)） |
+| `v_ml_train_dataset` | ML 学習用（特徴量＋ラベル、`post_final_position>0`）                            |
 
 #### バックテスト用 VIEW
 

@@ -326,7 +326,8 @@
 
 - **SE から投入済み**: 主要カラムすべて（`is_cancelled` は exception_cd から導出、`post_time_sec` は post_time から導出、`post_margin_length` は post_margin_cd から導出）
 - **冗長化同期**: `track_cd`, `distance`, `track_condition_cd` は `_sync_race_entries_redundant_batch` で races から同期
-- **速報更新**: `body_weight` 等は WH、`jockey_cd` 等は JC、`exception_cd`/`is_cancelled` は AV で更新
+- **速報更新**: `body_weight` 等は WH、`jockey_cd` 等は JC、`exception_cd`/`is_cancelled` は AV で更新（`apply_av_exception`、`realtime` §4.3）
+- **管理 UI 出馬表**: 既定で `exception_cd IN ('1','2','3')` および `is_cancelled` を一覧から除外。`include_cancelled` で任意表示（[../admin-ui/README.md](../admin-ui/README.md)）
 - **派生カラム**: `interval_days`, `post_speed_figure`, `post_pace_position_4c_ratio` は `refresh-derived` CLI で一括計算（`orchestration/derived_columns.py`）
 - **リアルタイム**: `odds_anomaly` は `realtime` コマンドでのみ投入
 - **スクレイピング**: `post_speed_figure_nishida` は外部サイトからスクレイピングで補完

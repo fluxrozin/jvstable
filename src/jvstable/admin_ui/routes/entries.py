@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse
 
 from jvstable.admin_ui.services.entries import (
@@ -48,11 +48,19 @@ async def api_races_by_date(request: Request, date: str = "") -> HTMLResponse:
 
 
 @router.get("/api/race-entries/{race_id}", response_class=HTMLResponse)
-async def api_race_entries(request: Request, race_id: str) -> HTMLResponse:
+async def api_race_entries(
+    request: Request,
+    race_id: str,
+    include_cancelled: bool = Query(default=False),
+) -> HTMLResponse:
     """指定レースの出走馬一覧（HTMX部分更新用）."""
-    entries = get_race_entries(race_id)
+    entries = get_race_entries(race_id, include_cancelled=include_cancelled)
     return templates.TemplateResponse(
         request,
         "partials/race_entries.html",
-        {"entries": entries, "race_id": race_id},
+        {
+            "entries": entries,
+            "race_id": race_id,
+            "include_cancelled": include_cancelled,
+        },
     )

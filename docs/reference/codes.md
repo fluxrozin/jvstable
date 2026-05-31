@@ -330,18 +330,20 @@ CREATE TABLE IF NOT EXISTS code_masters (
 
 出走馬の異常・処分を表すコード。
 
-**使用箇所**: `race_entries.exception_cd`
+**使用箇所**: `race_entries.exception_cd`, `race_entries.is_cancelled`（`1`〜`3` で TRUE）
 
-| 値  | 内容（日本語） | 内容（英語）            |
-| --- | -------------- | ----------------------- |
-| 0   | 異常なし       | No Exception            |
-| 1   | 出走取消       | Scratched               |
-| 2   | 発走除外       | Excluded at Start       |
-| 3   | 競走除外       | Excluded from Race      |
-| 4   | 競走中止       | Did Not Finish          |
-| 5   | 失格           | Disqualified            |
-| 6   | 落馬再騎乗     | Fell and Remounted      |
-| 7   | 降着           | Disqualified and Placed |
+| 値  | 内容（日本語） | 内容（英語）            | 出馬表 UI（既定） | ML 予測対象            |
+| --- | -------------- | ----------------------- | ----------------- | ---------------------- |
+| 0   | 異常なし       | No Exception            | 表示              | 対象                   |
+| 1   | 出走取消       | Scratched               | 非表示            | 対象外                 |
+| 2   | 発走除外       | Excluded at Start       | 非表示            | 対象外                 |
+| 3   | 競走除外       | Excluded from Race      | 非表示            | 対象外                 |
+| 4   | 競走中止       | Did Not Finish          | 表示              | 前走等で対象に含めうる |
+| 5   | 失格           | Disqualified            | 表示              | 前走等で対象に含めうる |
+| 6   | 落馬再騎乗     | Fell and Remounted      | 表示              | 前走等で対象に含めうる |
+| 7   | 降着           | Disqualified and Placed | 表示              | 前走等で対象に含めうる |
+
+速報反映: AV（0B14）→ `apply_av_exception`（[../operations/realtime.md](../operations/realtime.md) §4.3）。出馬表の任意表示: [../admin-ui/README.md](../admin-ui/README.md) §4.2。
 
 ---
 

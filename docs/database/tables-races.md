@@ -437,6 +437,8 @@ SELECT partman.create_parent(
 
 → 参照: [relationships.md#レース出走状態の遷移](relationships.md#レース出走状態の遷移)
 
+**運用・表示**: 行は削除しない。速報の AV は `realtime` → `apply_av_exception`（[../operations/realtime.md](../operations/realtime.md) §4.3）。管理 UI 出馬表は `exception_cd` `1`〜`3` を既定で非表示（[../admin-ui/README.md](../admin-ui/README.md)）。機械学習の予測対象外は [views.md](views.md) §1・[../development/ml-features.md](../development/ml-features.md)。
+
 ---
 
 ## 3. race_entries_extra（出走馬追加情報）

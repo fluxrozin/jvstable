@@ -83,13 +83,30 @@ DB の健康状態とシステムの概況を一覧表示する画面。
 
 ### 4.2 出馬表（`/entries`）
 
-レース情報と出走馬の一覧を表示する画面。
+レース情報と出走馬の一覧を表示する画面。アコーディオンでレースを開くと HTMX で出走馬テーブルを遅延読み込みする。
+
+**出走取消・除外の表示方針**（`services/entries.py` の `get_race_entries`）:
+
+| モード   | 操作                       | 一覧に含める行                                                                                                           |
+| -------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| 既定     | 「取消・除外馬を表示」オフ | `is_cancelled = false` かつ `exception_cd NOT IN ('1','2','3')` のみ（有効出走想定）                                     |
+| 任意表示 | チェック ON                | 上記に加え取消・発走除外・競走除外（`1`〜`3`）も含む。取消行は打ち消し線とバッジ（出走取消 / 発走除外 / 競走除外）で区別 |
+
+- DB の `race_entries` 行は削除しない（[records.md](../etl/records.md) の AV 設計と同じ）。非表示は UI クエリのみ。
+- 機械学習の予測対象外とする条件は [views.md](../database/views.md) §1・[ml-features.md](../development/ml-features.md) を参照する。管理 UI の既定フィルタは `v_ml_features` の `is_cancelled` 条件と同趣旨である。
+- 取消が一覧に残る場合は `realtime` または `load-data` で `exception_cd` / `is_cancelled` が未反映の可能性がある（[realtime.md](../operations/realtime.md) §4.3）。
 
 | API エンドポイント            | メソッド | 内容                   |
 | ----------------------------- | -------- | ---------------------- |
 | `/entries`                    | GET      | 出馬表画面             |
 | `/api/races-by-date`          | GET      | 指定日のレース一覧     |
 | `/api/race-entries/{race_id}` | GET      | 指定レースの出走馬一覧 |
+
+`/api/race-entries/{race_id}` のクエリ:
+
+| パラメータ          | 既定  | 説明                                  |
+| ------------------- | ----- | ------------------------------------- |
+| `include_cancelled` | false | `1` / `true` のとき取消・除外馬も返す |
 
 ### 4.3 エラーログ（`/error-logs`）
 
@@ -165,15 +182,16 @@ DB 統計情報の取得とエラーログ管理を担当する。
 
 出馬表データの取得を担当する。
 
-| 関数                    | 説明                             |
-| ----------------------- | -------------------------------- |
-| `get_races_by_date()`   | 指定日のレース一覧を取得         |
-| `get_race_entries()`    | 指定レースの出走馬一覧を取得     |
-| `get_available_dates()` | レースが存在する直近の日付一覧   |
-| `get_course_name()`     | 競馬場コード → 名称変換          |
-| `get_track_name()`      | トラックコード → 表示名変換      |
-| `get_weather_name()`    | 天候コード → 名称変換            |
-| `get_condition_name()`  | トラック種別に応じた馬場状態名称 |
+| 関数                    | 説明                                                             |
+| ----------------------- | ---------------------------------------------------------------- |
+| `get_races_by_date()`   | 指定日のレース一覧を取得                                         |
+| `get_race_entries()`    | 指定レースの出走馬一覧。`include_cancelled` で取消行の除外を切替 |
+| `get_exception_label()` | `exception_cd` / `is_cancelled` から出馬表用表示ラベルを返す     |
+| `get_available_dates()` | レースが存在する直近の日付一覧                                   |
+| `get_course_name()`     | 競馬場コード → 名称変換                                          |
+| `get_track_name()`      | トラックコード → 表示名変換                                      |
+| `get_weather_name()`    | 天候コード → 名称変換                                            |
+| `get_condition_name()`  | トラック種別に応じた馬場状態名称                                 |
 
 ### 5.3 command_runner.py
 
@@ -221,3 +239,6 @@ CLI コマンドのバックグラウンド実行を管理する。
 - 自動化（NSSM サービス）: [../operations/automation.md](../operations/automation.md)
 - CLI コマンド（admin-ui）: [../operations/commands.md#20-admin-ui](../operations/commands.md#20-admin-ui)
 - データ品質チェック: [../operations/data-quality.md](../operations/data-quality.md)
+- リアルタイム（AV・取消反映）: [../operations/realtime.md](../operations/realtime.md) §4.3
+- 異常区分コード: [../reference/codes.md](../reference/codes.md) §4.7
+- ML 予測対象外: [../database/views.md](../database/views.md) §1

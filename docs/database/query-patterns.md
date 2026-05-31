@@ -86,6 +86,8 @@ WHERE re.race_id = :race_id
 ORDER BY re.horse_number;
 ```
 
+> **管理 UI 出馬表**: `admin_ui/services/entries.py` の `get_race_entries()` は既定で `COALESCE(is_cancelled,false)=false` かつ `exception_cd NOT IN ('1','2','3')` を適用する（発走除外・競走除外を含むレース前離脱を除外）。取消行の確認は API クエリ `include_cancelled=1` または生テーブル参照。詳細は [../admin-ui/README.md](../admin-ui/README.md) §4.2。
+
 **パフォーマンス特性**:
 
 - **JOIN回数**: 1回のみ（`race_entries` → `races`）

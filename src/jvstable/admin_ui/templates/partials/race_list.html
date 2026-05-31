@@ -54,8 +54,10 @@
             </h2>
             <div id="collapse-{{ race.race_id }}" class="accordion-collapse collapse"
                  data-bs-parent="#accordion-{{ races[0].course_cd }}">
-                <div class="accordion-body p-0"
+                <div class="accordion-body p-0 race-entries-panel"
+                     data-entries-url="/api/race-entries/{{ race.race_id }}"
                      hx-get="/api/race-entries/{{ race.race_id }}"
+                     hx-include="#show_cancelled"
                      hx-trigger="intersect once"
                      hx-swap="innerHTML">
                     <div class="d-flex align-items-center justify-content-center py-3">

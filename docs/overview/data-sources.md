@@ -110,14 +110,14 @@ uv run jvstable load-data --start-date 2025-01-01 --end-date 2025-12-31
 
 ### 4.2 速報系レコード
 
-| レコードID | 名称               | 構造体         | 提供タイミング | 備考                       |
-| :--------: | ------------------ | -------------- | -------------- | -------------------------- |
-|     WH     | 馬体重             | JV_WH_BATAIJYU | 当日発表時     | race_entries に反映        |
-|     WE     | 天候馬場状態       | JV_WE_WEATHER  | 随時           | races に反映（速報時のみ） |
-|     AV     | 出走取消・競走除外 | JV_AV_INFO     | 発生時         | race_entries に反映        |
-|     JC     | 騎手変更           | JV_JC_INFO     | 発生時         | race_entries に反映        |
-|     TC     | 発走時刻変更       | JV_TC_INFO     | 発生時         | races に反映               |
-|     CC     | コース変更         | JV_CC_INFO     | 発生時         | races に反映               |
+| レコードID | 名称               | 構造体         | 提供タイミング | 備考                                                                                                    |
+| :--------: | ------------------ | -------------- | -------------- | ------------------------------------------------------------------------------------------------------- |
+|     WH     | 馬体重             | JV_WH_BATAIJYU | 当日発表時     | race_entries に反映                                                                                     |
+|     WE     | 天候馬場状態       | JV_WE_WEATHER  | 随時           | races に反映（速報時のみ）                                                                              |
+|     AV     | 出走取消・競走除外 | JV_AV_INFO     | 発生時（0B14） | race_entries に反映（`realtime` → `apply_av_exception`、[realtime.md](../operations/realtime.md) §4.3） |
+|     JC     | 騎手変更           | JV_JC_INFO     | 発生時         | race_entries に反映                                                                                     |
+|     TC     | 発走時刻変更       | JV_TC_INFO     | 発生時         | races に反映                                                                                            |
+|     CC     | コース変更         | JV_CC_INFO     | 発生時         | races に反映                                                                                            |
 
 ---
 

@@ -619,7 +619,7 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 ## 13. 速報系レコード（WH, WE, AV, JC, TC, CC）
 
-**ハンドラ**: 未実装（`route_record` にルーティングされない。`loaders/speed_report.py` の `apply_*` 関数は存在するが、蓄積系 ETL のレコードルーターからは呼び出されない。リアルタイムコマンド（`cli/realtime.py`）から直接呼び出される）
+**ハンドラ**: 蓄積系 `load-data` では `route_record` にルーティングされない。`loaders/speed_report.py` の `apply_*` は **リアルタイム**（`cli/realtime.py` の `save_realtime_records`）から呼び出す。AV の UPDATE 本体は `apply_av_exception()` に共通化する。
 **バッファ**: なし（即時 UPDATE）
 **ローダー**: `loaders/speed_report.py`
 **処理条件**: リアルタイム取得時のみ使用
@@ -645,10 +645,17 @@ C# ブリッジの詳細は [jvlink-bridge.md](jvlink-bridge.md) を参照する
 
 ### AV（出走取消・競走除外）→ `race_entries`
 
-| フィールド  | カラム         | 特記                    |
-| :---------- | :------------- | :---------------------- |
-| ExceptionCd | `exception_cd` | 空なら "1" をデフォルト |
-| ─           | `is_cancelled` | TRUE に設定             |
+| フィールド  | カラム         | 特記                                                          |
+| :---------- | :------------- | :------------------------------------------------------------ |
+| ExceptionCd | `exception_cd` | 事由区分先頭 1 文字（`JiyuKubun`）。空なら `"1"` をデフォルト |
+| ─           | `is_cancelled` | 常に `TRUE`                                                   |
+| ─           | `race_events`  | `realtime` 経由時のみ `CANCEL` イベントを記録                 |
+
+**ローダー**: `loaders/speed_report.py` の `apply_av_exception()`。`race_id`・`horse_number`・`race_date` で UPDATE する（`race_date` 省略時は 0 件）。
+
+**realtime**: `cli/realtime.py` の `_update_exception()` → `apply_av_exception()`。0 件時は警告。1 件以上で `race_events` にペイロード `horse_no`, `exception_cd` を記録。
+
+**管理 UI**: 出馬表は既定で当該行をクエリ除外。`include_cancelled=1` で表示可能（[../admin-ui/README.md](../admin-ui/README.md)）。
 
 ### JC（騎手変更）→ `race_entries`
 

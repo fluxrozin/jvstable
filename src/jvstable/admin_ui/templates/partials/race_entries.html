@@ -20,7 +20,7 @@
             </thead>
             <tbody>
                 {% for e in entries %}
-                <tr>
+                <tr class="{% if e.exception_label %}text-muted text-decoration-line-through{% endif %}">
                     <td>
                         <span class="badge
                             {% if e.bracket_number == 1 %}bg-light text-dark border
@@ -37,7 +37,12 @@
                         </span>
                     </td>
                     <td class="fw-bold text-center">{{ e.horse_number }}</td>
-                    <td class="fw-bold">{{ (e.horse_name or '—')|normalize_race_name }}</td>
+                    <td class="fw-bold">
+                        {{ (e.horse_name or '—')|normalize_race_name }}
+                        {% if e.exception_label %}
+                        <span class="badge bg-secondary ms-1 text-decoration-none">{{ e.exception_label }}</span>
+                        {% endif %}
+                    </td>
                     <td class="text-muted">{% if e.horse_sex_cd == '1' %}牡{% elif e.horse_sex_cd == '2' %}牝{% elif e.horse_sex_cd == '3' %}セ{% endif %}{{ e.horse_age or '' }}</td>
                     <td class="text-end">{{ e.impost_weight or '—' }}</td>
                     <td>{{ (e.jockey_name or '—')|replace(' ', '')|replace('　', '')|normalize_race_name }}</td>

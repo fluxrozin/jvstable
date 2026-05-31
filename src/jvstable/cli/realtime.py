@@ -18,6 +18,7 @@ from jvstable.cli._common import add_log_file_handler
 from jvstable.exceptions import DatabaseConnectionError
 from jvstable.infra.database import create_engine_from_env
 from jvstable.infra.jra_api import JRAVanAPI
+from jvstable.loaders.speed_report import apply_av_exception
 from jvstable.orchestration.constants import JV_READ_BUFFER_SIZE
 from jvstable.parsers import parse_record
 
@@ -611,25 +612,20 @@ def _update_exception(conn: Connection, parsed: dict[str, Any]) -> None:
     """出走取消・競走除外を race_entries に更新し、race_events にイベントを記録する."""
     race_id = parsed.get("race_id")
     horse_number = parsed.get("horse_number")
-    exception_cd = parsed.get("exception_cd")
-
-    if not race_id or not horse_number:
+    if not race_id or horse_number is None:
         return
 
+    exception_cd = parsed.get("exception_cd") or "1"
     try:
-        conn.execute(
-            text("""
-                UPDATE race_entries
-                SET exception_cd = :exception_cd,
-                    is_cancelled = :exception_cd IN ('1', '2', '3')
-                WHERE race_id = :race_id AND horse_number = :horse_number
-            """),
-            {
-                "race_id": race_id,
-                "horse_number": horse_number,
-                "exception_cd": exception_cd,
-            },
-        )
+        updated = apply_av_exception(conn, parsed)
+        if updated <= 0:
+            logger.warning(
+                "出走取消の対象行が見つからない: race_id=%s horse_number=%s race_date=%s",
+                race_id,
+                horse_number,
+                parsed.get("race_date"),
+            )
+            return
         _insert_race_event(
             conn,
             race_id,

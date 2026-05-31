@@ -143,6 +143,7 @@ SERIAL/BIGSERIAL を主キーとし、複合ユニーク制約で一意性を保
 - `race_entries`から`owner_cd`で馬主の前走データを取得可能（インデックス: `idx_race_entries_owner_date`）
 - `race_entries`から`horse_cd`で血統データを取得可能（`horses`テーブルから3代血統まで直接取得、JOIN 1回のみ）
 - 冗長化カラム（`race_date`, `course_cd`, `track_cd`, `distance`, `track_condition_cd`）によりJOIN不要で検索条件を指定可能
+- 出走取消・発走除外・競走除外（`exception_cd` `1`〜`3`）の行は DB に残し、分析 VIEW・管理 UI 出馬表で必要に応じて除外する（[views.md](views.md) §1、[../admin-ui/README.md](../admin-ui/README.md)）
 
 ---
 

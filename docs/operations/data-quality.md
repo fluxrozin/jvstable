@@ -41,7 +41,7 @@ uv run jvstable check-integrity --start-date 2025-01-01 --end-date 2025-12-31
 | 5   | `races_without_entries` | 出走馬 0 頭のレース                                                           | CANCELLED レースは除外                                                                                                            |
 | 6   | `post_data_missing`     | 確定成績が未登録の過去レース                                                  | CANCELLED レースは除外                                                                                                            |
 | 7   | `stale_data_division`   | 成績確定 `7` に到達していない過去レース（`data_division=2` 等の低区分のまま） | 当日レースは除外。monotonic merge 導入後は新規ダウングレードは防止されるが、**修正前に既に `2` に戻ったデータ**は本警告で検知する |
-| 8   | `state_conflicts`       | 状態遷移の矛盾（exception_cd と着順 / is_cancelled の不整合）                 | 取消なのに着順あり等                                                                                                              |
+| 8   | `state_conflicts`       | 状態遷移の矛盾（exception_cd と着順 / is_cancelled の不整合）                 | 取消なのに着順あり等。取消反映は `realtime` AV（[realtime.md](realtime.md) §4.3）                                                 |
 | 9   | `orphaned_records`      | FK なしテーブル（race_events / race_entry_snapshots）の孤立レコード           | 参照先の races が存在しない                                                                                                       |
 | 10  | `unlinked_postponed`    | CANCELLED レースで順延先候補が存在するにもかかわらずリンク未設定              | `link-postponed` で解消可能                                                                                                       |
 

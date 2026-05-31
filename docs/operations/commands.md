@@ -889,7 +889,7 @@ uv run jvstable admin-ui --port 3000 --reload
 
 本番環境では NSSM サービスとして常駐させる。詳細は [automation.md](automation.md) §2 を参照する。
 
-管理 UI の画面構成・API エンドポイントは [../admin-ui/README.md](../admin-ui/README.md) を参照する。
+管理 UI の画面構成・API エンドポイントは [../admin-ui/README.md](../admin-ui/README.md) を参照する。出馬表 API `/api/race-entries/{race_id}` はクエリ `include_cancelled=1` で取消・除外馬を含められる（既定は除外）。
 
 ---
 

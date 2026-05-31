@@ -10,6 +10,62 @@ from unittest.mock import MagicMock
 from pytest_mock import MockerFixture
 
 
+# --- services/entries ---
+
+
+class TestEntriesService:
+    """admin_ui.services.entries のテスト."""
+
+    def test_get_exception_label(self) -> None:
+        """取消・除外コードから表示ラベルを返す."""
+        from jvstable.admin_ui.services.entries import get_exception_label
+
+        assert get_exception_label("1", False) == "出走取消"
+        assert get_exception_label("2", False) == "発走除外"
+        assert get_exception_label(None, True) == "取消"
+        assert get_exception_label("0", False) == ""
+
+    def test_get_race_entries_excludes_cancelled_by_default(
+        self, mocker: MockerFixture
+    ) -> None:
+        """既定では出馬表 SQL が取消・除外行を除外する."""
+        from jvstable.admin_ui.services.entries import get_race_entries
+
+        mock_engine, mock_conn = _mock_entries_db(mocker)
+        get_race_entries("202506150611")
+
+        sql = str(mock_conn.execute.call_args[0][0])
+        assert "is_cancelled" in sql
+        assert "'1', '2', '3'" in sql
+
+    def test_get_race_entries_includes_cancelled_when_requested(
+        self, mocker: MockerFixture
+    ) -> None:
+        """include_cancelled=True では取消フィルタを付けない."""
+        from jvstable.admin_ui.services.entries import get_race_entries
+
+        mock_engine, mock_conn = _mock_entries_db(mocker)
+        get_race_entries("202506150611", include_cancelled=True)
+
+        sql = str(mock_conn.execute.call_args[0][0])
+        assert "COALESCE(re.is_cancelled, false) = false" not in sql
+        assert "NOT IN ('1', '2', '3')" not in sql
+
+
+def _mock_entries_db(mocker: MockerFixture) -> tuple[MagicMock, MagicMock]:
+    mock_engine = MagicMock()
+    mock_conn = MagicMock()
+    mock_conn.__enter__ = MagicMock(return_value=mock_conn)
+    mock_conn.__exit__ = MagicMock(return_value=False)
+    mock_conn.execute.return_value.fetchall.return_value = []
+    mock_engine.connect.return_value = mock_conn
+    mocker.patch(
+        "jvstable.admin_ui.services.entries.create_engine_from_env",
+        return_value=mock_engine,
+    )
+    return mock_engine, mock_conn
+
+
 # --- services/log_reader ---
 
 

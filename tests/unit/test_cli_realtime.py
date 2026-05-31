@@ -15,6 +15,7 @@ from jvstable.cli.realtime import (
     _insert_race_event,
     _race_exists_cb,
     _save_snapshot,
+    _update_exception,
     detect_anomaly,
     get_races_for_date,
     get_today_courses,
@@ -54,6 +55,52 @@ class TestInsertRaceEvent:
 
         mock_logger = mocker.patch("jvstable.cli.realtime.logger")
         _insert_race_event(conn, race_id, event_type, payload)
+        mock_logger.warning.assert_called_once()
+
+
+class TestUpdateException:
+    """_update_exception のテスト."""
+
+    def test_delegates_to_apply_av_and_records_event(
+        self, mocker: MockerFixture
+    ) -> None:
+        """apply_av_exception 成功時に CANCEL イベントを記録する."""
+        conn = MagicMock()
+        parsed = {
+            "race_id": "202506150611",
+            "race_date": "2025-06-15",
+            "horse_number": 5,
+            "exception_cd": "1",
+        }
+        mocker.patch("jvstable.cli.realtime.apply_av_exception", return_value=1)
+        mock_event = mocker.patch("jvstable.cli.realtime._insert_race_event")
+
+        _update_exception(conn, parsed)
+
+        mock_event.assert_called_once_with(
+            conn,
+            "202506150611",
+            "CANCEL",
+            {"horse_no": 5, "exception_cd": "1"},
+        )
+
+    def test_warns_when_no_row_updated(self, mocker: MockerFixture) -> None:
+        """対象行が無い場合は警告してイベントを記録しない."""
+        conn = MagicMock()
+        mocker.patch("jvstable.cli.realtime.apply_av_exception", return_value=0)
+        mock_event = mocker.patch("jvstable.cli.realtime._insert_race_event")
+        mock_logger = mocker.patch("jvstable.cli.realtime.logger")
+
+        _update_exception(
+            conn,
+            {
+                "race_id": "202506150611",
+                "race_date": "2025-06-15",
+                "horse_number": 9,
+            },
+        )
+
+        mock_event.assert_not_called()
         mock_logger.warning.assert_called_once()
 
 

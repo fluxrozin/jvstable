@@ -113,28 +113,45 @@ uv run jvstable realtime [オプション]
 
 ### 4.1 レコード種別と反映先
 
-| レコード種別 | dataspec   | 反映先テーブル           | 反映方式        |
-| ------------ | ---------- | ------------------------ | --------------- |
-| RA           | 0B15       | races                    | UPSERT          |
-| SE           | 0B15       | race_entries             | UPSERT          |
-| HR           | 0B15       | payouts                  | UPSERT          |
-| O1           | 0B31       | odds, odds_win_history   | UPSERT / INSERT |
-| O2〜O4       | 0B32〜0B34 | odds                     | UPSERT          |
-| H1, H6       | 0B20       | races.post_ticket_pools  | UPDATE          |
-| WH           | 0B11       | race_entries.body_weight | UPDATE          |
-| WE           | 0B14       | races                    | UPDATE          |
-| AV           | 0B14       | race_entries             | UPDATE          |
-| JC           | 0B14       | race_entries             | UPDATE          |
-| TC           | 0B14       | races.start_time         | UPDATE          |
-| CC           | 0B14       | races.distance, track_cd | UPDATE          |
-| DM           | 0B13       | dm_mining_predictions    | UPSERT          |
-| TM           | 0B17       | tm_mining_predictions    | UPSERT          |
+| レコード種別 | dataspec   | 反映先テーブル            | 反映方式          |
+| ------------ | ---------- | ------------------------- | ----------------- |
+| RA           | 0B15       | races                     | UPSERT            |
+| SE           | 0B15       | race_entries              | UPSERT            |
+| HR           | 0B15       | payouts                   | UPSERT            |
+| O1           | 0B31       | odds, odds_win_history    | UPSERT / INSERT   |
+| O2〜O4       | 0B32〜0B34 | odds                      | UPSERT            |
+| H1, H6       | 0B20       | races.post_ticket_pools   | UPDATE            |
+| WH           | 0B11       | race_entries.body_weight  | UPDATE            |
+| WE           | 0B14       | races                     | UPDATE            |
+| AV           | 0B14       | race_entries, race_events | UPDATE + イベント |
+| JC           | 0B14       | race_entries              | UPDATE            |
+| TC           | 0B14       | races.start_time          | UPDATE            |
+| CC           | 0B14       | races.distance, track_cd  | UPDATE            |
+| DM           | 0B13       | dm_mining_predictions     | UPSERT            |
+| TM           | 0B17       | tm_mining_predictions     | UPSERT            |
 
 ### 4.2 確定値と速報値の上書き禁止
 
 **オッズ・マイニング（data_kbn）**: 確定値（data_kbn=4,5）を速報値（data_kbn=1,2,3）で上書きしてはならない。realtime コマンドは当日のレースのみを対象とし、過去日付への速報反映は行わない。
 
-**races / race_entries（data_division）**: RA/SE 保存時に `data_division` の monotonic merge（`max(既存, 新規)`）を適用する。確定済み（`3`〜`7`）レースに `2` が再送されても区分と `post_*` 成績を維持する。詳細は [../etl/README.md](../etl/README.md) セクション 3.2。
+**races / race_entries（data_division）**: RA/SE 保存時に `data_division` の monotonic merge（`max(既存, 新規)`）を適用する。確定済み（`3`〜`7`）レースに `2` が再送されても区分と `post_*` 成績を維持する。確定済み行の `exception_cd` / `is_cancelled` は、新規 SE が `exception_cd='0'` でも上書きしない（`loaders/data_division.py` の CASE）。詳細は [../etl/README.md](../etl/README.md) セクション 3.2。
+
+### 4.3 出走取消・競走除外（AV）
+
+0B14 の **AV** レコードで `race_entries.exception_cd` と `is_cancelled` を更新する。実装は `loaders/speed_report.py` の `apply_av_exception()` に集約し、`cli/realtime.py` の `_update_exception()` から呼び出す。
+
+| 項目           | 内容                                                                         |
+| -------------- | ---------------------------------------------------------------------------- |
+| 更新条件       | `race_id` + `horse_number` + `race_date`（パーティションキー）               |
+| `exception_cd` | パース値。空のとき `"1"`（出走取消）をデフォルト                             |
+| `is_cancelled` | 常に `TRUE`                                                                  |
+| 行の削除       | しない（履歴・オッズ分母のため）                                             |
+| イベント       | 更新 1 件以上で `race_events` に `event_type='CANCEL'` を INSERT             |
+| 前提           | 対象行が `load-data` または 0B15 SE で既に存在すること。0 件更新時は警告ログ |
+
+ポーリング・`--once`・`--race-id` いずれも、各イテレーション／処理開始時に **開催日キー（YYYYMMDD）で 0B14 を取得**するため、当日の取消は 5 分間隔で追従する。
+
+管理 UI の出馬表は既定で取消行を非表示とする。任意表示は [../admin-ui/README.md](../admin-ui/README.md) §4.2 を参照する。
 
 ---
 
@@ -315,16 +332,16 @@ uv run jvstable realtime --once --log-file "logs/realtime-once-month$m.log"
 
 速報系レコードのパーサ・ローダーは既に実装済みである。
 
-| モジュール                | 対象レコード                                 |
-| ------------------------- | -------------------------------------------- |
-| `parsers/races.py`        | RA, SE                                       |
-| `loaders/races.py`        | races, race_entries                          |
-| `parsers/odds.py`         | O1〜O4, H1, HR                               |
-| `loaders/odds.py`         | odds, odds_win_history, payouts              |
-| `parsers/speed_report.py` | WH, WE, AV, JC, TC, CC                       |
-| `loaders/speed_report.py` | race_entries, races                          |
-| `parsers/mining.py`       | DM, TM                                       |
-| `loaders/mining.py`       | dm_mining_predictions, tm_mining_predictions |
+| モジュール                | 対象レコード                                      |
+| ------------------------- | ------------------------------------------------- |
+| `parsers/races.py`        | RA, SE                                            |
+| `loaders/races.py`        | races, race_entries                               |
+| `parsers/odds.py`         | O1〜O4, H1, HR                                    |
+| `loaders/odds.py`         | odds, odds_win_history, payouts                   |
+| `parsers/speed_report.py` | WH, WE, AV, JC, TC, CC                            |
+| `loaders/speed_report.py` | race_entries, races（AV は `apply_av_exception`） |
+| `parsers/mining.py`       | DM, TM                                            |
+| `loaders/mining.py`       | dm_mining_predictions, tm_mining_predictions      |
 
 ---
 
@@ -337,3 +354,5 @@ uv run jvstable realtime --once --log-file "logs/realtime-once-month$m.log"
 - オッズテーブル設計: [../database/tables-odds.md](../database/tables-odds.md)
 - データソース仕様: [../overview/data-sources.md](../overview/data-sources.md)
 - C# ブリッジ: [../etl/jvlink-bridge.md](../etl/jvlink-bridge.md)
+- 管理 UI 出馬表: [../admin-ui/README.md](../admin-ui/README.md)
+- レコード処理（AV）: [../etl/records.md](../etl/records.md) §13

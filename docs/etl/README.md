@@ -254,7 +254,7 @@ ON CONFLICT (race_id, odds_type, horse_numbers, race_date) DO UPDATE SET ...;
 
 ### 7.5 速報系 UPDATE（WH/WE/AV/JC/TC/CC）
 
-`loaders/speed_report.py` で使用。パーティションプルーニングのため `race_date` を WHERE に含める。
+`loaders/speed_report.py` で使用。パーティションプルーニングのため `race_date` を WHERE に含める。AV（取消・除外）は `apply_av_exception()` に集約し、`cli/realtime.py` から呼び出す（[records.md](records.md) §13、[../operations/realtime.md](../operations/realtime.md) §4.3）。管理 UI 出馬表の表示方針は [../admin-ui/README.md](../admin-ui/README.md) §4.2。
 
 ```sql
 -- 馬体重（WH）
@@ -266,6 +266,11 @@ WHERE race_id = :race_id AND horse_number = :horse_number
 UPDATE race_entries SET
     jockey_cd = COALESCE(:jockey_cd, jockey_cd),
     jockey_cd_before = COALESCE(:jockey_cd_before, jockey_cd_before), ...
+WHERE race_id = :race_id AND horse_number = :horse_number
+  AND race_date = CAST(:race_date AS date);
+
+-- 出走取消・競走除外（AV）: is_cancelled は常に TRUE（apply_av_exception）
+UPDATE race_entries SET exception_cd = :exception_cd, is_cancelled = TRUE
 WHERE race_id = :race_id AND horse_number = :horse_number
   AND race_date = CAST(:race_date AS date);
 ```

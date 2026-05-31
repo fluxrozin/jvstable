@@ -211,7 +211,7 @@ ORDER BY re.race_date DESC;
 
 ## 3. 出馬表+血統データ取得用VIEW
 
-出馬表取得時に血統データも同時に取得するためのVIEWである。
+出馬表取得時に血統データも同時に取得するためのVIEWである。**取消・除外馬のフィルタは含まない**（`horse_cd` プレースホルダ除外のみ）。運用画面の出馬表で取消を隠す場合は [../admin-ui/README.md](../admin-ui/README.md) §4.2 を参照する。機械学習の予測対象から外す条件は §1 の `v_race_entries_valid` / `v_ml_features` を参照する。
 
 **フィルタ条件:**
 

@@ -21,6 +21,11 @@
                    name="date">
             <button type="button" class="btn btn-outline-secondary btn-sm" onclick="setToday()">今日</button>
             <button type="button" class="btn btn-outline-secondary btn-sm" onclick="shiftDate(1)">翌日 &rsaquo;</button>
+            <div class="form-check ms-3 mb-0">
+                <input class="form-check-input" type="checkbox" id="show_cancelled" name="include_cancelled" value="1"
+                       onchange="refreshLoadedRaceEntries()">
+                <label class="form-check-label" for="show_cancelled">取消・除外馬を表示</label>
+            </div>
         </div>
     </div>
 </div>
@@ -53,5 +58,30 @@ function shiftDate(days) {
     picker.value = formatDate(current);
     htmx.trigger(picker, 'change');
 }
+
+function raceEntriesUrl(baseUrl) {
+    const show = document.getElementById('show_cancelled');
+    if (show && show.checked) {
+        return baseUrl + '?include_cancelled=1';
+    }
+    return baseUrl;
+}
+
+function refreshLoadedRaceEntries() {
+    document.querySelectorAll('.race-entries-panel[data-loaded="1"]').forEach((panel) => {
+        const base = panel.dataset.entriesUrl;
+        if (!base) {
+            return;
+        }
+        htmx.ajax('GET', raceEntriesUrl(base), { target: panel, swap: 'innerHTML' });
+    });
+}
+
+document.body.addEventListener('htmx:afterSwap', (event) => {
+    const target = event.detail.target;
+    if (target.classList && target.classList.contains('race-entries-panel')) {
+        target.dataset.loaded = '1';
+    }
+});
 </script>
 {% endblock %}
