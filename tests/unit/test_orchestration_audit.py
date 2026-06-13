@@ -13,6 +13,8 @@ from jvstable.orchestration.audit import (
     _check_orphaned_records,
     _check_post_data_missing,
     _check_race_date_mismatches,
+    _check_race_entry_stats_missing,
+    _check_race_entry_stats_pit_jra,
     _check_races_without_entries,
     _check_redundant_field_mismatches,
     _check_stale_data_division,
@@ -154,14 +156,16 @@ class TestCheckIntegrityLevels:
         assert result["all_ok"] is False
 
     def test_checks_list_has_all_items(self, mocker: MockerFixture) -> None:
-        """checks リストに全チェック（10項目）が含まれる."""
+        """checks リストに全チェック（12項目）が含まれる."""
         result = _run_with_overrides(mocker)
-        assert len(result["checks"]) == 10
+        assert len(result["checks"]) == 12
         keys = {c["key"] for c in result["checks"]}
         assert "race_date_mismatches" in keys
         assert "duplicate_entries" in keys
         assert "redundant_field_mismatches" in keys
         assert "odds_race_date_mismatches" in keys
+        assert "race_entry_stats_missing" in keys
+        assert "race_entry_stats_pit_jra" in keys
         assert "races_without_entries" in keys
         assert "post_data_missing" in keys
         assert "stale_data_division" in keys
@@ -678,3 +682,67 @@ class TestFormatIntegrityOutput:
         output = format_integrity_output(result)
         assert "horse_cd=H000000001" in output
         assert "horse_number=None" in output
+
+
+class TestRaceEntryStatsChecks:
+    """race_entry_stats 欠落・PiT チェック."""
+
+    def test_race_entry_stats_missing_maps_rows(self) -> None:
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = [
+            ("202001010101", "2020100001", "2020-01-01"),
+        ]
+        details = _check_race_entry_stats_missing(conn)
+        assert details == [
+            {
+                "race_id": "202001010101",
+                "horse_cd": "2020100001",
+                "race_date": "2020-01-01",
+            }
+        ]
+
+    def test_race_entry_stats_pit_jra_maps_rows(self) -> None:
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = [
+            (
+                "1998104247",
+                "2004-08-28",
+                "200408280411",
+                26,
+                28,
+                2,
+                "gap_gt_1",
+            ),
+        ]
+        details = _check_race_entry_stats_pit_jra(conn)
+        assert details[0]["horse_cd"] == "1998104247"
+        assert details[0]["violation_kind"] == "gap_gt_1"
+
+    def test_pit_jra_detail_format(self) -> None:
+        result = {
+            "all_ok": False,
+            "has_warnings": False,
+            "checks": [
+                {
+                    "key": "race_entry_stats_pit_jra",
+                    "label": "PiT",
+                    "level": "error",
+                    "count": 1,
+                    "details": [
+                        {
+                            "horse_cd": "1998104247",
+                            "race_date": "2004-08-28",
+                            "race_id": "200408280411",
+                            "prev_starts": 26,
+                            "horse_total_starts": 28,
+                            "delta": 2,
+                            "violation_kind": "gap_gt_1",
+                        }
+                    ],
+                },
+            ],
+            "count_summary": None,
+        }
+        output = format_integrity_output(result)
+        assert "horse_cd=1998104247" in output
+        assert "gap_gt_1" in output

@@ -7,6 +7,8 @@ DB 内部の一貫性を検証する。
 2. race_entries の重複
 3. 冗長フィールドの同期ずれ（course_cd/track_cd/distance/track_condition_cd）
 4. odds/payouts/odds_win_history の race_date 不一致
+5. race_entry_stats 行欠落（2004 年以降 · JRA 確定出走）
+6. race_entry_stats PiT 違反（horse_finish_jra · Vanguard 合意 v1.1 監査式）
 
 **警告（データ品質 — all_ok に影響しない）**:
 5. 出走馬 0 頭のレース
@@ -407,6 +409,122 @@ def _check_orphaned_records(conn: Any) -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
+# race_entry_stats（PiT · Vanguard 合意 v1.1）
+# ---------------------------------------------------------------------------
+
+_PIT_AUDIT_SAMPLE_LIMIT = 1000
+
+_JRA_FINISH_STARTS_SQL = """
+(
+    COALESCE((res.horse_finish_jra->>0)::int, 0)
+  + COALESCE((res.horse_finish_jra->>1)::int, 0)
+  + COALESCE((res.horse_finish_jra->>2)::int, 0)
+  + COALESCE((res.horse_finish_jra->>3)::int, 0)
+  + COALESCE((res.horse_finish_jra->>4)::int, 0)
+  + COALESCE((res.horse_finish_jra->>5)::int, 0)
+)
+"""
+
+
+def _check_race_entry_stats_missing(conn: Any) -> list[dict[str, Any]]:
+    """JRA 確定出走（2004 年以降）に race_entry_stats 行が欠落しているものを検出する."""
+    rows = conn.execute(
+        text("""
+            SELECT re.race_id, re.horse_cd, re.race_date::text AS race_date
+            FROM race_entries re
+            LEFT JOIN race_entry_stats res
+              ON re.race_id = res.race_id AND re.horse_cd = res.horse_cd
+            WHERE re.race_date >= '2004-01-01'
+              AND re.data_division = '7'
+              AND re.is_cancelled = false
+              AND re.exception_cd = '0'
+              AND res.race_id IS NULL
+            ORDER BY re.race_date, re.race_id, re.horse_cd
+            LIMIT :lim
+        """),
+        {"lim": _DETAIL_LIMIT},
+    ).fetchall()
+    return [
+        {
+            "race_id": row[0],
+            "horse_cd": row[1],
+            "race_date": str(row[2]),
+        }
+        for row in rows
+    ]
+
+
+def _check_race_entry_stats_pit_jra(conn: Any) -> list[dict[str, Any]]:
+    """horse_finish_jra の PiT 単調性違反を検出する（Vanguard 合意 v1.1 監査式）."""
+    rows = conn.execute(
+        text(f"""
+            WITH ordered AS (
+                SELECT
+                    res.horse_cd,
+                    re.race_date,
+                    re.race_id,
+                    {_JRA_FINISH_STARTS_SQL} AS horse_total_starts,
+                    LAG({_JRA_FINISH_STARTS_SQL}) OVER (
+                        PARTITION BY res.horse_cd
+                        ORDER BY re.race_date, re.race_id
+                    ) AS prev_starts
+                FROM race_entry_stats res
+                JOIN race_entries re
+                  ON res.race_id = re.race_id
+                 AND res.horse_cd = re.horse_cd
+                WHERE re.data_division = '7'
+                  AND re.is_cancelled = false
+                  AND re.exception_cd IN ('0', '4', '5', '6', '7')
+                  AND res.horse_cd IS NOT NULL
+            ),
+            sample_horses AS (
+                SELECT horse_cd
+                FROM ordered
+                GROUP BY horse_cd
+                HAVING COUNT(*) >= 2
+                ORDER BY RANDOM()
+                LIMIT :sample_limit
+            ),
+            scoped AS (
+                SELECT o.*
+                FROM ordered o
+                JOIN sample_horses s ON s.horse_cd = o.horse_cd
+                WHERE o.prev_starts IS NOT NULL
+            )
+            SELECT
+                horse_cd,
+                race_date::text AS race_date,
+                race_id,
+                prev_starts,
+                horse_total_starts,
+                horse_total_starts - prev_starts AS delta,
+                CASE
+                    WHEN horse_total_starts < prev_starts THEN 'decrease'
+                    WHEN horse_total_starts - prev_starts > 1 THEN 'gap_gt_1'
+                END AS violation_kind
+            FROM scoped
+            WHERE horse_total_starts < prev_starts
+               OR horse_total_starts - prev_starts > 1
+            ORDER BY horse_cd, race_date, race_id
+            LIMIT :lim
+        """),
+        {"sample_limit": _PIT_AUDIT_SAMPLE_LIMIT, "lim": _DETAIL_LIMIT},
+    ).fetchall()
+    return [
+        {
+            "horse_cd": row[0],
+            "race_date": str(row[1]),
+            "race_id": row[2],
+            "prev_starts": row[3],
+            "horse_total_starts": row[4],
+            "delta": row[5],
+            "violation_kind": row[6],
+        }
+        for row in rows
+    ]
+
+
+# ---------------------------------------------------------------------------
 # チェック定義
 # ---------------------------------------------------------------------------
 
@@ -431,6 +549,16 @@ _ERROR_CHECKS: list[tuple[str, str, Any]] = [
         "odds_race_date_mismatches",
         "odds/payouts/odds_win_history の race_date 不一致",
         _check_odds_race_date_mismatches,
+    ),
+    (
+        "race_entry_stats_missing",
+        "race_entry_stats 行欠落（2004 年以降 · JRA 確定出走）",
+        _check_race_entry_stats_missing,
+    ),
+    (
+        "race_entry_stats_pit_jra",
+        "race_entry_stats PiT 違反（horse_finish_jra · 1000 頭ランダム）",
+        _check_race_entry_stats_pit_jra,
     ),
 ]
 
@@ -529,16 +657,18 @@ def check_integrity(
         2. race_entries の重複（同一 race_id, horse_number, race_date が複数行）
         3. 冗長フィールド（course_cd/track_cd/distance/track_condition_cd）の同期ずれ
         4. odds/payouts/odds_win_history の race_date と races.race_date の不一致
+        5. race_entry_stats 行欠落（2004 年以降 · JRA 確定出走）
+        6. race_entry_stats PiT 違反（horse_finish_jra · 1000 頭ランダム · exception_cd 改訂版）
 
         **警告（all_ok に影響しない）**:
-        5. 出走馬 0 頭のレース
-        6. 確定成績が未登録の過去レース
-        7. data_division の確定遷移停滞（速報=2のまま）
-        8. 状態遷移の矛盾（exception_cd と着順/is_cancelled）
-        9. 孤立レコード（FK なしテーブルの参照先不在）
+        7. 出走馬 0 頭のレース
+        8. 確定成績が未登録の過去レース
+        9. data_division の確定遷移停滞（速報=2のまま）
+        10. 状態遷移の矛盾（exception_cd と着順/is_cancelled）
+        11. 孤立レコード（FK なしテーブルの参照先不在）
 
         **情報**:
-        10. 期間別件数サマリ（start_date / end_date 指定時のみ）
+        12. 期間別件数サマリ（start_date / end_date 指定時のみ）
 
     Args:
         engine: SQLAlchemy エンジン
@@ -652,6 +782,8 @@ def _log_integrity_errors(
         "duplicate_entries": "DuplicateRaceEntry",
         "redundant_field_mismatches": "RedundantFieldMismatch",
         "odds_race_date_mismatches": "OddsRaceDateMismatch",
+        "race_entry_stats_missing": "RaceEntryStatsMissing",
+        "race_entry_stats_pit_jra": "RaceEntryStatsPitViolation",
         "races_without_entries": "RacesWithoutEntries",
         "post_data_missing": "PostDataMissing",
         "stale_data_division": "StaleDataDivision",
@@ -708,6 +840,8 @@ def _source_table(key: str) -> str:
         "duplicate_entries": "race_entries",
         "redundant_field_mismatches": "race_entries",
         "odds_race_date_mismatches": "odds",
+        "race_entry_stats_missing": "race_entry_stats",
+        "race_entry_stats_pit_jra": "race_entry_stats",
         "races_without_entries": "races",
         "post_data_missing": "races",
         "stale_data_division": "races",
@@ -889,6 +1023,18 @@ def _append_details(lines: list[str], check: dict[str, Any]) -> None:
             lines.append(
                 f"  - race_id={d['race_id']}  race_date={d['race_date']}"
                 f"  course={d['course_cd']} R{d['race_number']}"
+            )
+        elif key == "race_entry_stats_missing":
+            lines.append(
+                f"  - race_id={d['race_id']}  horse_cd={d['horse_cd']}"
+                f"  race_date={d['race_date']}"
+            )
+        elif key == "race_entry_stats_pit_jra":
+            lines.append(
+                f"  - horse_cd={d['horse_cd']}  race_date={d['race_date']}"
+                f"  race_id={d['race_id']}  prev={d['prev_starts']}"
+                f"  current={d['horse_total_starts']}  delta=+{d['delta']}"
+                f"  ({d['violation_kind']})"
             )
         else:
             lines.append(f"  - {d}")

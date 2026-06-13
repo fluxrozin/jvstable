@@ -166,6 +166,73 @@ uv run jvstable load-data --start-date 2004-01-01 --end-date 2025-12-31 --phase 
 uv run jvstable load-data --start-date 2025-01-01 --end-date 2025-01-31 --phase mining --skip-post-mining-tasks
 ```
 
+### stats フェーズの運用（`race_entry_stats`）
+
+stats フェーズは JV-Data **CK** レコード（出走別着度数）を `race_entry_stats` に UPSERT する。CK の提供開始は **2004 年**であるため、パーティションも 2004 年以降が対象となる。
+
+#### 初回投入・過去期間バックフィルは `--setup` 必須
+
+| 取得モード         | JVOpen option                     | 用途                                     |
+| ------------------ | --------------------------------- | ---------------------------------------- |
+| **`--setup` あり** | **4**（SNPN セットアップ · 全件） | **初回構築** · **過去年のバックフィル**  |
+| `--setup` なし     | 1（差分）                         | **日次更新**（watermark 以降の差分のみ） |
+
+**重要**: 日次差分（option=1）だけでは **過去年（例: 2019 年）の CK は JV-Link から返らない**ことがある。`--force` を付けても同様である。stats の初回投入および欠落解消のバックフィルは、必ず **`--phase stats --setup`** で実行すること。
+
+```powershell
+# 初回 · 2004 年以降の stats 一括（推奨パターン）
+uv run jvstable load-data `
+  --start-date 2004-01-01 `
+  --end-date 2025-12-31 `
+  --phase stats `
+  --setup `
+  --force
+```
+
+`--setup` 時は **SNAP は意図的にスキップ**される（SNPN option=4 が全期間をカバーする設計）。ログに `setupモードのためSNAPスキップ` と出るのは正常である。
+
+#### `etl_watermarks`（phase=stats）と再取得
+
+stats フェーズは **`etl_watermarks` に `phase='stats'` 行がある場合、常に watermark 起点の差分 fromtime を優先**する。`--start-date` / `--end-date` は CK の UPSERT 範囲を切らず、主に fromtime 計算（watermark 無し時）と進捗キーに使われる。
+
+過去期間を再取得する前に、stats の watermark を確認し、必要なら **削除**する。
+
+```sql
+-- 確認
+SELECT phase, last_fetched_at, updated_at
+FROM etl_watermarks
+WHERE phase = 'stats';
+
+-- バックフィル前に削除（正常完了後に自動で再設定される）
+DELETE FROM etl_watermarks WHERE phase = 'stats';
+```
+
+watermark を削除しないまま `--start-date 2019-01-01` 等を指定しても、**2019 年 CK は取得されない**（直近差分のみになる）。
+
+#### 投入後の欠落確認（2004 年以降）
+
+JRA 確定出走（`data_division='7'` · 取消・除外除外）に対し `race_entry_stats` 行が存在するかを確認する。
+
+```sql
+SELECT
+    COUNT(*) FILTER (WHERE re.race_date >= '2004-01-01') AS entries_2004_plus,
+    COUNT(*) FILTER (
+        WHERE re.race_date >= '2004-01-01' AND res.race_id IS NULL
+    ) AS missing_2004_plus
+FROM race_entries re
+LEFT JOIN race_entry_stats res
+  ON re.race_id = res.race_id AND re.horse_cd = res.horse_cd
+WHERE re.data_division = '7'
+  AND re.is_cancelled = false
+  AND re.exception_cd = '0';
+```
+
+**期待**: `missing_2004_plus = 0`。2004 年以前の欠落は CK 未提供のため仕様上妥当である。
+
+#### データ品質監査（PiT · 外部連携）
+
+下流（Vanguard 等）との定例 PiT 監査では、中央累計 **`horse_finish_jra`** を PASS 正本とし、監査対象行は `exception_cd IN ('0','4','5','6','7')`（競走中止・失格等を出走として含む）を用いる。旧条件 `exception_cd = '0'` のみでは、CK 原データと一致していても **偽陽性**が発生する。監査 SQL の正本は双方の合意書を参照すること。ETL 再取込だけでは解消しないケースがある。
+
 詳細な運用手順は [scenarios.md](scenarios.md) を参照する。
 
 ---
@@ -420,6 +487,8 @@ uv run jvstable check-integrity [オプション]
 | 2   | `race_entries` の重複（同一 `race_id, horse_number, race_date`）                       |
 | 3   | 冗長フィールド同期ずれ（`course_cd` / `track_cd` / `distance` / `track_condition_cd`） |
 | 4   | `odds` / `payouts` / `odds_win_history` の `race_date` 不一致                          |
+| 5   | `race_entry_stats` 行欠落（2004 年以降 · JRA 確定出走）                                |
+| 6   | `race_entry_stats` PiT 違反（`horse_finish_jra` · 1000 頭 · 合意 v1.1 監査式）         |
 
 **警告（表示のみ）**:
 
@@ -431,6 +500,8 @@ uv run jvstable check-integrity [オプション]
 | 8   | 状態遷移の矛盾（`exception_cd` と着順 / `is_cancelled` の不整合）   |
 | 9   | 孤立レコード（`race_events` / `race_entry_snapshots` の参照先なし） |
 | 10  | 順延リンク未設定の CANCELLED レース（`link-postponed` で解消可能）  |
+
+PiT / stats 欠落チェックの監査式詳細は [data-quality.md §2.4](data-quality.md#24-race_entry_stats-欠落pit-監査vanguard-合意-v11) を参照する。
 
 検出された不整合は `error_logs` テーブルに **追記（INSERT）** で自動記録される。
 

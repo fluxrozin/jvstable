@@ -33,6 +33,8 @@ uv run jvstable check-integrity --start-date 2025-01-01 --end-date 2025-12-31
 | 2   | `duplicate_entries`          | 同一 (race_id, horse_number, race_date) の重複                                   | 0 件 |
 | 3   | `redundant_field_mismatches` | 冗長フィールド（course_cd / track_cd / distance / track_condition_cd）の同期ずれ | 0 件 |
 | 4   | `odds_race_date_mismatches`  | odds / payouts / odds_win_history の race_date と races.race_date の不一致       | 0 件 |
+| 5   | `race_entry_stats_missing`   | 2004 年以降 JRA 確定出走に `race_entry_stats` 行が欠落                           | 0 件 |
+| 6   | `race_entry_stats_pit_jra`   | `horse_finish_jra` PiT 単調性違反（1000 頭ランダム · 合意 v1.1 監査式）          | 0 件 |
 
 ### 2.2 警告（all_ok に影響しない）
 
@@ -48,6 +50,21 @@ uv run jvstable check-integrity --start-date 2025-01-01 --end-date 2025-12-31
 ### 2.3 期間別件数サマリ
 
 `--start-date` / `--end-date` を指定した場合、整合性チェック結果のあとに日付ごとの races / race_entries 件数が出力される。特定日の件数が 0 や極端に少ない場合、ロード漏れや取得範囲の確認を行う。
+
+### 2.4 race_entry_stats 欠落・PiT 監査（Vanguard 合意 v1.1）
+
+`check-integrity` に **エラー**として組込済みである。日次監査（[automation.md](automation.md) の `JVStable-Audit`）で自動実行される。
+
+| チェックキー               | 内容                                                                      | 監査式                                                                |
+| -------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `race_entry_stats_missing` | JRA 確定出走（`data_division='7'` · `exception_cd='0'`）に stats 行がない | 2004 年以降 · `missing = 0`                                           |
+| `race_entry_stats_pit_jra` | 中央累計 `horse_finish_jra` の PiT 単調性                                 | 1000 頭ランダム · `exception_cd IN ('0','4','5','6','7')` · 違反 0 件 |
+
+**PiT 判定**: 同一馬を `race_date` 昇順に並べ、隣接 2 走で累計が **非減少** かつ **差 ≤ 1** であること。`decrease` は常に 0 必須。
+
+**Vanguard 突合**: 固定 seed `0.20260613` で再現比較する。定例 `check-integrity` は seed 未固定（ランダム 1000 頭）である。
+
+**stats 再取込**: 行欠落検出時は [commands.md §2 stats フェーズ](commands.md#stats-フェーズの運用race_entry_stats) の `--setup` 手順を参照する。
 
 ---
 
