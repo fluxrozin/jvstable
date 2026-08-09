@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Tag
 
 from ..browser import BrowserManager, goto_with_retry, is_redirected_to_different_url
 
@@ -37,6 +37,8 @@ NETKEIBA_COMMENT_URL = "https://race.netkeiba.com/race/comment.html?race_id={rac
 NETKEIBA_OIKIRI_URL = (
     "https://race.netkeiba.com/race/oikiri.html?race_id={race_id}&type=3"
 )
+# 現行 DOM は id が空で class="OikiriTable"。旧 DOM は id="All_Oikiri_Table"。
+NETKEIBA_OIKIRI_TABLE_SELECTOR = "table.OikiriTable, #All_Oikiri_Table"
 NETKEIBA_COMMENT_UNAVAILABLE_TEXT = "厩舎コメント公開の対象は新馬戦と特別レースです。"
 NETKEIBA_OIKIRI_UNAVAILABLE_TEXT = "レース前日 13時 公開予定です。"
 
@@ -860,7 +862,8 @@ class NetkeibaScraper:
         """調教評価ページをスクレイピングして NkTrainingEntry のリストを返す.
 
         ``oikiri.html?race_id={netkeiba_race_id}&type=3`` にアクセスし、
-        ``#All_Oikiri_Table`` をパースする。プレミアム会員ログインが必要。
+        ``table.OikiriTable``（旧 DOM は ``#All_Oikiri_Table``）をパースする。
+        プレミアム会員ログインが必要。
 
         Args:
             race_id: JV-Link 形式の race_id（DB 保存キー）
@@ -920,7 +923,7 @@ class NetkeibaScraper:
 
         # テーブルの表示を待機（最大 5 秒）
         try:
-            await _page.wait_for_selector("#All_Oikiri_Table", timeout=5000)
+            await _page.wait_for_selector(NETKEIBA_OIKIRI_TABLE_SELECTOR, timeout=5000)
         except Exception:
             logger.warning(
                 "調教評価テーブルの待機がタイムアウト: race_id=%s（未掲載の可能性）",
@@ -929,7 +932,7 @@ class NetkeibaScraper:
 
         html = await _page.content()
         soup = BeautifulSoup(html, "html.parser")
-        if soup.find("table", id="All_Oikiri_Table") is None:
+        if self._find_oikiri_table(soup) is None:
             logger.info(
                 "調教評価未提供（テーブルなし）: race_id=%s, url=%s",
                 race_id,
@@ -940,10 +943,29 @@ class NetkeibaScraper:
         return self._parse_oikiri_html(race_id, html)
 
     @staticmethod
+    def _find_oikiri_table(soup: BeautifulSoup) -> Tag | None:
+        """調教評価テーブルを探索する.
+
+        現行 DOM は ``table.OikiriTable``（``id`` は空文字）。
+        旧 DOM 互換として ``#All_Oikiri_Table`` も探索する。
+
+        Args:
+            soup: ページ HTML の BeautifulSoup
+
+        Returns:
+            見つかった table 要素。無い場合は None。
+        """
+        table = soup.select_one("table.OikiriTable")
+        if isinstance(table, Tag):
+            return table
+        legacy = soup.find("table", id="All_Oikiri_Table")
+        return legacy if isinstance(legacy, Tag) else None
+
+    @staticmethod
     def _parse_oikiri_html(race_id: str, html: str) -> list[NkTrainingEntry]:
         """調教評価ページの HTML をパースして NkTrainingEntry のリストを返す.
 
-        テーブル構造（``#All_Oikiri_Table``）:
+        テーブル構造（``table.OikiriTable`` / 旧 ``#All_Oikiri_Table``）:
 
         - ヘッダ行（``<th>``）はスキップ
         - データ行: ``<td class="Umaban">`` が馬番
@@ -957,10 +979,8 @@ class NetkeibaScraper:
         Returns:
             NkTrainingEntry のリスト
         """
-        from bs4 import BeautifulSoup
-
         soup = BeautifulSoup(html, "html.parser")
-        table = soup.find("table", id="All_Oikiri_Table")
+        table = NetkeibaScraper._find_oikiri_table(soup)
         if table is None:
             logger.warning("調教評価テーブルが見つからない: race_id=%s", race_id)
             return []

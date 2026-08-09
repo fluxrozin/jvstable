@@ -760,7 +760,7 @@ class TestNetkeibaScraperAsync:
 
     @pytest.mark.anyio
     async def test_scrape_training_no_oikiri_table_skips(self) -> None:
-        """All_Oikiri_Table が無い場合は空リストを返す."""
+        """OikiriTable / All_Oikiri_Table が無い場合は空リストを返す."""
         browser = MagicMock()
         page = AsyncMock()
         response = AsyncMock()
@@ -1127,16 +1127,16 @@ class TestOikiriURL:
 class TestParseOikiriHtml:
     """_parse_oikiri_html のテスト."""
 
+    # 現行 DOM: id は空文字、class に OikiriTable がある
     _VALID_HTML = """
     <html><body>
-    <table class="race_table_01 OikiriTable" id="All_Oikiri_Table">
+    <table class="race_table_01 nk_tb_common OikiriTable OikiriType2 Stable_Time" id="">
     <tbody>
     <tr align="center">
       <th width="20">枠</th>
       <th width="20">馬<br>番</th>
       <th width="180">馬名</th>
       <th colspan="2">評価</th>
-      <th>映像</th>
     </tr>
     <tr class="OikiriDataHead1 HorseList">
       <td rowspan="1" class="Waku1"><span>1</span></td>
@@ -1146,7 +1146,6 @@ class TestParseOikiriHtml:
       </td>
       <td class="Training_Critic">キビキビ</td>
       <td width="25" class="Rank_キビキビ">B</td>
-      <td></td>
     </tr>
     <tr class="OikiriDataHead2 HorseList">
       <td rowspan="1" class="Waku1"><span>1</span></td>
@@ -1156,7 +1155,6 @@ class TestParseOikiriHtml:
       </td>
       <td class="Training_Critic">迫力十分</td>
       <td width="25" class="Rank_迫力十分">B</td>
-      <td></td>
     </tr>
     <tr class="OikiriDataHead7 HorseList">
       <td rowspan="1" class="Waku4"><span>4</span></td>
@@ -1166,7 +1164,21 @@ class TestParseOikiriHtml:
       </td>
       <td class="Training_Critic">反応平凡</td>
       <td width="25" class="Rank_反応平凡">C</td>
-      <td></td>
+    </tr>
+    </tbody>
+    </table>
+    </body></html>
+    """
+
+    # 旧 DOM 互換: id="All_Oikiri_Table"（OikiriTable クラスなし）
+    _LEGACY_HTML = """
+    <html><body>
+    <table class="race_table_01" id="All_Oikiri_Table">
+    <tbody>
+    <tr class="OikiriDataHead1 HorseList">
+      <td class="Umaban">1</td>
+      <td class="Training_Critic">目立たず</td>
+      <td class="Rank_目立たず">C</td>
     </tr>
     </tbody>
     </table>
@@ -1193,6 +1205,14 @@ class TestParseOikiriHtml:
         assert entries[2].horse_number == 7
         assert entries[2].nk_training_brief == "反応平凡"
         assert entries[2].nk_training_evaluation == "C"
+
+    def test_parse_legacy_all_oikiri_table_id(self) -> None:
+        """旧 DOM（id=All_Oikiri_Table）からも取得できる."""
+        entries = NetkeibaScraper._parse_oikiri_html("202608080412", self._LEGACY_HTML)
+        assert len(entries) == 1
+        assert entries[0].horse_number == 1
+        assert entries[0].nk_training_brief == "目立たず"
+        assert entries[0].nk_training_evaluation == "C"
 
     def test_race_id_preserved(self) -> None:
         """race_id がエントリーに正しく設定される."""
